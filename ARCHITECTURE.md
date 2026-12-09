@@ -1,0 +1,70 @@
+# AutoFill Desk & Stealth HUD — Architecture Guide
+
+> **Pre-Audit Revert Point:** `snapshot/pre-audit-2026-12-09` (commit `66ff8e5`).
+> Roll back at any time with: `git checkout snapshot/pre-audit-2026-12-09`
+
+---
+
+## 1. Product Mission
+
+A calm, stealth-capable academic desk assistant:
+1. **Map & Collect:** One click maps active courses across any campus LMS / external platform and organizes upcoming tasks & alerts (filtering past/future terms and deduplicating announcements).
+2. **Solve Accurately on Attempt #1:** Universal DOM extraction, visual figure reading, sandboxed exact math (`calcExpr`), W3C-compliant dirty-tracking, per-question & answer-wall submission, and safe multi-attempt correction.
+3. **Prepare Non-Form Deliverables:** Never misfill Dropbox `"Comments"` boxes on file-upload projects; instead, read the rubric and generate ready-to-review `.pptx` slide decks, `.docx` drafts, and Stealth Teleprompter speaker scripts.
+4. **Stealth HUD:** Lightweight always-on-top Status Bar & Stealth Teleprompter for exams and live presentations.
+
+---
+
+## 2. UX Simplicity Gate (Anti-Bloat Rules)
+
+Every new feature or UI change must pass all 3 checks:
+- **Zero surface sprawl:** Fits inside the 4-tab layout (`Workspace`, `Quick-Fill`, `Voice`, `Settings`) + floating Status Bar. Never add raw model names (keep `Turbo` / `Deep`) or unnecessary tabs/toggles.
+- **Removes manual friction:** Eliminates real student steps rather than introducing new settings to babysit.
+- **One-line clarity:** Every task's state (filled, submitted, deliverable ready, paused for rate limit, or needs review) is readable at a glance.
+
+---
+
+## 3. Core Engineering Guardrails
+
+- **Universal / Software-Wide Only:** Zero hardcoded LMS/courseware templates (no Cengage/WebAssign/Lamaku-only selectors or special-casing). Every DOM, navigation, and deliverable fix must work generically across portals.
+- **Zero Secret Leakage:** Never log, commit, or print API keys, `.env` values, or URL query session tokens (`UserPass`, etc.). Always redact URLs via `redactUrlForTrace()`.
+- **Always launch Electron dev mode with:** `env -u ELECTRON_RUN_AS_NODE npm run dev`
+- **Only the floating Status Bar stays always-on-top** (`layer=1001`); the main dashboard behaves like a normal movable desktop window.
+
+---
+
+## 4. Autonomous 3-Layer Verification Workflow
+
+Before committing any change, run the automated verification gate (0 external API calls, 0 live homework touched):
+
+```bash
+npm run test:autofill && npm run typecheck && npm run build:desktop
+```
+
+- **Layer 1 (Unit):** `calc-engine.ts` exact precision & injection defense, JSON truncation repair, URL redaction, semantic announcement deduplication, LLM router provider failover.
+- **Layer 2 (Mock Multi-Portal E2E):** Headless Electron runs production DOM scripts against [mock-portal-server.ts](apps/desktop/scripts/mock-portal-server.ts) (`npm run mock:portals` on `http://127.0.0.1:17930`) covering 4 archetypes from a clean `0%` reset (`POST /api/reset`) with a strict **Attempt-1-only Scorecard** (`GET /api/scorecard`):
+  1. `/portal/quant-hw` — Multi-part STEM homework, strict dirty-tracker, embedded chart, Answer Wall Part B unlock, per-question POST submit.
+  2. `/portal/single-page-quiz` — Timed 1-attempt quiz + header `"Grades"` decoy link guard.
+  3. `/portal/step-wizard` — 3-page wizard navigation (`Next Question` → `Finish & Submit`).
+  4. `/portal/project-dropbox` — Non-form presentation/paper file-upload portal + Dropbox `"Comments"` trap guard.
+- **Layer 3 (Workspace Build & Typecheck):** `tsc --noEmit` across `@copilot/shared`, `@copilot/desktop`, `@copilot/api`, `@copilot/web` + `electron-vite build`.
+
+---
+
+## 5. Before-Audit vs. After-Audit Structure
+
+### Before Audit (`snapshot/pre-audit-2026-12-09`)
+- **Total source lines:** `26,665` (`.ts`, `.tsx`, `.css`)
+- **Top 5 monoliths (16,629 lines = 62% of repo):**
+  - `apps/desktop/electron/services/autofill/controller.ts`: `5,120` lines
+  - `apps/desktop/src/autofill/AutoFillApp.tsx`: `3,533` lines
+  - `apps/desktop/electron/services/autofill/browser-dom.ts`: `2,767` lines
+  - `apps/desktop/src/autofill/autofill.css`: `2,763` lines
+  - `apps/desktop/electron/services/autofill/portal-autopilot.ts`: `2,446` lines
+
+### Target Modular Layout (In Progress on `refactor/modular-architecture`)
+- `apps/desktop/electron/services/autofill/browser/` — `types.ts`, `transport-applescript.ts`, `dom-extractor.ts`, `dom-writer.ts`, `step-submit.ts`
+- `apps/desktop/electron/services/autofill/llm-router.ts` — Provider-agnostic router (Gemini, OpenRouter, OpenAI, Anthropic + automatic failover)
+- `apps/desktop/electron/services/autofill/portal/` — `deliverable-engine.ts`, `step-navigator.ts`, `mission-dedup.ts`
+- `apps/desktop/electron/services/autofill/storage/` — `mission-store.ts`
+- `apps/desktop/src/autofill/tabs/` & `components/` — Modular React tabs (`WorkspaceTab`, `QuickFillTab`, `VoiceTab`, `SettingsTab`, `ClassMapperModal`, `MissionItemRow`)
