@@ -782,10 +782,11 @@ export async function clickBrowserQuestionSubmit(
   }
   if (!clicked.ok) return { ok: false, updatedDom: false, target }
 
-  // Wait cleanly for EITHER a full-page form POST reload (common on WebAssign) OR an in-place AJAX DOM update.
-  // Require two consecutive stable "complete" polls after any reload/mutation so we NEVER catch a page mid-reload!
+  // Wait cleanly for EITHER a full-page form POST reload (common on WebAssign/Brightspace/Moodle)
+  // OR an in-place AJAX submission update. NEVER return while a submit button is disabled or
+  // "Submitting..." / "Saving..." is visible, otherwise the next question's click can abort an in-flight POST!
   const startedAt = Date.now()
-  const deadline = startedAt + 12_000
+  const deadline = startedAt + 16_000
   let sawReload = false
   let updatedDom = false
   let stableCompleteHits = 0
@@ -802,7 +803,7 @@ export async function clickBrowserQuestionSubmit(
       const t = setTimeout(() => {
         signal.removeEventListener('abort', onAbort)
         r()
-      }, 260)
+      }, 320)
       signal.addEventListener('abort', onAbort, { once: true })
     })
     if (signal.aborted) break
@@ -810,14 +811,22 @@ export async function clickBrowserQuestionSubmit(
     try {
       const probeRaw = await executeInLockedTab(
         target,
-        `JSON.stringify({
-          ready: document.readyState,
-          url: window.location.href,
-          title: document.title || '',
-          inputs: document.querySelectorAll('input, textarea, select, [contenteditable="true"]').length,
-          textLen: document.body && document.body.innerText ? document.body.innerText.length : 0,
-          hasTag: Boolean(document.querySelector('[data-af-qsubmit="${groupId.replace(/"/g, '')}"]'))
-        })`
+        `(function(){
+          var btn = document.querySelector('[data-af-qsubmit="${groupId.replace(/"/g, '')}"]');
+          var btnTxt = btn ? String(btn.innerText || btn.value || '').toLowerCase() : '';
+          var busyText = /submitting|saving|grading|loading|please wait/.test(btnTxt);
+          var busyAttr = Boolean(btn && (btn.disabled || btn.getAttribute('aria-busy') === 'true'));
+          var spinner = Boolean(document.querySelector('[aria-busy="true"], .loading:not([hidden]), .spinner:not([hidden]), [class*="submitting" i]'));
+          return JSON.stringify({
+            ready: document.readyState,
+            url: window.location.href,
+            title: document.title || '',
+            inputs: document.querySelectorAll('input, textarea, select, [contenteditable="true"]').length,
+            textLen: document.body && document.body.innerText ? document.body.innerText.length : 0,
+            hasTag: Boolean(btn),
+            isBusy: busyText || busyAttr || spinner
+          });
+        })()`
       )
       const p = JSON.parse(probeRaw) as {
         ready?: string
@@ -826,6 +835,7 @@ export async function clickBrowserQuestionSubmit(
         inputs?: number
         textLen?: number
         hasTag?: boolean
+        isBusy?: boolean
       }
       if (p.ready !== 'complete' || !p.url || p.url === 'about:blank') {
         sawReload = true
@@ -835,36 +845,43 @@ export async function clickBrowserQuestionSubmit(
       latestUrl = p.url || latestUrl
       latestTitle = p.title || latestTitle
 
+      // Never return while the page is actively submitting/loading!
+      if (p.isBusy) {
+        sawReload = true
+        stableCompleteHits = 0
+        continue
+      }
+
       const tagDisappeared = Boolean(clicked.tagOnTopDoc) && !p.hasTag
       const urlChanged = Boolean(clicked.beforeUrl && p.url !== clicked.beforeUrl)
-      const domChanged =
-        (typeof p.inputs === 'number' && p.inputs !== clicked.beforeInputs) ||
-        (typeof p.textLen === 'number' && Math.abs(p.textLen - (clicked.beforeTextLen ?? 0)) > 16)
+      const inputsChanged = typeof p.inputs === 'number' && p.inputs !== clicked.beforeInputs
+      const textChanged = typeof p.textLen === 'number' && Math.abs(p.textLen - (clicked.beforeTextLen ?? 0)) > 20
 
       // Full reload completed (our data-af-qsubmit tag was wiped by fresh HTML load!)
       if (tagDisappeared || sawReload || urlChanged) {
         updatedDom = true
         stableCompleteHits += 1
         if (stableCompleteHits >= 2) {
-          await new Promise((r) => setTimeout(r, 240))
+          await new Promise((r) => setTimeout(r, 350))
           break
         }
         continue
       }
 
-      // AJAX in-place update: wait at least 850ms from click AND 2 consecutive complete polls
-      if (domChanged && Date.now() - startedAt >= 850) {
+      // Pure AJAX in-place update (no reload): wait at least 2.4s from click AND confirm not busy
+      // so a slower full-POST server response (taking 1.5-2.5s before starting unload) is NEVER cut off!
+      if ((inputsChanged || textChanged) && Date.now() - startedAt >= 2400) {
         updatedDom = true
         stableCompleteHits += 1
         if (stableCompleteHits >= 2) {
-          await new Promise((r) => setTimeout(r, 200))
+          await new Promise((r) => setTimeout(r, 300))
           break
         }
         continue
       }
 
-      // If no reload or DOM change after 2.4s, assume silent save/submit completed
-      if (Date.now() - startedAt >= 2400) {
+      // Silent fallback after 5.0s if neither reload nor DOM change occurred
+      if (Date.now() - startedAt >= 5000) {
         break
       }
     } catch {
@@ -2148,10 +2165,61 @@ export function buildFillerScript(answers: DomAnswerAction[]): string {
     var win = el.ownerDocument && el.ownerDocument.defaultView || window;
     for (var i = 0; i < types.length; i++) {
       var t = types[i];
-      var ev = t === 'input' && typeof win.InputEvent === 'function'
-        ? new win.InputEvent('input', { bubbles: true, cancelable: true })
-        : new win.Event(t, { bubbles: true, cancelable: true });
+      var ev;
+      if (t === 'keydown' || t === 'keypress' || t === 'keyup') {
+        ev = typeof win.KeyboardEvent === 'function'
+          ? new win.KeyboardEvent(t, { bubbles: true, cancelable: true, key: '0' })
+          : new win.Event(t, { bubbles: true, cancelable: true });
+      } else if (t === 'input' && typeof win.InputEvent === 'function') {
+        ev = new win.InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText' });
+      } else {
+        ev = new win.Event(t, { bubbles: true, cancelable: true });
+      }
       el.dispatchEvent(ev);
+    }
+  }
+  function fireMouse(el, type) {
+    var win = el.ownerDocument && el.ownerDocument.defaultView || window;
+    var ev = typeof win.MouseEvent === 'function'
+      ? new win.MouseEvent(type, { bubbles: true, cancelable: true, view: win })
+      : new win.Event(type, { bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+  }
+  function writeChoiceControl(el) {
+    el.focus && el.focus();
+    fireMouse(el, 'pointerdown');
+    fireMouse(el, 'mousedown');
+    fireMouse(el, 'pointerup');
+    fireMouse(el, 'mouseup');
+    if (!el.checked) {
+      el.click();
+      if (!el.checked) {
+        el.checked = true;
+      }
+    }
+    fireEvents(el, ['input', 'change', 'focusout', 'blur']);
+    if (el.form) {
+      try { fireEvents(el.form, ['change']); } catch (e) {}
+    }
+  }
+  function writeTextControl(el, value, isFinal) {
+    el.focus && el.focus();
+    if (isFinal) {
+      try { el.click && el.click(); } catch (e) {}
+      try { if (typeof el.select === 'function') el.select(); } catch (e) {}
+      var usedExec = false;
+      try {
+        if (el.ownerDocument && typeof el.ownerDocument.execCommand === 'function') {
+          usedExec = el.ownerDocument.execCommand('insertText', false, value);
+        }
+      } catch (e) {}
+      if (!usedExec || String(el.value || '') !== String(value)) {
+        setNativeValue(el, value);
+      }
+      fireEvents(el, ['keydown', 'keypress', 'input', 'keyup', 'change', 'focusout', 'blur']);
+    } else {
+      setNativeValue(el, value);
+      fireEvents(el, ['keydown', 'input', 'keyup']);
     }
   }
 
@@ -2293,10 +2361,61 @@ function buildVisualHelpers(visual: DomVisualConfig = DEFAULT_VISUAL): string {
     var win = el.ownerDocument && el.ownerDocument.defaultView || window;
     for (var i = 0; i < types.length; i++) {
       var t = types[i];
-      var ev = t === 'input' && typeof win.InputEvent === 'function'
-        ? new win.InputEvent('input', { bubbles: true, cancelable: true })
-        : new win.Event(t, { bubbles: true, cancelable: true });
+      var ev;
+      if (t === 'keydown' || t === 'keypress' || t === 'keyup') {
+        ev = typeof win.KeyboardEvent === 'function'
+          ? new win.KeyboardEvent(t, { bubbles: true, cancelable: true, key: '0' })
+          : new win.Event(t, { bubbles: true, cancelable: true });
+      } else if (t === 'input' && typeof win.InputEvent === 'function') {
+        ev = new win.InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText' });
+      } else {
+        ev = new win.Event(t, { bubbles: true, cancelable: true });
+      }
       el.dispatchEvent(ev);
+    }
+  }
+  function fireMouse(el, type) {
+    var win = el.ownerDocument && el.ownerDocument.defaultView || window;
+    var ev = typeof win.MouseEvent === 'function'
+      ? new win.MouseEvent(type, { bubbles: true, cancelable: true, view: win })
+      : new win.Event(type, { bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+  }
+  function writeChoiceControl(el) {
+    el.focus && el.focus();
+    fireMouse(el, 'pointerdown');
+    fireMouse(el, 'mousedown');
+    fireMouse(el, 'pointerup');
+    fireMouse(el, 'mouseup');
+    if (!el.checked) {
+      el.click();
+      if (!el.checked) {
+        el.checked = true;
+      }
+    }
+    fireEvents(el, ['input', 'change', 'focusout', 'blur']);
+    if (el.form) {
+      try { fireEvents(el.form, ['change']); } catch (e) {}
+    }
+  }
+  function writeTextControl(el, value, isFinal) {
+    el.focus && el.focus();
+    if (isFinal) {
+      try { el.click && el.click(); } catch (e) {}
+      try { if (typeof el.select === 'function') el.select(); } catch (e) {}
+      var usedExec = false;
+      try {
+        if (el.ownerDocument && typeof el.ownerDocument.execCommand === 'function') {
+          usedExec = el.ownerDocument.execCommand('insertText', false, value);
+        }
+      } catch (e) {}
+      if (!usedExec || String(el.value || '') !== String(value)) {
+        setNativeValue(el, value);
+      }
+      fireEvents(el, ['keydown', 'keypress', 'input', 'keyup', 'change', 'focusout', 'blur']);
+    } else {
+      setNativeValue(el, value);
+      fireEvents(el, ['keydown', 'input', 'keyup']);
     }
   }
   function getHighlightTarget(el) {
@@ -2412,9 +2531,14 @@ export function buildSingleFieldAsyncScript(
         finishGlow(saved, false);
         return JSON.stringify({ ok: false, id: item.id, value: '', reason: 'Option not found in dropdown' });
       }
+      el.focus && el.focus();
+      fireMouse(el, 'mousedown');
       setNativeValue(el, match.value);
       el.selectedIndex = opts.indexOf(match);
-      fireEvents(el, ['input', 'change', 'blur']);
+      fireEvents(el, ['input', 'change', 'focusout', 'blur']);
+      if (el.form) {
+        try { fireEvents(el.form, ['change']); } catch (e) {}
+      }
       var selOk = el.value === match.value;
       finishGlow(saved, selOk);
       await wait(tailMs);
@@ -2427,13 +2551,7 @@ export function buildSingleFieldAsyncScript(
     }
 
     if (tag === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox')) {
-      if (!el.checked) {
-        el.click();
-        if (!el.checked) {
-          el.checked = true;
-          fireEvents(el, ['input', 'change']);
-        }
-      }
+      writeChoiceControl(el);
       var chkOk = Boolean(el.checked);
       finishGlow(saved, chkOk);
       await wait(tailMs);
@@ -2452,13 +2570,11 @@ export function buildSingleFieldAsyncScript(
         var built = '';
         for (var i = 0; i < plan.chars.length; i += plan.chunkSize) {
           built += plan.chars.slice(i, i + plan.chunkSize).join('');
-          setNativeValue(el, built);
-          fireEvents(el, ['input']);
+          writeTextControl(el, built, false);
           await wait(plan.stepMs);
         }
       }
-      setNativeValue(el, item.value);
-      fireEvents(el, ['input', 'change', 'blur']);
+      writeTextControl(el, item.value, true);
       var inpOk = norm(el.value) === norm(item.value) || String(el.value).length > 0;
       finishGlow(saved, inpOk);
       await wait(plan.tailMs);
@@ -2537,9 +2653,14 @@ export function buildSingleFieldAnimateStartScript(
         opts.find(function(o) { return norm(o.value) === targetNorm; }) ||
         opts.find(function(o) { return norm(o.textContent).indexOf(targetNorm) !== -1 || targetNorm.indexOf(norm(o.textContent)) !== -1; });
       if (match) {
+        el.focus && el.focus();
+        fireMouse(el, 'mousedown');
         setNativeValue(el, match.value);
         el.selectedIndex = opts.indexOf(match);
-        fireEvents(el, ['input', 'change', 'blur']);
+        fireEvents(el, ['input', 'change', 'focusout', 'blur']);
+        if (el.form) {
+          try { fireEvents(el.form, ['change']); } catch (e) {}
+        }
         finishGlow(saved, el.value === match.value);
       } else {
         finishGlow(saved, false);
@@ -2552,13 +2673,7 @@ export function buildSingleFieldAnimateStartScript(
 
   if (tag === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox')) {
     var applyChk = function() {
-      if (!el.checked) {
-        el.click();
-        if (!el.checked) {
-          el.checked = true;
-          fireEvents(el, ['input', 'change']);
-        }
-      }
+      writeChoiceControl(el);
       finishGlow(saved, Boolean(el.checked));
     };
     if (leadMs === 0) applyChk();
@@ -2571,9 +2686,12 @@ export function buildSingleFieldAnimateStartScript(
     var isCE = tag !== 'INPUT' && tag !== 'TEXTAREA';
     if (plan.stepMs === 0) {
       el.focus && el.focus();
-      if (isCE) el.textContent = item.value;
-      else setNativeValue(el, item.value);
-      fireEvents(el, ['input', 'change', 'blur']);
+      if (isCE) {
+        el.textContent = item.value;
+        fireEvents(el, ['keydown', 'input', 'keyup', 'change', 'focusout', 'blur']);
+      } else {
+        writeTextControl(el, item.value, true);
+      }
       var okInst = isCE ? norm(el.textContent).length > 0 : (norm(el.value) === norm(item.value) || String(el.value).length > 0);
       finishGlow(saved, okInst);
       return JSON.stringify({ ok: true, durationMs: 60 });
@@ -2589,15 +2707,21 @@ export function buildSingleFieldAnimateStartScript(
       var timer = setInterval(function() {
         built += plan.chars.slice(idx, idx + plan.chunkSize).join('');
         idx += plan.chunkSize;
-        if (isCE) el.textContent = built;
-        else setNativeValue(el, built);
-        fireEvents(el, ['input']);
+        if (isCE) {
+          el.textContent = built;
+          fireEvents(el, ['input']);
+        } else {
+          writeTextControl(el, built, false);
+        }
 
         if (idx >= plan.chars.length) {
           clearInterval(timer);
-          if (isCE) el.textContent = item.value;
-          else setNativeValue(el, item.value);
-          fireEvents(el, ['input', 'change', 'blur']);
+          if (isCE) {
+            el.textContent = item.value;
+            fireEvents(el, ['keydown', 'input', 'keyup', 'change', 'focusout', 'blur']);
+          } else {
+            writeTextControl(el, item.value, true);
+          }
           var ok = isCE ? norm(el.textContent).length > 0 : (norm(el.value) === norm(item.value) || String(el.value).length > 0);
           finishGlow(saved, ok);
         }

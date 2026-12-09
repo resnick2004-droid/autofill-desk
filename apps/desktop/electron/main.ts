@@ -15,6 +15,7 @@ import { createAiProvider, formatAiErrorMessage } from './services/ai'
 import { AuthService } from './services/auth'
 import { AutoFillConfigStore } from './services/autofill/config-store'
 import { AutoFillController } from './services/autofill/controller'
+import { startDevHarnessServer } from './services/autofill/dev-harness'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
@@ -36,6 +37,7 @@ const aiProvider = createAiProvider(config, authService)
 const autofillWindow = new AutoFillWindowManager()
 const assignmentOverlay = new AssignmentOverlayManager()
 let trayManager: AppTrayManager | null = null
+let devHarnessServer: ReturnType<typeof startDevHarnessServer> = null
 
 let shortcutHandlers: ShortcutHandlers | null = null
 
@@ -226,6 +228,7 @@ app.whenReady().then(() => {
   // Main Dashboard + Assignment Mode + Stealth Mode orchestration
   registerAutoFillIpcHandlers(autofill, assignmentOverlay)
   autofill.init()
+  devHarnessServer = startDevHarnessServer(autofill)
   applyAppShortcuts(autofill.getKeybinds())
   const initialMode = autofill.getOperatingMode()
   if (initialMode === 'assignment') {
@@ -273,6 +276,7 @@ app.on('will-quit', () => {
   clearCopyFeedbackTimer()
   abortActiveStream()
   autofill.dispose()
+  devHarnessServer?.close()
   trayManager?.dispose()
   unregisterGlobalShortcuts()
 })

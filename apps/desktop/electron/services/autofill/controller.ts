@@ -56,6 +56,7 @@ import {
   closeBrowserTab,
   detectActiveBrowserTab,
   findMatchingOpenBrowserTab,
+  listBrowserWindowTabs,
   navigateBrowserTabAndWait,
   openNewBrowserTab,
   recaptureBrowserDomSnapshot,
@@ -68,6 +69,7 @@ import { AutoFillConfigStore, maskApiKey } from './config-store'
 import { CampusMemoryStore } from './campus-memory'
 import { CourseMapStore } from './course-map-store'
 import { solveDomSnapshot, type SolvedDomAnswer } from './dom-solver'
+import { FlightRecorder, redactUrlForTrace, type FlightEvent } from './flight-recorder'
 import {
   isInputAutomationSupported,
   runFillSteps,
@@ -181,6 +183,7 @@ export class AutoFillController {
   private readonly voiceStore = new WritingVoiceStore()
   private readonly campusMemory = new CampusMemoryStore()
   private readonly courseMap = new CourseMapStore()
+  private readonly flightRecorder = new FlightRecorder()
   private mission: PortalMissionPlan | null = null
   private missionTabTarget: BrowserTabTarget | null = null
   private nextMissionId = 1
@@ -2923,6 +2926,47 @@ export class AutoFillController {
     }
   }
 
+  getFlightTrace(): { file: string | null; events: FlightEvent[] } {
+    return {
+      file: this.flightRecorder.getLatestFile(),
+      events: this.flightRecorder.getRecentEvents(200)
+    }
+  }
+
+  /**
+   * Strictly scoped helper for the dev-only loopback harness: selects ONLY a single Cengage/WebAssign
+   * task matching `titleMatch`, deselects everything else, and resets it to `pending` so autonomous
+   * test-fix cycles never touch any other class or assignment.
+   */
+  prepareScopedCengageTask(
+    titleMatch: string,
+    mode: PortalMissionPlan['items'][number]['completionMode'] = 'fill-and-submit'
+  ): { ok: boolean; itemId?: string; title?: string; error?: string } {
+    if (this.run) return { ok: false, error: 'Another task is already running.' }
+    if (!this.mission) return { ok: false, error: 'No saved mission workload available.' }
+    const needle = titleMatch.trim().toLowerCase()
+    const target = this.mission.items.find(
+      (i) =>
+        i.bucket === 'task' &&
+        i.title.toLowerCase().includes(needle) &&
+        (/webassign\.net|cengage/i.test(i.url) || /webassign|cengage|econ-?321/i.test(`${i.sourceName || ''} ${i.course}`))
+    )
+    if (!target) {
+      return { ok: false, error: `No scoped Cengage/WebAssign task matching "${titleMatch}" found.` }
+    }
+    for (const i of this.mission.items) {
+      i.selected = i.id === target.id
+    }
+    target.status = 'pending'
+    target.completionMode = mode
+    target.note = undefined
+    target.filledCount = 0
+    target.totalFields = 0
+    this.mission.status = 'awaiting-approval'
+    this.broadcastMission()
+    return { ok: true, itemId: target.id, title: target.title }
+  }
+
   async runMission(): Promise<void> {
     if (this.run || !this.mission) return
     const queue = this.mission.items
@@ -2954,6 +2998,11 @@ export class AutoFillController {
     this.mission.status = 'running'
     this.mission.error = undefined
     this.broadcastMission()
+    this.flightRecorder.startRun(queue.map((q) => q.title).join('_'), {
+      taskCount: queue.length,
+      pacingMode: this.mission.pacingMode,
+      model: settings.model
+    })
 
     const pacing = this.mission.pacingMode
     const speedForPacing: AutoFillSpeed =
@@ -3075,33 +3124,67 @@ export class AutoFillController {
             }
           }
 
-          // 2) Keep Review First / Step-by-Step tasks AND external courseware tasks (e.g. WebAssign)
-          //    in their OWN dedicated browser tab so we never hijack the user's portal tab or overwrite
-          //    filled assignments waiting for review!
+          // 2) Reuse an already-open tab for THIS EXACT assignment if the student already has it open
+          //    (avoids spawning duplicate WebAssign/Cengage tabs on re-runs!). Otherwise open a fresh
+          //    dedicated tab for Review First / Step-by-Step / External tasks.
           const keepTabOpen = item.completionMode !== 'fill-and-submit'
           const openDedicated = keepTabOpen || isExternalUrl || isExternalCourse
           let activeTab: BrowserTabTarget | null = null
           let openedDedicatedTab = false
 
-          this.log(
-            'info',
-            `[Autopilot ${tIdx + 1}/${totalTasks}] Navigating to ${this.getHostname(effectiveUrl) || 'page'} (${openDedicated ? 'new tab' : 'runner tab'})…`
-          )
-
-          if (openDedicated) {
-            const freshTab = await openNewBrowserTab(anchorTab, effectiveUrl, taskSignal)
-            if (freshTab) {
-              activeTab = freshTab
+          const effectiveHost = this.getHostname(effectiveUrl)
+          if (effectiveHost) {
+            const openTabs = await listBrowserWindowTabs(anchorTab.appName, anchorTab.engine, anchorTab.windowId)
+            const normItemTitle = item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+            const existingAssignTab = [...openTabs]
+              .reverse()
+              .find((t) => {
+                if (this.getHostname(t.url) !== effectiveHost) return false
+                const normTabTitle = t.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+                return (
+                  normItemTitle.length >= 4 &&
+                  normTabTitle.includes(normItemTitle) &&
+                  !/\bhome\b/i.test(t.title)
+                )
+              })
+            if (existingAssignTab) {
+              activeTab = existingAssignTab
               openedDedicatedTab = true
+              this.log(
+                'info',
+                `[Autopilot ${tIdx + 1}/${totalTasks}] Reusing already-open "${item.title}" tab on ${effectiveHost}.`
+              )
             }
           }
-          if (!activeTab && !taskSignal.aborted) {
-            const navTab = await navigateBrowserTabAndWait(runnerTab, effectiveUrl, taskSignal)
-            if (navTab) {
-              activeTab = navTab
-              runnerTab = navTab
+
+          if (!activeTab) {
+            this.log(
+              'info',
+              `[Autopilot ${tIdx + 1}/${totalTasks}] Navigating to ${effectiveHost || 'page'} (${openDedicated ? 'new tab' : 'runner tab'})…`
+            )
+            if (openDedicated) {
+              const freshTab = await openNewBrowserTab(anchorTab, effectiveUrl, taskSignal)
+              if (freshTab) {
+                activeTab = freshTab
+                openedDedicatedTab = true
+              }
+            }
+            if (!activeTab && !taskSignal.aborted) {
+              const navTab = await navigateBrowserTabAndWait(runnerTab, effectiveUrl, taskSignal)
+              if (navTab) {
+                activeTab = navTab
+                runnerTab = navTab
+              }
             }
           }
+
+          this.flightRecorder.record('task_open', {
+            title: item.title,
+            course: item.course,
+            mode: item.completionMode,
+            url: redactUrlForTrace(activeTab?.url || effectiveUrl),
+            reusedTab: Boolean(activeTab && activeTab.url !== effectiveUrl)
+          })
 
           if (taskSignal.aborted) {
             item.status = this.skipCurrentTask ? 'skipped' : 'pending'
@@ -3200,6 +3283,7 @@ export class AutoFillController {
           let sawStepGroupsBefore = false
           const groupSubmitAttempts = new Map<string, number>()
           const groupRetryCounts = new Map<string, number>()
+          const transientMissKeys = new Set<string>()
           const submittedPreFilledKeys = new Set<string>()
           const blockedGroupKeys = new Set<string>()
           // Reload-safe answer cache: solves ALL visible questions in 1 batched API call instead of 16 separate calls
@@ -3276,6 +3360,23 @@ export class AutoFillController {
                 'info',
                 `[Autopilot] Detected ${stepGroups.length} question block(s): ${emptyCnt} empty, ${savedUnsubCnt} saved-unsubmitted, ${wrongCnt} with incorrect part(s), ${gradedCnt} graded (${snapshot.fields.length} actionable / ${snapshot.alreadyAnsweredCount} filled total).`
               )
+              this.flightRecorder.record('question_groups_initial', {
+                totalBlocks: stepGroups.length,
+                emptyCnt,
+                savedUnsubCnt,
+                wrongCnt,
+                gradedCnt,
+                figures: snapshot.figures.length,
+                blocks: stepGroups.map((g) => ({
+                  id: g.groupId,
+                  state: g.submissionState,
+                  empty: g.unansweredFieldIds.length,
+                  wrong: g.incorrectFieldIds?.length ?? 0,
+                  filled: g.filledInputCount,
+                  rem: g.remainingAttempts,
+                  heading: g.heading.slice(0, 48)
+                }))
+              })
             }
 
             // TWO-PASS PRIORITY ORDER (Q1 -> Q16):
@@ -3308,17 +3409,29 @@ export class AutoFillController {
               }
 
               // Pass 2: only once ALL questions are answered & submitted, self-correct graded-incorrect parts (1 retry max)
+              // Prefer questions whose corrected answers are ALREADY in solvedAnswerCache (0 API calls!) first!
               if (!activeStepGroup && !isExamOrQuiz) {
+                const eligibleRetries: Array<{
+                  g: (typeof stepGroups)[number]
+                  cached: boolean
+                }> = []
                 for (const g of stepGroups) {
                   const gk = keyForGroup(g)
                   if (blockedGroupKeys.has(gk) || (groupSubmitAttempts.get(gk) ?? 0) >= 6) continue
                   const wrongIds = g.incorrectFieldIds ?? []
                   const hasSafeAttempts = g.remainingAttempts === null || g.remainingAttempts >= 2
                   if (wrongIds.length > 0 && hasSafeAttempts && (groupRetryCounts.get(gk) ?? 0) < 1) {
-                    activeStepGroup = g
-                    stepActionKind = 'retry-incorrect'
-                    break
+                    const gFields = snapshot.fields.filter((f) => wrongIds.includes(f.id))
+                    const isCached =
+                      gFields.length > 0 &&
+                      gFields.every((gf, gi) => solvedAnswerCache.has(makeFieldSig(gk, gf, gi)))
+                    eligibleRetries.push({ g, cached: isCached })
                   }
+                }
+                const picked = eligibleRetries.find((e) => e.cached) ?? eligibleRetries[0]
+                if (picked) {
+                  activeStepGroup = picked.g
+                  stepActionKind = 'retry-incorrect'
                 }
               }
             }
@@ -3350,6 +3463,7 @@ export class AutoFillController {
             lastDocSig = docSig
 
             let filledThisStep = 0
+            let hadMultiGroupBatchMiss = false
             if (targetFields.length > 0) {
               // Build reload-safe signatures for the active question's target fields
               const activeGk = activeStepGroup ? keyForGroup(activeStepGroup) : '__page__'
@@ -3473,6 +3587,7 @@ export class AutoFillController {
                   writingVoice: voiceProfile,
                   snapshot: solveSnapshot,
                   signal: taskSignal,
+                  onTrace: (ev, data) => this.flightRecorder.record(ev, data),
                   onRateLimitWait: (sec) => {
                     hitRateLimit = true
                     item.note = `Rate limit reached — paused cleanly, resuming in ${sec}s…`
@@ -3520,6 +3635,9 @@ export class AutoFillController {
                 }
                 const targetIdSet = new Set(targetFields.map((f) => f.id))
                 solved = batchSolved.filter((a) => targetIdSet.has(a.id))
+                if (solved.length === 0 && fieldsToSolve.length > targetFields.length) {
+                  hadMultiGroupBatchMiss = true
+                }
               }
 
               if (allActiveCached) {
@@ -3577,6 +3695,15 @@ export class AutoFillController {
                   true
                 )
                 const res = await applyBrowserDomAnswerAnimated(activeTab, ans, taskSignal, visual)
+                this.flightRecorder.record('field_fill', {
+                  step,
+                  group: activeStepGroup?.groupId ?? null,
+                  id: ans.id,
+                  label: ans.label.slice(0, 60),
+                  ok: res.ok,
+                  value: res.value.slice(0, 80),
+                  reason: res.reason ?? null
+                })
                 if (res.ok) {
                   taskFilled += 1
                   filledThisStep += 1
@@ -3645,6 +3772,14 @@ export class AutoFillController {
                             : ''
                       } via "${qSub.label || activeStepGroup.label}" (step #${submittedStepsCount})`
                     )
+                    this.flightRecorder.record('question_submit', {
+                      step,
+                      group: activeStepGroup.groupId,
+                      heading: activeStepGroup.heading.slice(0, 48),
+                      kind: stepActionKind,
+                      filledThisStep,
+                      updatedDom: qSub.updatedDom
+                    })
                     await delay(pacing === 'human' ? 1200 : 280, taskSignal)
                     // Loop immediately so any newly unlocked answer-wall Part B or retry feedback is handled right away!
                     continue
@@ -3654,8 +3789,20 @@ export class AutoFillController {
                   }
                 } else {
                   // No fillable/changed answers for this question block — don't submit unchanged/blank answers!
+                  // If a multi-group batch call dropped this question's chunk due to a transient error (0 answers
+                  // returned for it while sibling chunks succeeded), defer it ONCE so it gets its own individual solve
+                  // instead of immediately burning its retry cap!
+                  if (hadMultiGroupBatchMiss && !transientMissKeys.has(activeGroupKey)) {
+                    transientMissKeys.add(activeGroupKey)
+                    this.log(
+                      'info',
+                      `[Autopilot] Batch chunk missed ${activeStepGroup.heading.slice(0, 40)} transiently — will retry individually.`
+                    )
+                    continue
+                  }
                   if (isRetryingIncorrectGroup) {
-                    groupRetryCounts.set(activeGroupKey, 99)
+                    const prevTries = groupRetryCounts.get(activeGroupKey) ?? 0
+                    groupRetryCounts.set(activeGroupKey, prevTries + 1)
                   } else {
                     blockedGroupKeys.add(activeGroupKey)
                   }
@@ -3669,6 +3816,21 @@ export class AutoFillController {
                   'info',
                   `[Autopilot] Question loop complete after ${submittedStepsCount} submit(s) (${retriedIncorrectSteps} self-correction retry/retries) — remaining: ${stillEmpty} empty, ${stillUnsub} unsubmitted, ${stillWrong} with incorrect mark.`
                 )
+                this.flightRecorder.record('question_groups_final', {
+                  submittedStepsCount,
+                  retriedIncorrectSteps,
+                  stillEmpty,
+                  stillUnsub,
+                  stillWrong,
+                  blocks: stepGroups.map((g) => ({
+                    id: g.groupId,
+                    state: g.submissionState,
+                    empty: g.unansweredFieldIds.length,
+                    wrong: g.incorrectFieldIds?.length ?? 0,
+                    filled: g.filledInputCount,
+                    heading: g.heading.slice(0, 48)
+                  }))
+                })
               }
             }
 
@@ -3756,6 +3918,8 @@ export class AutoFillController {
                   : `Filled ${taskFilled} answer(s) & submitted.`
               completedTasks += 1
             } else if (item.completionMode === 'fill-and-submit') {
+              // Only look for a final whole-assignment submit button if this isn't purely per-question graded
+              // OR if a real final submit button exists outside navigation bars
               const fin = await runBrowserStepNavigation(activeTab, 'final-submit')
               item.status = 'completed'
               item.note =
@@ -3805,10 +3969,16 @@ export class AutoFillController {
         } catch (err) {
           if (taskSignal.aborted) {
             item.status = this.skipCurrentTask ? 'skipped' : 'pending'
+            this.flightRecorder.record('task_aborted', { title: item.title, skipped: this.skipCurrentTask })
           } else {
             item.status = 'error'
             item.note = describeError(err, settings.model)
             this.log('error', `[Autopilot] "${item.title}" failed: ${item.note}`)
+            this.flightRecorder.record('task_error', {
+              title: item.title,
+              error: item.note,
+              rawError: err instanceof Error ? err.message : String(err)
+            })
           }
           this.broadcastMission()
         } finally {

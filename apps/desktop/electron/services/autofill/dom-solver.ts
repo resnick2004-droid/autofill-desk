@@ -1,13 +1,4 @@
-import { execFile } from 'child_process'
-import { randomBytes } from 'crypto'
-import { readFile, unlink, writeFile } from 'fs/promises'
-import { tmpdir } from 'os'
-import { join } from 'path'
-import { promisify } from 'util'
-import { nativeImage } from 'electron'
 import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
-
-const execFileAsync = promisify(execFile)
 import type { AutoFillAnswerStyle, WritingVoiceProfile } from '@copilot/shared'
 import type {
   DomAnswerAction,
@@ -15,6 +6,8 @@ import type {
   DomFigureDescriptor,
   DomPageSnapshot
 } from './browser-dom'
+import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from './calc-engine'
+import { fetchExternalFigureAsBase64 } from './figure-loader'
 import { buildWritingVoiceBlock } from './voice-engine'
 import {
   computeRateLimitWaitMs,
@@ -42,125 +35,31 @@ export interface SolveDomParams {
   onChunkRetry?: (attempt: number, totalRetries: number) => void
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
   onChunkSolved?: (answers: SolvedDomAnswer[], progress: SolveDomChunkProgress) => Promise<void> | void
+  onTrace?: (event: string, data: Record<string, unknown>) => void
 }
 
 export interface SolvedDomAnswer extends DomAnswerAction {
   label: string
   reason: string
+  calcExpr?: string
 }
 
 const FIELDS_PER_CHUNK = 18
 const MIN_FIELDS_PER_CHUNK = 8
 const MAX_FIELDS_PER_CHUNK = 24
-const PARALLEL_CHUNKS = 3
-const LEADING_CONTEXT_CHARS = 4200
-const TRAILING_CONTEXT_CHARS = 1400
+const MAX_QUANT_FIELDS_PER_CHUNK = 8
+const MAX_FIGURES_PER_CHUNK = 5
+const PARALLEL_CHUNKS = 2
+const FIELD_LEAD_WINDOW_CHARS = 2200
+const FIELD_TRAIL_WINDOW_CHARS = 750
 const CHUNK_TIMEOUT_MS = 90_000
-const OVERLOAD_RETRY_DELAYS_MS = [1200, 2500]
+const OVERLOAD_RETRY_DELAYS_MS = [4000, 8000, 14000]
 const MAX_VALUE_LENGTH = 4000
 const DEEP_REASONING_MODEL = 'gemini-3.5-flash'
-const MODEL_FALLBACK_ORDER = ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
-const MAX_FIGURE_CACHE = 80
-const figureCache = new Map<string, { dataBase64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' }>()
-
-async function fetchExternalFigureAsBase64(
-  srcUrl: string,
-  refererUrl: string,
-  signal: AbortSignal
-): Promise<{ dataBase64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' } | null> {
-  const cached = figureCache.get(srcUrl)
-  if (cached) return cached
-
-  const tryFetch = async (withReferer: boolean): Promise<Response | null> => {
-    try {
-      const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(4500)])
-      const headers: Record<string, string> = {
-        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8',
-        'User-Agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-      }
-      if (withReferer && refererUrl) headers.Referer = refererUrl
-      return await fetch(srcUrl, { headers, signal: reqSignal })
-    } catch {
-      return null
-    }
-  }
-
-  try {
-    let resp = await tryFetch(true)
-    if (!resp || !resp.ok) {
-      resp = await tryFetch(false)
-    }
-    if (!resp || !resp.ok) {
-      let host = ''
-      try {
-        host = new URL(srcUrl).hostname
-      } catch {}
-      console.log(`[AutoFill] CDN figure fetch failed (status=${resp?.status ?? 'network'}, host=${host})`)
-      return null
-    }
-    const rawType = (resp.headers.get('content-type') || '').toLowerCase()
-    const buf = Buffer.from(await resp.arrayBuffer())
-    if (buf.length === 0 || buf.length > 5_000_000) return null
-
-    let result: { dataBase64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' } | null = null
-    if (rawType.includes('image/png')) {
-      result = { dataBase64: buf.toString('base64'), mimeType: 'image/png' }
-    } else if (rawType.includes('image/jpeg') || rawType.includes('image/jpg')) {
-      result = { dataBase64: buf.toString('base64'), mimeType: 'image/jpeg' }
-    } else if (rawType.includes('image/webp')) {
-      result = { dataBase64: buf.toString('base64'), mimeType: 'image/webp' }
-    } else {
-      // Convert GIF / BMP / untyped CDN math images into clean PNG:
-      //  1) Try Electron nativeImage first (fast in-memory for BMP/ICO/etc.)
-      //  2) On macOS, use built-in /usr/bin/sips to decode GIFs (WebAssign/Cengage serve most graphs as .gif!)
-      const img = nativeImage.createFromBuffer(buf)
-      if (!img.isEmpty()) {
-        const png = img.toPNG()
-        if (png.length > 0) {
-          result = { dataBase64: png.toString('base64'), mimeType: 'image/png' }
-        }
-      } else if (process.platform === 'darwin') {
-        const token = randomBytes(6).toString('hex')
-        const inPath = join(tmpdir(), `af-fig-${token}.img`)
-        const outPath = join(tmpdir(), `af-fig-${token}.png`)
-        try {
-          await writeFile(inPath, buf)
-          await execFileAsync('/usr/bin/sips', ['-s', 'format', 'png', inPath, '--out', outPath], {
-            timeout: 4000
-          })
-          const png = await readFile(outPath)
-          if (png.length > 0) {
-            result = { dataBase64: png.toString('base64'), mimeType: 'image/png' }
-          }
-        } catch {
-          // Fall through to diagnostic log below
-        } finally {
-          await unlink(inPath).catch(() => undefined)
-          await unlink(outPath).catch(() => undefined)
-        }
-      }
-      if (!result) {
-        let host = ''
-        try {
-          host = new URL(srcUrl).hostname
-        } catch {}
-        console.log(`[AutoFill] CDN figure decode failed (type=${rawType || 'unknown'}, bytes=${buf.length}, host=${host})`)
-      }
-    }
-
-    if (result) {
-      if (figureCache.size >= MAX_FIGURE_CACHE) {
-        const firstKey = figureCache.keys().next().value
-        if (firstKey) figureCache.delete(firstKey)
-      }
-      figureCache.set(srcUrl, result)
-    }
-    return result
-  } catch {
-    return null
-  }
-}
+const FAST_MATH_MODEL = 'gemini-3.5-flash-lite'
+const MODEL_FALLBACK_ORDER = ['gemini-3.5-flash-lite', 'gemini-3.5-flash']
+/** Cooldown timestamps per model after hitting 429 quota so we don't keep hammering an exhausted model */
+const modelQuotaCooldownUntil = new Map<string, number>()
 
 const ANSWER_STYLE_RULES: Record<AutoFillAnswerStyle, string> = {
   concise:
@@ -183,7 +82,7 @@ const DOM_SYSTEM_INSTRUCTION = `You are the webpage DOM solver of AutoFill Desk.
 Rules:
 1. Answer EVERY target field ID listed in <target_fields> using the webpage content, tables, formulas, already-answered values, and optional <reference_context>.
 2. Show NO greetings, NO preamble ("The answer is:"), and NO markdown formatting (no **bold** or code fences unless clearly a code box). Follow any visible rounding rules (e.g. "round to 3 decimal places") strictly.
-3. For multi-part math, statistics, economics, finance, physics, and chemistry problems (a), (b), (c), (d), (e): whenever an answer is a computed numeric value (e.g., chi-square statistic, expected frequency, mean, standard deviation, t/z/F-statistic, regression slope, compound interest), provide "calcExpr" (a pure JavaScript arithmetic expression using numbers, +, -, *, /, **, parentheses, and Math.sqrt/pow/abs/log/exp) plus optional "roundTo" (exact number of decimal places requested by the prompt). Our built-in exact calculator will evaluate "calcExpr" to full precision so you NEVER make mental arithmetic errors! Still provide your best "value" as fallback.
+3. For multi-part math, statistics, economics, finance, physics, and chemistry problems (a), (b), (c), (d), (e): whenever an answer is a computed numeric value (e.g., chi-square statistic, expected frequency, mean, standard deviation, t/z/F-statistic, regression slope, compound interest), provide "calcExpr" (a pure JavaScript arithmetic expression using numbers, +, -, *, /, **, parentheses, and Math.sqrt/pow/abs/log/exp) plus optional "roundTo" (exact number of decimal places requested by the prompt). Our built-in exact calculator will evaluate "calcExpr" to full precision so you NEVER make mental arithmetic errors! Still provide your best "value" as fallback. Whenever a later part depends on that computed value (such as choosing a P-value interval, critical-value threshold, reject/fail-to-reject conclusion, or matching graph), compute the exact intermediate terms carefully before choosing the dependent option — never rely on a rough mental sum.
 4. If a field includes PREVIOUS_WRONG_ANSWER="..." (GRADED INCORRECT), that exact previous answer was ALREADY rejected as WRONG by the grading system. NEVER output the same wrong value again! Re-read the question wording, tables, figures, rounding rule (decimal places vs percentage vs exact fraction), signs, one-tailed vs two-tailed test, and any [ALREADY CORRECT: ...] earlier parts, recompute from scratch (using calcExpr for numbers!), and output the corrected answer.
 5. Always "skip" password/credential/OTP fields, payment fields, CAPTCHA challenges, legal/terms consent checkboxes (unless <reference_context> says to check them), or any field whose answer genuinely cannot be determined from the page. Give a brief "reason" when skipping.
 6. Return every field in reading order. Never invent field IDs that are not in <target_fields>.
@@ -240,6 +139,68 @@ function splitIntoChunks(snapshot: DomPageSnapshot): DomChunk[] {
   if (fields.length === 0) return []
 
   const fieldPositions = fields.map((f) => documentText.indexOf(`id="${f.id}"`))
+
+  // For quantitative / retry / figure-heavy pages, keep chunks compact (<= 6 fields) and grouped strictly
+  // by question block (qGroup) so thinking tokens + calcExpr never hit output truncation AND every chunk
+  // gets ONLY its own question's figures & tables!
+  const isCompactMode =
+    fields.some((f) => Boolean(f.previousWrongValue)) ||
+    (snapshot.figures?.length ?? 0) > 0 ||
+    /\b(chi-?square|p-?value|test statistic|degrees? of freedom|round to|anova|regression)\b/i.test(
+      documentText.slice(0, 12_000)
+    )
+
+  if (isCompactMode) {
+    // Separate figure-bearing fields (e.g. graph questions) from pure-text fields so a multimodal
+    // 503 spike on 1 chart question NEVER blocks pure-text questions from solving in 2s!
+    const fieldHasFigure = fields.map((f, idx) => {
+      if (/\[\[FIGURE id="/.test(`${f.label} ${(f.options ?? []).map((o) => o.label).join(' ')}`)) return true
+      const pos = fieldPositions[idx]
+      if (pos === -1) return false
+      const localSlice = documentText.slice(Math.max(0, pos - 1200), Math.min(documentText.length, pos + 400))
+      return /\[\[FIGURE id="/.test(localSlice)
+    })
+    const hasMixedFigAndText = fieldHasFigure.some(Boolean) && fieldHasFigure.some((v) => !v)
+
+    if (fields.length > MAX_QUANT_FIELDS_PER_CHUNK || hasMixedFigAndText) {
+      const textChunks: DomChunk[] = []
+      const figChunks: DomChunk[] = []
+      const pushGroup = (targetArr: DomChunk[], indices: number[]): void => {
+        let curFields: DomFieldDescriptor[] = []
+        let curPos: number[] = []
+        for (const i of indices) {
+          const f = fields[i]
+          const pos = fieldPositions[i]
+          const qChanged =
+            curFields.length > 0 && f.qGroup && curFields[curFields.length - 1].qGroup !== f.qGroup
+          if (
+            curFields.length > 0 &&
+            (curFields.length >= MAX_QUANT_FIELDS_PER_CHUNK || (qChanged && curFields.length >= 6))
+          ) {
+            targetArr.push(buildChunk(curFields, curPos, documentText))
+            curFields = []
+            curPos = []
+          }
+          curFields.push(f)
+          curPos.push(pos)
+        }
+        if (curFields.length > 0) {
+          targetArr.push(buildChunk(curFields, curPos, documentText))
+        }
+      }
+      const textIndices: number[] = []
+      const figIndices: number[] = []
+      for (let i = 0; i < fields.length; i++) {
+        if (fieldHasFigure[i]) figIndices.push(i)
+        else textIndices.push(i)
+      }
+      pushGroup(textChunks, textIndices)
+      pushGroup(figChunks, figIndices)
+      // Solve fast pure-text chunks first, then figure-bearing chunks
+      return [...textChunks, ...figChunks]
+    }
+  }
+
   if (fields.length <= MAX_FIELDS_PER_CHUNK) {
     // Always scope sliceText around THIS batch's fields (e.g. Question 11 only) when documentText is large,
     // so unrelated earlier questions & figures never crowd out this question's own charts/tables!
@@ -298,14 +259,26 @@ function buildChunk(
   positions: number[],
   documentText: string
 ): DomChunk {
-  const firstPos = positions[0] ?? -1
-  const lastPos = positions[positions.length - 1] ?? -1
-  if (firstPos !== -1 && lastPos !== -1 && lastPos >= firstPos) {
-    const sliceStart = Math.max(0, firstPos - LEADING_CONTEXT_CHARS)
-    const sliceEnd = Math.min(documentText.length, lastPos + TRAILING_CONTEXT_CHARS)
-    return { fields: batch, sliceText: documentText.slice(sliceStart, sliceEnd) }
+  const validPos = positions.filter((p) => p !== -1).sort((a, b) => a - b)
+  if (validPos.length === 0) {
+    return { fields: batch, sliceText: documentText.slice(0, 60_000) }
   }
-  return { fields: batch, sliceText: documentText.slice(0, 60_000) }
+
+  // Merge tight per-field local windows so scattered unanswered/retry fields on a long page
+  // NEVER drag in thousands of irrelevant chars or unrelated images from already-completed questions!
+  const windows: Array<[number, number]> = []
+  for (const pos of validPos) {
+    const start = Math.max(0, pos - FIELD_LEAD_WINDOW_CHARS)
+    const end = Math.min(documentText.length, pos + FIELD_TRAIL_WINDOW_CHARS)
+    const prev = windows[windows.length - 1]
+    if (prev && start <= prev[1] + 500) {
+      prev[1] = Math.max(prev[1], end)
+    } else {
+      windows.push([start, end])
+    }
+  }
+  const sliceText = windows.map(([s, e]) => documentText.slice(s, e).trim()).join('\n\n---\n\n')
+  return { fields: batch, sliceText }
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -327,51 +300,10 @@ function norm(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
-const SAFE_CALC_IDENTIFIERS = new Set([
-  'Math',
-  'sqrt',
-  'pow',
-  'abs',
-  'log',
-  'log10',
-  'exp',
-  'sin',
-  'cos',
-  'tan',
-  'round',
-  'floor',
-  'ceil',
-  'min',
-  'max',
-  'PI',
-  'E'
-])
-
-function evaluateSafeCalcExpr(expr: string, roundTo?: number): string | null {
-  const cleaned = expr.trim()
-  if (!cleaned || cleaned.length > 1200) return null
-  // Only allow arithmetic characters, numbers, dots, commas, parentheses, and allowlisted Math.* identifiers
-  if (/[^0-9A-Za-z_+\-*/().,\s]/.test(cleaned)) return null
-  const idents = cleaned.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []
-  for (const id of idents) {
-    if (!SAFE_CALC_IDENTIFIERS.has(id)) return null
-  }
-  try {
-    const val = Function(`"use strict"; return (${cleaned});`)() as unknown
-    if (typeof val !== 'number' || !Number.isFinite(val)) return null
-    if (typeof roundTo === 'number' && Number.isInteger(roundTo) && roundTo >= 0 && roundTo <= 8) {
-      return val.toFixed(roundTo)
-    }
-    // Strip ugly floating-point tail noise like 5.967000000000001
-    return String(Number(val.toPrecision(12)))
-  } catch {
-    return null
-  }
-}
-
 function normalizeAnswers(
   rawParsed: unknown,
-  chunkFields: DomFieldDescriptor[]
+  chunkFields: DomFieldDescriptor[],
+  onTrace?: (event: string, data: Record<string, unknown>) => void
 ): SolvedDomAnswer[] {
   const list = (rawParsed as { answers?: unknown })?.answers
   if (!Array.isArray(list)) return []
@@ -399,6 +331,14 @@ function normalizeAnswers(
     const roundTo = typeof rec.roundTo === 'number' ? rec.roundTo : undefined
     if (action === 'fill' && field.kind === 'text' && calcExpr) {
       const computed = evaluateSafeCalcExpr(calcExpr, roundTo)
+      onTrace?.('calc_eval', {
+        id,
+        label: field.label,
+        calcExpr,
+        roundTo: roundTo ?? null,
+        rawValue: value,
+        computed
+      })
       if (computed !== null) {
         value = computed
       }
@@ -457,7 +397,8 @@ export async function solveDomSnapshot({
   onChunkStart,
   onChunkRetry,
   onRateLimitWait,
-  onChunkSolved
+  onChunkSolved,
+  onTrace
 }: SolveDomParams): Promise<SolvedDomAnswer[]> {
   const client = new GoogleGenAI({ apiKey })
   const chunks = splitIntoChunks(snapshot)
@@ -479,7 +420,7 @@ export async function solveDomSnapshot({
   let sharedCooldownUntil = 0
 
   const solveOneChunk = async (chunkIdx: number): Promise<void> => {
-    if (signal.aborted || firstError) return
+    if (signal.aborted) return
     const chunk = chunks[chunkIdx]
     const progress: SolveDomChunkProgress = {
       chunkIndex: chunkIdx + 1,
@@ -544,7 +485,7 @@ export async function solveDomSnapshot({
       const seenFigs = new Set<string>()
       const figRegex = /\[\[FIGURE id="([^"]+)"/g
       let m: RegExpExecArray | null
-      while ((m = figRegex.exec(combined)) !== null && neededFigs.length < 12) {
+      while ((m = figRegex.exec(combined)) !== null && neededFigs.length < MAX_FIGURES_PER_CHUNK) {
         const figId = m[1]
         if (seenFigs.has(figId)) continue
         const fig = figuresById.get(figId)
@@ -589,9 +530,14 @@ export async function solveDomSnapshot({
     contentParts.push({ text: promptText })
 
     let raw = ''
+    let finishReason = ''
+    let parsedObj: { answers?: unknown[] } | null = null
+    let repairedJson = false
     let overloadAttempt = 0
     let rateLimitWaits = 0
     let rateLimitedModels = 0
+    let parseRetryUsed = false
+    let droppedImagesFallback = false
     while (true) {
       // Honor any active shared rate-limit cooldown set by a sibling parallel chunk
       const sharedWait = sharedCooldownUntil - Date.now()
@@ -607,29 +553,38 @@ export async function solveDomSnapshot({
           chunk.sliceText
         )
       const hasRetryFields = chunk.fields.some((f) => Boolean(f.previousWrongValue))
-      const hasAttachedFigures = contentParts.length > 1
-      const needsDeepEngine = isQuantitativeChunk || hasRetryFields || hasAttachedFigures
-      const chunkCascade = needsDeepEngine
-        ? [DEEP_REASONING_MODEL, ...modelCascade].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx)
-        : modelCascade
+      const hasAttachedFigures = !droppedImagesFallback && contentParts.length > 1
+      const needsMathThinking = isQuantitativeChunk || hasRetryFields || hasAttachedFigures
+      // Route visual graph/chart chunks to Deep Engine first (unless cooled down on 429);
+      // route text/formula chunks to Fast Engine first (1.8s + calcExpr exact arithmetic!)
+      const preferredFirst = hasAttachedFigures ? DEEP_REASONING_MODEL : FAST_MATH_MODEL
+      const fullCascade = [preferredFirst, ...modelCascade].filter(
+        (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
+      )
+      const nowMs = Date.now()
+      const healthyCascade = fullCascade.filter((m) => (modelQuotaCooldownUntil.get(m) ?? 0) <= nowMs)
+      const chunkCascade = healthyCascade.length > 0 ? healthyCascade : fullCascade
 
-      const modelIdx = Math.min(overloadAttempt + rateLimitedModels, chunkCascade.length - 1)
+      const modelIdx = (overloadAttempt + rateLimitedModels) % chunkCascade.length
       const activeModel = chunkCascade[modelIdx]
+      const activeParts = droppedImagesFallback ? [{ text: promptText }] : contentParts
       const timeoutSignal = AbortSignal.timeout(CHUNK_TIMEOUT_MS)
       try {
         const requestSignal = AbortSignal.any([signal, timeoutSignal])
-        // Balance speed, accuracy, and TPM quota:
-        //  - Quantitative / chart / retry problems use MEDIUM thinking (full step-by-step math, 4x faster than HIGH, avoids TPM rate limits!)
-        //  - Simple non-math forms use LOW thinking
-        const desiredThinking = needsDeepEngine ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW
+        const desiredThinking = parseRetryUsed
+          ? ThinkingLevel.LOW
+          : needsMathThinking
+            ? ThinkingLevel.MEDIUM
+            : ThinkingLevel.LOW
 
+        const callStarted = Date.now()
         const response = await client.models.generateContent({
           model: activeModel,
-          contents: [{ role: 'user', parts: contentParts }],
+          contents: [{ role: 'user', parts: activeParts }],
           config: {
             systemInstruction: DOM_SYSTEM_INSTRUCTION,
             temperature: 0,
-            maxOutputTokens: 8192,
+            maxOutputTokens: 16384,
             responseMimeType: 'application/json',
             responseSchema: DOM_RESPONSE_SCHEMA,
             ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel) || /-latest$/.test(activeModel)
@@ -639,11 +594,43 @@ export async function solveDomSnapshot({
           }
         })
         raw = response.text || ''
+        finishReason = String(response.candidates?.[0]?.finishReason || '')
         if (!raw) {
-          const reason = response.candidates?.[0]?.finishReason
-          throw new Error(`Solver returned no response${reason ? ` (${reason})` : ''}`)
+          throw new Error(`Solver returned no response${finishReason ? ` (${finishReason})` : ''}`)
         }
-        break
+
+        const { parsed, repaired } = parseSolverJsonWithRepair(raw)
+        onTrace?.('solver_chunk_response', {
+          chunkIndex: chunkIdx + 1,
+          totalChunks: chunks.length,
+          model: activeModel,
+          thinking: desiredThinking,
+          fields: chunk.fields.length,
+          figuresAttached: Math.max(0, (activeParts.length - 1) / 2),
+          droppedImagesFallback,
+          finishReason,
+          rawLen: raw.length,
+          repaired,
+          parsedCount: Array.isArray(parsed?.answers) ? parsed.answers.length : 0,
+          durationMs: Date.now() - callStarted
+        })
+
+        if (parsed && Array.isArray(parsed.answers) && parsed.answers.length > 0) {
+          parsedObj = parsed
+          repairedJson = repaired
+          break
+        }
+        if (!parseRetryUsed) {
+          parseRetryUsed = true
+          console.log(
+            `[AutoFill] Solver JSON incomplete (finishReason=${finishReason}, len=${raw.length}) — retrying with LOW thinking…`
+          )
+          await delay(400, signal)
+          continue
+        }
+        throw new Error(
+          `Solver returned an invalid response format (finishReason=${finishReason || 'unknown'}, len=${raw.length})`
+        )
       } catch (error) {
         const timedOut = !signal.aborted && timeoutSignal.aborted
         const effectiveError = timedOut
@@ -651,21 +638,38 @@ export async function solveDomSnapshot({
           : error
         if (signal.aborted) throw effectiveError
 
+        onTrace?.('solver_attempt_error', {
+          chunkIndex: chunkIdx + 1,
+          model: activeModel,
+          attempt: overloadAttempt + 1,
+          timedOut,
+          droppedImagesFallback,
+          error: (effectiveError instanceof Error ? effectiveError.message : String(effectiveError)).slice(0, 220)
+        })
+
         // If a specific model ID isn't available on this API key (404 / not found), immediately skip to the next valid model
         const errMsgLower = (effectiveError instanceof Error ? effectiveError.message : String(effectiveError)).toLowerCase()
         const isModelNotFound = errMsgLower.includes('404') || errMsgLower.includes('not found') || errMsgLower.includes('not supported')
         if (!timedOut && isModelNotFound && modelIdx + 1 < chunkCascade.length) {
+          modelQuotaCooldownUntil.set(activeModel, Date.now() + 300_000)
           rateLimitedModels += 1
           continue
         }
 
-        // On 429 rate limit: immediately fail over to the NEXT model in chunkCascade (each model has its own quota!)
-        // before falling back to a rate-limit cooldown wait.
+        // On 429 rate limit: cool down THIS model (10m if daily/zero-tier quota, 65s if RPM burst)
+        // and immediately switch to another healthy model!
         if (!timedOut && isRateLimitError(effectiveError)) {
-          if (modelIdx + 1 < chunkCascade.length) {
+          const isHardQuota =
+            errMsgLower.includes('limit: 0') ||
+            errMsgLower.includes('perday') ||
+            errMsgLower.includes('daily') ||
+            errMsgLower.includes('generaterequestsperday')
+          modelQuotaCooldownUntil.set(activeModel, Date.now() + (isHardQuota ? 600_000 : 65_000))
+          const stillHealthy = fullCascade.filter((m) => (modelQuotaCooldownUntil.get(m) ?? 0) <= Date.now())
+          if (stillHealthy.length > 0) {
             rateLimitedModels += 1
-            onChunkRetry?.(rateLimitedModels, chunkCascade.length)
-            await delay(400, signal)
+            onChunkRetry?.(rateLimitedModels, fullCascade.length)
+            await delay(500, signal)
             if (signal.aborted) return
             continue
           }
@@ -676,9 +680,30 @@ export async function solveDomSnapshot({
               onRateLimitWait?.(sec, rateLimitWaits, MAX_RATE_LIMIT_WAITS)
             )
             if (signal.aborted) return
+            // Only expire short RPM cooldowns; keep long hard-quota cooldowns so we don't re-hit exhausted models
+            const nowAfterWait = Date.now()
+            for (const [mKey, until] of modelQuotaCooldownUntil.entries()) {
+              if (until <= nowAfterWait + 120_000) {
+                modelQuotaCooldownUntil.delete(mKey)
+              }
+            }
             rateLimitedModels = 0
             continue
           }
+        }
+
+        // If a multimodal vision request hits repeated 503 overload, gracefully retry text-only (using alt/accessible text)
+        // after an RPM-safe pause instead of failing the entire chunk!
+        if (
+          !droppedImagesFallback &&
+          contentParts.length > 1 &&
+          isTransientOverload(effectiveError) &&
+          overloadAttempt >= 1
+        ) {
+          droppedImagesFallback = true
+          console.log(`[AutoFill] Vision backend overloaded (503) — retrying chunk ${chunkIdx + 1} with accessible text…`)
+          await delay(3000, signal)
+          continue
         }
 
         if (
@@ -693,16 +718,12 @@ export async function solveDomSnapshot({
       }
     }
 
-    if (signal.aborted) return
-
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      throw new Error('Solver returned an invalid response format')
+    if (signal.aborted || !parsedObj) return
+    if (repairedJson) {
+      console.log(`[AutoFill] Recovered truncated/fenced solver JSON (${parsedObj.answers?.length ?? 0} answer(s))`)
     }
 
-    const solved = normalizeAnswers(parsed, chunk.fields)
+    const solved = normalizeAnswers(parsedObj, chunk.fields, onTrace)
     orderedResults[chunkIdx] = solved
 
     // Fill each batch right away as soon as it finishes so the user sees live progress!
@@ -711,24 +732,29 @@ export async function solveDomSnapshot({
     }
   }
 
-  // Run up to PARALLEL_CHUNKS batches concurrently for fast full-page fills
-  const workerCount = Math.min(PARALLEL_CHUNKS, chunks.length)
+  // Run sequentially for <= 3 chunks (avoids RPM burst 429s); parallelize only on large 4+ chunk forms
+  const workerCount = chunks.length <= 3 ? 1 : Math.min(PARALLEL_CHUNKS, chunks.length)
   const workers = Array.from({ length: workerCount }, async () => {
-    while (!signal.aborted && !firstError) {
+    while (!signal.aborted) {
       const idx = nextIndex++
       if (idx >= chunks.length) break
       try {
         await solveOneChunk(idx)
       } catch (error) {
         if (!firstError) firstError = error
-        break
+        onTrace?.('solver_chunk_error', {
+          chunkIndex: idx + 1,
+          totalChunks: chunks.length,
+          error: error instanceof Error ? error.message : String(error)
+        })
       }
     }
   })
 
   await Promise.all(workers)
-  if (firstError && !signal.aborted) throw firstError
+  const combined = orderedResults.flat().filter(Boolean)
+  if (combined.length === 0 && firstError && !signal.aborted) throw firstError
 
-  return orderedResults.flat().filter(Boolean)
+  return combined
 }
 

@@ -1183,12 +1183,13 @@ export function buildStepNavigationScript(
             /^(submit answer|check answer|save & continue|save and continue|submit & continue|submit and continue|submit part|next question|next step|next page|continue|next\\s*→?)$/i,
             /submit.*continue|next\\s+question|check\\s+my\\s+work/i
           ]
-        : [/^(submit assignment|submit quiz|submit exam|finish & submit|finish and submit|grade.*|turn in|submit all)$/i];
+        : [/^(submit assignment|submit quiz|submit exam|finish & submit|finish and submit|grade\s+(assignment|quiz|exam|test|submission|my\s+work|all)|turn in|submit all|submit all and finish)$/i];
 
   for(var p = 0; p < patterns.length; p++){
     for(var i = 0; i < candidates.length; i++){
       var el = candidates[i];
       if(!isVisible(el)) continue;
+      if(el.closest && el.closest('nav, header, [role="navigation"], [role="banner"]')) continue;
       var txt = clean(el.innerText || el.value || el.getAttribute('aria-label') || '');
       if(!txt || txt.length > 60) continue;
       if(/reset|clear|cancel|delete|drop|withdraw/i.test(txt)) continue;
