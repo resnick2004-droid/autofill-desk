@@ -1,6 +1,13 @@
 import { GoogleGenAI, ThinkingLevel, type Schema } from '@google/genai'
 import { isMockSolverEnabled, mockGenerateStructuredJson } from './mock-solver'
-import { isRateLimitError, isTransientOverload } from './rate-limit'
+import {
+  computeRateLimitWaitMs,
+  getProviderCooldownRemainingMs,
+  isRateLimitError,
+  isTransientOverload,
+  paceRequestForKey,
+  recordProviderRateLimit
+} from './rate-limit'
 
 export type LlmProvider = 'gemini' | 'openrouter' | 'openai' | 'anthropic'
 export type EngineTier = 'turbo' | 'deep'
@@ -342,7 +349,8 @@ async function dispatchSingleProvider(
 }
 
 /**
- * Provider-agnostic JSON generation with automatic Primary -> Backup failover on 429/503!
+ * Provider-agnostic JSON generation with automatic Primary -> Backup failover on 429/503,
+ * adaptive RPM pacing, and active cooldown direct-to-backup routing.
  */
 export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJsonResponse> {
   if (isMockSolverEnabled()) {
@@ -351,24 +359,65 @@ export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJs
   const primaryKey = req.apiKey.trim()
   const backupKey = (req.backupApiKey || '').trim()
   const primaryProvider = detectProviderFromKey(primaryKey)
+  const hasDistinctBackup = Boolean(backupKey) && backupKey !== primaryKey
+  const backupProvider = hasDistinctBackup ? detectProviderFromKey(backupKey) : null
+
+  const dispatchBackup = async (): Promise<LlmJsonResponse> => {
+    if (!backupProvider) {
+      throw new Error('No distinct backup provider configured')
+    }
+    if (!req.endpointOverride) {
+      await paceRequestForKey(backupProvider, backupKey, req.signal)
+    }
+    try {
+      const fallbackRes = await dispatchSingleProvider(req, backupKey, false)
+      return { ...fallbackRes, usedBackup: true }
+    } catch (backupErr) {
+      if (isRateLimitError(backupErr)) {
+        recordProviderRateLimit(backupProvider, backupKey, computeRateLimitWaitMs(backupErr, 0))
+      }
+      throw backupErr
+    }
+  }
+
+  // If primary key is in active 429 cooldown and a healthy backup key exists, route directly to backup
+  if (
+    hasDistinctBackup &&
+    backupProvider &&
+    !req.signal.aborted &&
+    getProviderCooldownRemainingMs(primaryProvider, primaryKey) > 0 &&
+    !getProviderCooldownRemainingMs(backupProvider, backupKey)
+  ) {
+    req.onFailover?.(
+      primaryProvider,
+      backupProvider,
+      'Primary key in active rate-limit cooldown — routed directly to backup'
+    )
+    return await dispatchBackup()
+  }
 
   try {
+    if (!req.endpointOverride) {
+      await paceRequestForKey(primaryProvider, primaryKey, req.signal)
+    }
     return await dispatchSingleProvider(req, primaryKey, true)
   } catch (err) {
+    if (isRateLimitError(err)) {
+      recordProviderRateLimit(primaryProvider, primaryKey, computeRateLimitWaitMs(err, 0))
+    }
+
     const canFailover =
-      Boolean(backupKey) &&
-      backupKey !== primaryKey &&
+      hasDistinctBackup &&
+      Boolean(backupProvider) &&
       !req.signal.aborted &&
       (isRateLimitError(err) || isTransientOverload(err))
     if (!canFailover) throw err
 
-    const backupProvider = detectProviderFromKey(backupKey)
     req.onFailover?.(
       primaryProvider,
-      backupProvider,
+      backupProvider!,
       err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)
     )
-    const fallbackRes = await dispatchSingleProvider(req, backupKey, false)
-    return { ...fallbackRes, usedBackup: true }
+    return await dispatchBackup()
   }
 }

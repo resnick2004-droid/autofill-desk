@@ -360,6 +360,11 @@ export class AutoFillController {
     }
   }
 
+  private getBackupKey(): string | undefined {
+    const k = this.store.getBackupApiKey().key.trim()
+    return k || undefined
+  }
+
   notifyStealthStateChanged(): void {
     const payload: AutoFillStatusPayload = { status: this.status, running: this.run !== null }
     this.window.send(AUTOFILL_CHANNELS.STATUS, payload)
@@ -1256,6 +1261,7 @@ export class AutoFillController {
         )
         const openPlan = await scoutPortalDashboard({
           apiKey: params.apiKey,
+          backupApiKey: this.getBackupKey(),
           model: params.model,
           scout: openCap.scout,
           sourceName: `${params.courseName} · ${params.expectedPlatform}`,
@@ -1312,6 +1318,7 @@ export class AutoFillController {
       const actionMap = await captureBrowserUniversalActionMap(activeExternalTab)
       const decision = await decideExternalLaunchStep({
         apiKey: params.apiKey,
+        backupApiKey: this.getBackupKey(),
         model: params.model,
         courseName: params.courseName,
         expectedPlatform: params.expectedPlatform,
@@ -1376,6 +1383,7 @@ export class AutoFillController {
     if (finalScout && !loginNeeded && !params.signal.aborted) {
       plan = await scoutPortalDashboard({
         apiKey: params.apiKey,
+        backupApiKey: this.getBackupKey(),
         model: params.model,
         scout: finalScout,
         sourceName: `${params.courseName} · ${params.expectedPlatform}`,
@@ -1482,6 +1490,7 @@ export class AutoFillController {
     const actionMap = await captureBrowserUniversalActionMap(activeTarget)
     const analysis = await analyzeCourseWorkspace({
       apiKey: params.apiKey,
+      backupApiKey: this.getBackupKey(),
       model: params.model,
       courseName: params.courseName,
       scout: firstCap.scout,
@@ -1593,6 +1602,7 @@ export class AutoFillController {
             activeTarget = secCap.target
             const secPlan = await scoutPortalDashboard({
               apiKey: params.apiKey,
+              backupApiKey: this.getBackupKey(),
               model: params.model,
               scout: secCap.scout,
               sourceName: `${params.courseName} · Portal`,
@@ -1652,6 +1662,7 @@ export class AutoFillController {
     if (landedOnSyllabus && !params.signal.aborted) {
       const radar = await detectExternalToolFromSyllabus({
         apiKey: params.apiKey,
+        backupApiKey: this.getBackupKey(),
         model: params.model,
         courseName: params.courseName,
         portalDomain: params.portalDomain,
@@ -1697,6 +1708,7 @@ export class AutoFillController {
     // Scout any open assignments on the primary destination page!
     let subPlan = await scoutPortalDashboard({
       apiKey: params.apiKey,
+      backupApiKey: this.getBackupKey(),
       model: params.model,
       scout: finalScout,
       sourceName: `${params.courseName} · ${analysis.workLabel || finalHost || 'Course'}`,
@@ -1724,6 +1736,7 @@ export class AutoFillController {
           activeTarget = secCap.target
           const secPlan = await scoutPortalDashboard({
             apiKey: params.apiKey,
+            backupApiKey: this.getBackupKey(),
             model: params.model,
             scout: secCap.scout,
             sourceName: `${params.courseName} · Secondary`,
@@ -1758,6 +1771,7 @@ export class AutoFillController {
           activeTarget = sylCap.target
           const radar = await detectExternalToolFromSyllabus({
             apiKey: params.apiKey,
+            backupApiKey: this.getBackupKey(),
             model: params.model,
             courseName: params.courseName,
             portalDomain: params.portalDomain,
@@ -1899,6 +1913,7 @@ export class AutoFillController {
       this.setStatus('thinking')
       const inv = await extractCoursesFromActionMap({
         apiKey,
+        backupApiKey: this.getBackupKey(),
         model: settings.model,
         scout: captured.scout,
         actionMap,
@@ -2008,6 +2023,7 @@ export class AutoFillController {
       this.setStatus('thinking')
       let combined: PortalMissionPlan = await scoutPortalDashboard({
         apiKey,
+        backupApiKey: this.getBackupKey(),
         model: settings.model,
         scout: captured.scout,
         writingVoice: this.voiceStore.getProfile(),
@@ -2038,6 +2054,7 @@ export class AutoFillController {
         const homeActionMap = await captureBrowserUniversalActionMap(activeTab)
         const homeInventory = await extractCoursesFromActionMap({
           apiKey,
+          backupApiKey: this.getBackupKey(),
           model: settings.model,
           scout: captured.scout,
           actionMap: homeActionMap,
@@ -2156,19 +2173,47 @@ export class AutoFillController {
       }
 
       // If the home portal exposes a dedicated "Work To Do" / "Upcoming" rollup page, check it once too
-      const workToDoLink = captured.scout.links.find((l) =>
-        /worktodo|to-?do|upcoming|planner/i.test(`${l.text} ${l.href}`) &&
-        l.href.split('#')[0] !== portalUrl.split('#')[0]
-      )
+      const normUrlPath = (u: string): string => {
+        try {
+          const parsed = new URL(u)
+          return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
+        } catch {
+          return u.split('#')[0].split('?')[0].replace(/\/+$/, '')
+        }
+      }
+      const portalPath = normUrlPath(portalUrl)
+      const alreadyScoutedPaths = new Set<string>([
+        portalPath,
+        ...toInspect
+          .slice(0, maxCourses)
+          .map((c) => (c.courseUrl ? normUrlPath(c.courseUrl) : ''))
+          .filter(Boolean),
+        ...combined.items
+          .map((i) => (i.url ? normUrlPath(i.url) : ''))
+          .filter(Boolean)
+      ])
+      const hasMappedTasks = combined.items.some((i) => i.bucket === 'task')
+      const workToDoLink = captured.scout.links.find((l) => {
+        if (!/worktodo|to-?do|upcoming|planner/i.test(`${l.text} ${l.href}`)) return false
+        const linkPath = normUrlPath(l.href)
+        if (!linkPath || linkPath === portalPath) return false
+        if (hasMappedTasks && alreadyScoutedPaths.has(linkPath)) return false
+        return true
+      })
       if (workToDoLink && !run.signal.aborted) {
         const wNav = await navigateBrowserTabAndWait(activeTab, workToDoLink.href, run.signal, 9000)
         if (wNav && !run.signal.aborted) {
           activeTab = wNav
           const wCap = await captureExternalPortalScout(activeTab)
-          if (wCap && !isLoginWallSnapshot(wCap.scout)) {
+          if (
+            wCap &&
+            !isLoginWallSnapshot(wCap.scout) &&
+            (!hasMappedTasks || normUrlPath(wCap.scout.url) !== portalPath)
+          ) {
             activeTab = wCap.target
             const wPlan = await scoutPortalDashboard({
               apiKey,
+              backupApiKey: this.getBackupKey(),
               model: settings.model,
               scout: wCap.scout,
               sourceName: 'Work To Do',
@@ -2453,6 +2498,7 @@ export class AutoFillController {
 
       let combined: PortalMissionPlan = await scoutPortalDashboard({
         apiKey,
+        backupApiKey: this.getBackupKey(),
         model: settings.model,
         scout: captured.scout,
         writingVoice: this.voiceStore.getProfile(),
@@ -2572,6 +2618,7 @@ export class AutoFillController {
 
           subPlan = await scoutPortalDashboard({
             apiKey,
+            backupApiKey: this.getBackupKey(),
             model: settings.model,
             scout: subCap.scout,
             sourceName: dest.label,
@@ -2706,6 +2753,7 @@ export class AutoFillController {
       if (actionMap && !actionMap.safetyFlag && !params.signal.aborted) {
         const picked = await decideDiscoveryTargets({
           apiKey: params.apiKey,
+          backupApiKey: this.getBackupKey(),
           model: params.model,
           actionMap,
           visitedUrls: visited,
@@ -2774,6 +2822,7 @@ export class AutoFillController {
 
       const subPlan = await scoutPortalDashboard({
         apiKey: params.apiKey,
+        backupApiKey: this.getBackupKey(),
         model: params.model,
         scout: subCaptured.scout,
         sourceName: params.sourcePrefix ? `${params.sourcePrefix} · ${t.label}` : t.label,
@@ -2891,6 +2940,7 @@ export class AutoFillController {
 
       let plan = await scoutPortalDashboard({
         apiKey,
+        backupApiKey: this.getBackupKey(),
         model: settings.model,
         scout,
         sourceName: opts?.sourceName,
@@ -3068,6 +3118,7 @@ export class AutoFillController {
 
         let srcPlan = await scoutPortalDashboard({
           apiKey,
+          backupApiKey: this.getBackupKey(),
           model: settings.model,
           scout,
           sourceName: src.name,
@@ -3443,10 +3494,16 @@ export class AutoFillController {
               })
               if (preDeliv.isDeliverablePage) break
             }
+            const hasAnswerableField = Boolean(
+              initialSnap?.fields.some(
+                (f) => !/\b(search|filter|find)\b/i.test(`${f.label} ${f.placeholder || ''}`)
+              )
+            )
             const hasRealQuestionPage =
               Boolean(initialSnap) &&
               ((initialSnap!.stepSubmitGroups?.length ?? 0) > 0 ||
                 initialSnap!.fields.length >= 2 ||
+                hasAnswerableField ||
                 initialSnap!.alreadyAnsweredCount >= 2)
             if (hasRealQuestionPage) break
 
@@ -3455,6 +3512,7 @@ export class AutoFillController {
 
             const preDecision = await decideUniversalTaskStep({
               apiKey,
+              backupApiKey: this.getBackupKey(),
               model: settings.model,
               actionMap: preActionMap,
               taskTitle: `${item.course} — ${item.title}`,
@@ -3628,7 +3686,7 @@ export class AutoFillController {
                 }
                 const built = await generateDeliverableFromPage({
                   apiKey,
-                  backupApiKey: this.store.getBackupApiKey().key || undefined,
+                  backupApiKey: this.getBackupKey(),
                   course: item.course,
                   assignmentTitle: item.title,
                   detection: deliv,
@@ -3902,7 +3960,7 @@ export class AutoFillController {
                 let hitRateLimit = false
                 const batchSolved = await solveDomSnapshot({
                   apiKey,
-                  backupApiKey: this.store.getBackupApiKey().key || undefined,
+                  backupApiKey: this.getBackupKey(),
                   model: settings.model,
                   context: [
                     settings.profile,
@@ -4172,6 +4230,7 @@ export class AutoFillController {
             if (postMap) {
               const nextDecision = await decideUniversalTaskStep({
                 apiKey,
+                backupApiKey: this.getBackupKey(),
                 model: settings.model,
                 actionMap: postMap,
                 taskTitle: `${item.course} — ${item.title}`,
@@ -4912,7 +4971,7 @@ export class AutoFillController {
       )
       const built = await generateDeliverableFromPage({
         apiKey,
-        backupApiKey: this.store.getBackupApiKey().key || undefined,
+        backupApiKey: this.getBackupKey(),
         course: '',
         assignmentTitle: snapshot.title || 'Assignment Deliverable',
         detection: deliv,
@@ -5103,7 +5162,7 @@ export class AutoFillController {
         const voiceProfile = this.voiceStore.getProfile()
         await solveDomSnapshot({
           apiKey,
-          backupApiKey: this.store.getBackupApiKey().key || undefined,
+          backupApiKey: this.getBackupKey(),
           model: settings.model,
           context: settings.profile,
           answerStyle: settings.answerStyle,

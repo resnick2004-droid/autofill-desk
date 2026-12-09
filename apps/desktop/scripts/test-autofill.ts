@@ -17,6 +17,11 @@ import {
   resolveModelForProvider
 } from '../electron/services/autofill/llm-router'
 import {
+  getProviderCooldownRemainingMs,
+  keyFingerprint,
+  resetRateLimitPacerForTests
+} from '../electron/services/autofill/rate-limit'
+import {
   detectDeliverablePage,
   writeDeliverableFiles
 } from '../electron/services/autofill/portal/deliverable-engine'
@@ -205,12 +210,17 @@ async function runLlmRouterTests(): Promise<void> {
   )
 
   // Local mock server: OpenAI endpoint returns HTTP 429; OpenRouter backup returns HTTP 200 JSON!
+  resetRateLimitPacerForTests()
+  let primaryHits = 0
+  let backupHits = 0
   const mockLlm = http.createServer((req, res) => {
     if (req.url === '/primary') {
+      primaryHits++
       res.writeHead(429, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ error: { message: 'Rate limit exceeded (429)' } }))
       return
     }
+    backupHits++
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(
       JSON.stringify({
@@ -222,10 +232,19 @@ async function runLlmRouterTests(): Promise<void> {
   const addr = mockLlm.address()
   const port = typeof addr === 'object' && addr ? addr.port : 0
   try {
+    const primaryKey = 'sk-proj-primary-rate-limited'
+    const backupKey = 'sk-or-v1-backup-healthy'
+    const fp = keyFingerprint(primaryKey)
+    assert.ok(
+      fp.length > 0 && !fp.includes('sk-proj') && !fp.includes('primary'),
+      'keyFingerprint must never expose raw key characters'
+    )
+
+    // 1) Primary returns HTTP 429 -> fails over to Backup and records Primary cooldown
     let failoverFired = false
     const res = await generateStructuredJson({
-      apiKey: 'sk-proj-primary-rate-limited',
-      backupApiKey: 'sk-or-v1-backup-healthy',
+      apiKey: primaryKey,
+      backupApiKey: backupKey,
       tier: 'turbo',
       systemInstruction: 'Return JSON.',
       promptText: 'Solve af_1',
@@ -242,8 +261,44 @@ async function runLlmRouterTests(): Promise<void> {
     assert.equal(res.usedBackup, true)
     assert.equal(res.provider, 'openrouter')
     assert.ok(res.text.includes('"42"'))
-    console.log('✓ LLM Router tests passed (4-provider key detection + instant HTTP 429 failover)')
+    assert.equal(primaryHits, 1, 'First call should hit primary once before failing over')
+    assert.equal(backupHits, 1, 'First call should fall back to backup once')
+    assert.ok(
+      getProviderCooldownRemainingMs('openai', primaryKey) > 0,
+      'Primary cooldown must be recorded after HTTP 429'
+    )
+
+    // 2) Second immediate call with same Primary + Backup keys routes DIRECTLY to Backup (0 primary calls!)
+    primaryHits = 0
+    backupHits = 0
+    let directCooldownReason = ''
+    const res2 = await generateStructuredJson({
+      apiKey: primaryKey,
+      backupApiKey: backupKey,
+      tier: 'turbo',
+      systemInstruction: 'Return JSON.',
+      promptText: 'Solve af_2',
+      signal: AbortSignal.timeout(5000),
+      endpointOverride: {
+        openai: `http://127.0.0.1:${port}/primary`,
+        openrouter: `http://127.0.0.1:${port}/backup`
+      },
+      onFailover: (from, to, reason) => {
+        if (from === 'openai' && to === 'openrouter') directCooldownReason = reason
+      }
+    })
+    assert.equal(res2.usedBackup, true, 'Second call during cooldown must use backup')
+    assert.equal(res2.provider, 'openrouter')
+    assert.equal(primaryHits, 0, 'Second call during active cooldown must make 0 calls to primary')
+    assert.equal(backupHits, 1, 'Second call during active cooldown must route directly to backup')
+    assert.ok(directCooldownReason.includes('cooldown'), 'Expected cooldown failover notification reason')
+    assert.ok(res2.text.includes('"42"'))
+
+    console.log(
+      '✓ LLM Router tests passed (4-provider key detection + instant HTTP 429 failover + cooldown direct-to-backup routing)'
+    )
   } finally {
+    resetRateLimitPacerForTests()
     await new Promise<void>((r) => mockLlm.close(() => r()))
   }
 }

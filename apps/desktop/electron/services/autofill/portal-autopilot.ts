@@ -1,4 +1,6 @@
-import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
+import { Type, type Schema } from '@google/genai'
+import { parseSolverJsonWithRepair } from './calc-engine'
+import { detectProviderFromKey, generateStructuredJson } from './llm-router'
 import {
   isMockSolverEnabled,
   mockDecideDiscoveryTargets,
@@ -36,6 +38,31 @@ export { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
 
 const VALID_IMPORTANCE = new Set<PortalItemImportance>(['critical', 'high', 'standard', 'fyi'])
 const VALID_BUCKETS = new Set<PortalItemBucket>(['task', 'upcoming', 'action_needed', 'note'])
+
+function parseJsonObject<T>(raw: string): T | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed
+  try {
+    const direct = JSON.parse(candidate)
+    if (direct && typeof direct === 'object') return direct as T
+  } catch {
+    // Fall through to brace extraction / repair
+  }
+  const firstBrace = candidate.indexOf('{')
+  const lastBrace = candidate.lastIndexOf('}')
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const sliced = JSON.parse(candidate.slice(firstBrace, lastBrace + 1))
+      if (sliced && typeof sliced === 'object') return sliced as T
+    } catch {
+      // Fall through to solver JSON repair
+    }
+  }
+  const { parsed } = parseSolverJsonWithRepair(candidate)
+  return parsed && typeof parsed === 'object' ? (parsed as T) : null
+}
 
 
 const PORTAL_PLAN_SCHEMA: Schema = {
@@ -170,7 +197,10 @@ Categorization rules:
 
 5. Enrolled Courses Inventory ("enrolledCourses"):
    - Whenever this page is a multi-course home screen / dashboard, list ONLY CURRENTLY ACTIVE semester classes visible on the screen in "enrolledCourses" with their exact courseUrl from <portal_links>, INCLUDING active classes that have NO To-Do items shown on the home screen.
-   - EXCLUDE past/previous semester classes (e.g. prior terms, Closed, Completed, Ended) and EXCLUDE future upcoming semester classes that haven't started yet! Compare semester labels/years carefully against Current Local Date.`
+   - EXCLUDE past/previous semester classes (e.g. prior terms, Closed, Completed, Ended) and EXCLUDE future upcoming semester classes that haven't started yet! Compare semester labels/years carefully against Current Local Date.
+
+6. Output JSON shape:
+   - Return ONLY a valid JSON object with keys: "summary" (string), "items" (array of { "title", "course", "importance", "importanceReason", "bucket", "itemType", "dueLabel", "dueAt", "summary", "url", "recommendedMode", optional "suggestedAction" }), and "enrolledCourses" (array of { "name", "courseUrl" }).`
 
 export type ScoutedPortalMission = PortalMissionPlan & {
   discoveredCourses?: Array<{ name: string; courseUrl: string }>
@@ -178,6 +208,7 @@ export type ScoutedPortalMission = PortalMissionPlan & {
 
 export async function scoutPortalDashboard(params: {
   apiKey: string
+  backupApiKey?: string
   model: string
   scout: PortalScoutSnapshot
   sourceName?: string
@@ -190,13 +221,27 @@ export async function scoutPortalDashboard(params: {
   if (isMockSolverEnabled()) {
     return mockScoutPortalDashboard(params)
   }
-  const client = new GoogleGenAI({ apiKey: params.apiKey })
+  if (params.scout.links.length === 0 && params.scout.pageText.trim().length < 40) {
+    return {
+      id: params.missionId,
+      portalTitle: params.scout.title || params.scout.url,
+      portalUrl: params.scout.url,
+      scannedAt: Date.now(),
+      pacingMode: params.pacingMode,
+      status: 'awaiting-approval',
+      summary: 'No assignments or links found on this page.',
+      currentItemId: null,
+      items: [],
+      discoveredCourses: []
+    }
+  }
 
   const linkLines = params.scout.links
     .map((l, i) => `[L${i + 1}] "${l.text}" -> ${l.href} (context: ${l.context})`)
     .join('\n')
 
-  const { block: voiceBlock } = buildWritingVoiceBlock(params.writingVoice, params.scout.pageText)
+  const cappedPageText = params.scout.pageText.slice(0, 14_000)
+  const { block: voiceBlock } = buildWritingVoiceBlock(params.writingVoice, cappedPageText)
 
   const now = new Date()
   const localDateStr = now.toLocaleDateString('en-US', {
@@ -225,7 +270,7 @@ export async function scoutPortalDashboard(params: {
     '</portal_links>',
     '',
     '<portal_content>',
-    params.scout.pageText,
+    cappedPageText,
     '</portal_content>',
     '',
     'Analyze this school dashboard and return the structured Mission Queue & Briefing JSON.'
@@ -242,19 +287,18 @@ export async function scoutPortalDashboard(params: {
     const timeoutSignal = AbortSignal.timeout(45_000)
     const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
     try {
-      const response = await client.models.generateContent({
-        model: activeModel,
-        contents: promptParts.join('\n'),
-        config: {
-          systemInstruction: PORTAL_SYSTEM_PROMPT,
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-          responseSchema: PORTAL_PLAN_SCHEMA,
-          abortSignal: requestSignal,
-          ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel)
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {})
-        }
+      const response = await generateStructuredJson({
+        apiKey: params.apiKey,
+        backupApiKey: params.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        geminiModelOverride: detectProviderFromKey(params.apiKey) === 'gemini' ? activeModel : undefined,
+        systemInstruction: PORTAL_SYSTEM_PROMPT,
+        promptText: promptParts.join('\n'),
+        geminiSchema: PORTAL_PLAN_SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 8192,
+        signal: requestSignal
       })
       raw = response.text?.trim() || ''
       if (!raw) throw new Error('Could not read dashboard items right now.')
@@ -283,7 +327,7 @@ export async function scoutPortalDashboard(params: {
     }
   }
 
-  const parsed = JSON.parse(raw) as {
+  const parsed = parseJsonObject<{
     summary?: string
     items?: Array<{
       title?: string
@@ -303,6 +347,9 @@ export async function scoutPortalDashboard(params: {
       name?: string
       courseUrl?: string
     }>
+  }>(raw)
+  if (!parsed) {
+    throw new Error('Could not parse dashboard items from AI response.')
   }
 
   const validUrls = new Set(params.scout.links.map((l) => l.href))
@@ -522,6 +569,9 @@ const DISCOVERY_SCHEMA: Schema = {
   required: ['targets']
 }
 
+const DISCOVERY_SYSTEM_INSTRUCTION =
+  'You are a universal school portal discovery navigator. Return ONLY a JSON object with key "targets" (array of { "elementId": string, "reason": string }). Use exact E# IDs from <interactive_elements> and never invent IDs.'
+
 /**
  * Universal Discovery Navigator (Zero hardcoded URL regexes):
  * Looks at any school portal's indexed [E1..E120] controls and selects the highest-value
@@ -529,6 +579,7 @@ const DISCOVERY_SCHEMA: Schema = {
  */
 export async function decideDiscoveryTargets(params: {
   apiKey: string
+  backupApiKey?: string
   model: string
   actionMap: UniversalActionMap
   visitedUrls: Set<string>
@@ -545,7 +596,6 @@ export async function decideDiscoveryTargets(params: {
     return mockDecideDiscoveryTargets(params.signal)
   }
 
-  const client = new GoogleGenAI({ apiKey: params.apiKey })
   const elLines = unvisited
     .slice(0, 100)
     .map(
@@ -573,34 +623,46 @@ export async function decideDiscoveryTargets(params: {
     '</page_excerpt>'
   ].join('\n')
 
+  const modelCascade = [params.model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+  )
   let raw = ''
   let rateLimitWaits = 0
+  let overloadAttempts = 0
   while (true) {
+    const activeModel = modelCascade[Math.min(overloadAttempts, modelCascade.length - 1)]
     const timeoutSignal = AbortSignal.timeout(30_000)
     const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
     try {
-      const resp = await client.models.generateContent({
-        model: params.model,
-        contents: prompt,
-        config: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-          responseSchema: DISCOVERY_SCHEMA,
-          abortSignal: requestSignal,
-          ...(/gemini-(?:[3-9]|\d{2,})/.test(params.model)
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {})
-        }
+      const resp = await generateStructuredJson({
+        apiKey: params.apiKey,
+        backupApiKey: params.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        geminiModelOverride: detectProviderFromKey(params.apiKey) === 'gemini' ? activeModel : undefined,
+        systemInstruction: DISCOVERY_SYSTEM_INSTRUCTION,
+        promptText: prompt,
+        geminiSchema: DISCOVERY_SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 2048,
+        signal: requestSignal
       })
       raw = resp.text?.trim() || ''
       break
     } catch (error) {
       if (params.signal.aborted) throw error
-      if (isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+      const timedOut = timeoutSignal.aborted
+      if (!timedOut && isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
         const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
         await waitWithCountdown(waitMs, params.signal, (sec) =>
           params.onRateLimitWait?.(sec, rateLimitWaits, MAX_RATE_LIMIT_WAITS)
         )
+        if (params.signal.aborted) throw error
+        continue
+      }
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+        overloadAttempts += 1
+        await waitWithCountdown(1500 * overloadAttempts, params.signal)
         if (params.signal.aborted) throw error
         continue
       }
@@ -610,7 +672,8 @@ export async function decideDiscoveryTargets(params: {
 
   if (!raw) return []
   try {
-    const parsed = JSON.parse(raw) as { targets?: Array<{ elementId?: string; reason?: string }> }
+    const parsed = parseJsonObject<{ targets?: Array<{ elementId?: string; reason?: string }> }>(raw)
+    if (!parsed) return []
     const byId = new Map(unvisited.map((e) => [e.id, e]))
     const out: DiscoveryTarget[] = []
     const seen = new Set<string>()
@@ -642,6 +705,12 @@ const TASK_STEP_SCHEMA: Schema = {
   required: ['action', 'reason']
 }
 
+const TASK_STEP_SYSTEM_INSTRUCTION =
+  'You are a universal interactive task step navigator. Return ONLY a JSON object with keys: "action" ("click" | "flag" | "done"), optional "elementId" (string, exact E# id when action is "click"), and "reason" (string).'
+
+const WIZARD_NEXT_RE = /\b(next\s*(question|page|step|section)|continue|save\s*&\s*next)\b/i
+const WIZARD_EXCLUDE_RE = /\b(previous|back|grades)\b/i
+
 /**
  * Universal Observe -> Decide -> Act Task Navigator:
  * Replaces site-specific button regexes. Works on ANY homework or LMS interface to launch
@@ -649,6 +718,7 @@ const TASK_STEP_SCHEMA: Schema = {
  */
 export async function decideUniversalTaskStep(params: {
   apiKey: string
+  backupApiKey?: string
   model: string
   actionMap: UniversalActionMap
   taskTitle: string
@@ -668,7 +738,25 @@ export async function decideUniversalTaskStep(params: {
     return mockDecideUniversalTaskStep(params)
   }
 
-  const client = new GoogleGenAI({ apiKey: params.apiKey })
+  // Deterministic zero-cost fast-path 1 (before-solve): questions already visible on page
+  if (params.stage === 'before-solve' && params.unansweredCount > 0) {
+    return { action: 'done', reason: 'Questions already visible on page.' }
+  }
+
+  // Deterministic zero-cost fast-path 2 (after-solve in Review First): skip LLM if no wizard next button exists
+  if (params.stage === 'after-solve' && params.completionMode === 'fill-and-review') {
+    const hasWizardNext = params.actionMap.elements.some((e) => {
+      const label = (e.label || '').trim()
+      return WIZARD_NEXT_RE.test(label) && !WIZARD_EXCLUDE_RE.test(label)
+    })
+    if (!hasWizardNext) {
+      return {
+        action: 'done',
+        reason: 'Review First mode — filled answers ready for student review.'
+      }
+    }
+  }
+
   const titleTokens = params.taskTitle
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -721,34 +809,46 @@ export async function decideUniversalTaskStep(params: {
     '</page_excerpt>'
   ].join('\n')
 
+  const modelCascade = [params.model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+  )
   let raw = ''
   let rateLimitWaits = 0
+  let overloadAttempts = 0
   while (true) {
+    const activeModel = modelCascade[Math.min(overloadAttempts, modelCascade.length - 1)]
     const timeoutSignal = AbortSignal.timeout(25_000)
     const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
     try {
-      const resp = await client.models.generateContent({
-        model: params.model,
-        contents: prompt,
-        config: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          responseSchema: TASK_STEP_SCHEMA,
-          abortSignal: requestSignal,
-          ...(/gemini-(?:[3-9]|\d{2,})/.test(params.model)
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {})
-        }
+      const resp = await generateStructuredJson({
+        apiKey: params.apiKey,
+        backupApiKey: params.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        geminiModelOverride: detectProviderFromKey(params.apiKey) === 'gemini' ? activeModel : undefined,
+        systemInstruction: TASK_STEP_SYSTEM_INSTRUCTION,
+        promptText: prompt,
+        geminiSchema: TASK_STEP_SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 1024,
+        signal: requestSignal
       })
       raw = resp.text?.trim() || ''
       break
     } catch (error) {
       if (params.signal.aborted) throw error
-      if (isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+      const timedOut = timeoutSignal.aborted
+      if (!timedOut && isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
         const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
         await waitWithCountdown(waitMs, params.signal, (sec) =>
           params.onRateLimitWait?.(sec, rateLimitWaits, MAX_RATE_LIMIT_WAITS)
         )
+        if (params.signal.aborted) throw error
+        continue
+      }
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+        overloadAttempts += 1
+        await waitWithCountdown(1500 * overloadAttempts, params.signal)
         if (params.signal.aborted) throw error
         continue
       }
@@ -758,7 +858,8 @@ export async function decideUniversalTaskStep(params: {
 
   if (!raw) return { action: 'done', reason: 'No navigation action needed.' }
   try {
-    const parsed = JSON.parse(raw) as Partial<UniversalTaskDecision>
+    const parsed = parseJsonObject<Partial<UniversalTaskDecision>>(raw)
+    if (!parsed) return { action: 'done', reason: 'Step complete' }
     if (parsed.action === 'click' && parsed.elementId) {
       const exists = params.actionMap.elements.some((e) => e.id === parsed.elementId)
       if (exists) {

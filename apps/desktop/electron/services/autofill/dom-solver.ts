@@ -629,11 +629,17 @@ export async function solveDomSnapshot({
           thinkingLevel: desiredThinking,
           maxOutputTokens: 16384,
           signal: requestSignal,
-          onFailover: (from, to, reason) => {
-            onTrace?.('llm_failover', { chunkIndex: chunkIdx + 1, from, to, reason })
+          onFailover: (from, to) => {
             console.log(`[AutoFill] Primary ${from} hit limit — instant failover to ${to}!`)
           }
         })
+        if (response.usedBackup) {
+          onTrace?.('llm_failover', {
+            chunk: chunkIdx + 1,
+            provider: response.provider,
+            model: response.model
+          })
+        }
         raw = response.text || ''
         finishReason = String(response.finishReason || '')
 
@@ -773,8 +779,12 @@ export async function solveDomSnapshot({
     }
   }
 
-  // Run sequentially for <= 3 chunks (avoids RPM burst 429s); parallelize only on large 4+ chunk forms
-  const workerCount = chunks.length <= 3 ? 1 : Math.min(PARALLEL_CHUNKS, chunks.length)
+  // Provider-aware concurrency: solo Gemini keys run sequentially (concurrency = 1) so multi-chunk
+  // homework pages don't burst 2 huge image+text requests simultaneously and trip Gemini RPM/TPM limits.
+  // OpenRouter, OpenAI, Claude, or Gemini with a configured Backup Failover Key run at PARALLEL_CHUNKS (2).
+  const hasBackupKey = Boolean(backupApiKey && backupApiKey.trim())
+  const concurrency = primaryProvider === 'gemini' && !hasBackupKey ? 1 : PARALLEL_CHUNKS
+  const workerCount = Math.min(concurrency, chunks.length)
   const workers = Array.from({ length: workerCount }, async () => {
     while (!signal.aborted) {
       const idx = nextIndex++

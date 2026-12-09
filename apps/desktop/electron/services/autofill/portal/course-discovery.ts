@@ -1,4 +1,6 @@
-import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
+import { Type, type Schema } from '@google/genai'
+import { parseSolverJsonWithRepair } from '../calc-engine'
+import { detectProviderFromKey, generateStructuredJson } from '../llm-router'
 import {
   isMockSolverEnabled,
   mockAnalyzeCourseWorkspace,
@@ -84,6 +86,34 @@ function getCurrentAcademicTermHint(now = new Date()): string {
   return `Fall ${year}`
 }
 
+function parseJsonObject<T>(raw: string): T | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed
+  try {
+    const direct = JSON.parse(candidate)
+    if (direct && typeof direct === 'object') return direct as T
+  } catch {
+    // Fall through to brace extraction / repair
+  }
+  const firstBrace = candidate.indexOf('{')
+  const lastBrace = candidate.lastIndexOf('}')
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const sliced = JSON.parse(candidate.slice(firstBrace, lastBrace + 1))
+      if (sliced && typeof sliced === 'object') return sliced as T
+    } catch {
+      // Fall through to solver JSON repair
+    }
+  }
+  const { parsed } = parseSolverJsonWithRepair(candidate)
+  return parsed && typeof parsed === 'object' ? (parsed as T) : null
+}
+
+const COURSE_INVENTORY_SYSTEM_INSTRUCTION =
+  'You are a universal academic portal course inventory extractor. Return ONLY a JSON object with keys: "courses" (array of { "name": string, "courseUrl": string, "elementId"?: string, "termLabel"?: string, "termStatus": "active" | "past" | "future" }), optional "coursesMenuUrl" (string), and optional "coursesMenuElementId" (string). Never invent URLs or elementIds.'
+
 /**
  * Universal Course Inventory (Zero site templates):
  * Scans BOTH <interactive_elements> (clickable JS cards/buttons/tabs, Shadow DOM, iframes)
@@ -91,6 +121,7 @@ function getCurrentAcademicTermHint(now = new Date()): string {
  */
 export async function extractCoursesFromActionMap(params: {
   apiKey: string
+  backupApiKey?: string
   model: string
   scout: PortalScoutSnapshot
   actionMap: UniversalActionMap | null
@@ -100,7 +131,6 @@ export async function extractCoursesFromActionMap(params: {
   if (isMockSolverEnabled()) {
     return mockExtractCourses(params.scout, params.actionMap, params.signal)
   }
-  const client = new GoogleGenAI({ apiKey: params.apiKey })
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
   const validElIds = new Set<string>()
   const elLines = (params.actionMap?.elements ?? [])
@@ -156,18 +186,18 @@ export async function extractCoursesFromActionMap(params: {
     const timeoutSignal = AbortSignal.timeout(30_000)
     const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
     try {
-      const resp = await client.models.generateContent({
-        model: activeModel,
-        contents: prompt,
-        config: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          responseSchema: COURSE_INVENTORY_SCHEMA,
-          abortSignal: requestSignal,
-          ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel)
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {})
-        }
+      const resp = await generateStructuredJson({
+        apiKey: params.apiKey,
+        backupApiKey: params.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        geminiModelOverride: detectProviderFromKey(params.apiKey) === 'gemini' ? activeModel : undefined,
+        systemInstruction: COURSE_INVENTORY_SYSTEM_INSTRUCTION,
+        promptText: prompt,
+        geminiSchema: COURSE_INVENTORY_SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 4096,
+        signal: requestSignal
       })
       raw = resp.text?.trim() || ''
       break
@@ -193,7 +223,7 @@ export async function extractCoursesFromActionMap(params: {
   }
 
   try {
-    const parsed = JSON.parse(raw) as {
+    const parsed = parseJsonObject<{
       courses?: Array<{
         name?: string
         courseUrl?: string
@@ -203,7 +233,8 @@ export async function extractCoursesFromActionMap(params: {
       }>
       coursesMenuUrl?: string
       coursesMenuElementId?: string
-    }
+    }>(raw)
+    if (!parsed) return { courses: [] }
     const seen = new Set<string>()
     const courses: DiscoveredCourseLink[] = []
     for (const c of Array.isArray(parsed.courses) ? parsed.courses : []) {
@@ -328,6 +359,9 @@ export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
   return false
 }
 
+const COURSE_WORKSPACE_SYSTEM_INSTRUCTION =
+  'You are a universal course workspace analyzer. Return ONLY a JSON object with keys: "location" ("course-page" | "external" | "dashboard" | "email" | "in-person" | "unknown"), "workUrl" (string), optional "secondaryWorkUrl" (string), optional "syllabusUrl" (string), "workLabel" (string), optional "nextClickElementId" (string), "notes" (string), and "needsFollowUp" (boolean). Never invent URLs or elementIds.'
+
 /**
  * Universal Course Inspector (Zero vendor hardcoding):
  * Examines a single course page + Universal Action Map to determine WHERE that course's
@@ -336,6 +370,7 @@ export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
  */
 export async function analyzeCourseWorkspace(params: {
   apiKey: string
+  backupApiKey?: string
   model: string
   courseName: string
   scout: PortalScoutSnapshot
@@ -347,7 +382,6 @@ export async function analyzeCourseWorkspace(params: {
   if (isMockSolverEnabled()) {
     return mockAnalyzeCourseWorkspace(params.courseName, params.scout, params.actionMap, params.signal)
   }
-  const client = new GoogleGenAI({ apiKey: params.apiKey })
 
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
   const validElIds = new Set<string>()
@@ -405,18 +439,18 @@ export async function analyzeCourseWorkspace(params: {
     const timeoutSignal = AbortSignal.timeout(30_000)
     const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
     try {
-      const resp = await client.models.generateContent({
-        model: activeModel,
-        contents: prompt,
-        config: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-          responseSchema: COURSE_WORKSPACE_SCHEMA,
-          abortSignal: requestSignal,
-          ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel)
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {})
-        }
+      const resp = await generateStructuredJson({
+        apiKey: params.apiKey,
+        backupApiKey: params.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        geminiModelOverride: detectProviderFromKey(params.apiKey) === 'gemini' ? activeModel : undefined,
+        systemInstruction: COURSE_WORKSPACE_SYSTEM_INSTRUCTION,
+        promptText: prompt,
+        geminiSchema: COURSE_WORKSPACE_SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 2048,
+        signal: requestSignal
       })
       raw = resp.text?.trim() || ''
       break
@@ -448,7 +482,16 @@ export async function analyzeCourseWorkspace(params: {
   }
 
   try {
-    const parsed = JSON.parse(raw) as Partial<CourseWorkspaceAnalysis>
+    const parsed = parseJsonObject<Partial<CourseWorkspaceAnalysis>>(raw)
+    if (!parsed) {
+      return {
+        location: 'course-page',
+        workUrl: params.scout.url,
+        workLabel: 'Course Page',
+        notes: '',
+        needsFollowUp: false
+      }
+    }
     const validLocs = new Set<CourseWorkLocation>([
       'course-page',
       'external',
@@ -516,6 +559,9 @@ const EXTERNAL_LAUNCH_SCHEMA: Schema = {
   required: ['action', 'reason']
 }
 
+const EXTERNAL_LAUNCH_SYSTEM_INSTRUCTION =
+  'You are a universal external courseware launch navigator. Return ONLY a JSON object with keys: "action" ("click" | "open-url" | "ready" | "login-needed" | "stop"), optional "elementId" (string), optional "url" (string), and "reason" (string). Never invent URLs or elementIds.'
+
 /**
  * Universal LTI / External Courseware Launch Agent (Zero vendor hardcoding):
  * Crosses portal LTI wrapper pages and intermediate courseware/bookshelf screens
@@ -524,6 +570,7 @@ const EXTERNAL_LAUNCH_SCHEMA: Schema = {
  */
 export async function decideExternalLaunchStep(params: {
   apiKey: string
+  backupApiKey?: string
   model: string
   courseName: string
   expectedPlatform: string
@@ -540,7 +587,6 @@ export async function decideExternalLaunchStep(params: {
     return mockDecideExternalLaunchStep(params.actionMap, params.signal)
   }
 
-  const client = new GoogleGenAI({ apiKey: params.apiKey })
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
   const validElIds = new Set<string>()
   const elLines = (params.actionMap?.elements ?? [])
@@ -586,18 +632,18 @@ export async function decideExternalLaunchStep(params: {
     const timeoutSignal = AbortSignal.timeout(25_000)
     const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
     try {
-      const resp = await client.models.generateContent({
-        model: activeModel,
-        contents: prompt,
-        config: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          responseSchema: EXTERNAL_LAUNCH_SCHEMA,
-          abortSignal: requestSignal,
-          ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel)
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {})
-        }
+      const resp = await generateStructuredJson({
+        apiKey: params.apiKey,
+        backupApiKey: params.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        geminiModelOverride: detectProviderFromKey(params.apiKey) === 'gemini' ? activeModel : undefined,
+        systemInstruction: EXTERNAL_LAUNCH_SYSTEM_INSTRUCTION,
+        promptText: prompt,
+        geminiSchema: EXTERNAL_LAUNCH_SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 1024,
+        signal: requestSignal
       })
       raw = resp.text?.trim() || ''
       break
@@ -623,7 +669,8 @@ export async function decideExternalLaunchStep(params: {
   }
 
   try {
-    const parsed = JSON.parse(raw) as Partial<ExternalLaunchDecision>
+    const parsed = parseJsonObject<Partial<ExternalLaunchDecision>>(raw)
+    if (!parsed) return { action: 'stop', reason: 'Unreadable launch decision' }
     if (parsed.action === 'click' && parsed.elementId && validElIds.has(parsed.elementId)) {
       const targetEl = (params.actionMap?.elements ?? []).find((e) => e.id === parsed.elementId)
       const labelHay = (targetEl?.label || '').toLowerCase()
@@ -683,6 +730,12 @@ const SYLLABUS_RADAR_SCHEMA: Schema = {
   required: ['hasExternalTool', 'platformName', 'note']
 }
 
+const SYLLABUS_RADAR_SYSTEM_INSTRUCTION =
+  'You are a syllabus external-platform detector. Return ONLY a JSON object with keys: "hasExternalTool" (boolean), "platformName" (string), optional "externalUrl" (string), and "note" (string). Never invent URLs and never extract static due dates.'
+
+const SYLLABUS_EXTERNAL_CUE_RE =
+  /\b(external|courseware|platform|homework\s+(site|portal|system)|online\s+homework|access\s+code|companion\s+site|third[- ]party|launch\s+tool|webassign|cengage|mindtap|pearson|mylab|mcgraw|connect|gradescope|zybooks|aleks|perusall|piazza|tophat|wiley|macmillan|achieve|vitalsource|panopto|voicethread)\b/i
+
 /**
  * Syllabus "Tool Radar" (Platform discovery ONLY — never trusts static syllabus due dates!):
  * Checks a course's Syllabus / Overview page purely to see if homework/quizzes are hosted on
@@ -690,16 +743,48 @@ const SYLLABUS_RADAR_SCHEMA: Schema = {
  */
 export async function detectExternalToolFromSyllabus(params: {
   apiKey: string
+  backupApiKey?: string
   model: string
   courseName: string
   portalDomain: string
   scout: PortalScoutSnapshot
   signal: AbortSignal
+  onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
 }): Promise<SyllabusToolRadarResult> {
   if (isMockSolverEnabled()) {
     return mockDetectExternalToolFromSyllabus(params.scout, params.signal)
   }
-  const client = new GoogleGenAI({ apiKey: params.apiKey })
+
+  // Deterministic zero-cost fast-path: skip LLM call if syllabus has neither an external-host link
+  // nor any generic external-courseware concept mention.
+  const normalizedPortalHost = (params.portalDomain || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/^www\./, '')
+  const hasExternalHostLink = params.scout.links.some((l) => {
+    try {
+      const parsedUrl = new URL(l.href)
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return false
+      const linkHost = parsedUrl.hostname.toLowerCase().replace(/^www\./, '')
+      if (!linkHost) return false
+      if (!normalizedPortalHost) return true
+      return linkHost !== normalizedPortalHost
+    } catch {
+      return false
+    }
+  })
+  const hasExternalCoursewareCue = SYLLABUS_EXTERNAL_CUE_RE.test(params.scout.pageText)
+  if (!hasExternalHostLink && !hasExternalCoursewareCue) {
+    return {
+      hasExternalTool: false,
+      platformName: '',
+      note: 'No external homework platform mentioned in syllabus.'
+    }
+  }
+
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
   const linkLines = params.scout.links
     .slice(0, 60)
@@ -722,23 +807,57 @@ export async function detectExternalToolFromSyllabus(params: {
     '</syllabus_text>'
   ].join('\n')
 
-  try {
-    const resp = await client.models.generateContent({
-      model: params.model,
-      contents: prompt,
-      config: {
-        temperature: 0,
-        responseMimeType: 'application/json',
-        responseSchema: SYLLABUS_RADAR_SCHEMA,
-        abortSignal: AbortSignal.any([params.signal, AbortSignal.timeout(22_000)]),
-        ...(/gemini-(?:[3-9]|\d{2,})/.test(params.model)
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-          : {})
+  const modelCascade = [params.model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+  )
+  let raw = ''
+  let rateLimitWaits = 0
+  let overloadAttempts = 0
+  while (true) {
+    const activeModel = modelCascade[Math.min(overloadAttempts, modelCascade.length - 1)]
+    const timeoutSignal = AbortSignal.timeout(22_000)
+    const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
+    try {
+      const resp = await generateStructuredJson({
+        apiKey: params.apiKey,
+        backupApiKey: params.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        geminiModelOverride: detectProviderFromKey(params.apiKey) === 'gemini' ? activeModel : undefined,
+        systemInstruction: SYLLABUS_RADAR_SYSTEM_INSTRUCTION,
+        promptText: prompt,
+        geminiSchema: SYLLABUS_RADAR_SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 1024,
+        signal: requestSignal
+      })
+      raw = resp.text?.trim() || ''
+      break
+    } catch (error) {
+      if (params.signal.aborted) throw error
+      const timedOut = timeoutSignal.aborted
+      if (!timedOut && isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+        const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
+        await waitWithCountdown(waitMs, params.signal, (sec) =>
+          params.onRateLimitWait?.(sec, rateLimitWaits, MAX_RATE_LIMIT_WAITS)
+        )
+        if (params.signal.aborted) throw error
+        continue
       }
-    })
-    const raw = resp.text?.trim() || ''
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+        overloadAttempts += 1
+        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        if (params.signal.aborted) throw error
+        continue
+      }
+      return { hasExternalTool: false, platformName: '', note: '' }
+    }
+  }
+
+  try {
     if (!raw) return { hasExternalTool: false, platformName: '', note: '' }
-    const parsed = JSON.parse(raw) as Partial<SyllabusToolRadarResult>
+    const parsed = parseJsonObject<Partial<SyllabusToolRadarResult>>(raw)
+    if (!parsed) return { hasExternalTool: false, platformName: '', note: '' }
     const rawUrl = typeof parsed.externalUrl === 'string' ? parsed.externalUrl.trim() : ''
     return {
       hasExternalTool: Boolean(parsed.hasExternalTool && parsed.platformName?.trim()),
