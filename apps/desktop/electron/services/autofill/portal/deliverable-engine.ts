@@ -11,7 +11,13 @@ import type {
 } from '@copilot/shared'
 import type { DomPageSnapshot } from '../browser/types'
 import { parseSolverJsonWithRepair } from '../calc-engine'
-import { generateStructuredJson } from '../llm-router'
+import { detectProviderFromKey, generateStructuredJson } from '../llm-router'
+import {
+  computeRateLimitWaitMs,
+  isRateLimitError,
+  isTransientOverload,
+  waitWithCountdown
+} from '../rate-limit'
 import { buildWritingVoiceBlock } from '../voice-engine'
 
 export interface DeliverableDetectionResult {
@@ -688,6 +694,7 @@ const DELIVERABLE_SCHEMA: Schema = {
 export async function generateDeliverableFromPage(params: {
   apiKey: string
   backupApiKey?: string
+  model?: string
   course: string
   assignmentTitle: string
   detection: DeliverableDetectionResult
@@ -696,9 +703,22 @@ export async function generateDeliverableFromPage(params: {
   userContext?: string
   signal: AbortSignal
   baseDir?: string
+  onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
 }): Promise<PortalDeliverableSummary> {
-  const { apiKey, backupApiKey, course, assignmentTitle, detection, snapshot, writingVoice, userContext, signal, baseDir } =
-    params
+  const {
+    apiKey,
+    backupApiKey,
+    model,
+    course,
+    assignmentTitle,
+    detection,
+    snapshot,
+    writingVoice,
+    userContext,
+    signal,
+    baseDir,
+    onRateLimitWait
+  } = params
 
   const voiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, snapshot.documentText).block : ''
   const systemInstruction = `You are the Academic Deliverable Builder inside AutoFill Desk. Read the assignment rubric, exam guide, or instructions carefully and produce a thorough, ready-to-use deliverable blueprint as strict JSON.
@@ -720,18 +740,50 @@ export async function generateDeliverableFromPage(params: {
     .filter(Boolean)
     .join('\n')
 
-  const res = await generateStructuredJson({
-    apiKey,
-    backupApiKey,
-    tier: 'deep',
-    taskRole: 'deliverable',
-    systemInstruction,
-    promptText,
-    geminiSchema: DELIVERABLE_SCHEMA,
-    thinkingLevel: 'MEDIUM',
-    maxOutputTokens: 12_000,
-    signal
-  })
+  const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
+  const geminiCascade = ['gemini-3.5-flash', model, 'gemini-3.5-flash-lite'].filter(
+    (m, i, arr): m is string => Boolean(m) && arr.indexOf(m) === i
+  )
+  const MAX_WAITS = 3
+  let rateLimitWaits = 0
+  let overloadAttempts = 0
+  let res: Awaited<ReturnType<typeof generateStructuredJson>>
+  while (true) {
+    const activeGeminiModel = geminiCascade[Math.min(overloadAttempts, geminiCascade.length - 1)]
+    try {
+      res = await generateStructuredJson({
+        apiKey,
+        backupApiKey,
+        tier: 'deep',
+        taskRole: 'deliverable',
+        geminiModelOverride: isGeminiPrimary ? activeGeminiModel : undefined,
+        systemInstruction,
+        promptText,
+        geminiSchema: DELIVERABLE_SCHEMA,
+        thinkingLevel: 'MEDIUM',
+        maxOutputTokens: 12_000,
+        signal
+      })
+      break
+    } catch (error) {
+      if (signal.aborted) throw error
+      if (isRateLimitError(error) && rateLimitWaits < MAX_WAITS) {
+        const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
+        await waitWithCountdown(waitMs, signal, (sec) =>
+          onRateLimitWait?.(sec, rateLimitWaits, MAX_WAITS)
+        )
+        if (signal.aborted) throw error
+        continue
+      }
+      if (isTransientOverload(error) && overloadAttempts < geminiCascade.length) {
+        overloadAttempts += 1
+        await waitWithCountdown(1500 * overloadAttempts, signal)
+        if (signal.aborted) throw error
+        continue
+      }
+      throw error
+    }
+  }
 
   const { parsed } = parseSolverJsonWithRepair(res.text)
   const obj = (parsed && typeof parsed === 'object' ? parsed : {}) as Partial<DeliverableBlueprint>

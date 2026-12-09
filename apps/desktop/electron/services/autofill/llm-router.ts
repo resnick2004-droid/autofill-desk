@@ -101,9 +101,8 @@ export function resolveModelForProvider(
   switch (provider) {
     case 'gemini':
       if (geminiOverride && geminiOverride.trim()) return geminiOverride.trim()
-      if (role === 'scan') return 'gemini-3.5-flash-lite'
-      if (role === 'solve-turbo') return 'gemini-4-hydrogen'
-      return 'gemini-4-neon'
+      if (role === 'scan' || role === 'solve-turbo') return 'gemini-3.5-flash-lite'
+      return 'gemini-3.5-flash'
     case 'openrouter':
       switch (role) {
         case 'scan':
@@ -343,7 +342,32 @@ async function dispatchSingleProvider(
     req.taskRole,
     useOverrides ? req.explicitModelOverride : undefined
   )
-  if (provider === 'gemini') return callGemini(req, apiKey, model)
+  if (provider === 'gemini') {
+    // Gemini enforces separate per-model RPM/RPD quotas: if the primary Gemini model hits 429/503/404,
+    // rotate seamlessly across flash / flash-lite on the same key before burning cooldown or failing!
+    const candidates =
+      useOverrides && req.explicitModelOverride
+        ? [model]
+        : [model, 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].filter(
+            (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+          )
+    let lastErr: unknown
+    for (let i = 0; i < candidates.length; i++) {
+      if (req.signal.aborted) throw new Error('Aborted')
+      try {
+        return await callGemini(req, apiKey, candidates[i])
+      } catch (err) {
+        lastErr = err
+        const msg = err instanceof Error ? err.message : String(err)
+        const canRotateModel =
+          i < candidates.length - 1 &&
+          !req.signal.aborted &&
+          (isRateLimitError(err) || isTransientOverload(err) || /\b404\b|not found/i.test(msg))
+        if (!canRotateModel) throw err
+      }
+    }
+    throw lastErr
+  }
   if (provider === 'anthropic') return callAnthropic(req, apiKey, model)
   return callOpenAiCompatible(req, provider, apiKey, model)
 }

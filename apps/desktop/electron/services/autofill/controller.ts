@@ -3878,13 +3878,25 @@ export class AutoFillController {
                 const built = await generateDeliverableFromPage({
                   apiKey,
                   backupApiKey: this.getBackupKey(),
+                  model: settings.model,
                   course: item.course,
                   assignmentTitle: item.title,
                   detection: deliv,
                   snapshot,
                   writingVoice: this.voiceStore.getProfile(),
                   userContext: settings.profile,
-                  signal: taskSignal
+                  signal: taskSignal,
+                  onRateLimitWait: (sec) => {
+                    this.emitHud(`Cooling ${sec}s…`, 'warn')
+                    this.emitOverlay(
+                      'retrying',
+                      `Task ${tIdx + 1}/${totalTasks} · resuming in ${sec}s`,
+                      'Paused cleanly on rate limit',
+                      0,
+                      1,
+                      true
+                    )
+                  }
                 })
                 item.deliverable = built
                 item.status = 'ready-review'
@@ -5163,13 +5175,25 @@ export class AutoFillController {
       const built = await generateDeliverableFromPage({
         apiKey,
         backupApiKey: this.getBackupKey(),
+        model: settings.model,
         course: '',
         assignmentTitle: snapshot.title || 'Assignment Deliverable',
         detection: deliv,
         snapshot,
         writingVoice: this.voiceStore.getProfile(),
         userContext: settings.profile,
-        signal: run.signal
+        signal: run.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay(
+            'retrying',
+            `Resuming in ${sec}s…`,
+            'Paused cleanly on rate limit',
+            0,
+            1,
+            true
+          )
+        }
       })
       if (run.signal.aborted) return
 
