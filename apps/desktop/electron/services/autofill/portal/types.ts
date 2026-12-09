@@ -1,0 +1,50 @@
+export interface PortalScoutLink {
+  text: string
+  href: string
+  context: string
+}
+
+export interface PortalScoutSnapshot {
+  url: string
+  title: string
+  pageText: string
+  links: PortalScoutLink[]
+  formControlCount: number
+  hasPasswordInput?: boolean
+}
+
+export interface PortalStepActionOutcome {
+  kind: 'clicked' | 'gate-flagged' | 'none'
+  label?: string
+  reason?: string
+}
+
+export interface UniversalNavElement {
+  id: string
+  role: 'link' | 'button' | 'tab' | 'card' | 'iframe'
+  label: string
+  href: string
+  context: string
+}
+
+export interface UniversalActionMap {
+  url: string
+  title: string
+  pageSummary: string
+  elements: UniversalNavElement[]
+  safetyFlag: string | null
+}
+
+export interface DiscoveryTarget {
+  elementId: string
+  label: string
+  href: string
+  reason: string
+}
+
+export interface UniversalTaskDecision {
+  action: 'click' | 'flag' | 'done'
+  elementId?: string
+  reason: string
+}
+

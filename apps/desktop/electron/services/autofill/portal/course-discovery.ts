@@ -1,0 +1,711 @@
+import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
+import type { CourseWorkLocation } from '@copilot/shared'
+import {
+  computeRateLimitWaitMs,
+  isRateLimitError,
+  isTransientOverload,
+  MAX_RATE_LIMIT_WAITS,
+  waitWithCountdown
+} from '../rate-limit'
+import type { PortalScoutSnapshot, UniversalActionMap } from './types'
+
+export interface DiscoveredCourseLink {
+  name: string
+  courseUrl: string
+  elementId?: string
+  termLabel?: string
+  termStatus: 'active' | 'past' | 'future'
+}
+
+export interface CourseInventoryResult {
+  courses: DiscoveredCourseLink[]
+  coursesMenuUrl?: string
+  coursesMenuElementId?: string
+}
+
+const COURSE_INVENTORY_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    courses: {
+      type: Type.ARRAY,
+      description: 'ALL courses visible on this page, tagged by whether they are currently active this semester, past, or future.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          name: {
+            type: Type.STRING,
+            description: 'Clean short course code/name (e.g. "ECON-321-351", "ANTH/SUST-335")'
+          },
+          courseUrl: {
+            type: Type.STRING,
+            description: 'Exact href from <interactive_elements> or <portal_links>, or empty string if clickable JS card'
+          },
+          elementId: {
+            type: Type.STRING,
+            description: 'Exact [E#] ID from <interactive_elements> to open this course (especially if courseUrl is empty)'
+          },
+          termLabel: {
+            type: Type.STRING,
+            description: 'Semester/term shown on the card if visible (e.g. "Fall 2026", "Spring 2026", "Spring 2027", "Closed"), or empty string'
+          },
+          termStatus: {
+            type: Type.STRING,
+            enum: ['active', 'past', 'future'],
+            description: 'Compare the term/dates on the course card against Today’s Date: "active" = current semester right now, "past" = previous/ended/closed semester, "future" = upcoming semester that has not started yet.'
+          }
+        },
+        required: ['name', 'courseUrl', 'termStatus']
+      }
+    },
+    coursesMenuUrl: {
+      type: Type.STRING,
+      description: 'If there is a "Courses", "All Courses", or "My Courses" navigation link showing the full class list, its exact href; else empty string.'
+    },
+    coursesMenuElementId: {
+      type: Type.STRING,
+      description: 'If opening the "Courses" / "All Courses" drawer/menu requires clicking an element from <interactive_elements>, its exact ID like "E5"; else empty string.'
+    }
+  },
+  required: ['courses']
+}
+
+function getCurrentAcademicTermHint(now = new Date()): string {
+  const year = now.getFullYear()
+  const month = now.getMonth() + 1 // 1..12
+  if (month >= 1 && month <= 5) return `Spring ${year}`
+  if (month >= 6 && month <= 7) return `Summer ${year}`
+  return `Fall ${year}`
+}
+
+/**
+ * Universal Course Inventory (Zero site templates):
+ * Scans BOTH <interactive_elements> (clickable JS cards/buttons/tabs, Shadow DOM, iframes)
+ * AND <portal_links> to list courses and classify each as active (current semester), past, or future.
+ */
+export async function extractCoursesFromActionMap(params: {
+  apiKey: string
+  model: string
+  scout: PortalScoutSnapshot
+  actionMap: UniversalActionMap | null
+  signal: AbortSignal
+  onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
+}): Promise<CourseInventoryResult> {
+  const client = new GoogleGenAI({ apiKey: params.apiKey })
+  const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
+  const validElIds = new Set<string>()
+  const elLines = (params.actionMap?.elements ?? [])
+    .slice(0, 115)
+    .map((e) => {
+      validElIds.add(e.id)
+      if (e.href) validUrls.add(e.href)
+      return `[${e.id}] (${e.role}) "${e.label}"${e.href ? ` -> ${e.href}` : ''}`
+    })
+    .join('\n')
+
+  const linkLines = params.scout.links
+    .slice(0, 120)
+    .map((l, i) => `[L${i + 1}] "${l.text}" -> ${l.href} (${l.context})`)
+    .join('\n')
+
+  const now = new Date()
+  const currentTerm = getCurrentAcademicTermHint(now)
+  const todayStr = now.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+
+  const prompt = [
+    `Page: ${params.scout.title} (${params.scout.url})`,
+    `Today's Date: ${todayStr} (Likely Current Term: ${currentTerm})`,
+    'Extract courses visible on this page and carefully classify each course’s termStatus:',
+    `- "active": Currently running right now (matches ${currentTerm}, pinned/current tab, or active dates including today).`,
+    '- "past": From a previous semester/year (e.g. earlier term/year, marked Closed, Completed, Ended, Past).',
+    '- "future": From a future upcoming semester/year (e.g. next semester, Starts in a future month, Not yet available).',
+    '- Include active courses even if they have 0 To-Do items right now or are clickable cards without an href (copy exact elementId like "E14").',
+    '- Exclude generic nav links (Dashboard, Calendar, Inbox, Grades, Help, Settings, Account, Logout, University Homepage).',
+    '- NEVER invent URLs or elementIds.',
+    '',
+    '<interactive_elements>',
+    elLines || '(none)',
+    '</interactive_elements>',
+    '',
+    '<portal_links>',
+    linkLines || '(none)',
+    '</portal_links>',
+    '',
+    '<page_excerpt>',
+    params.scout.pageText.slice(0, 5500),
+    '</page_excerpt>'
+  ].join('\n')
+
+  const modelCascade = [params.model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+  )
+  let raw = ''
+  let rateLimitWaits = 0
+  let overloadAttempts = 0
+  while (true) {
+    const activeModel = modelCascade[Math.min(overloadAttempts, modelCascade.length - 1)]
+    const timeoutSignal = AbortSignal.timeout(30_000)
+    const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
+    try {
+      const resp = await client.models.generateContent({
+        model: activeModel,
+        contents: prompt,
+        config: {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          responseSchema: COURSE_INVENTORY_SCHEMA,
+          abortSignal: requestSignal,
+          ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel)
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {})
+        }
+      })
+      raw = resp.text?.trim() || ''
+      break
+    } catch (error) {
+      if (params.signal.aborted) throw error
+      const timedOut = timeoutSignal.aborted
+      if (!timedOut && isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+        const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
+        await waitWithCountdown(waitMs, params.signal, (sec) =>
+          params.onRateLimitWait?.(sec, rateLimitWaits, MAX_RATE_LIMIT_WAITS)
+        )
+        if (params.signal.aborted) throw error
+        continue
+      }
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+        overloadAttempts += 1
+        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        if (params.signal.aborted) throw error
+        continue
+      }
+      return { courses: [] }
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as {
+      courses?: Array<{
+        name?: string
+        courseUrl?: string
+        elementId?: string
+        termLabel?: string
+        termStatus?: string
+      }>
+      coursesMenuUrl?: string
+      coursesMenuElementId?: string
+    }
+    const seen = new Set<string>()
+    const courses: DiscoveredCourseLink[] = []
+    for (const c of Array.isArray(parsed.courses) ? parsed.courses : []) {
+      const name = String(c?.name || '').trim().slice(0, 48)
+      const norm = name.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim()
+      if (!norm || norm.length < 3 || seen.has(norm)) continue
+      seen.add(norm)
+      const rawUrl = typeof c?.courseUrl === 'string' ? c.courseUrl.trim() : ''
+      const courseUrl = rawUrl && validUrls.has(rawUrl) ? rawUrl : ''
+      const rawEl = typeof c?.elementId === 'string' ? c.elementId.trim() : ''
+      const elementId = rawEl && validElIds.has(rawEl) ? rawEl : undefined
+      const termStatus: 'active' | 'past' | 'future' =
+        c?.termStatus === 'past' || c?.termStatus === 'future' ? c.termStatus : 'active'
+      const termLabel = typeof c?.termLabel === 'string' ? c.termLabel.trim().slice(0, 28) : undefined
+      courses.push({ name, courseUrl, elementId, termLabel, termStatus })
+    }
+    const menuUrl =
+      typeof parsed.coursesMenuUrl === 'string' && validUrls.has(parsed.coursesMenuUrl.trim())
+        ? parsed.coursesMenuUrl.trim()
+        : undefined
+    const menuEl =
+      typeof parsed.coursesMenuElementId === 'string' &&
+      validElIds.has(parsed.coursesMenuElementId.trim())
+        ? parsed.coursesMenuElementId.trim()
+        : undefined
+    return { courses, coursesMenuUrl: menuUrl, coursesMenuElementId: menuEl }
+  } catch {
+    return { courses: [] }
+  }
+}
+
+export interface CourseWorkspaceAnalysis {
+  location: CourseWorkLocation
+  workUrl: string
+  secondaryWorkUrl?: string
+  syllabusUrl?: string
+  workLabel: string
+  nextClickElementId?: string
+  notes: string
+  needsFollowUp: boolean
+}
+
+const COURSE_WORKSPACE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    location: {
+      type: Type.STRING,
+      enum: ['course-page', 'external', 'dashboard', 'email', 'in-person', 'unknown']
+    },
+    workUrl: {
+      type: Type.STRING,
+      description:
+        'EXACT href from <portal_links> or <interactive_elements> where this course’s primary homework/assignments live (either a course Assignments/Dropbox/Modules/Content URL OR an external courseware/LTI URL like Cengage, WebAssign, Pearson, McGraw Hill, VitalSource, Gradescope, etc.), or empty string if none.'
+    },
+    secondaryWorkUrl: {
+      type: Type.STRING,
+      description:
+        'Optional second EXACT href from <portal_links> or <interactive_elements> if this course ALSO has a separate Quizzes/Exams or Content/External Tool tab worth checking (e.g. Assignments + Quizzes, or Assignments + Content), else empty string.'
+    },
+    syllabusUrl: {
+      type: Type.STRING,
+      description:
+        'Optional EXACT href from <portal_links> or <interactive_elements> to this course’s Syllabus / Course Overview / Course Info page if visible, else empty string.'
+    },
+    workLabel: {
+      type: Type.STRING,
+      description:
+        'Short human-readable label for where work lives (e.g. "Cengage MindTap", "Course Assignments", "Modules Tab", "WebAssign", "In-Person Only").'
+    },
+    nextClickElementId: {
+      type: Type.STRING,
+      description:
+        'If reaching the assignments or launching the external homework tool requires clicking an element from <interactive_elements> (e.g. an LTI launch button or Assignments/Modules tab), put its exact ID like "E14", otherwise empty string.'
+    },
+    notes: {
+      type: Type.STRING,
+      description: '1 concise plain-English sentence describing where this class hosts its assignments.'
+    },
+    needsFollowUp: {
+      type: Type.BOOLEAN,
+      description:
+        'true if navigating to workUrl or clicking nextClickElementId should be done right now to inspect the actual assignments/deadlines (or resolve the final external URL after SSO launch).'
+    }
+  },
+  required: ['location', 'workUrl', 'workLabel', 'notes', 'needsFollowUp']
+}
+
+/**
+ * Detect whether a captured page is a real sign-in / 2FA wall (and NOT merely an LTI launch
+ * airlock page that mentions "single sign-on" in its explanatory text with a Launch button!).
+ */
+export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
+  const hay = `${scout.title} ${scout.url} ${scout.pageText.slice(0, 1200)}`.toLowerCase()
+  const hasAssignmentContent =
+    /\b(due\s|assignment|homework|quiz|module|syllabus|exam|chapter\s+\d|submit)\b/.test(hay)
+  if (hasAssignmentContent) return false
+
+  // A visible password input on a non-assignment page is a genuine login wall
+  if (scout.hasPasswordInput) return true
+
+  // Explicit 2FA / Duo / verification gate or login URL with an active form (and no external launch button)
+  const hasLaunchCue = /\b(launch|open external|load in a new|go to courseware|access tool)\b/.test(hay)
+  if (hasLaunchCue) return false
+
+  const isAuthPage =
+    /\/(login|signin|sign-in|cas\/login|idp|sso\/login|auth\/login)/i.test(scout.url) ||
+    /\b(enter your password|forgot password|verify your identity|two-factor|duo security)\b/.test(hay)
+  return isAuthPage && scout.formControlCount > 0
+}
+
+/**
+ * Universal Course Inspector (Zero vendor hardcoding):
+ * Examines a single course page + Universal Action Map to determine WHERE that course's
+ * homework actually lives — whether on a native Assignments/Modules tab, an external LTI
+ * homework platform (Cengage, WebAssign, Pearson, McGraw Hill, VitalSource, etc.), email, or in-person.
+ */
+export async function analyzeCourseWorkspace(params: {
+  apiKey: string
+  model: string
+  courseName: string
+  scout: PortalScoutSnapshot
+  actionMap: UniversalActionMap | null
+  portalDomain: string
+  signal: AbortSignal
+  onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
+}): Promise<CourseWorkspaceAnalysis> {
+  const client = new GoogleGenAI({ apiKey: params.apiKey })
+
+  const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
+  const validElIds = new Set<string>()
+  const elLines = (params.actionMap?.elements ?? [])
+    .slice(0, 90)
+    .map((e) => {
+      validElIds.add(e.id)
+      if (e.href) validUrls.add(e.href)
+      return `[${e.id}] (${e.role}) "${e.label}"${e.href ? ` -> ${e.href}` : ''}`
+    })
+    .join('\n')
+
+  const linkLines = params.scout.links
+    .slice(0, 90)
+    .map((l, i) => `[L${i + 1}] "${l.text}" -> ${l.href} (${l.context})`)
+    .join('\n')
+
+  const prompt = [
+    `You are mapping where a college student's assignments actually live for ONE class: "${params.courseName}".`,
+    `Current Page: ${params.scout.title} (${params.scout.url})`,
+    `School Portal Domain: ${params.portalDomain}`,
+    '',
+    'Rules (ZERO hardcoded school/vendor assumptions):',
+    '- Look carefully at the course syllabus/home text, sidebar navigation tabs, and outbound/LTI tool links.',
+    '- If this course mentions or links to an EXTERNAL homework/courseware platform (e.g., Cengage / MindTap / WebAssign / Pearson MyLab / McGraw Hill Connect / VitalSource / ZyBooks / ALEKS / Gradescope / TopHat / Perusall / standalone course website), ALWAYS set location="external" (even if the portal also has an Assignments tab!), copy the exact Content/launch/external URL into workUrl (or nextClickElementId if it is a button/LTI launch), put the portal Assignments tab into secondaryWorkUrl if one exists, set workLabel to the platform name, and set needsFollowUp=true.',
+    '- If assignments are already visible right here on this page, set location="course-page", workUrl to the current page URL, needsFollowUp=false.',
+    '- If assignments live under a specific tab inside this course (e.g., "Assignments", "Modules", "Coursework", "Quizzes", "Content", "Weekly Schedule"), set location="course-page", set workUrl to the primary tab (e.g. Assignments), AND if there is ALSO a separate Quizzes/Exams/Content tab worth checking, put its exact href into secondaryWorkUrl, and set needsFollowUp=true.',
+    '- Always populate syllabusUrl if a Syllabus / Course Overview / Course Info link is visible.',
+    '- NEVER pick an unrelated distractor tool (like Video Assignment / Bongo / Zoom / Library / Tutoring) when the course announcements/content point to a different platform (e.g. WebAssign / Cengage / Pearson / Gradescope).',
+    '- If the syllabus/home clearly says homework is sent via email, set location="email" and needsFollowUp=false.',
+    '- If this appears to be an in-person / attendance-only / non-homework class with no online assignments or external tools, set location="in-person" and needsFollowUp=false.',
+    '- NEVER invent URLs or element IDs.',
+    '',
+    '<interactive_elements>',
+    elLines || '(none)',
+    '</interactive_elements>',
+    '',
+    '<portal_links>',
+    linkLines || '(none)',
+    '</portal_links>',
+    '',
+    '<page_content>',
+    params.scout.pageText.slice(0, 6500),
+    '</page_content>'
+  ].join('\n')
+
+  const modelCascade = [params.model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+  )
+  let raw = ''
+  let rateLimitWaits = 0
+  let overloadAttempts = 0
+  while (true) {
+    const activeModel = modelCascade[Math.min(overloadAttempts, modelCascade.length - 1)]
+    const timeoutSignal = AbortSignal.timeout(30_000)
+    const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
+    try {
+      const resp = await client.models.generateContent({
+        model: activeModel,
+        contents: prompt,
+        config: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: COURSE_WORKSPACE_SCHEMA,
+          abortSignal: requestSignal,
+          ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel)
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {})
+        }
+      })
+      raw = resp.text?.trim() || ''
+      break
+    } catch (error) {
+      if (params.signal.aborted) throw error
+      const timedOut = timeoutSignal.aborted
+      if (!timedOut && isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+        const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
+        await waitWithCountdown(waitMs, params.signal, (sec) =>
+          params.onRateLimitWait?.(sec, rateLimitWaits, MAX_RATE_LIMIT_WAITS)
+        )
+        if (params.signal.aborted) throw error
+        continue
+      }
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+        overloadAttempts += 1
+        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        if (params.signal.aborted) throw error
+        continue
+      }
+      return {
+        location: 'course-page',
+        workUrl: params.scout.url,
+        workLabel: 'Course Page',
+        notes: 'Could not inspect deeper right now.',
+        needsFollowUp: false
+      }
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<CourseWorkspaceAnalysis>
+    const validLocs = new Set<CourseWorkLocation>([
+      'course-page',
+      'external',
+      'dashboard',
+      'email',
+      'in-person',
+      'unknown'
+    ])
+    const location: CourseWorkLocation = validLocs.has(parsed.location as CourseWorkLocation)
+      ? (parsed.location as CourseWorkLocation)
+      : 'course-page'
+    const candidateUrl = typeof parsed.workUrl === 'string' ? parsed.workUrl.trim() : ''
+    const workUrl =
+      candidateUrl && (validUrls.has(candidateUrl) || candidateUrl === params.scout.url)
+        ? candidateUrl
+        : location === 'course-page'
+          ? params.scout.url
+          : ''
+    const secUrlRaw = typeof parsed.secondaryWorkUrl === 'string' ? parsed.secondaryWorkUrl.trim() : ''
+    const secondaryWorkUrl =
+      secUrlRaw && validUrls.has(secUrlRaw) && secUrlRaw !== workUrl ? secUrlRaw : undefined
+    const sylUrlRaw = typeof parsed.syllabusUrl === 'string' ? parsed.syllabusUrl.trim() : ''
+    const syllabusUrl = sylUrlRaw && validUrls.has(sylUrlRaw) ? sylUrlRaw : undefined
+    const nextClickElementId =
+      typeof parsed.nextClickElementId === 'string' && validElIds.has(parsed.nextClickElementId.trim())
+        ? parsed.nextClickElementId.trim()
+        : undefined
+    const urlDiffers = Boolean(workUrl && workUrl.split('#')[0] !== params.scout.url.split('#')[0])
+    return {
+      location,
+      workUrl,
+      secondaryWorkUrl,
+      syllabusUrl,
+      workLabel: String(parsed.workLabel || (location === 'external' ? 'External Platform' : 'Course Page')).trim().slice(0, 42),
+      nextClickElementId,
+      notes: String(parsed.notes || '').trim(),
+      needsFollowUp: Boolean((parsed.needsFollowUp || urlDiffers) && (workUrl || nextClickElementId))
+    }
+  } catch {
+    return {
+      location: 'course-page',
+      workUrl: params.scout.url,
+      workLabel: 'Course Page',
+      notes: '',
+      needsFollowUp: false
+    }
+  }
+}
+
+export interface ExternalLaunchDecision {
+  action: 'click' | 'open-url' | 'ready' | 'login-needed' | 'stop'
+  elementId?: string
+  url?: string
+  reason: string
+}
+
+const EXTERNAL_LAUNCH_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    action: { type: Type.STRING, enum: ['click', 'open-url', 'ready', 'login-needed', 'stop'] },
+    elementId: { type: Type.STRING },
+    url: { type: Type.STRING },
+    reason: { type: Type.STRING }
+  },
+  required: ['action', 'reason']
+}
+
+/**
+ * Universal LTI / External Courseware Launch Agent (Zero vendor hardcoding):
+ * Crosses portal LTI wrapper pages and intermediate courseware/bookshelf screens
+ * (e.g. Lamaku Content -> VitalSource -> WebAssign Cengage) until reaching the live
+ * external assignments & due dates list (or pausing cleanly at a login wall).
+ */
+export async function decideExternalLaunchStep(params: {
+  apiKey: string
+  model: string
+  courseName: string
+  expectedPlatform: string
+  portalDomain: string
+  scout: PortalScoutSnapshot
+  actionMap: UniversalActionMap | null
+  signal: AbortSignal
+  onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
+}): Promise<ExternalLaunchDecision> {
+  if (isLoginWallSnapshot(params.scout) || params.actionMap?.safetyFlag) {
+    return { action: 'login-needed', reason: params.actionMap?.safetyFlag || 'Sign-in screen detected.' }
+  }
+
+  const client = new GoogleGenAI({ apiKey: params.apiKey })
+  const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
+  const validElIds = new Set<string>()
+  const elLines = (params.actionMap?.elements ?? [])
+    .slice(0, 100)
+    .map((e) => {
+      if (e.role !== 'iframe') validElIds.add(e.id)
+      if (e.href) validUrls.add(e.href)
+      return `[${e.id}] (${e.role}) "${e.label}"${e.href ? ` -> ${e.href}` : ''}`
+    })
+    .join('\n')
+
+  const prompt = [
+    `Goal: Reach the LIVE assignments & due dates screen on "${params.expectedPlatform}" for "${params.courseName}".`,
+    `Current Page: ${params.scout.title} (${params.scout.url})`,
+    `School Portal Domain: ${params.portalDomain}`,
+    '',
+    'Decide the single best next action:',
+    '- Return action="ready" ONLY if we are ALREADY on the live external platform AND actual assignments / homework / quizzes / due dates are visible on this page.',
+    '- Return action="click" + exact elementId if this is a school portal wrapper page, LTI airlock, or intermediate bookshelf/dashboard screen with a launch button/link specifically matching "' + params.expectedPlatform + '" (e.g., "Launch ' + params.expectedPlatform + '", "Open External Resource", "Load in a new window", "Go to Courseware").',
+    '- NEVER click an unrelated external tool (such as Video Assignment / Bongo / Zoom / Library / Tutoring / Help) when looking for "' + params.expectedPlatform + '"!',
+    '- Return action="open-url" + exact url if there is an external link or embedded (iframe) URL pointing to "' + params.expectedPlatform + '" that cannot be clicked directly.',
+    '- Return action="login-needed" ONLY if there is an actual password/login/2FA form blocking access — NOT merely because the page mentions "single sign-on" next to a Launch button.',
+    '- Return action="stop" if there is no launch control or external destination visible here.',
+    '- NEVER click Logout, Settings, Profile, Help, Accessibility, or Back to Home.',
+    '',
+    '<interactive_elements>',
+    elLines || '(none)',
+    '</interactive_elements>',
+    '',
+    '<page_excerpt>',
+    params.scout.pageText.slice(0, 4500),
+    '</page_excerpt>'
+  ].join('\n')
+
+  const modelCascade = [params.model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+  )
+  let raw = ''
+  let rateLimitWaits = 0
+  let overloadAttempts = 0
+  while (true) {
+    const activeModel = modelCascade[Math.min(overloadAttempts, modelCascade.length - 1)]
+    const timeoutSignal = AbortSignal.timeout(25_000)
+    const requestSignal = AbortSignal.any([params.signal, timeoutSignal])
+    try {
+      const resp = await client.models.generateContent({
+        model: activeModel,
+        contents: prompt,
+        config: {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          responseSchema: EXTERNAL_LAUNCH_SCHEMA,
+          abortSignal: requestSignal,
+          ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel)
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {})
+        }
+      })
+      raw = resp.text?.trim() || ''
+      break
+    } catch (error) {
+      if (params.signal.aborted) throw error
+      const timedOut = timeoutSignal.aborted
+      if (!timedOut && isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+        const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
+        await waitWithCountdown(waitMs, params.signal, (sec) =>
+          params.onRateLimitWait?.(sec, rateLimitWaits, MAX_RATE_LIMIT_WAITS)
+        )
+        if (params.signal.aborted) throw error
+        continue
+      }
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+        overloadAttempts += 1
+        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        if (params.signal.aborted) throw error
+        continue
+      }
+      return { action: 'stop', reason: 'Could not evaluate launch step right now.' }
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<ExternalLaunchDecision>
+    if (parsed.action === 'click' && parsed.elementId && validElIds.has(parsed.elementId)) {
+      return {
+        action: 'click',
+        elementId: parsed.elementId,
+        reason: String(parsed.reason || 'Launching external tool')
+      }
+    }
+    if (parsed.action === 'open-url' && parsed.url && validUrls.has(parsed.url)) {
+      return {
+        action: 'open-url',
+        url: parsed.url,
+        reason: String(parsed.reason || 'Opening external platform URL')
+      }
+    }
+    if (parsed.action === 'ready' || parsed.action === 'login-needed') {
+      return { action: parsed.action, reason: String(parsed.reason || '') }
+    }
+    return { action: 'stop', reason: String(parsed.reason || 'No launch link found') }
+  } catch {
+    return { action: 'stop', reason: 'Unreadable launch decision' }
+  }
+}
+
+export interface SyllabusToolRadarResult {
+  hasExternalTool: boolean
+  platformName: string
+  externalUrl?: string
+  note: string
+}
+
+const SYLLABUS_RADAR_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    hasExternalTool: { type: Type.BOOLEAN },
+    platformName: {
+      type: Type.STRING,
+      description: 'Name of external homework/quiz/lab platform mentioned (e.g. "WebAssign Cengage", "Gradescope", "Pearson MyLab", "ZyBooks"), or empty string if none.'
+    },
+    externalUrl: {
+      type: Type.STRING,
+      description: 'EXACT external href from <portal_links> if the syllabus links to it, else empty string.'
+    },
+    note: {
+      type: Type.STRING,
+      description: '1 concise plain-English sentence stating where homework lives (DO NOT extract static due dates from the syllabus).'
+    }
+  },
+  required: ['hasExternalTool', 'platformName', 'note']
+}
+
+/**
+ * Syllabus "Tool Radar" (Platform discovery ONLY — never trusts static syllabus due dates!):
+ * Checks a course's Syllabus / Overview page purely to see if homework/quizzes are hosted on
+ * an external platform that wasn't obvious on the portal home screen.
+ */
+export async function detectExternalToolFromSyllabus(params: {
+  apiKey: string
+  model: string
+  courseName: string
+  portalDomain: string
+  scout: PortalScoutSnapshot
+  signal: AbortSignal
+}): Promise<SyllabusToolRadarResult> {
+  const client = new GoogleGenAI({ apiKey: params.apiKey })
+  const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
+  const linkLines = params.scout.links
+    .slice(0, 60)
+    .map((l, i) => `[L${i + 1}] "${l.text}" -> ${l.href}`)
+    .join('\n')
+
+  const prompt = [
+    `Analyze the syllabus / course overview for "${params.courseName}" (${params.portalDomain}).`,
+    'ONLY answer one question: Does this class require students to complete graded homework, quizzes, readings, or labs on an EXTERNAL platform outside the main school portal (e.g. Cengage/WebAssign/MindTap, Pearson MyLab, McGraw Hill Connect, VitalSource, Gradescope, ZyBooks, ALEKS, TopHat, Perusall, Piazza, custom course website)?',
+    '- Do NOT extract or list assignment due dates from the syllabus (professors frequently change dates).',
+    '- Ignore Zoom links, bookstore links, university policy links, and campus tutoring links.',
+    '- NEVER invent URLs.',
+    '',
+    '<portal_links>',
+    linkLines || '(none)',
+    '</portal_links>',
+    '',
+    '<syllabus_text>',
+    params.scout.pageText.slice(0, 7000),
+    '</syllabus_text>'
+  ].join('\n')
+
+  try {
+    const resp = await client.models.generateContent({
+      model: params.model,
+      contents: prompt,
+      config: {
+        temperature: 0,
+        responseMimeType: 'application/json',
+        responseSchema: SYLLABUS_RADAR_SCHEMA,
+        abortSignal: AbortSignal.any([params.signal, AbortSignal.timeout(22_000)]),
+        ...(/gemini-(?:[3-9]|\d{2,})/.test(params.model)
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : {})
+      }
+    })
+    const raw = resp.text?.trim() || ''
+    if (!raw) return { hasExternalTool: false, platformName: '', note: '' }
+    const parsed = JSON.parse(raw) as Partial<SyllabusToolRadarResult>
+    const rawUrl = typeof parsed.externalUrl === 'string' ? parsed.externalUrl.trim() : ''
+    return {
+      hasExternalTool: Boolean(parsed.hasExternalTool && parsed.platformName?.trim()),
+      platformName: String(parsed.platformName || '').trim().slice(0, 42),
+      externalUrl: rawUrl && validUrls.has(rawUrl) ? rawUrl : undefined,
+      note: String(parsed.note || '').trim()
+    }
+  } catch {
+    return { hasExternalTool: false, platformName: '', note: '' }
+  }
+}
+

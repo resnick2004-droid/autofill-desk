@@ -1,6 +1,5 @@
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { app, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
+import { globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
+import { MissionStore } from './storage/mission-store'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_DEFAULT_HOTKEY,
@@ -184,6 +183,7 @@ export class AutoFillController {
   private readonly campusMemory = new CampusMemoryStore()
   private readonly courseMap = new CourseMapStore()
   private readonly flightRecorder = new FlightRecorder()
+  private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
   private missionTabTarget: BrowserTabTarget | null = null
   private nextMissionId = 1
@@ -656,51 +656,15 @@ export class AutoFillController {
   // Portal Autopilot — Scout, Mission Queue & Autonomous Multi-Step Runner
   // ---------------------------------------------------------------------------
 
-  private getMissionFilePath(): string {
-    return join(app.getPath('userData'), 'portal-mission.json')
-  }
-
   private loadPersistedMission(): void {
-    try {
-      const filePath = this.getMissionFilePath()
-      if (!existsSync(filePath)) return
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as PortalMissionPlan | null
-      if (!parsed || !Array.isArray(parsed.items)) return
-      const restoredItems = parsed.items.map((item) => ({
-        ...item,
-        status: item.status === 'running' ? ('pending' as const) : item.status
-      }))
-      const restoredStatus =
-        parsed.status === 'running' || parsed.status === 'scanning' || parsed.status === 'paused'
-          ? ('awaiting-approval' as const)
-          : parsed.status
-      this.mission = {
-        ...parsed,
-        status: restoredStatus,
-        currentItemId: null,
-        items: restoredItems
-      }
-      this.nextMissionId = Math.max(1, (Number(parsed.id) || 0) + 1)
-    } catch {
-      // Ignore corrupt or unreadable workload cache
-    }
+    const loaded = this.missionStore.load()
+    if (!loaded) return
+    this.mission = loaded.mission
+    this.nextMissionId = loaded.nextMissionId
   }
 
   private persistMission(): void {
-    const filePath = this.getMissionFilePath()
-    try {
-      if (!this.mission) {
-        if (existsSync(filePath)) unlinkSync(filePath)
-        return
-      }
-      // Don't overwrite a saved workload with an empty in-progress scan placeholder
-      if (this.mission.status === 'scanning' && this.mission.items.length === 0) return
-      const tmpPath = `${filePath}.tmp`
-      writeFileSync(tmpPath, JSON.stringify(this.mission, null, 2), 'utf8')
-      renameSync(tmpPath, filePath)
-    } catch {
-      // Non-fatal persistence error
-    }
+    this.missionStore.save(this.mission)
   }
 
   private broadcastMission(): void {
