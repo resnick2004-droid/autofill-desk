@@ -62,9 +62,17 @@ npm run test:autofill && npm run typecheck && npm run build:desktop
   - `apps/desktop/src/autofill/autofill.css`: `2,763` lines
   - `apps/desktop/electron/services/autofill/portal-autopilot.ts`: `2,446` lines
 
-### Target Modular Layout (In Progress on `refactor/modular-architecture`)
-- `apps/desktop/electron/services/autofill/browser/` — `types.ts`, `transport-applescript.ts`, `dom-extractor.ts`, `dom-writer.ts`, `step-submit.ts`
-- `apps/desktop/electron/services/autofill/llm-router.ts` — Provider-agnostic router (Gemini, OpenRouter, OpenAI, Anthropic + automatic failover)
-- `apps/desktop/electron/services/autofill/portal/` — `deliverable-engine.ts`, `step-navigator.ts`, `mission-dedup.ts`
-- `apps/desktop/electron/services/autofill/storage/` — `mission-store.ts`
-- `apps/desktop/src/autofill/tabs/` & `components/` — Modular React tabs (`WorkspaceTab`, `QuickFillTab`, `VoiceTab`, `SettingsTab`, `ClassMapperModal`, `MissionItemRow`)
+### After Audit (`snapshot/post-audit-2026-12-09` on `refactor/modular-architecture`)
+| Before-Audit Monolith | Before | After | Extracted Modules |
+| :--- | ---: | ---: | :--- |
+| `browser-dom.ts` | 2,767 | **5** (barrel) | `browser/types.ts` (147), `browser/transport-applescript.ts` (711), `browser/dom-extractor.ts` (807), `browser/dom-writer.ts` (661), `browser/step-submit.ts` (482) |
+| `portal-autopilot.ts` | 2,446 | **755** | `portal/types.ts` (50), `portal/page-scripts.ts` (499), `portal/mission-dedup.ts` (367), `portal/course-discovery.ts` (711), `portal/calendar-export.ts` (81), `portal/deliverable-engine.ts` (591) |
+| `AutoFillApp.tsx` | 3,533 | **2,098** | `constants.ts` (296), `components/UiPrimitives.tsx` (80), `tabs/StealthTab.tsx` (194), `tabs/VoiceTab.tsx` (512), `tabs/SettingsTab.tsx` (773) |
+| `public/campus-lab/` | 604 (17 files) | **0** (deleted) | Superseded by `scripts/mock-portal-server.ts` (983 lines, 4-archetype local sandbox) |
+| New Core Capabilities | — | Added | `llm-router.ts` (242 — Gemini/OpenRouter/OpenAI/Claude + instant 429 failover), `storage/mission-store.ts` (51), `portal/deliverable-engine.ts` (591 — `.pptx`/`.docx`/Teleprompter script + Comments-trap guard) |
+
+**Remaining Next-Pass Modularization Targets:** Extract `portal/mission-runner.ts` from `controller.ts` (currently 5,167 lines) and `tabs/WorkspaceTab.tsx` from `AutoFillApp.tsx` (currently 2,098 lines) in a fresh chat.
+
+**Instant Rollback Commands:**
+- Pre-audit exact state: `git checkout snapshot/pre-audit-2026-12-09`
+- Post-audit verified state: `git checkout snapshot/post-audit-2026-12-09`
