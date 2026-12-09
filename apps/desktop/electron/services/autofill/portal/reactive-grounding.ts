@@ -43,6 +43,8 @@ export interface ReactiveGroundingResult {
   block: string
   sources: Array<{ title: string; sourceKind: string }>
   fetchedCount: number
+  /** True if Tier 2 had to reuse and restore `tabTarget` (single-tab browser), wiping prior data-af-id tags */
+  tabReloaded?: boolean
 }
 
 const MAX_TIER1_ATTACHMENTS = 2
@@ -546,6 +548,7 @@ function selectCueMatchingLinks(
     const label = (link.text || '').trim()
     const context = (link.context || '').trim()
     if (!label || NAV_CHROME_LINK_REGEX.test(label)) continue
+    if (/^(?:home|course\s*home|overview|assignments|quizzes|exams|discussions|announcements|grades|people|modules|content|files)$/i.test(label)) continue
     if (COURSE_INDEX_LINK_REGEX.test(label) && !normalizedCues.includes(label.toLowerCase())) continue
 
     // Skip already cached URLs so we don't re-fetch them
@@ -656,6 +659,7 @@ export async function gatherReactiveCourseContext(params: {
 
   onLog?.('info', `[Grounding] ${need.reason} (cues: ${need.cues.slice(0, 4).join(', ') || 'none'})`)
   let fetchedCount = 0
+  let tabReloaded = false
 
   // Tier 1 (0 navigation hops): fetch up to 2 direct same-origin attachments from the current tab
   const tier1Targets = need.directAttachments.slice(0, MAX_TIER1_ATTACHMENTS)
@@ -851,6 +855,10 @@ export async function gatherReactiveCourseContext(params: {
         (tempTab.tabId !== tabTarget.tabId || tempTab.windowId !== tabTarget.windowId)
       ) {
         await closeBrowserTab(tempTab).catch(() => undefined)
+      } else if (tempTab && pageUrl && !signal.aborted) {
+        // Single-tab browser fallback (e.g. mock-browser): restore the assignment page cleanly
+        await navigateBrowserTabAndWait(tabTarget, pageUrl, signal, 8000).catch(() => undefined)
+        tabReloaded = true
       }
     }
   }
@@ -858,6 +866,7 @@ export async function gatherReactiveCourseContext(params: {
   const finalContext = store.retrieveRelevantContext(courseName, queryText, 8500)
   return {
     ...finalContext,
-    fetchedCount
+    fetchedCount,
+    tabReloaded
   }
 }

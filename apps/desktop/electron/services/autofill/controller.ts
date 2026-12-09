@@ -4281,8 +4281,12 @@ export class AutoFillController {
                     store: this.courseContextStore,
                     signal: taskSignal,
                     onLog: (lvl, msg) => this.log(lvl, msg)
-                  }).catch(() => ({ block: '', sources: [], fetchedCount: 0 }))
+                  }).catch(() => ({ block: '', sources: [], fetchedCount: 0, tabReloaded: false }))
                   reactiveFormContext = formGrounding.block
+                  if (formGrounding.tabReloaded && !taskSignal.aborted) {
+                    // Re-tag DOM fields after single-tab restore so data-af-id handles stay valid
+                    await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
+                  }
                 }
                 let hitRateLimit = false
                 const batchSolved = await solveDomSnapshot({
