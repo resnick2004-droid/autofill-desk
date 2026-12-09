@@ -494,10 +494,11 @@ export async function findMatchingOpenBrowserTab(
 async function waitForTabReady(
   target: BrowserTabTarget,
   signal: AbortSignal,
-  timeoutMs = 14_000
+  timeoutMs = 16_000
 ): Promise<BrowserTabTarget> {
   const deadline = Date.now() + timeoutMs
   let stableUrl = ''
+  let stableTextLen = 0
   let stableHits = 0
   let lastTitle = target.title
 
@@ -511,41 +512,72 @@ async function waitForTabReady(
       const t = setTimeout(() => {
         signal.removeEventListener('abort', onAbort)
         r()
-      }, 450)
+      }, 500)
       signal.addEventListener('abort', onAbort, { once: true })
     })
     if (signal.aborted) return target
     try {
       const stateRaw = await executeInLockedTab(
         target,
-        `JSON.stringify({ ready: document.readyState, url: window.location.href, title: document.title || '', textLen: (document.body && document.body.innerText ? document.body.innerText.trim().length : 0) })`
+        `(function(){
+  var bodyTxt = (document.body && document.body.innerText ? document.body.innerText : '').trim();
+  var hasAutoForm = !!document.querySelector('input[name="SAMLResponse"], input[name="id_token"], input[name="oauth_signature"], input[name="lti_message_type"]');
+  var hasBusy = !!document.querySelector('[aria-busy="true"], [role="progressbar"]');
+  var looksLoading = bodyTxt.length < 320 && /^(?:\\s*(?:loading|redirecting|launching|please wait|signing in|authenticating|one moment|connecting)[\\.…!\\s]*)+$/i.test(bodyTxt);
+  return JSON.stringify({
+    ready: document.readyState,
+    url: window.location.href,
+    title: document.title || '',
+    textLen: bodyTxt.length,
+    hasAutoForm: hasAutoForm,
+    isLoading: hasBusy && bodyTxt.length < 320 || looksLoading
+  });
+})()`
       )
       const parsed = JSON.parse(stateRaw) as {
         ready?: string
         url?: string
         title?: string
         textLen?: number
+        hasAutoForm?: boolean
+        isLoading?: boolean
       }
       const curUrl = parsed.url || ''
-      const isIntermediateLti = /launchlti|lti\/launch|sso\/redirect|saml/i.test(curUrl)
-      if (parsed.ready === 'complete' && curUrl && curUrl !== 'about:blank' && !isIntermediateLti) {
+      const textLen = parsed.textLen ?? 0
+      const isIntermediateLti =
+        Boolean(parsed.hasAutoForm) ||
+        /launchlti|lti\/launch|lti13|quicklink\.d2l|sso\/redirect|saml|\/wa-auth\/|\/oidc\/|\/oauth2?\/authorize|\/idp\/|\/auth\/callback/i.test(
+          curUrl
+        )
+      if (
+        parsed.ready === 'complete' &&
+        curUrl &&
+        curUrl !== 'about:blank' &&
+        !isIntermediateLti &&
+        !parsed.isLoading
+      ) {
         lastTitle = parsed.title || lastTitle
-        if (curUrl === stableUrl && (parsed.textLen ?? 0) > 40) {
+        // Wait for both URL stability AND SPA text hydration stability (avoid capturing half-rendered shells)
+        const textSettled = Math.abs(textLen - stableTextLen) <= 25
+        if (curUrl === stableUrl && textLen > 40 && textSettled) {
           stableHits += 1
           if (stableHits >= 2) {
             return { ...target, url: curUrl, title: lastTitle }
           }
         } else {
           stableUrl = curUrl
-          stableHits = (parsed.textLen ?? 0) > 40 ? 1 : 0
+          stableTextLen = textLen
+          stableHits = textLen > 40 ? 1 : 0
         }
       } else {
         stableUrl = ''
+        stableTextLen = 0
         stableHits = 0
       }
     } catch {
       // Mid-redirect (common during LTI SSO handoff) — keep polling
       stableUrl = ''
+      stableTextLen = 0
       stableHits = 0
     }
   }
@@ -588,8 +620,8 @@ export async function clickAndFollowNewTab(
       return { ok: false, target, openedNewTab: false, navigated: false }
     }
 
-    // Poll up to 4.5s for either a newly spawned tab OR same-tab navigation
-    const deadline = Date.now() + 4500
+    // Poll up to 6s for either a newly spawned tab OR same-tab navigation
+    const deadline = Date.now() + 6000
     while (!signal.aborted && Date.now() < deadline) {
       await new Promise<void>((r) => setTimeout(r, 400))
       if (signal.aborted) break
@@ -599,7 +631,7 @@ export async function clickAndFollowNewTab(
         (t) => !beforeIds.has(t.tabId) && t.url && t.url !== 'about:blank'
       )
       if (spawned) {
-        const readyTab = await waitForTabReady(spawned, signal, 11_000)
+        const readyTab = await waitForTabReady(spawned, signal, 18_000)
         return {
           ok: true,
           target: readyTab,
@@ -613,7 +645,7 @@ export async function clickAndFollowNewTab(
       try {
         const curUrl = await executeInLockedTab(target, `window.location.href`)
         if (curUrl && curUrl !== prevUrl) {
-          const readyTab = await waitForTabReady({ ...target, url: curUrl }, signal, 10_000)
+          const readyTab = await waitForTabReady({ ...target, url: curUrl }, signal, 14_000)
           return {
             ok: true,
             target: readyTab,

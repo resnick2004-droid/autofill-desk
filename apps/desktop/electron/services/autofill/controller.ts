@@ -1312,20 +1312,69 @@ export class AutoFillController {
       baseTab = nav
     }
 
-    // 3) Up to 5 universal launch hops across LTI airlocks, VitalSource wrappers & new tabs
+    // 3) Up to 6 universal launch hops across LTI airlocks, VitalSource wrappers, publisher course hubs & new tabs
     let activeExternalTab: BrowserTabTarget = baseTab
     const spawnedTabs: BrowserTabTarget[] = []
     let finalScout: PortalScoutSnapshot | null = null
     let loginNeeded = false
 
-    for (let hop = 0; hop < 5; hop++) {
+    const sleepMs = async (ms: number): Promise<void> => {
+      await new Promise<void>((r) => {
+        if (params.signal.aborted) return r()
+        const onAbort = (): void => {
+          clearTimeout(t)
+          r()
+        }
+        const t = setTimeout(() => {
+          params.signal.removeEventListener('abort', onAbort)
+          r()
+        }, ms)
+        params.signal.addEventListener('abort', onAbort, { once: true })
+      })
+    }
+
+    const captureWithRetry = async (
+      tab: BrowserTabTarget
+    ): Promise<{ target: BrowserTabTarget; scout: PortalScoutSnapshot } | null> => {
+      let cap = await captureExternalPortalScout(tab)
+      if (!cap && !params.signal.aborted) {
+        await sleepMs(1400)
+        if (!params.signal.aborted) cap = await captureExternalPortalScout(tab)
+      }
+      if (cap && !params.signal.aborted) {
+        const txt = (cap.scout.pageText || '').replace(/\[[A-Z\s&-]+\]/g, '').trim()
+        const looksSparselyHydrated =
+          txt.length < 280 ||
+          /\b(loading|redirecting|please wait|launching)\b/i.test(txt.slice(0, 220))
+        if (looksSparselyHydrated) {
+          await sleepMs(2600)
+          if (!params.signal.aborted) {
+            const refreshed = await captureExternalPortalScout(cap.target)
+            if (refreshed) cap = refreshed
+          }
+        }
+      }
+      return cap
+    }
+
+    for (let hop = 0; hop < 6; hop++) {
       if (params.signal.aborted) break
-      const cap = await captureExternalPortalScout(activeExternalTab)
-      if (!cap) break
+      const cap = await captureWithRetry(activeExternalTab)
+      if (!cap) {
+        this.log(
+          'warn',
+          `[External] ${params.courseName}: hop ${hop + 1} could not read tab ${redactUrlForTrace(activeExternalTab.url)}`
+        )
+        break
+      }
       activeExternalTab = cap.target
       finalScout = cap.scout
 
       if (isLoginWallSnapshot(cap.scout)) {
+        this.log(
+          'warn',
+          `[External] ${params.courseName}: hop ${hop + 1} sign-in wall at ${redactUrlForTrace(cap.scout.url)}`
+        )
         loginNeeded = true
         break
       }
@@ -1347,16 +1396,38 @@ export class AutoFillController {
         }
       })
 
-      if (decision.action === 'ready') break
+      if (decision.action === 'ready') {
+        this.log(
+          'info',
+          `[External] ${params.courseName}: hop ${hop + 1} ready on ${redactUrlForTrace(cap.scout.url)} (${cap.scout.pageText.length} chars, ${cap.scout.links.length} links)`
+        )
+        break
+      }
       if (decision.action === 'login-needed') {
+        this.log(
+          'warn',
+          `[External] ${params.courseName}: hop ${hop + 1} login-needed on ${redactUrlForTrace(cap.scout.url)} (${decision.reason})`
+        )
         loginNeeded = true
         break
       }
-      if (decision.action === 'stop') break
+      if (decision.action === 'stop') {
+        this.log(
+          'info',
+          `[External] ${params.courseName}: hop ${hop + 1} stopped on ${redactUrlForTrace(cap.scout.url)} (${decision.reason}; ${cap.scout.pageText.length} chars, ${cap.scout.links.length} links)`
+        )
+        break
+      }
 
       if (decision.action === 'click' && decision.elementId) {
         const clk = await clickAndFollowNewTab(activeExternalTab, decision.elementId, params.signal)
-        if (!clk.ok) break
+        if (!clk.ok) {
+          this.log(
+            'warn',
+            `[External] ${params.courseName}: hop ${hop + 1} click "${decision.elementId}" did not complete`
+          )
+          break
+        }
         if (clk.openedNewTab) {
           spawnedTabs.push(clk.target)
           activeExternalTab = clk.target
@@ -1367,18 +1438,21 @@ export class AutoFillController {
         this.log(
           'info',
           `[External] ${params.courseName}: hop ${hop + 1} clicked "${clk.label || decision.elementId}"${
-            clk.openedNewTab ? ' → followed new tab' : ''
+            clk.openedNewTab ? ` → followed new tab (${redactUrlForTrace(clk.target.url)})` : ''
           }`
         )
         continue
       }
 
       if (decision.action === 'open-url' && decision.url) {
-        const nav = await navigateBrowserTabAndWait(activeExternalTab, decision.url, params.signal, 10_000)
+        const nav = await navigateBrowserTabAndWait(activeExternalTab, decision.url, params.signal, 12_000)
         if (!nav) break
         activeExternalTab = nav
         if (activeExternalTab.tabId === baseTab.tabId) baseTab = activeExternalTab
-        this.log('info', `[External] ${params.courseName}: hop ${hop + 1} opened ${decision.url}`)
+        this.log(
+          'info',
+          `[External] ${params.courseName}: hop ${hop + 1} opened ${redactUrlForTrace(decision.url)}`
+        )
         continue
       }
       break
@@ -1386,7 +1460,7 @@ export class AutoFillController {
 
     // Re-capture final page after last hop if needed
     if (!loginNeeded && !params.signal.aborted) {
-      const cap = await captureExternalPortalScout(activeExternalTab)
+      const cap = await captureWithRetry(activeExternalTab)
       if (cap) {
         activeExternalTab = cap.target
         finalScout = cap.scout
@@ -1411,9 +1485,43 @@ export class AutoFillController {
           this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
         }
       })
+
+      // Late SPA hydration safety net: if an external platform returned 0 items on first read,
+      // wait briefly for XHR/React assignment rows to finish rendering and re-scout once if DOM grew.
+      if (plan.items.length === 0 && !params.signal.aborted) {
+        const prevLen = finalScout.pageText.length
+        await sleepMs(3000)
+        if (!params.signal.aborted) {
+          const lateCap = await captureExternalPortalScout(activeExternalTab)
+          if (lateCap && !isLoginWallSnapshot(lateCap.scout) && lateCap.scout.pageText.length > prevLen + 120) {
+            activeExternalTab = lateCap.target
+            finalScout = lateCap.scout
+            this.log(
+              'info',
+              `[External] ${params.courseName}: late SPA content arrived (${prevLen} → ${lateCap.scout.pageText.length} chars) — re-scanning…`
+            )
+            plan = await scoutPortalDashboard({
+              apiKey: params.apiKey,
+              backupApiKey: this.getBackupKey(),
+              model: params.model,
+              scout: finalScout,
+              sourceName: `${params.courseName} · ${params.expectedPlatform}`,
+              writingVoice: this.voiceStore.getProfile(),
+              pacingMode: params.pacingMode,
+              missionId: this.nextMissionId++,
+              signal: params.signal
+            })
+          }
+        }
+      }
+
       for (const item of plan.items) {
         if (!item.course || item.course.toLowerCase() === 'general') item.course = params.courseName
       }
+      this.log(
+        'info',
+        `[External] ${params.courseName}: scouted ${plan.items.length} item(s) on ${redactUrlForTrace(finalScout.url)}`
+      )
     }
 
     // Close temporary spawned LTI tabs cleanly when finished (leave open if sign-in is needed so user can log in!)
