@@ -108,6 +108,7 @@ export class CourseMapStore {
     workUrl?: string
     workLabel?: string
     enabled?: boolean
+    needsSignIn?: boolean
     notes?: string
     lastCheckedAt?: number
     lastFoundCount?: number
@@ -126,6 +127,7 @@ export class CourseMapStore {
       if (input.workUrl !== undefined) existing.workUrl = input.workUrl.trim()
       if (input.workLabel !== undefined) existing.workLabel = input.workLabel.trim()
       if (typeof input.enabled === 'boolean') existing.enabled = input.enabled
+      if (typeof input.needsSignIn === 'boolean') existing.needsSignIn = input.needsSignIn
       if (input.notes !== undefined) existing.notes = input.notes.trim() || undefined
       if (typeof input.lastCheckedAt === 'number') existing.lastCheckedAt = input.lastCheckedAt
       if (typeof input.lastFoundCount === 'number') existing.lastFoundCount = input.lastFoundCount
@@ -152,6 +154,7 @@ export class CourseMapStore {
                 ? 'School Email'
                 : 'Course Page'),
       enabled: typeof input.enabled === 'boolean' ? input.enabled : location !== 'in-person',
+      needsSignIn: input.needsSignIn ?? false,
       notes: input.notes?.trim() || undefined,
       lastCheckedAt: input.lastCheckedAt,
       lastFoundCount: input.lastFoundCount
@@ -192,6 +195,9 @@ export class CourseMapStore {
     }
     if (typeof patch.enabled === 'boolean') {
       item.enabled = patch.enabled
+    }
+    if (typeof patch.needsSignIn === 'boolean') {
+      item.needsSignIn = patch.needsSignIn
     }
     if (typeof patch.notes === 'string') {
       item.notes = patch.notes.trim() || undefined

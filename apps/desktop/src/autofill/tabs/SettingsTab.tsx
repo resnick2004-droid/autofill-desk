@@ -150,6 +150,51 @@ export function SettingsTab({
 
       {settingsTab === 'general' && (
         <>
+          {permissions && (permissions.screen !== 'granted' || !permissions.accessibility) && (
+            <section
+              className="af-card"
+              style={{
+                borderColor: 'color-mix(in srgb, var(--warn) 42%, var(--border))',
+                background: 'color-mix(in srgb, var(--warn) 8%, var(--panel))'
+              }}
+            >
+              <div className="af-card-head">
+                <h2>Permissions Needed</h2>
+                <span className="af-tag af-tag--warn">Action required</span>
+              </div>
+              {permissions.screen !== 'granted' && (
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Screen Recording</span>
+                    <small>Needed for reading visual charts, images, and non-text pages</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="af-btn af-btn--secondary"
+                    onClick={() => void api.openPermissionSettings('screen')}
+                  >
+                    Open Settings
+                  </button>
+                </div>
+              )}
+              {!permissions.accessibility && (
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Accessibility</span>
+                    <small>Needed for typing fallback on pages without direct DOM access</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="af-btn af-btn--secondary"
+                    onClick={() => void api.openPermissionSettings('accessibility')}
+                  >
+                    Open Settings
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
           <section className="af-card">
             <div className="af-card-head">
               <h2>Solving Engine</h2>
@@ -293,7 +338,7 @@ export function SettingsTab({
             <div className="af-row">
               <div className="af-row-label">
                 <span>Operating mode</span>
-                <small>Run Assignment Mode, Stealth Bookmark, or both together</small>
+                <small>Show Workspace Status Bar, Stealth Bookmark, or both together</small>
               </div>
               <div className="seg-control">
                 {(['assignment', 'stealth', 'both'] as AppOperatingMode[]).map((m) => (
@@ -303,7 +348,7 @@ export function SettingsTab({
                     className={`seg-btn ${state.operatingMode === m ? 'is-active' : ''}`}
                     onClick={() => void patchOptions({ operatingMode: m })}
                   >
-                    {m === 'assignment' ? 'Assignment' : m === 'stealth' ? 'Stealth' : 'Both'}
+                    {m === 'assignment' ? 'Workspace' : m === 'stealth' ? 'Stealth' : 'Both'}
                   </button>
                 ))}
               </div>
@@ -411,7 +456,7 @@ export function SettingsTab({
               <div className="af-row">
                 <div className="af-row-label">
                   <span>Step window aside while capturing</span>
-                  <small>Temporarily hides this dashboard during visual page scans</small>
+                  <small>Temporarily hides AutoFill Desk during visual page scans</small>
                 </div>
                 <ToggleSwitch
                   checked={state.hideWindowWhileFilling}
@@ -468,7 +513,7 @@ export function SettingsTab({
           {filteredKeybinds.some((r) => r.group === 'assignment') && (
             <section className="af-card">
               <div className="af-card-head">
-                <h2>Assignment &amp; Workspace</h2>
+                <h2>AutoFill Desk &amp; Workspace</h2>
               </div>
               <div className="kb-list">
                 {filteredKeybinds.filter((r) => r.group === 'assignment').map(renderKeybindRow)}

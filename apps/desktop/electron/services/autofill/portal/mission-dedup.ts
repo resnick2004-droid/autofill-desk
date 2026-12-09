@@ -176,15 +176,11 @@ function extractSemanticTokens(title: string, course: string): string[] {
 }
 
 function itemsReferToSameWork(a: PortalMissionItem, b: PortalMissionItem): boolean {
-  if (!coursesCouldMatch(a.course, b.course)) return false
-
-  const normA = a.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-  const normB = b.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-  if (normA === normB) return true
-
-  // Same exact non-generic URL
-  const urlA = a.url ? a.url.split('#')[0] : ''
-  const urlB = b.url ? b.url.split('#')[0] : ''
+  // Same exact non-generic direct assignment URL ALWAYS refers to the same work item
+  // (prevents duplicate tasks when a course page and home feed/to-do widget share the same link
+  // under slightly different course labels).
+  const urlA = a.url ? a.url.split('#')[0].replace(/\/+$/, '') : ''
+  const urlB = b.url ? b.url.split('#')[0].replace(/\/+$/, '') : ''
   if (
     urlA &&
     urlB &&
@@ -193,6 +189,12 @@ function itemsReferToSameWork(a: PortalMissionItem, b: PortalMissionItem): boole
   ) {
     return true
   }
+
+  if (!coursesCouldMatch(a.course, b.course)) return false
+
+  const normA = a.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const normB = b.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  if (normA === normB) return true
 
   const tokA = extractSemanticTokens(a.title, a.course)
   const tokB = extractSemanticTokens(b.title, b.course)
@@ -265,13 +267,33 @@ function mergeTwoDuplicateItems(a: PortalMissionItem, b: PortalMissionItem): Por
       : secondary.summary
   }
 
+  // When merging two duplicate items (especially exact-URL merges across pages), prefer the
+  // course name whose code actually appears in either title, summary, or URL!
+  const textEvidence = `${primary.title} ${secondary.title} ${primary.summary} ${secondary.summary} ${primary.url} ${secondary.url}`.toLowerCase()
+  const courseMentionsEvidence = (courseName: string): boolean => {
+    const norm = normalizeCourseId(courseName)
+    if (!norm || norm === 'general') return false
+    const compact = norm.replace(/\s+/g, '')
+    const dashed = norm.replace(/\s+/g, '-')
+    return (
+      textEvidence.includes(norm) ||
+      textEvidence.includes(dashed) ||
+      (compact.length >= 5 && textEvidence.includes(compact))
+    )
+  }
+  const primaryMatchesEvidence = courseMentionsEvidence(primary.course)
+  const secondaryMatchesEvidence = courseMentionsEvidence(secondary.course)
+  const bestCourse =
+    secondaryMatchesEvidence && !primaryMatchesEvidence
+      ? secondary.course
+      : primary.course && primary.course.toLowerCase() !== 'general'
+        ? primary.course
+        : secondary.course
+
   return {
     ...primary,
     id: a.id,
-    course:
-      primary.course && primary.course.toLowerCase() !== 'general'
-        ? primary.course
-        : secondary.course,
+    course: bestCourse,
     importance: bestImportance,
     dueLabel: primary.dueLabel || secondary.dueLabel,
     dueAt: primary.dueAt || secondary.dueAt,

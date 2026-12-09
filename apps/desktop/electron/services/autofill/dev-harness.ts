@@ -1,19 +1,72 @@
-import { createServer, type Server } from 'http'
+import { mkdirSync, writeFileSync } from 'fs'
+import { createServer, type IncomingMessage, type Server } from 'http'
+import { dirname } from 'path'
 import { app } from 'electron'
 import type { PortalCompletionMode } from '@copilot/shared'
+import type { HudWindowManager } from '../window'
 import type { AutoFillController } from './controller'
+import { isMockBrowserEnabled, mockBrowser } from './mock-browser'
+import type { AssignmentOverlayManager } from './overlay-window'
+import type { AutoFillWindowManager } from './window'
 
-const DEV_HARNESS_PORT = 17923
+const DEFAULT_DEV_HARNESS_PORT = 17923
+
+export interface DevHarnessDeps {
+  autofill: AutoFillController
+  autofillWindow?: AutoFillWindowManager
+  assignmentOverlay?: AssignmentOverlayManager
+  hudWindow?: HudWindowManager
+  triggerStealthCapture?: () => Promise<void>
+}
+
+function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let body = ''
+    req.on('data', (chunk) => {
+      body += String(chunk)
+    })
+    req.on('end', () => {
+      if (!body.trim()) return resolve({} as T)
+      try {
+        resolve(JSON.parse(body) as T)
+      } catch (err) {
+        reject(err)
+      }
+    })
+    req.on('error', reject)
+  })
+}
 
 /**
- * Dev-only loopback test harness (`127.0.0.1:17923`, ONLY enabled in unpacked electron-vite dev mode).
- * Lets automated test scripts inspect flight-recorder traces and trigger strictly scoped WebAssign
- * task runs inside the live Electron dev instance without manual clicking.
+ * Dev-only loopback test harness (`127.0.0.1:17923`, ONLY enabled when unpacked & dev/sim mode).
+ * Lets automated Simulated Student walkthroughs click real UI elements, capture native
+ * screenshots, drive the embedded mock browser, and inspect Flight Recorder traces.
  */
-export function startDevHarnessServer(autofill: AutoFillController): Server | null {
-  if (app.isPackaged || !process.env.ELECTRON_RENDERER_URL) return null
+export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
+  const allowDevHarness =
+    !app.isPackaged &&
+    (Boolean(process.env.ELECTRON_RENDERER_URL) || process.env.DEV_HARNESS === '1')
+  if (!allowDevHarness) return null
 
-  const server = createServer((req, res) => {
+  const { autofill, autofillWindow, assignmentOverlay, hudWindow, triggerStealthCapture } = deps
+  const port = Number(process.env.DEV_HARNESS_PORT || DEFAULT_DEV_HARNESS_PORT)
+
+  const resolveWebContents = (
+    target: 'desk' | 'overlay' | 'hud' | 'browser'
+  ): Electron.WebContents | null => {
+    switch (target) {
+      case 'desk':
+        return autofillWindow?.getWebContents() ?? null
+      case 'overlay':
+        return assignmentOverlay?.getWebContents() ?? null
+      case 'hud':
+        return hudWindow?.getWebContents() ?? null
+      case 'browser':
+        return mockBrowser.getWebContents()
+    }
+  }
+
+  const server = createServer(async (req, res) => {
     const sendJson = (code: number, body: unknown): void => {
       res.writeHead(code, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(body, null, 2))
@@ -21,50 +74,113 @@ export function startDevHarnessServer(autofill: AutoFillController): Server | nu
 
     const urlPath = (req.url || '/').split('?')[0]
 
-    if (req.method === 'GET' && urlPath === '/health') {
-      const state = autofill.getState()
-      const trace = autofill.getFlightTrace()
-      return sendJson(200, {
-        ok: true,
-        status: state.status,
-        running: state.running,
-        missionStatus: state.mission?.status ?? null,
-        items: (state.mission?.items ?? []).map((i) => ({
-          id: i.id,
-          course: i.course,
-          title: i.title,
-          status: i.status,
-          mode: i.completionMode,
-          selected: i.selected,
-          filledCount: i.filledCount ?? 0,
-          totalFields: i.totalFields ?? 0,
-          note: i.note ?? ''
-        })),
-        flightLog: trace.file
-      })
-    }
+    try {
+      if (req.method === 'GET' && urlPath === '/health') {
+        const state = autofill.getState()
+        const trace = autofill.getFlightTrace()
+        return sendJson(200, {
+          ok: true,
+          status: state.status,
+          running: state.running,
+          missionStatus: state.mission?.status ?? null,
+          mockSolver: process.env.MOCK_SOLVER === '1',
+          mockBrowser: isMockBrowserEnabled(),
+          items: (state.mission?.items ?? []).map((i) => ({
+            id: i.id,
+            course: i.course,
+            title: i.title,
+            status: i.status,
+            mode: i.completionMode,
+            selected: i.selected,
+            filledCount: i.filledCount ?? 0,
+            totalFields: i.totalFields ?? 0,
+            note: i.note ?? ''
+          })),
+          flightLog: trace.file
+        })
+      }
 
-    if (req.method === 'GET' && urlPath === '/trace') {
-      return sendJson(200, autofill.getFlightTrace())
-    }
+      if (req.method === 'GET' && urlPath === '/student/state') {
+        return sendJson(200, autofill.getState())
+      }
 
-    if (req.method === 'POST' && urlPath === '/stop') {
-      autofill.stopActiveRun()
-      return sendJson(200, { ok: true, stopped: true })
-    }
+      if (req.method === 'GET' && urlPath === '/trace') {
+        return sendJson(200, autofill.getFlightTrace())
+      }
 
-    if (req.method === 'POST' && urlPath === '/run-cengage') {
-      let body = ''
-      req.on('data', (chunk) => {
-        body += String(chunk)
-      })
-      req.on('end', () => {
-        let payload: { titleMatch?: string; mode?: PortalCompletionMode } = {}
-        try {
-          if (body.trim()) payload = JSON.parse(body)
-        } catch {
-          return sendJson(400, { ok: false, error: 'Invalid JSON body' })
+      if (req.method === 'POST' && urlPath === '/stop') {
+        autofill.stopActiveRun()
+        return sendJson(200, { ok: true, stopped: true })
+      }
+
+      if (req.method === 'POST' && urlPath === '/student/reset') {
+        const payload = await readJsonBody<{ clearKey?: boolean }>(req)
+        const state = autofill.resetForDevStudent(payload)
+        return sendJson(200, { ok: true, state })
+      }
+
+      if (req.method === 'POST' && urlPath === '/student/browser/navigate') {
+        if (!isMockBrowserEnabled()) {
+          return sendJson(400, { ok: false, error: 'MOCK_BROWSER=1 is not enabled' })
         }
+        const payload = await readJsonBody<{ url?: string }>(req)
+        if (!payload.url || !/^https?:\/\//i.test(payload.url)) {
+          return sendJson(400, { ok: false, error: 'Valid http(s) url required' })
+        }
+        const target = await mockBrowser.navigate(payload.url)
+        return sendJson(200, { ok: Boolean(target), target })
+      }
+
+      if (req.method === 'GET' && urlPath === '/student/browser/info') {
+        return sendJson(200, { ok: true, target: mockBrowser.getTarget() })
+      }
+
+      if (req.method === 'POST' && urlPath === '/student/ui') {
+        const payload = await readJsonBody<{
+          target?: 'desk' | 'overlay' | 'hud' | 'browser'
+          script?: string
+        }>(req)
+        const target = payload.target || 'desk'
+        const wc = resolveWebContents(target)
+        if (!wc) {
+          return sendJson(404, { ok: false, error: `Window "${target}" is not open` })
+        }
+        if (!payload.script) {
+          return sendJson(400, { ok: false, error: 'script is required' })
+        }
+        const result = await wc.executeJavaScript(payload.script, true)
+        return sendJson(200, { ok: true, result })
+      }
+
+      if (req.method === 'POST' && urlPath === '/student/screenshot') {
+        const payload = await readJsonBody<{
+          target?: 'desk' | 'overlay' | 'hud' | 'browser'
+          outPath?: string
+        }>(req)
+        const target = payload.target || 'desk'
+        const wc = resolveWebContents(target)
+        if (!wc) {
+          return sendJson(404, { ok: false, error: `Window "${target}" is not open` })
+        }
+        if (!payload.outPath) {
+          return sendJson(400, { ok: false, error: 'outPath is required' })
+        }
+        const image = await wc.capturePage()
+        mkdirSync(dirname(payload.outPath), { recursive: true })
+        writeFileSync(payload.outPath, image.toPNG())
+        return sendJson(200, { ok: true, outPath: payload.outPath, size: image.getSize() })
+      }
+
+      if (req.method === 'POST' && urlPath === '/student/stealth-capture') {
+        if (!triggerStealthCapture) {
+          return sendJson(400, { ok: false, error: 'Stealth capture callback unavailable' })
+        }
+        await triggerStealthCapture()
+        return sendJson(200, { ok: true })
+      }
+
+      if (req.method === 'POST' && urlPath === '/run-cengage') {
+        const payload = await readJsonBody<{ titleMatch?: string; mode?: PortalCompletionMode }>(req)
         const titleMatch = payload.titleMatch || 'CH11 H.W.'
         const mode: PortalCompletionMode = payload.mode || 'fill-and-submit'
         const prep = autofill.prepareScopedCengageTask(titleMatch, mode)
@@ -73,18 +189,22 @@ export function startDevHarnessServer(autofill: AutoFillController): Server | nu
         }
         void autofill.runMission()
         return sendJson(200, { ok: true, itemId: prep.itemId, title: prep.title })
-      })
-      return
-    }
+      }
 
-    sendJson(404, { ok: false, error: 'Not found' })
+      sendJson(404, { ok: false, error: 'Not found' })
+    } catch (err) {
+      sendJson(500, {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
   })
 
   server.on('error', (err) => {
     console.warn('[DevHarness] Could not bind loopback harness:', err.message)
   })
-  server.listen(DEV_HARNESS_PORT, '127.0.0.1', () => {
-    console.log(`[DevHarness] Loopback test harness ready on http://127.0.0.1:${DEV_HARNESS_PORT}`)
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`[DevHarness] Loopback test harness ready on http://127.0.0.1:${port}`)
   })
   return server
 }

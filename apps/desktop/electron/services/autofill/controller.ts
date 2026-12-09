@@ -1,6 +1,7 @@
+import { readFileSync } from 'fs'
 import { homedir } from 'os'
 import { join, resolve } from 'path'
-import { globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
+import { app, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
 import { detectProviderFromKey, providerDisplayName } from './llm-router'
 import {
@@ -21,6 +22,7 @@ import {
   type AutoFillOverlayState,
   type AutoFillPermissionKind,
   type AutoFillPermissions,
+  type AutoFillProgressPayload,
   type AutoFillResult,
   type AutoFillRunItem,
   type AutoFillRunRecord,
@@ -43,7 +45,9 @@ import {
   type PortalPacingMode,
   type PortalSource,
   type PortalSourceKind,
+  type QuickDeliverableRecord,
   type SilentCourseHint,
+  type StealthBookmarkTheme,
   type WritingVoiceSampleInput,
   type WritingVoiceSettingsPatch,
   type WritingVoiceTestResult
@@ -175,6 +179,14 @@ function engineTierLabel(model: string): string {
   return 'Deep Engine'
 }
 
+export interface StealthHudBridge {
+  getTheme: () => StealthBookmarkTheme
+  setTheme: (theme: StealthBookmarkTheme) => void
+  isLocked: () => boolean
+  toggleLock: () => boolean
+  loadScript: (title: string, text: string) => void
+}
+
 export class AutoFillController {
   private status: AutoFillStatus = 'idle'
   private listening = false
@@ -186,6 +198,16 @@ export class AutoFillController {
   private nextRunId = 1
   private run: AbortController | null = null
   private hudClearTimer: ReturnType<typeof setTimeout> | null = null
+  private stealthBridge: StealthHudBridge | null = null
+  private progress: AutoFillProgressPayload = {
+    active: false,
+    stage: 'idle',
+    title: '',
+    detail: '',
+    completed: 0,
+    total: 0
+  }
+  private lastDeliverable: QuickDeliverableRecord | null = null
   private readonly voiceStore = new WritingVoiceStore()
   private readonly campusMemory = new CampusMemoryStore()
   private readonly courseMap = new CourseMapStore()
@@ -294,6 +316,11 @@ export class AutoFillController {
       defaultKeybinds: { ...DEFAULT_KEYBINDS },
       stealthBookmarkLabel: settings.stealthBookmarkLabel,
       stealthBookmarkIcon: settings.stealthBookmarkIcon,
+      stealthBookmarkTheme: this.stealthBridge?.getTheme() ?? 'chrome-black',
+      stealthBookmarkLocked: this.stealthBridge?.isLocked() ?? false,
+      portalHomeUrl: settings.portalHomeUrl,
+      progress: { ...this.progress },
+      lastDeliverable: this.lastDeliverable,
       writingVoice: this.voiceStore.getProfile(),
       portalSources: settings.portalSources,
       campusMemory: this.campusMemory.getSummary(),
@@ -320,6 +347,73 @@ export class AutoFillController {
   getStealthBookmark(): HudBookmarkPayload {
     const s = this.store.getSettings()
     return { label: s.stealthBookmarkLabel, iconDataUrl: s.stealthBookmarkIcon }
+  }
+
+  setStealthHudBridge(bridge: StealthHudBridge): void {
+    this.stealthBridge = bridge
+  }
+
+  getResolvedApiKeys(): { primary: string; backup: string } {
+    return {
+      primary: this.store.getApiKey().key,
+      backup: this.store.getBackupApiKey().key
+    }
+  }
+
+  notifyStealthStateChanged(): void {
+    const payload: AutoFillStatusPayload = { status: this.status, running: this.run !== null }
+    this.window.send(AUTOFILL_CHANNELS.STATUS, payload)
+  }
+
+  setStealthTheme(theme: StealthBookmarkTheme): AutoFillState {
+    if (
+      theme === 'chrome-black' ||
+      theme === 'chrome-warm' ||
+      theme === 'chrome-light' ||
+      theme === 'transparent'
+    ) {
+      this.stealthBridge?.setTheme(theme)
+      this.notifyStealthStateChanged()
+    }
+    return this.getState()
+  }
+
+  toggleStealthLock(): AutoFillState {
+    this.stealthBridge?.toggleLock()
+    this.notifyStealthStateChanged()
+    return this.getState()
+  }
+
+  loadTeleprompterScript(input: { title: string; filePath?: string; text?: string }): AutoFillResult {
+    let formattedText = ''
+    if (input.filePath) {
+      const allowedRoot = resolve(join(homedir(), 'Documents', 'AutoFill Deliverables'))
+      const resolved = resolve(input.filePath)
+      if (!resolved.startsWith(`${allowedRoot}/`) && !resolved.startsWith(`${allowedRoot}\\`)) {
+        return { ok: false, error: 'Script file path is outside the Deliverables folder.' }
+      }
+      try {
+        const raw = readFileSync(resolved, 'utf8')
+        formattedText = formatTeleprompterText(raw)
+      } catch {
+        return { ok: false, error: 'Script file is empty or could not be read.' }
+      }
+    } else {
+      formattedText = (input.text || '').trim()
+    }
+
+    if (!formattedText) {
+      return { ok: false, error: 'Script file is empty or could not be read.' }
+    }
+
+    if (this.store.getSettings().operatingMode === 'assignment') {
+      this.saveOptions({ operatingMode: 'both' })
+    }
+
+    const scriptTitle = (input.title || '').trim() || 'Speaker Script'
+    this.stealthBridge?.loadScript(scriptTitle, formattedText)
+    this.log('info', `Loaded "${scriptTitle}" into Stealth Teleprompter.`)
+    return { ok: true }
   }
 
   isListening(): boolean {
@@ -354,8 +448,12 @@ export class AutoFillController {
 
   saveApiKey(apiKey: string): AutoFillState {
     this.store.setApiKey(apiKey)
-    const provider = apiKey.trim() ? providerDisplayName(detectProviderFromKey(apiKey)) : ''
+    const trimmed = apiKey.trim()
+    const provider = trimmed ? providerDisplayName(detectProviderFromKey(trimmed)) : ''
     this.log('success', provider ? `${provider} API key saved.` : 'Saved API key removed.')
+    if (trimmed && this.store.getSettings().operatingMode !== 'stealth' && !this.listening) {
+      this.setListening(true)
+    }
     return this.getState()
   }
 
@@ -626,7 +724,7 @@ export class AutoFillController {
       return {
         ok: false,
         state: this.getState(),
-        error: 'Add an API key under Appearance first to generate your Voice Blueprint.'
+        error: 'Add an API key under Settings → General first to generate your Voice Blueprint.'
       }
     }
     const settings = this.store.getSettings()
@@ -654,7 +752,7 @@ export class AutoFillController {
     if (!apiKey) {
       return {
         ok: false,
-        error: 'Add an API key under Appearance first to preview your writing voice.'
+        error: 'Add an API key under Settings → General first to preview your writing voice.'
       }
     }
     const settings = this.store.getSettings()
@@ -815,6 +913,53 @@ export class AutoFillController {
     this.mission = null
     this.missionPaused = false
     this.broadcastMission()
+  }
+
+  restoreMission(mission: PortalMissionPlan): PortalMissionPlan | null {
+    if (!mission || typeof mission !== 'object' || !Array.isArray(mission.items)) {
+      return null
+    }
+    this.mission = {
+      ...mission,
+      status:
+        mission.status === 'running' || mission.status === 'scanning'
+          ? 'awaiting-approval'
+          : mission.status,
+      currentItemId: null,
+      items: mission.items.map((i) => ({ ...i }))
+    }
+    this.broadcastMission()
+    return this.mission
+  }
+
+  /** Dev-only fresh-student reset for automated Simulated Student UX walkthroughs */
+  resetForDevStudent(opts?: { clearKey?: boolean }): AutoFillState {
+    if (app.isPackaged) return this.getState()
+    this.stopActiveRun()
+    this.mission = null
+    this.lastDeliverable = null
+    this.missionTabTarget = null
+    this.courseMap.clear()
+    this.campusMemory.clear()
+    this.clearHistory()
+    this.store.update({
+      portalHomeUrl: '',
+      operatingMode: 'assignment',
+      overlayPosition: 'bottom-center',
+      fillSpeed: 'smooth',
+      listenerEnabled: false
+    })
+    if (this.listening) {
+      this.setListening(false)
+    }
+    if (opts?.clearKey) {
+      this.store.setApiKey('')
+    }
+    this.broadcastMission()
+    this.syncOverlayConfig()
+    this.onModeOrListenerChanged?.('assignment', this.listening)
+    this.notifyStealthStateChanged()
+    return this.getState()
   }
 
   async exportCalendarInvite(itemId: string): Promise<{ ok: boolean; error?: string }> {
@@ -1328,6 +1473,7 @@ export class AutoFillController {
         workUrl: firstCap.scout.url,
         workLabel: this.getHostname(firstCap.scout.url) || 'External Login',
         enabled: true,
+        needsSignIn: true,
         notes: 'Sign in once on this site in Chrome/Safari so Daily Sweep can read assignments.'
       })
       return { tabTarget: activeTarget, entry, plan: null }
@@ -1391,6 +1537,7 @@ export class AutoFillController {
         workUrl: finalScout.url,
         workLabel: analysis.workLabel || finalHost || 'External Platform',
         enabled: true,
+        needsSignIn: true,
         notes: 'Sign in once on this external platform in Chrome/Safari to sync assignments.'
       })
       return { tabTarget: activeTarget, entry, plan: null }
@@ -1744,6 +1891,9 @@ export class AutoFillController {
 
       const activeTab = captured.target
       this.missionTabTarget = activeTab
+      if (/^https?:\/\//i.test(captured.scout.url) && !isLoginWallSnapshot(captured.scout)) {
+        this.store.update({ portalHomeUrl: captured.scout.url })
+      }
       const actionMap = await captureBrowserUniversalActionMap(activeTab)
 
       this.setStatus('thinking')
@@ -1851,6 +2001,9 @@ export class AutoFillController {
       const portalUrl = captured.scout.url
       const portalDomain = this.getHostname(portalUrl)
       this.missionTabTarget = activeTab
+      if (/^https?:\/\//i.test(portalUrl) && !isLoginWallSnapshot(captured.scout)) {
+        this.store.update({ portalHomeUrl: portalUrl })
+      }
 
       this.setStatus('thinking')
       let combined: PortalMissionPlan = await scoutPortalDashboard({
@@ -2100,7 +2253,7 @@ export class AutoFillController {
     }
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Appearance first.' }
+      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Settings → General first.' }
     }
 
     const existing = input.courseId
@@ -2221,7 +2374,7 @@ export class AutoFillController {
     }
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, mission: this.mission, error: 'Add an API key under Appearance first.' }
+      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → General first.' }
     }
 
     const settings = this.store.getSettings()
@@ -2235,11 +2388,63 @@ export class AutoFillController {
       this.emitHud('Daily Sweep…', 'working')
       this.emitOverlay('reading', 'Daily Sweep · Reading dashboard', 'Checking your portal & mapped classes', 0, 1, true)
 
-      const captured = await captureExternalPortalScout()
+      const savedHomeUrl = settings.portalHomeUrl
+      let captured = await captureExternalPortalScout()
+      if (!captured && savedHomeUrl && !run.signal.aborted) {
+        this.log('info', `[Daily Sweep] Opening saved portal home (${this.getHostname(savedHomeUrl)})…`)
+        void shell.openExternal(savedHomeUrl)
+        await delay(1500, run.signal)
+        if (!run.signal.aborted) {
+          captured = await captureExternalPortalScout()
+        }
+      }
       if (!captured) {
         const msg = 'Open your school portal in Chrome, Safari, Brave, Edge, or Arc first.'
         this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
         return { ok: false, mission: this.mission, error: msg }
+      }
+
+      if (savedHomeUrl && !run.signal.aborted) {
+        const cleanComparable = (u: string): string => u.split('#')[0].replace(/\/+$/, '').toLowerCase()
+        const activeClean = cleanComparable(captured.scout.url)
+        const savedClean = cleanComparable(savedHomeUrl)
+        const activeHost = this.getHostname(captured.scout.url)
+        const savedHost = this.getHostname(savedHomeUrl)
+        if (savedClean && activeClean && activeClean !== savedClean) {
+          let portalTab: BrowserTabTarget | null = null
+          try {
+            const openTabs = await listBrowserWindowTabs(
+              captured.target.appName,
+              captured.target.engine,
+              captured.target.windowId
+            )
+            const exactPortalTab = openTabs.find((t) => cleanComparable(t.url) === savedClean)
+            const sameHostTab = openTabs.find((t) => this.getHostname(t.url) === savedHost)
+            if (exactPortalTab) {
+              portalTab = exactPortalTab
+            } else if (sameHostTab) {
+              portalTab =
+                (await navigateBrowserTabAndWait(sameHostTab, savedHomeUrl, run.signal, 10_000)) ??
+                sameHostTab
+            } else {
+              portalTab =
+                (await openNewBrowserTab(captured.target, savedHomeUrl, run.signal)) ??
+                (await navigateBrowserTabAndWait(captured.target, savedHomeUrl, run.signal, 10_000))
+            }
+          } catch {
+            portalTab = await navigateBrowserTabAndWait(captured.target, savedHomeUrl, run.signal, 10_000)
+          }
+          if (portalTab && !run.signal.aborted) {
+            const reCap = await captureExternalPortalScout(portalTab)
+            if (reCap) {
+              this.log(
+                'info',
+                `[Daily Sweep] Returned from ${activeHost || 'active tab'} to saved portal home (${savedHost}).`
+              )
+              captured = reCap
+            }
+          }
+        }
       }
 
       let activeTab = captured.target
@@ -2335,12 +2540,18 @@ export class AutoFillController {
           subPlan = extRes.plan
           if (extRes.loginNeeded) {
             this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — left tab open for you.`)
-          } else if (dest.courseId && extRes.reachedUrl) {
-            const reachedHost = this.getHostname(extRes.reachedUrl)
-            const portalHost = this.getHostname(startUrl)
-            if (reachedHost && reachedHost !== portalHost) {
-              this.courseMap.update(dest.courseId, { workUrl: extRes.reachedUrl })
+            if (dest.courseId) {
+              this.courseMap.update(dest.courseId, { needsSignIn: true })
             }
+          } else if (dest.courseId) {
+            const reachedHost = extRes.reachedUrl ? this.getHostname(extRes.reachedUrl) : ''
+            const portalHost = this.getHostname(startUrl)
+            this.courseMap.update(dest.courseId, {
+              needsSignIn: false,
+              ...(reachedHost && reachedHost !== portalHost && extRes.reachedUrl
+                ? { workUrl: extRes.reachedUrl }
+                : {})
+            })
           }
         } else {
           const nav = await navigateBrowserTabAndWait(activeTab, dest.url, run.signal)
@@ -2353,6 +2564,9 @@ export class AutoFillController {
 
           if (isLoginWallSnapshot(subCap.scout)) {
             this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — skipped cleanly.`)
+            if (dest.courseId) {
+              this.courseMap.update(dest.courseId, { needsSignIn: true })
+            }
             continue
           }
 
@@ -2386,6 +2600,7 @@ export class AutoFillController {
             name: dest.courseName || dest.label,
             portalDomain: this.getHostname(startUrl),
             location: this.courseMap.findById(dest.courseId)?.location ?? 'external',
+            needsSignIn: false,
             lastCheckedAt: Date.now(),
             lastFoundCount: subPlan.items.length
           })
@@ -2601,7 +2816,7 @@ export class AutoFillController {
       return {
         ok: false,
         mission: this.mission,
-        error: 'Add an API key under Appearance first.'
+        error: 'Add an API key under Settings → General first.'
       }
     }
 
@@ -2654,6 +2869,14 @@ export class AutoFillController {
 
       const { target: tabTarget, scout } = captured
       this.missionTabTarget = tabTarget
+      if (
+        !opts?.merge &&
+        /^https?:\/\//i.test(scout.url) &&
+        !isLoginWallSnapshot(scout) &&
+        (looksLikePortalDashboard(null, scout) || !this.store.getSettings().portalHomeUrl)
+      ) {
+        this.store.update({ portalHomeUrl: scout.url })
+      }
 
       this.setStatus('thinking')
       this.emitHud('Organizing queue…', 'working')
@@ -2771,7 +2994,7 @@ export class AutoFillController {
     }
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, mission: this.mission, error: 'Add an API key under Appearance first.' }
+      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → General first.' }
     }
 
     const settings = this.store.getSettings()
@@ -2981,7 +3204,7 @@ export class AutoFillController {
 
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      this.fail('No API key configured — add one under Appearance.', 'No API key')
+      this.fail('No API key configured — add one under Settings → General.', 'No API key')
       return
     }
 
@@ -3102,23 +3325,32 @@ export class AutoFillController {
           const isExternalCourse = mappedCourse?.location === 'external'
 
           if (isExternalUrl || isExternalCourse) {
-            const matchedExtTab = await findMatchingOpenBrowserTab(anchorTab, {
-              workUrl: isExternalUrl ? item.url : mappedCourse?.workUrl,
-              workLabel: mappedCourse?.workLabel || item.sourceName || item.course,
-              excludePortalDomain: portalHost
-            })
-            if (matchedExtTab) {
-              const itemPath = getUrlPath(effectiveUrl)
-              const extPath = getUrlPath(matchedExtTab.url)
-              if (!isExternalUrl || (itemPath && itemPath === extPath)) {
-                effectiveUrl = matchedExtTab.url
-                this.log(
-                  'info',
-                  `[Autopilot] Routing "${item.title}" to signed-in external site (${this.getHostname(matchedExtTab.url)}).`
-                )
+            // Only override item.url with the course's external workUrl when item.url is missing
+            // or points to a generic course/portal home page — NEVER clobber a direct in-portal
+            // quiz, dropbox, wizard, or assignment URL!
+            const itemPath = getUrlPath(effectiveUrl)
+            const isDirectPortalTask =
+              !isExternalUrl &&
+              Boolean(effectiveUrl) &&
+              !/\/(home|dashboard|course\/[^/]+)\/?$/i.test(itemPath)
+            if (!isDirectPortalTask) {
+              const matchedExtTab = await findMatchingOpenBrowserTab(anchorTab, {
+                workUrl: isExternalUrl ? item.url : mappedCourse?.workUrl,
+                workLabel: mappedCourse?.workLabel || item.sourceName || item.course,
+                excludePortalDomain: portalHost
+              })
+              if (matchedExtTab) {
+                const extPath = getUrlPath(matchedExtTab.url)
+                if (!isExternalUrl || (itemPath && itemPath === extPath)) {
+                  effectiveUrl = matchedExtTab.url
+                  this.log(
+                    'info',
+                    `[Autopilot] Routing "${item.title}" to signed-in external site (${this.getHostname(matchedExtTab.url)}).`
+                  )
+                }
+              } else if (!isExternalUrl && mappedCourse?.workUrl) {
+                effectiveUrl = mappedCourse.workUrl
               }
-            } else if (!isExternalUrl && mappedCourse?.workUrl) {
-              effectiveUrl = mappedCourse.workUrl
             }
           }
 
@@ -3196,11 +3428,21 @@ export class AutoFillController {
             continue
           }
 
-          // 3) Universal Observe -> Decide -> Act gate & launch loop (up to 3 hops:
-          //    e.g. click assignment on WebAssign list -> Start Assignment -> questions)
-          for (let launchHop = 0; launchHop < 3; launchHop++) {
+          // 3) Universal Observe -> Decide -> Act gate & launch loop (up to 4 hops:
+          //    e.g. click assignment on WebAssign list -> Start Quiz -> Confirm & Start -> questions)
+          const clickedLaunchIds = new Set<string>()
+          for (let launchHop = 0; launchHop < 4; launchHop++) {
             if (taskSignal.aborted) break
             const initialSnap = await recaptureBrowserDomSnapshot(activeTab)
+            if (initialSnap) {
+              // Safety promotion: if this page is ALREADY a proctored exam or non-form deliverable
+              // (video recording / file dropbox), break immediately before touching any gate button!
+              const preDeliv = detectDeliverablePage(initialSnap, {
+                titleHint: item.title,
+                itemTypeHint: item.itemType
+              })
+              if (preDeliv.isDeliverablePage) break
+            }
             const hasRealQuestionPage =
               Boolean(initialSnap) &&
               ((initialSnap!.stepSubmitGroups?.length ?? 0) > 0 ||
@@ -3243,20 +3485,26 @@ export class AutoFillController {
               break
             }
             if (preDecision.action === 'click' && preDecision.elementId) {
+              const targetEl = preActionMap.elements.find((e) => e.id === preDecision.elementId)
+              const clickSig = `${activeTab.url}|${preDecision.elementId}|${targetEl?.label || ''}`
+              if (clickedLaunchIds.has(clickSig)) break
+              clickedLaunchIds.add(clickSig)
               const prevTab = activeTab
               const clk = await clickAndFollowNewTab(activeTab, preDecision.elementId, taskSignal)
-              if (clk.ok && (clk.navigated || clk.openedNewTab)) {
-                activeTab = clk.target
-                // If an intermediate dedicated launch tab spawned a real assignment child tab, close the empty launch tab
-                if (
-                  clk.openedNewTab &&
-                  openedDedicatedTab &&
-                  prevTab.tabId !== anchorTab.tabId &&
-                  prevTab.tabId !== activeTab.tabId
-                ) {
-                  await closeBrowserTab(prevTab)
+              if (clk.ok) {
+                if (clk.navigated || clk.openedNewTab) {
+                  activeTab = clk.target
+                  // If an intermediate dedicated launch tab spawned a real assignment child tab, close the empty launch tab
+                  if (
+                    clk.openedNewTab &&
+                    openedDedicatedTab &&
+                    prevTab.tabId !== anchorTab.tabId &&
+                    prevTab.tabId !== activeTab.tabId
+                  ) {
+                    await closeBrowserTab(prevTab)
+                  }
+                  if (clk.openedNewTab) openedDedicatedTab = true
                 }
-                if (clk.openedNewTab) openedDedicatedTab = true
                 this.log(
                   'info',
                   `[Autopilot] Universal agent clicked "${clk.label || preDecision.elementId}" (${preDecision.reason})`
@@ -3328,24 +3576,56 @@ export class AutoFillController {
               break
             }
 
-            // Universal Deliverable Guard: NEVER type a project/presentation/paper into a Dropbox "Comments" box!
-            // Instead, read the rubric and generate real local .pptx / .docx / Teleprompter Speaker Script files.
+            // Universal Deliverable & Proctored-Exam Safety Guard:
+            // - NEVER touch or launch a Proctored / LockDown Browser exam — promote to student-only and prepare a study guide.
+            // - NEVER type a project/presentation/video/paper into a Dropbox "Comments" box — generate real local files instead.
             if (step === 1) {
               const deliv = detectDeliverablePage(snapshot, {
                 titleHint: item.title,
                 itemTypeHint: item.itemType
               })
               if (deliv.isDeliverablePage) {
-                this.log('info', `[Autopilot] ${deliv.reason} Building deliverable files for ${item.title}…`)
-                this.setStatus('thinking')
-                this.emitOverlay(
-                  'solving',
-                  `Task ${tIdx + 1}/${totalTasks} · Building ${deliv.kind}`,
-                  `Generating ready-to-upload files for ${item.title} (Comments box untouched)…`,
-                  0,
-                  1,
-                  true
-                )
+                const isStudyGuide = deliv.kind === 'study-guide' || deliv.isProctoredExam
+                if (isStudyGuide) {
+                  item.workLane = 'student-only'
+                  item.appPartHint = 'Prepared study guide & formula sheet'
+                  item.studentPartHint = 'Take proctored exam personally'
+                  this.log(
+                    'warn',
+                    `[Autopilot] ${deliv.reason} Proctored exam page left untouched — generating study guide for ${item.title}…`
+                  )
+                  this.setStatus('thinking')
+                  this.emitOverlay(
+                    'solving',
+                    `Task ${tIdx + 1}/${totalTasks} · Preparing study guide`,
+                    `Proctored exam untouched — building study guide & formulas for ${item.title}…`,
+                    0,
+                    1,
+                    true
+                  )
+                } else {
+                  item.workLane = 'copilot-prep'
+                  if (deliv.kind === 'video-script') {
+                    item.appPartHint = 'Prepared Teleprompter script & cue sheet'
+                    item.studentPartHint = 'Record video/audio & upload file'
+                  } else if (deliv.kind === 'presentation' || deliv.kind === 'mixed') {
+                    item.appPartHint = 'Built .pptx slides & Teleprompter script'
+                    item.studentPartHint = 'Review slides, present or record & upload'
+                  } else {
+                    item.appPartHint = 'Drafted formatted .docx paper & citations'
+                    item.studentPartHint = 'Review draft & upload final file'
+                  }
+                  this.log('info', `[Autopilot] ${deliv.reason} Building deliverable files for ${item.title}…`)
+                  this.setStatus('thinking')
+                  this.emitOverlay(
+                    'solving',
+                    `Task ${tIdx + 1}/${totalTasks} · Building ${deliv.kind}`,
+                    `Generating ready-to-use files for ${item.title} (Comments box untouched)…`,
+                    0,
+                    1,
+                    true
+                  )
+                }
                 const built = await generateDeliverableFromPage({
                   apiKey,
                   backupApiKey: this.store.getBackupApiKey().key || undefined,
@@ -3362,13 +3642,17 @@ export class AutoFillController {
                 item.filledCount = built.files.length
                 item.totalFields = built.files.length
                 const labels = built.files.map((f) => f.label).join(' + ')
-                item.note = `Prepared ${labels || 'deliverable'} — review${
-                  deliv.requiresRecording ? ', record presentation,' : ''
-                } & upload manually (Comments box untouched).`
+                item.note = isStudyGuide
+                  ? `Proctored exam left untouched — prepared ${labels || 'study guide'} for your personal exam.`
+                  : `Prepared ${labels || 'deliverable'} — review${
+                      deliv.requiresRecording ? ', record presentation,' : ''
+                    } & upload manually (Comments box untouched).`
                 this.broadcastMission()
                 this.flightRecorder.record('deliverable_built', {
                   title: item.title,
                   kind: built.kind,
+                  workLane: item.workLane,
+                  proctoredUntouched: isStudyGuide,
                   files: built.files.map((f) => f.label)
                 })
                 break
@@ -3877,6 +4161,9 @@ export class AutoFillController {
                     heading: g.heading.slice(0, 48)
                   }))
                 })
+                // All per-question blocks on this page have already been handled — do NOT fall
+                // through to generic post-solve clicking (which would re-click a clean Submit button!).
+                break
               }
             }
 
@@ -3921,11 +4208,30 @@ export class AutoFillController {
                   )
                   if (
                     item.completionMode === 'fill-and-submit' &&
-                    /submit\s+(assignment|quiz|exam|all)|turn\s+in|finish/i.test(
+                    /submit\s+(assignment|quiz|exam|all|problem\s+set)|turn\s+in|finish|complete\s+module|post\s+reply|publish\s+post|confirm\s+submission/i.test(
                       `${clk.label || ''} ${nextDecision.reason}`
                     )
                   ) {
+                    // Handle two-step confirmation modals (e.g. "Confirm Submission") universally
+                    await delay(450, taskSignal)
+                    const confirmMap = await captureBrowserUniversalActionMap(activeTab)
+                    const confirmEl = confirmMap?.elements.find((e) =>
+                      /\b(confirm\s+(submission|submit|and\s+submit|&?\s*submit)|yes,?\s*submit)\b/i.test(e.label)
+                    )
+                    if (confirmEl) {
+                      const confirmClk = await clickBrowserNavElement(activeTab, confirmEl.id, taskSignal)
+                      if (confirmClk.ok) {
+                        activeTab = { ...activeTab, url: confirmClk.url }
+                        this.log(
+                          'info',
+                          `[Autopilot] Confirmed submission via "${confirmClk.label || confirmEl.id}".`
+                        )
+                      }
+                    }
                     submittedFinal = true
+                    // Allow async SPA fetch() submission requests to finish before navigating away
+                    await delay(450, taskSignal)
+                    break
                   }
                   await delay(pacing === 'human' ? 1400 : 750, taskSignal)
                   continue
@@ -3948,7 +4254,10 @@ export class AutoFillController {
             continue
           }
 
-          if (item.status !== 'flagged') {
+          if (item.deliverable && item.deliverable.files.length > 0) {
+            item.status = 'ready-review'
+            completedTasks += 1
+          } else if (item.status !== 'flagged') {
             if (taskFilled === 0 && taskTotal === 0 && submittedStepsCount === 0) {
               item.status = 'flagged'
               item.note = openedDedicatedTab
@@ -4147,7 +4456,7 @@ export class AutoFillController {
     const settings = this.store.getSettings()
 
     if (!apiKey) {
-      this.fail('No API key configured — add one under Appearance.', 'No API key')
+      this.fail('No API key configured — add one under Settings → General.', 'No API key')
       return
     }
 
@@ -4177,6 +4486,21 @@ export class AutoFillController {
 
         if (domResult.ok) {
           const { snapshot } = domResult
+          const deliv = detectDeliverablePage(snapshot)
+          const hasActualFileInput = Boolean(
+            (snapshot as DomPageSnapshot & { hasFileUpload?: boolean }).hasFileUpload
+          )
+          if (
+            deliv.isDeliverablePage &&
+            (deliv.isProctoredExam ||
+              deliv.kind === 'study-guide' ||
+              deliv.kind === 'video-script' ||
+              hasActualFileInput ||
+              snapshot.fields.length > 0)
+          ) {
+            await this.runQuickDeliverable(snapshot, deliv, apiKey, settings, run)
+            return
+          }
           if (snapshot.fields.length > 3) {
             await this.runDomFill(snapshot, apiKey, settings, run)
             return
@@ -4199,6 +4523,10 @@ export class AutoFillController {
             } else {
               await this.scanPortal(captured)
             }
+            return
+          }
+          if (deliv.isDeliverablePage) {
+            await this.runQuickDeliverable(snapshot, deliv, apiKey, settings, run)
             return
           }
           if (snapshot.fields.length > 0 || snapshot.totalControlsOnPage > 0) {
@@ -4551,6 +4879,88 @@ export class AutoFillController {
       this.unregisterAbortKey()
       this.run = null
       if (hideWindow) this.window.showInactive()
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  private async runQuickDeliverable(
+    snapshot: DomPageSnapshot,
+    deliv: ReturnType<typeof detectDeliverablePage>,
+    apiKey: string,
+    settings: ReturnType<AutoFillConfigStore['getSettings']>,
+    run: AbortController
+  ): Promise<void> {
+    try {
+      const isStudyGuide = deliv.kind === 'study-guide' || deliv.isProctoredExam
+      this.log(
+        isStudyGuide ? 'warn' : 'info',
+        isStudyGuide
+          ? `[Quick-Fill] ${deliv.reason} Proctored exam left untouched — preparing Study Guide & Quick-Review Cues…`
+          : `[Quick-Fill] ${deliv.reason} Building deliverable files…`
+      )
+      this.setStatus('thinking')
+      this.emitHud(isStudyGuide ? 'Study guide…' : `Building ${deliv.kind}…`, 'working')
+      this.emitOverlay(
+        'solving',
+        isStudyGuide ? 'Preparing study guide' : 'Building deliverable',
+        isStudyGuide
+          ? 'Proctored exam untouched — building study guide & formulas…'
+          : 'Generating ready-to-use files (Comments box untouched)…',
+        0,
+        1,
+        true
+      )
+      const built = await generateDeliverableFromPage({
+        apiKey,
+        backupApiKey: this.store.getBackupApiKey().key || undefined,
+        course: '',
+        assignmentTitle: snapshot.title || 'Assignment Deliverable',
+        detection: deliv,
+        snapshot,
+        writingVoice: this.voiceStore.getProfile(),
+        userContext: settings.profile,
+        signal: run.signal
+      })
+      if (run.signal.aborted) return
+
+      const title = snapshot.title || 'Assignment Deliverable'
+      this.lastDeliverable = {
+        title,
+        course: '',
+        summary: built,
+        createdAt: Date.now()
+      }
+      const labels = built.files.map((f) => f.label).join(' + ')
+      this.flightRecorder.record('deliverable_built', {
+        source: 'quick-fill',
+        title,
+        kind: built.kind,
+        proctoredUntouched: isStudyGuide,
+        files: built.files.map((f) => f.label)
+      })
+      this.log(
+        'success',
+        isStudyGuide
+          ? `[Quick-Fill] Study guide ready (${labels || built.kind}) → ${built.folderPath} (proctored exam page left untouched).`
+          : `[Quick-Fill] Deliverable ready (${labels || built.kind}) → ${built.folderPath} (Comments box untouched).`
+      )
+      this.emitHud(isStudyGuide ? 'Study guide ready' : 'Deliverable ready', 'success', 4500)
+      this.emitOverlay(
+        'done',
+        isStudyGuide ? 'Study guide ready' : 'Deliverable ready',
+        labels || 'Ready-to-use files saved to Documents/AutoFill Deliverables',
+        built.files.length,
+        built.files.length,
+        false,
+        9000,
+        { label: 'Open Folder', path: built.folderPath }
+      )
+    } catch (error) {
+      if (run.signal.aborted) return
+      this.fail(describeError(error, settings.model), shortHudError(error))
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
     }
   }
@@ -5059,8 +5469,19 @@ export class AutoFillController {
     completed: number,
     total: number,
     running: boolean,
-    autoHideMs?: number
+    autoHideMs?: number,
+    action?: { label: string; path: string }
   ): void {
+    this.progress = {
+      active: running,
+      stage,
+      title,
+      detail,
+      completed,
+      total
+    }
+    this.window.send(AUTOFILL_CHANNELS.PROGRESS, { ...this.progress })
+
     const settings = this.store.getSettings()
     if (settings.operatingMode === 'stealth') return
     this.overlay.update(
@@ -5072,7 +5493,9 @@ export class AutoFillController {
         total,
         accent: settings.accent,
         theme: settings.theme,
-        running
+        running,
+        actionLabel: action?.label,
+        actionPath: action?.path
       },
       autoHideMs
     )
@@ -5104,6 +5527,17 @@ export class AutoFillController {
 
   private setStatus(status: AutoFillStatus): void {
     this.status = status
+    if (!this.run && this.progress.active && (status === 'idle' || status === 'listening' || status === 'error')) {
+      this.progress = {
+        active: false,
+        stage: status === 'error' ? 'error' : 'idle',
+        title: '',
+        detail: '',
+        completed: 0,
+        total: 0
+      }
+      this.window.send(AUTOFILL_CHANNELS.PROGRESS, { ...this.progress })
+    }
     const payload: AutoFillStatusPayload = { status, running: this.run !== null }
     this.window.send(AUTOFILL_CHANNELS.STATUS, payload)
   }
@@ -5122,13 +5556,13 @@ function describeError(error: unknown, model: string): string {
   const raw = error instanceof Error ? error.message : String(error)
   const lower = raw.toLowerCase()
   if ((error instanceof Error && error.name === 'TimeoutError') || lower.includes('timed out') || lower.includes('timeout')) {
-    return `${tier} timed out — retry or switch solver profile under Appearance.`
+    return `${tier} timed out — retry or switch solver profile under Settings → General.`
   }
   if (lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
-    return 'API key was rejected — check your key under Appearance.'
+    return 'API key was rejected — check your key under Settings → General.'
   }
   if (lower.includes('404') || (lower.includes('model') && lower.includes('not found'))) {
-    return `${tier} isn't available right now — switch solver profile under Appearance.`
+    return `${tier} isn't available right now — switch solver profile under Settings → General.`
   }
   if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand')) {
     return `${tier} is overloaded right now — wait a moment and try again.`
@@ -5164,4 +5598,32 @@ function shortHudError(error: unknown): string {
 function preview(value: string): string {
   const single = value.replace(/\s+/g, ' ')
   return single.length > 48 ? `"${single.slice(0, 45)}…"` : `"${single}"`
+}
+
+function formatTeleprompterText(raw: string): string {
+  let text = raw.replace(/\r\n/g, '\n')
+  // Slide-First Teleprompter Formatting: strip the top-level # Title, subtitle, and preamble
+  // before the first "## Slide 1" / "## Segment 1" / "## Part 1" heading so the 152px Stealth
+  // Bookmark HUD opens immediately on spoken words instead of truncating the document title.
+  const firstCueMatch = text.match(/^#{1,6}\s+(?:slide|segment|part)\s+\d+\b/im)
+  if (firstCueMatch && typeof firstCueMatch.index === 'number') {
+    text = text.slice(firstCueMatch.index)
+  } else {
+    text = text
+      .replace(/^\s*#\s+[^\n]+\n*/m, '')
+      .replace(/^\s*(?:_[^_\n]+_|\*[^*\n]+\*)\s*\n*/m, '')
+      .replace(/^\s*---+\s*\n*/m, '')
+  }
+
+  return text
+    .replace(/^#{1,6}\s+(.+)$/gm, (_match, heading: string) => `[${heading.trim()}]`)
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/\*(.+?)\*/g, '$1')
+    .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?;:]|$)/gm, '$1$2')
+    .replace(/\*/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }

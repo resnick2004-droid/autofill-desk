@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, type Schema } from '@google/genai'
+import { isMockSolverEnabled, mockGenerateStructuredJson } from './mock-solver'
 import { isRateLimitError, isTransientOverload } from './rate-limit'
 
 export type LlmProvider = 'gemini' | 'openrouter' | 'openai' | 'anthropic'
@@ -344,6 +345,9 @@ async function dispatchSingleProvider(
  * Provider-agnostic JSON generation with automatic Primary -> Backup failover on 429/503!
  */
 export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJsonResponse> {
+  if (isMockSolverEnabled()) {
+    return mockGenerateStructuredJson(req)
+  }
   const primaryKey = req.apiKey.trim()
   const backupKey = (req.backupApiKey || '').trim()
   const primaryProvider = detectProviderFromKey(primaryKey)

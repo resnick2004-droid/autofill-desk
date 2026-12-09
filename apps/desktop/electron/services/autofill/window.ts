@@ -1,5 +1,5 @@
 import { join } from 'path'
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, screen, shell } from 'electron'
 
 /**
  * The AutoFill Desk settings window: a normal, visible, focusable app window
@@ -48,6 +48,11 @@ export class AutoFillWindowManager {
     return Boolean(this.win && !this.win.isDestroyed() && this.win.isVisible() && !this.win.isMinimized())
   }
 
+  getWebContents(): Electron.WebContents | null {
+    if (!this.win || this.win.isDestroyed()) return null
+    return this.win.webContents
+  }
+
   send<T>(channel: string, payload?: T): void {
     if (!this.win || this.win.isDestroyed()) return
     if (payload === undefined) this.win.webContents.send(channel)
@@ -57,13 +62,17 @@ export class AutoFillWindowManager {
   private ensure(): BrowserWindow {
     if (this.win && !this.win.isDestroyed()) return this.win
 
+    const isSideBySideSim = !app.isPackaged && process.env.MOCK_BROWSER === '1' && process.env.MOCK_BROWSER_HEADLESS !== '1'
+    const wa = isSideBySideSim ? screen.getPrimaryDisplay().workArea : null
     const win = new BrowserWindow({
-      width: 960,
-      height: 680,
+      width: isSideBySideSim && wa ? Math.min(860, Math.max(780, Math.round(wa.width * 0.46))) : 960,
+      height: isSideBySideSim && wa ? Math.min(820, Math.max(620, Math.round(wa.height * 0.86))) : 680,
+      ...(isSideBySideSim && wa
+        ? { x: wa.x + 16, y: wa.y + Math.round((wa.height - Math.min(820, Math.max(620, Math.round(wa.height * 0.86)))) / 2) }
+        : { center: true }),
       minWidth: 780,
       minHeight: 560,
-      center: true,
-      title: 'AutoFill Studio',
+      title: 'AutoFill Desk',
       backgroundColor: '#0e1014',
       show: false,
       movable: true,

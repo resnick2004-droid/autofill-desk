@@ -2610,10 +2610,65 @@ kbd {
   min-width: 0;
 }
 
-.ap-row-meta > span:first-child {
+.ap-row-meta > span:first-child:not(.ap-lane-chip),
+.ap-row-meta-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.ap-lane-chip {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.ap-lane-chip--fillable {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+}
+
+.ap-lane-chip--copilot {
+  color: var(--think);
+  background: color-mix(in srgb, var(--think) 13%, transparent);
+  border-color: color-mix(in srgb, var(--think) 34%, transparent);
+}
+
+.ap-lane-chip--student {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 34%, transparent);
+}
+
+.ap-work-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.ap-work-split > span {
+  min-width: 0;
+}
+
+.ap-work-split strong {
+  font-weight: 650;
+  color: var(--text);
+  opacity: 0.85;
+  margin-right: 3px;
 }
 
 .ap-meta-chip {
@@ -2653,6 +2708,41 @@ kbd {
   font-size: 11.5px;
   padding: 0 7px;
   margin-right: 3px;
+}
+
+.ap-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  padding: 0 9px;
+  margin-right: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.ap-mode-pill--copilot {
+  color: var(--think);
+  background: color-mix(in srgb, var(--think) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--think) 32%, var(--border));
+}
+
+.ap-mode-pill--student {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--border));
+}
+
+.dash[data-theme='light'] .ap-lane-chip--copilot,
+.dash[data-theme='light'] .ap-mode-pill--copilot {
+  color: #6d28d9;
+  background: rgba(109, 40, 217, 0.08);
+  border-color: rgba(109, 40, 217, 0.24);
 }
 
 .ap-icon-btn {
@@ -2746,7 +2836,168 @@ kbd {
   user-select: text;
 }
 
+/* ----------------------------------------------------- Inline Progress, Undo & Deliverables */
+
+.ws-progress-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 11px;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.ws-progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ws-progress-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.ws-progress-copy strong {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.ws-progress-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  flex: 0 0 auto;
+  animation: wsPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes wsPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.ws-progress-count {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-progress-track {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.ws-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.ws-progress-fill.is-indeterminate {
+  width: 36%;
+  animation: wsSlide 1.3s ease-in-out infinite;
+}
+
+@keyframes wsSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.ws-undo-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  font-size: 12.5px;
+}
+
+.deliv-ready-card {
+  border-color: color-mix(in srgb, #22c58b 40%, var(--border));
+}
+
+.deliv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.deliv-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.deliv-steps-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.deliv-steps-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.deliv-steps {
+  margin: 0;
+  padding-left: 17px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.bm-preview-item.theme-card {
+  text-align: left;
+  cursor: pointer;
+  padding: 12px;
+}
+
+.bm-preview-item.theme-card .bm-preview-bar {
+  width: 100%;
+}
+
 @media (max-width: 920px) {
+  .dash-content {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
   .mode-grid,
   .steps-grid,
   .bm-preview-grid,
@@ -2759,5 +3010,38 @@ kbd {
   .ap-summary-strip,
   .voice-metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ap-row-main {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 10px;
+  }
+
+  .ap-row-main .ap-row-check,
+  .ap-row-main .ap-done-check {
+    margin-top: 2px;
+  }
+
+  .ap-row-main .ap-row-content {
+    flex: 1 1 220px;
+  }
+
+  .ap-row-main .ap-row-title {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.35;
+  }
+
+  .ap-row-main .ap-row-meta {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .ap-row-main .ap-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-left: 26px;
   }
 }

@@ -1,4 +1,10 @@
 import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
+import {
+  isMockSolverEnabled,
+  mockDecideDiscoveryTargets,
+  mockDecideUniversalTaskStep,
+  mockScoutPortalDashboard
+} from './mock-solver'
 import type {
   PortalCompletionMode,
   PortalItemBucket,
@@ -18,6 +24,7 @@ import {
 } from './rate-limit'
 import { buildWritingVoiceBlock } from './voice-engine'
 import type { DiscoveryTarget, PortalScoutSnapshot, UniversalActionMap, UniversalTaskDecision } from './portal/types'
+import { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
 import { deduplicatePortalItems, parsePortalDueTimestamp } from './portal/mission-dedup'
 
 export * from './portal/types'
@@ -25,10 +32,10 @@ export * from './portal/page-scripts'
 export * from './portal/mission-dedup'
 export * from './portal/course-discovery'
 export * from './portal/calendar-export'
+export { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
 
 const VALID_IMPORTANCE = new Set<PortalItemImportance>(['critical', 'high', 'standard', 'fyi'])
 const VALID_BUCKETS = new Set<PortalItemBucket>(['task', 'upcoming', 'action_needed', 'note'])
-const VALID_MODES = new Set<PortalCompletionMode>(['fill-and-review', 'submit-steps', 'fill-and-submit'])
 
 
 const PORTAL_PLAN_SCHEMA: Schema = {
@@ -66,7 +73,7 @@ const PORTAL_PLAN_SCHEMA: Schema = {
           recommendedMode: {
             type: Type.STRING,
             enum: ['fill-and-review', 'submit-steps', 'fill-and-submit'],
-            description: 'Use submit-steps for multi-step homework that locks next parts; fill-and-review by default'
+            description: 'Default to fill-and-review (Review First) so the student always chooses before any submission.'
           },
           suggestedAction: {
             type: Type.OBJECT,
@@ -152,9 +159,10 @@ Categorization rules:
    - "fyi": General non-graded announcements, study guides, readings, or tasks due more than 7 days away.
    - Always state the exact reason & countdown in "importanceReason" (e.g., "Overdue — missing assignment", "Due tonight (today)", "Due in 2 days (Thursday)", "Final Exam · 30% of grade").
 
-3. Links:
+3. Links & Completion Mode:
    - ONLY put an EXACT URL copied verbatim from <portal_links> into "url". Never invent URLs.
-   - If a Final Exam or proctored exam is listed, classify it as importance="critical" and bucket="action_needed" (or "task" with a clear warning in importanceReason) so the user explicitly reviews it first.
+   - Always recommend "fill-and-review" (Review First) so the student reviews answers and chooses whether to switch to Step-by-Step or Auto-Submit.
+   - If a Final Exam or proctored/LockDown Browser exam is listed, classify it as importance="critical" and clearly note "Proctored" / "LockDown Browser" in itemType or importanceReason so it is kept unchecked for student-only completion.
 
 4. Suggested Actions:
    - When an email or announcement asks to email/reply to a professor, attach suggestedAction with kind="email", a polite natural subject + body (matching <writing_voice> if provided!).
@@ -179,6 +187,9 @@ export async function scoutPortalDashboard(params: {
   signal: AbortSignal
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
 }): Promise<ScoutedPortalMission> {
+  if (isMockSolverEnabled()) {
+    return mockScoutPortalDashboard(params)
+  }
   const client = new GoogleGenAI({ apiKey: params.apiKey })
 
   const linkLines = params.scout.links
@@ -382,23 +393,30 @@ export async function scoutPortalDashboard(params: {
         const bucket: PortalItemBucket = VALID_BUCKETS.has(item.bucket as PortalItemBucket)
           ? (item.bucket as PortalItemBucket)
           : 'note'
-        const completionMode: PortalCompletionMode = VALID_MODES.has(
-          item.recommendedMode as PortalCompletionMode
-        )
-          ? (item.recommendedMode as PortalCompletionMode)
-          : 'fill-and-review'
+        // Student Choice First: always default every task to Review First ('fill-and-review')
+        // so the app never auto-submits unless the student explicitly switches the task mode.
+        const completionMode: PortalCompletionMode = 'fill-and-review'
 
         const url = typeof item.url === 'string' && validUrls.has(item.url.trim()) ? item.url.trim() : ''
-        const titleAndMeta = `${item.title || ''} ${item.itemType || ''} ${item.importanceReason || ''}`
-        const isProctoredOrFinal = /final exam|proctor|lockdown|midterm/i.test(titleAndMeta)
-        const isUploadOrPresentation =
-          /\b(presentation|slides|powerpoint|poster|video\s+submission|file\s+upload|upload\s+pdf|final\s+project|group\s+project|term\s+paper)\b/i.test(
-            titleAndMeta
-          )
+        const titleStr = String(item.title || 'Untitled item').trim()
+        const itemTypeStr = String(item.itemType || 'Assignment').trim()
+        const summaryStr = String(item.summary || '').trim()
+        const importanceReasonStr = String(item.importanceReason || '').trim()
 
-        // Only auto-select fillable online assignments with real URLs (leave exams & file-upload presentations unchecked!)
-        const selected =
-          bucket === 'task' && Boolean(url) && !isProctoredOrFinal && !isUploadOrPresentation
+        const laneInfo =
+          bucket !== 'note'
+            ? classifyWorkLaneFromMetadata({
+                title: titleStr,
+                itemType: itemTypeStr,
+                summary: summaryStr,
+                importanceReason: importanceReasonStr
+              })
+            : null
+
+        const isStudentOnly = laneInfo?.workLane === 'student-only'
+        // Default student-only (proctored/LockDown/in-person) tasks to unchecked so "Run Selected"
+        // can never accidentally launch a proctored exam!
+        const selected = bucket === 'task' && Boolean(url) && !isStudentOnly
 
         const sa = item.suggestedAction
         const suggestedAction: PortalSuggestedAction | undefined =
@@ -429,27 +447,28 @@ export async function scoutPortalDashboard(params: {
 
         return {
           id: `pm_${params.missionId}_${idx + 1}`,
-          title: String(item.title || 'Untitled item').trim(),
+          title: titleStr,
           course: String(item.course || 'General').trim(),
           sourceName: resolvedSource,
           importance,
-          importanceReason: String(item.importanceReason || '').trim(),
+          importanceReason: importanceReasonStr,
           bucket,
-          itemType: String(item.itemType || 'Assignment').trim(),
+          itemType: itemTypeStr,
+          workLane: laneInfo?.workLane,
+          appPartHint: laneInfo?.appPartHint,
+          studentPartHint: laneInfo?.studentPartHint,
           dueLabel,
           dueAt,
-          summary: String(item.summary || '').trim(),
+          summary: summaryStr,
           url,
           selected,
           completionMode,
-          status: isProctoredOrFinal && bucket === 'task' ? 'flagged' : 'pending',
+          status: isStudentOnly && bucket === 'task' ? 'flagged' : 'pending',
           filledCount: 0,
           totalFields: 0,
-          note: isProctoredOrFinal
-            ? 'Flagged for manual review (high-stakes / proctored exam).'
-            : isUploadOrPresentation
-              ? 'Presentation / file upload — unchecked by default for manual submission.'
-              : undefined,
+          note: isStudentOnly
+            ? 'Student-only (proctored / in-person) — unchecked by default so Run Selected never touches it.'
+            : undefined,
           suggestedAction
         }
       })
@@ -522,6 +541,9 @@ export async function decideDiscoveryTargets(params: {
     (e) => !e.href || !params.visitedUrls.has(e.href.split('#')[0])
   )
   if (unvisited.length === 0) return []
+  if (isMockSolverEnabled()) {
+    return mockDecideDiscoveryTargets(params.signal)
+  }
 
   const client = new GoogleGenAI({ apiKey: params.apiKey })
   const elLines = unvisited
@@ -641,6 +663,9 @@ export async function decideUniversalTaskStep(params: {
   }
   if (params.actionMap.elements.length === 0) {
     return { action: 'done', reason: 'No further navigation controls on page.' }
+  }
+  if (isMockSolverEnabled()) {
+    return mockDecideUniversalTaskStep(params)
   }
 
   const client = new GoogleGenAI({ apiKey: params.apiKey })

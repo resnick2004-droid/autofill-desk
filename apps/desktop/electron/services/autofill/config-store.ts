@@ -101,6 +101,7 @@ interface AutoFillConfigFile {
   stealthBookmarkLabel: string
   stealthBookmarkIcon: string | null
   portalSources: PortalSource[]
+  portalHomeUrl: string
   hideWindowWhileFilling: boolean
   listenerEnabled: boolean
 }
@@ -123,6 +124,7 @@ export interface AutoFillSettings {
   stealthBookmarkLabel: string
   stealthBookmarkIcon: string | null
   portalSources: PortalSource[]
+  portalHomeUrl: string
   hideWindowWhileFilling: boolean
   listenerEnabled: boolean
 }
@@ -146,6 +148,7 @@ const DEFAULTS: AutoFillConfigFile = {
   stealthBookmarkLabel: AUTOFILL_DEFAULT_STEALTH_LABEL,
   stealthBookmarkIcon: null,
   portalSources: [],
+  portalHomeUrl: '',
   hideWindowWhileFilling: true,
   listenerEnabled: false
 }
@@ -259,6 +262,10 @@ export class AutoFillConfigStore {
             }))
             .slice(0, 12)
         : [],
+      portalHomeUrl:
+        typeof parsed.portalHomeUrl === 'string' && /^https?:\/\//i.test(parsed.portalHomeUrl.trim())
+          ? parsed.portalHomeUrl.trim()
+          : DEFAULTS.portalHomeUrl,
       hideWindowWhileFilling:
         typeof parsed.hideWindowWhileFilling === 'boolean'
           ? parsed.hideWindowWhileFilling
@@ -301,6 +308,7 @@ export class AutoFillConfigStore {
       stealthBookmarkLabel,
       stealthBookmarkIcon,
       portalSources,
+      portalHomeUrl,
       hideWindowWhileFilling,
       listenerEnabled
     } = this.load()
@@ -322,6 +330,7 @@ export class AutoFillConfigStore {
       stealthBookmarkLabel,
       stealthBookmarkIcon,
       portalSources: portalSources.map((s) => ({ ...s })),
+      portalHomeUrl,
       hideWindowWhileFilling,
       listenerEnabled
     }
@@ -336,6 +345,14 @@ export class AutoFillConfigStore {
     if (typeof nextPatch.stealthBookmarkLabel === 'string') {
       const cleaned = nextPatch.stealthBookmarkLabel.trim().slice(0, 36)
       nextPatch.stealthBookmarkLabel = cleaned || DEFAULTS.stealthBookmarkLabel
+    }
+    if ('portalHomeUrl' in nextPatch) {
+      const trimmed = typeof nextPatch.portalHomeUrl === 'string' ? nextPatch.portalHomeUrl.trim() : ''
+      if (!trimmed || /^https?:\/\//i.test(trimmed)) {
+        nextPatch.portalHomeUrl = trimmed
+      } else {
+        delete nextPatch.portalHomeUrl
+      }
     }
     if (nextPatch.keybinds) {
       nextPatch.keybinds = { ...current.keybinds, ...nextPatch.keybinds }

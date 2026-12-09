@@ -9,8 +9,10 @@ import {
   type DiscoveredClassCandidate,
   type KeybindActionId,
   type PortalItemPatch,
+  type PortalMissionPlan,
   type PortalPacingMode,
   type PortalSourceKind,
+  type StealthBookmarkTheme,
   type WritingVoiceSampleInput,
   type WritingVoiceSettingsPatch
 } from '@copilot/shared'
@@ -215,14 +217,29 @@ export function registerAutoFillIpcHandlers(
       controller.openLocalPath(filePath.trim())
     }
   })
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, (_event, mission: unknown) =>
+    controller.restoreMission(mission as PortalMissionPlan)
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.STEALTH_SET_THEME, (_event, theme: unknown) =>
+    controller.setStealthTheme(theme as StealthBookmarkTheme)
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.STEALTH_TOGGLE_LOCK, () => controller.toggleStealthLock())
+  ipcMain.handle(AUTOFILL_CHANNELS.STEALTH_LOAD_SCRIPT, (_event, input: unknown) =>
+    controller.loadTeleprompterScript(
+      input && typeof input === 'object'
+        ? (input as { title: string; filePath?: string; text?: string })
+        : { title: '' }
+    )
+  )
 
   // Floating Assignment Mode status pill controls
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.GET_STATE, () => overlay.getState())
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.START, () => void controller.fillScreen())
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.SCAN_PORTAL, () => {
-    const hasMapped = controller
-      .getState()
-      .courseMap.some(
+    const state = controller.getState()
+    const hasMapped =
+      Boolean(state.portalHomeUrl) ||
+      state.courseMap.some(
         (c) =>
           c.enabled &&
           c.location !== 'dashboard' &&
@@ -237,5 +254,10 @@ export function registerAutoFillIpcHandlers(
   })
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.STOP, () => controller.stopActiveRun())
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.OPEN_DASHBOARD, () => controller.openSettings())
+  ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.OPEN_LOCAL_PATH, (_event, filePath: unknown) => {
+    if (typeof filePath === 'string' && filePath.trim()) {
+      controller.openLocalPath(filePath.trim())
+    }
+  })
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.DISMISS, () => overlay.dismiss())
 }

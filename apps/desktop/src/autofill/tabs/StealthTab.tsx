@@ -1,10 +1,13 @@
 import type React from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import {
   AUTOFILL_DEFAULT_STEALTH_LABEL,
   type AutoFillOptionsPatch,
-  type AutoFillState
+  type AutoFillState,
+  type StealthBookmarkTheme
 } from '@copilot/shared'
 import { STEALTH_LABEL_PRESETS } from '../constants'
+import { acceleratorParts } from '../hotkey'
 import { DefaultBookmarkSvg } from '../components/UiPrimitives'
 
 export interface StealthTabProps {
@@ -21,6 +24,39 @@ export interface StealthTabProps {
   setStealthIconError: (v: string) => void
 }
 
+const BOOKMARK_PREVIEW_THEMES: ReadonlyArray<{
+  theme: StealthBookmarkTheme
+  name: string
+  barStyle: CSSProperties
+}> = [
+  {
+    theme: 'chrome-black',
+    name: 'Dark Chrome',
+    barStyle: { background: '#3c3c3c', color: '#d8d8d8' }
+  },
+  {
+    theme: 'chrome-warm',
+    name: 'Warm Chrome',
+    barStyle: { background: '#513431', color: '#e6dbd9' }
+  },
+  {
+    theme: 'chrome-light',
+    name: 'Light Chrome',
+    barStyle: { background: '#f1f3f4', color: '#3c4043' }
+  },
+  {
+    theme: 'transparent',
+    name: 'Transparent',
+    barStyle: {
+      backgroundColor: '#242936',
+      backgroundImage:
+        'repeating-conic-gradient(rgba(255, 255, 255, 0.09) 0% 25%, transparent 0% 50%)',
+      backgroundSize: '12px 12px',
+      color: '#d8d8d8'
+    }
+  }
+]
+
 export function StealthTab({
   state,
   stealthLabelDraft,
@@ -34,6 +70,61 @@ export function StealthTab({
   stealthIconError,
   setStealthIconError
 }: StealthTabProps): React.JSX.Element {
+  const [pendingTheme, setPendingTheme] = useState<StealthBookmarkTheme | null>(null)
+  const [pendingLocked, setPendingLocked] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    setPendingTheme(null)
+  }, [state.stealthBookmarkTheme])
+
+  useEffect(() => {
+    setPendingLocked(null)
+  }, [state.stealthBookmarkLocked])
+
+  const isBookmarkVisible = state.operatingMode !== 'assignment'
+  const activeTheme = pendingTheme ?? state.stealthBookmarkTheme
+  const isLocked = pendingLocked ?? state.stealthBookmarkLocked
+  const isMac = (state.platform || window.autofillApi?.platform || '') === 'darwin'
+
+  const handleSelectTheme = async (theme: StealthBookmarkTheme): Promise<void> => {
+    setPendingTheme(theme)
+    const updated = await window.autofillApi?.setStealthTheme(theme)
+    if (updated) {
+      setPendingTheme(updated.stealthBookmarkTheme)
+    }
+  }
+
+  const handleToggleLock = async (): Promise<void> => {
+    setPendingLocked(!isLocked)
+    const updated = await window.autofillApi?.toggleStealthLock()
+    if (updated) {
+      setPendingLocked(updated.stealthBookmarkLocked)
+    }
+  }
+
+  const quickControls = [
+    {
+      label: 'Quick Answer',
+      keys: acceleratorParts(state.keybinds.stealthCapture, isMac)
+    },
+    {
+      label: 'Disguise / Reveal',
+      keys: acceleratorParts(state.keybinds.stealthToggleDecoy, isMac)
+    },
+    {
+      label: 'Copy Answer',
+      keys: acceleratorParts(state.keybinds.stealthCopy, isMac)
+    },
+    {
+      label: 'Lock Position',
+      keys: acceleratorParts(state.keybinds.stealthToggleLock, isMac)
+    },
+    {
+      label: 'Teleprompter Scroll',
+      keys: isMac ? ['⌘', '⌥', 'Arrows'] : ['Ctrl', 'Alt', 'Arrows']
+    }
+  ]
+
   return (
     <div className="dash-page">
       <header className="dash-page-head">
@@ -44,49 +135,70 @@ export function StealthTab({
             appear live immediately.
           </p>
         </div>
-        <button
-          className="af-btn af-btn--secondary"
-          onClick={() =>
-            void patchOptions({
-              operatingMode: state.operatingMode === 'assignment' ? 'both' : state.operatingMode
-            })
-          }
-          disabled={state.operatingMode !== 'assignment'}
-        >
-          {state.operatingMode === 'assignment' ? 'Show Bookmark Now' : 'Bookmark Visible'}
-        </button>
+        <div className="kb-head-actions">
+          <button
+            type="button"
+            className={`af-btn ${isBookmarkVisible ? 'af-btn--secondary' : 'af-btn--primary'}`}
+            aria-pressed={isBookmarkVisible}
+            onClick={() =>
+              void patchOptions({
+                operatingMode: isBookmarkVisible ? 'assignment' : 'both'
+              })
+            }
+          >
+            {isBookmarkVisible && <span className="af-live-dot" aria-hidden="true" />}
+            {isBookmarkVisible ? 'Hide Bookmark' : 'Show Bookmark'}
+          </button>
+          <button
+            type="button"
+            className={`af-btn ${isLocked ? 'af-btn--primary' : 'af-btn--secondary'}`}
+            aria-pressed={isLocked}
+            onClick={() => void handleToggleLock()}
+          >
+            {isLocked ? 'Position Locked' : 'Lock Position'}
+          </button>
+        </div>
       </header>
 
       <section className="af-card">
         <div className="af-card-head">
           <h2>Live Preview</h2>
-          <span className="af-tag">Matches Chrome bookmarks bar</span>
+          <span className="af-tag">Click any theme to apply live</span>
         </div>
 
-        <div className="bm-preview-grid">
-          {(
-            [
-              { id: 'dark', name: 'Dark Chrome', bg: '#3c3c3c', color: '#d8d8d8' },
-              { id: 'warm', name: 'Warm Chrome', bg: '#513431', color: '#e6dbd9' },
-              { id: 'light', name: 'Light Chrome', bg: '#f1f3f4', color: '#3c4043' }
-            ] as const
-          ).map((bar) => (
-            <div key={bar.id} className="bm-preview-item">
-              <span className="bm-preview-cap">{bar.name}</span>
-              <div className="bm-preview-bar" style={{ background: bar.bg, color: bar.color }}>
-                <span className="bm-preview-pill">
-                  {state.stealthBookmarkIcon ? (
-                    <img className="bm-preview-img" src={state.stealthBookmarkIcon} alt="" />
-                  ) : (
-                    <DefaultBookmarkSvg className="bm-preview-svg" />
-                  )}
-                  <span className="bm-preview-text">
-                    {stealthLabelDraft || state.stealthBookmarkLabel}
+        <div
+          className="bm-preview-grid"
+          style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}
+        >
+          {BOOKMARK_PREVIEW_THEMES.map((bar) => {
+            const isActive = activeTheme === bar.theme
+            return (
+              <button
+                key={bar.theme}
+                type="button"
+                className={`bm-preview-item theme-card ${isActive ? 'is-active' : ''}`}
+                aria-pressed={isActive}
+                onClick={() => void handleSelectTheme(bar.theme)}
+              >
+                <div className="tier-head">
+                  <span className="bm-preview-cap">{bar.name}</span>
+                  {isActive && <span className="af-tag af-tag--ok">Active</span>}
+                </div>
+                <div className="bm-preview-bar" style={bar.barStyle}>
+                  <span className="bm-preview-pill">
+                    {state.stealthBookmarkIcon ? (
+                      <img className="bm-preview-img" src={state.stealthBookmarkIcon} alt="" />
+                    ) : (
+                      <DefaultBookmarkSvg className="bm-preview-svg" />
+                    )}
+                    <span className="bm-preview-text">
+                      {stealthLabelDraft || state.stealthBookmarkLabel}
+                    </span>
                   </span>
-                </span>
-              </div>
-            </div>
-          ))}
+                </div>
+              </button>
+            )
+          })}
         </div>
       </section>
 
@@ -193,6 +305,32 @@ export function StealthTab({
           </button>
         </div>
         {stealthIconError && <p className="af-error">{stealthIconError}</p>}
+      </section>
+
+      <section className="af-card">
+        <div className="af-card-head">
+          <h2>Quick Controls</h2>
+          <span className="af-tag">Live shortcuts</span>
+        </div>
+
+        <div
+          className="shortcut-mini"
+          style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}
+        >
+          {quickControls.map((item) => {
+            const parts = item.keys.length > 0 ? item.keys : ['Unset']
+            return (
+              <div key={item.label}>
+                <span>{item.label}</span>
+                <span className="af-inline" style={{ gap: 4 }}>
+                  {parts.map((part, idx) => (
+                    <kbd key={`${item.label}-${idx}`}>{part}</kbd>
+                  ))}
+                </span>
+              </div>
+            )
+          })}
+        </div>
       </section>
     </div>
   )

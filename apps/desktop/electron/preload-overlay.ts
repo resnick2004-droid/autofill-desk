@@ -8,6 +8,7 @@ const CH = {
   SCAN_PORTAL: 'af-overlay:scan-portal',
   STOP: 'af-overlay:stop',
   OPEN_DASHBOARD: 'af-overlay:open-dashboard',
+  OPEN_LOCAL_PATH: 'af-overlay:open-local-path',
   DISMISS: 'af-overlay:dismiss',
   STATE: 'af-overlay:state'
 } as const
@@ -18,6 +19,7 @@ const autofillOverlayApi: AutoFillOverlayBridgeApi = {
   scanPortal: () => ipcRenderer.invoke(CH.SCAN_PORTAL),
   stop: () => ipcRenderer.invoke(CH.STOP),
   openDashboard: () => ipcRenderer.invoke(CH.OPEN_DASHBOARD),
+  openLocalPath: (filePath) => ipcRenderer.invoke(CH.OPEN_LOCAL_PATH, filePath),
   dismiss: () => ipcRenderer.invoke(CH.DISMISS),
   onState: (callback) => {
     const listener = (_event: IpcRendererEvent, state: AutoFillOverlayState): void =>

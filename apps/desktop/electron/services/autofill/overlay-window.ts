@@ -8,7 +8,7 @@ import {
   type AutoFillTheme
 } from '@copilot/shared'
 
-const OVERLAY_WIDTH = 456
+const OVERLAY_WIDTH = 476
 const OVERLAY_HEIGHT = 86
 const MARGIN_X = 22
 const MARGIN_Y = 22
@@ -16,8 +16,8 @@ const MARGIN_Y = 22
 const INITIAL_STATE: AutoFillOverlayState = {
   visible: false,
   stage: 'idle',
-  title: 'Assignment Mode Ready',
-  detail: 'Press hotkey or click Fill to start',
+  title: 'AutoFill Desk',
+  detail: 'Press hotkey or click Fill Page to start',
   completed: 0,
   total: 0,
   accent: 'blue',
@@ -26,9 +26,9 @@ const INITIAL_STATE: AutoFillOverlayState = {
 }
 
 /**
- * Persistent floating dock & live progress bar for Assignment Mode.
- * - Stays cleanly visible at bottom-center (or top-right) while Assignment Mode is active,
- *   showing quick actions (Fill / Autopilot / Home) when idle and morphing into a live
+ * Persistent floating dock & live progress bar for AutoFill Desk.
+ * - Stays cleanly visible at bottom-center (or top-right) while Workspace mode is active,
+ *   showing quick actions (Fill Page / Sweep / Desk) when idle and morphing into a live
  *   progress bar with ticking stage status + Stop button while running.
  * - Uses identical macOS 'screen-saver' + visibleOnFullScreen window level as the Stealth HUD
  *   so it floats cleanly above Chrome, Safari, and full-screen Spaces without stealing focus.
@@ -77,6 +77,11 @@ export class AssignmentOverlayManager {
 
   isVisible(): boolean {
     return this.state.visible && !this.dismissed && this.enabled && this.position !== 'off'
+  }
+
+  getWebContents(): Electron.WebContents | null {
+    if (!this.win || this.win.isDestroyed()) return null
+    return this.win.webContents
   }
 
   /** Toggle the floating status bar ON or OFF without closing the app */
@@ -153,8 +158,10 @@ export class AssignmentOverlayManager {
         this.state = {
           ...this.state,
           visible: false,
-          title: 'Assignment Mode',
-          detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage'
+          title: 'AutoFill Desk',
+          detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage',
+          actionLabel: undefined,
+          actionPath: undefined
         }
       }
       return
@@ -164,8 +171,10 @@ export class AssignmentOverlayManager {
       this.state = {
         ...this.state,
         visible: true,
-        title: 'Assignment Mode',
-        detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage'
+        title: 'AutoFill Desk',
+        detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage',
+        actionLabel: undefined,
+        actionPath: undefined
       }
     } else {
       this.state = { ...this.state, visible: true }
@@ -208,11 +217,13 @@ export class AssignmentOverlayManager {
           ...this.state,
           visible: true,
           stage: 'idle',
-          title: 'Assignment Mode',
+          title: 'AutoFill Desk',
           detail: 'Ready to fill webpage',
           completed: 0,
           total: 0,
-          running: false
+          running: false,
+          actionLabel: undefined,
+          actionPath: undefined
         }
         this.sendState()
       }, revertToIdleAfterMs)

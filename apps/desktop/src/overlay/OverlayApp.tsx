@@ -4,7 +4,7 @@ import type { AutoFillOverlayState } from '@copilot/shared'
 const INITIAL: AutoFillOverlayState = {
   visible: false,
   stage: 'idle',
-  title: 'Assignment Mode',
+  title: 'AutoFill Desk',
   detail: 'Ready to fill webpage',
   completed: 0,
   total: 0,
@@ -79,7 +79,7 @@ export default function OverlayApp(): React.JSX.Element {
             <div className="ov-text">
               <div className="ov-title-row">
                 <span className="ov-stage-tag">{STAGE_BADGE[state.stage]}</span>
-                <span className="ov-title">{state.title || 'Assignment Mode'}</span>
+                <span className="ov-title">{state.title || 'AutoFill Desk'}</span>
                 {isWorking && stageElapsedSec >= 1 && (
                   <span className="ov-elapsed">{stageElapsedSec}s</span>
                 )}
@@ -101,23 +101,33 @@ export default function OverlayApp(): React.JSX.Element {
             ) : isIdle ? (
               <>
                 <button className="ov-btn ov-btn--primary" onClick={() => void api?.start()}>
-                  Fill
+                  Fill Page
                 </button>
                 <button
                   className="ov-btn"
-                  title="Scan school portal home screen into a Mission Queue"
+                  title="Run Daily Sweep across your mapped classes"
                   onClick={() => void api?.scanPortal()}
                 >
-                  Autopilot
+                  Sweep
                 </button>
                 <button className="ov-btn" onClick={() => void api?.openDashboard()}>
-                  Home
+                  Desk
                 </button>
               </>
             ) : (
-              <button className="ov-btn" onClick={() => void api?.openDashboard()}>
-                Details
-              </button>
+              <>
+                {state.actionLabel && state.actionPath && (
+                  <button
+                    className="ov-btn ov-btn--primary"
+                    onClick={() => void api?.openLocalPath(state.actionPath!)}
+                  >
+                    {state.actionLabel}
+                  </button>
+                )}
+                <button className="ov-btn" onClick={() => void api?.openDashboard()}>
+                  Desk
+                </button>
+              </>
             )}
             <button
               className="ov-close"

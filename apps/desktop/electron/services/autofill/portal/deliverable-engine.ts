@@ -3,7 +3,12 @@ import { homedir } from 'os'
 import { join } from 'path'
 import { deflateRawSync } from 'zlib'
 import { Type, type Schema } from '@google/genai'
-import type { PortalDeliverableKind, PortalDeliverableSummary, WritingVoiceProfile } from '@copilot/shared'
+import type {
+  PortalDeliverableKind,
+  PortalDeliverableSummary,
+  PortalWorkLane,
+  WritingVoiceProfile
+} from '@copilot/shared'
 import type { DomPageSnapshot } from '../browser/types'
 import { parseSolverJsonWithRepair } from '../calc-engine'
 import { generateStructuredJson } from '../llm-router'
@@ -15,7 +20,15 @@ export interface DeliverableDetectionResult {
   hasFileUpload: boolean
   hasOnlyCommentInputs: boolean
   requiresRecording: boolean
+  isProctoredExam: boolean
+  requiresProctoring: boolean
   reason: string
+}
+
+export interface WorkLaneClassification {
+  workLane: PortalWorkLane
+  appPartHint: string
+  studentPartHint: string
 }
 
 export interface DeliverableSlideSpec {
@@ -41,30 +54,95 @@ export interface DeliverableBlueprint {
 
 const COMMENT_FIELD_RE =
   /\b(comment|comments|note to instructor|optional note|message to instructor|submission comment|additional notes?|add a comment)\b/i
+const PROCTORED_OR_STUDENT_ONLY_RE =
+  /\b(proctor(?:ed|ing|io)?|lockdown\s*browser|respondus|honorlock|examplify|examsoft|proctoru|webcam\s*monitor(?:ing|ed)?|launch\s+lockdown|requires\s+proctoring|in-?person\s+(?:final\s+)?(?:exam|midterm|test|assessment)|oral\s+exam|physical\s+lab|wet\s+lab|sso\s+sign-?in|sign-?in\s+wall|login\s+wall)\b/i
+const SLIDE_DECK_RE =
+  /\b(powerpoint|\.pptx\b|pptx|slide\s*deck|\bslides\b|keynote|pitch\s*deck|google\s*slides)\b/i
 const PRESENTATION_RE =
-  /\b(powerpoint|pptx|slide\s*deck|slides?|presentation|keynote|pitch\s*deck|google\s*slides)\b/i
+  /\b(powerpoint|\.pptx\b|pptx|slide\s*deck|slides?|presentation|keynote|pitch\s*deck|google\s*slides)\b/i
 const PAPER_RE =
-  /\b(essay|research\s*paper|term\s*paper|report|literature\s*review|case\s*study|memo|docx|word\s*document|written\s*paper|reflection\s*paper)\b/i
+  /\b(essay|research\s*paper|term\s*paper|lab\s*report|report|literature\s*review|case\s*study|memo|\.docx\b|docx|\.pdf\b|word\s*document|written\s*paper|reflection\s*paper)\b/i
+const PAPER_UPLOAD_META_RE =
+  /\b(file\s+upload|dropbox|essay|research\s*paper|term\s*paper|lab\s*report|case\s*study|literature\s*review|written\s*paper|reflection\s*paper|\.docx\b|\.pdf\b)\b/i
 const RECORDING_RE =
-  /\b(video\s*recording|record\s+(a\s+)?(video|presentation|yourself|audio)|panopto|bongo|voicethread|narrated|spoken\s*presentation|5-minute\s*spoken)\b/i
+  /\b(video\s*(?:recording|assignment|submission|pitch|reflection|response)|record\s+(?:a\s+)?(?:video|presentation|yourself|audio)|webcam\s*record(?:er|ing)?|record\s+from\s+webcam|panopto|bongo|\bflip\b|flipgrid|voicethread|narrated|spoken\s*(?:presentation|pitch)|audio\s*reflection|5-minute\s*spoken|\.mp4\b|\.mov\b|\.webm\b|\.m4a\b|\.mp3\b)\b/i
 const FILE_UPLOAD_TEXT_RE =
-  /\b(add\s+a\s+file|upload\s+(your\s+)?(file|submission|slides?|paper|deck|document)|drop\s+files?\s+here|accepted\s+file\s+types|\.pptx|\.docx|\.pdf)\b/i
+  /\b(add\s+a\s+file|upload\s+(?:your\s+)?(?:file|submission|slides?|paper|deck|document|video|audio|recording)|drop\s+files?\s+here|accepted\s+file\s+types|\.pptx|\.docx|\.pdf|\.mp4|\.mov)\b/i
+const INTERACTIVE_TEXT_TYPE_RE =
+  /\b(discussion\s*(?:board|post|forum)?|bulletin\s*(?:post|board)?|online\s+quiz|timed\s+quiz|multiple\s+choice|adaptive\s+module|homework|problem\s+set|checkpoint)\b/i
 
 /**
- * Universal non-form deliverable detector (zero hardcoded LMS selectors).
- * Identifies file-upload / presentation / paper dropboxes so the form-filler NEVER
- * misfills the optional "Comments" textarea with a whole assignment.
+ * Universal 3-Lane Work-Splitting classifier (zero LMS or vendor hardcoding).
+ * Categorizes any university task into:
+ * - `student-only`: Proctored/LockDown/in-person exams, physical labs, or SSO walls
+ * - `copilot-prep`: Video/audio recordings, slide presentations, or file-upload papers/reports
+ * - `fillable`: Interactive online homework, quizzes, adaptive modules, discussions, short answers
+ */
+export function classifyWorkLaneFromMetadata(item: {
+  title: string
+  itemType?: string
+  summary?: string
+  importanceReason?: string
+}): WorkLaneClassification {
+  const titleAndType = `${item.title || ''} ${item.itemType || ''}`
+  const hay = `${titleAndType} ${item.summary || ''} ${item.importanceReason || ''}`
+
+  if (PROCTORED_OR_STUDENT_ONLY_RE.test(hay)) {
+    return {
+      workLane: 'student-only',
+      appPartHint: 'Prepares study guide & formula sheet',
+      studentPartHint: 'Take proctored/in-person exam personally'
+    }
+  }
+
+  const wantsSlideDeck = SLIDE_DECK_RE.test(hay)
+  const wantsPresentation = PRESENTATION_RE.test(hay)
+  const wantsRecording = RECORDING_RE.test(hay)
+  const wantsPaperUpload = PAPER_UPLOAD_META_RE.test(hay)
+
+  if (wantsRecording && !wantsSlideDeck && !PAPER_RE.test(titleAndType)) {
+    return {
+      workLane: 'copilot-prep',
+      appPartHint: 'Writes Teleprompter script & cue sheet',
+      studentPartHint: 'Record video/audio & upload file'
+    }
+  }
+
+  if (wantsPresentation) {
+    return {
+      workLane: 'copilot-prep',
+      appPartHint: 'Builds .pptx slides & Teleprompter script',
+      studentPartHint: 'Review slides, present or record & upload'
+    }
+  }
+
+  if (wantsPaperUpload && !INTERACTIVE_TEXT_TYPE_RE.test(item.itemType || '')) {
+    return {
+      workLane: 'copilot-prep',
+      appPartHint: 'Drafts formatted .docx paper & citations',
+      studentPartHint: 'Review draft & upload final file'
+    }
+  }
+
+  return {
+    workLane: 'fillable',
+    appPartHint: 'Solves & fills answers (Review First)',
+    studentPartHint: 'Review filled answers & submit (or switch to Auto-Submit)'
+  }
+}
+
+/**
+ * Universal non-form deliverable & proctored-exam detector (zero hardcoded LMS selectors).
+ * Identifies proctored/LockDown exams, video/audio recording tasks, and file-upload / presentation /
+ * paper dropboxes so the form-filler NEVER touches LockDown exams or misfills optional "Comments" boxes.
  */
 export function detectDeliverablePage(
   snapshot: DomPageSnapshot,
   meta?: { titleHint?: string; itemTypeHint?: string }
 ): DeliverableDetectionResult {
   const combinedText = `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''} ${snapshot.title} ${snapshot.documentText.slice(0, 8000)}`
-  const hasFileInputInText =
-    FILE_UPLOAD_TEXT_RE.test(combinedText) ||
-    Boolean((snapshot as DomPageSnapshot & { hasFileUpload?: boolean }).hasFileUpload)
-
   const actionableFields = snapshot.fields || []
+  const hasPerQuestionQuiz = (snapshot.stepSubmitGroups?.length ?? 0) > 0
   const hasOnlyCommentInputs =
     actionableFields.length === 0 ||
     actionableFields.every(
@@ -73,21 +151,57 @@ export function detectDeliverablePage(
         COMMENT_FIELD_RE.test(`${f.label} ${f.placeholder || ''}`)
     )
 
+  // 1. Proctored / LockDown Browser / In-Person Exam safety gate (checked FIRST!)
+  const isProctoredExam =
+    !hasPerQuestionQuiz &&
+    actionableFields.length <= 3 &&
+    PROCTORED_OR_STUDENT_ONLY_RE.test(combinedText) &&
+    !/\b(sso\s+sign-?in|sign-?in\s+wall|login\s+wall)\b/i.test(snapshot.title)
+
+  if (isProctoredExam) {
+    return {
+      isDeliverablePage: true,
+      kind: 'study-guide',
+      hasFileUpload: false,
+      hasOnlyCommentInputs,
+      requiresRecording: false,
+      isProctoredExam: true,
+      requiresProctoring: true,
+      reason:
+        'Detected proctored / LockDown exam — blocked form-filler & Launch button; preparing study guide only.'
+    }
+  }
+
+  const hasFileInputInText =
+    FILE_UPLOAD_TEXT_RE.test(combinedText) ||
+    Boolean((snapshot as DomPageSnapshot & { hasFileUpload?: boolean }).hasFileUpload)
+
   const wantsSlides = PRESENTATION_RE.test(combinedText)
+  const wantsExplicitDeck = SLIDE_DECK_RE.test(combinedText)
   const wantsPaper = PAPER_RE.test(combinedText)
   const requiresRecording = RECORDING_RE.test(combinedText)
 
   let kind: PortalDeliverableKind = 'project'
-  if (wantsSlides && wantsPaper) kind = 'mixed'
-  else if (wantsSlides) kind = 'presentation'
-  else if (wantsPaper) kind = 'paper'
+  if (wantsSlides && wantsPaper) {
+    kind = 'mixed'
+  } else if (requiresRecording && !wantsExplicitDeck && !wantsPaper) {
+    kind = 'video-script'
+  } else if (wantsSlides) {
+    kind = 'presentation'
+  } else if (wantsPaper) {
+    kind = 'paper'
+  }
 
-  const hasPerQuestionQuiz = (snapshot.stepSubmitGroups?.length ?? 0) > 0
-  const isDeliverablePage =
+  const isVideoRecordingDeliverable =
+    !hasPerQuestionQuiz && hasOnlyCommentInputs && kind === 'video-script' && requiresRecording
+
+  const isFileUploadDeliverable =
     !hasPerQuestionQuiz &&
     hasFileInputInText &&
     hasOnlyCommentInputs &&
-    (wantsSlides || wantsPaper || actionableFields.length <= 2)
+    (wantsSlides || wantsPaper || requiresRecording || actionableFields.length <= 2)
+
+  const isDeliverablePage = isVideoRecordingDeliverable || isFileUploadDeliverable
 
   return {
     isDeliverablePage,
@@ -95,9 +209,13 @@ export function detectDeliverablePage(
     hasFileUpload: hasFileInputInText,
     hasOnlyCommentInputs,
     requiresRecording,
-    reason: isDeliverablePage
-      ? `Detected file-upload ${kind} deliverable — blocked Dropbox Comments misfill.`
-      : 'Standard interactive form page.'
+    isProctoredExam: false,
+    requiresProctoring: false,
+    reason: isVideoRecordingDeliverable
+      ? 'Detected video/audio recording assignment — blocked Comments misfill; writing Teleprompter script & cue sheet.'
+      : isDeliverablePage
+        ? `Detected file-upload ${kind} deliverable — blocked Dropbox Comments misfill.`
+        : 'Standard interactive form page.'
   }
 }
 
@@ -371,7 +489,18 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
       : ''
   ]
 
-  for (const sec of bp.sections) {
+  const effectiveSections: DeliverableSectionSpec[] =
+    bp.sections.length > 0
+      ? bp.sections
+      : bp.slides.map((s) => ({
+          heading: s.heading,
+          paragraphs: [
+            ...(s.bullets.length > 0 ? s.bullets.map((b) => `• ${b}`) : []),
+            ...(s.speakerNotes ? [s.speakerNotes] : [])
+          ]
+        }))
+
+  for (const sec of effectiveSections) {
     paras.push(
       `<w:p><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>${xmlEsc(sec.heading)}</w:t></w:r></w:p>`
     )
@@ -417,8 +546,15 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
 }
 
 export function buildSpeakerScriptMarkdown(bp: DeliverableBlueprint): string {
+  const isVideo = bp.kind === 'video-script'
+  const isStudyGuide = bp.kind === 'study-guide'
+  const headerSuffix = isStudyGuide
+    ? 'Quick-Review Study Cues'
+    : 'Teleprompter Speaker Script'
+  const cuePrefix = isStudyGuide ? 'Part' : isVideo ? 'Segment' : 'Slide'
+
   const lines: string[] = [
-    `# ${bp.title} — Teleprompter Speaker Script`,
+    `# ${bp.title} — ${headerSuffix}`,
     bp.subtitle ? `_${bp.subtitle}_` : '',
     '',
     '## Remaining Manual Steps Before Submission',
@@ -427,9 +563,15 @@ export function buildSpeakerScriptMarkdown(bp: DeliverableBlueprint): string {
     '---',
     ''
   ]
-  bp.slides.forEach((s, idx) => {
-    lines.push(`## Slide ${idx + 1}: ${s.heading}`, '', s.speakerNotes || s.bullets.join(' '), '', '')
-  })
+  if (bp.slides.length > 0) {
+    bp.slides.forEach((s, idx) => {
+      lines.push(`## ${cuePrefix} ${idx + 1}: ${s.heading}`, '', s.speakerNotes || s.bullets.join(' '), '', '')
+    })
+  } else if (bp.sections.length > 0) {
+    bp.sections.forEach((sec, idx) => {
+      lines.push(`## ${cuePrefix} ${idx + 1}: ${sec.heading}`, '', sec.paragraphs.join('\n\n'), '', '')
+    })
+  }
   if (bp.citations.length > 0) {
     lines.push('## References', ...bp.citations.map((c) => `- ${c}`), '')
   }
@@ -463,20 +605,42 @@ export function writeDeliverableFiles(
   const safeTitle = sanitizeFileName(bp.title)
   const files: PortalDeliverableSummary['files'] = []
 
-  if (bp.slides.length > 0 && (bp.kind === 'presentation' || bp.kind === 'mixed' || bp.kind === 'project')) {
-    const pptxPath = join(folderPath, `${safeTitle} - Slides.pptx`)
-    writeFileSync(pptxPath, buildPptxBuffer(bp))
-    files.push({ label: 'Slide Deck (.pptx)', path: pptxPath, kind: 'pptx' })
+  if (bp.kind === 'video-script') {
+    if (bp.slides.length > 0 || bp.sections.length > 0) {
+      const scriptPath = join(folderPath, `${safeTitle} - Teleprompter Script.md`)
+      writeFileSync(scriptPath, buildSpeakerScriptMarkdown(bp), 'utf8')
+      files.push({ label: 'Teleprompter Script (.md)', path: scriptPath, kind: 'script' })
 
-    const scriptPath = join(folderPath, `${safeTitle} - Speaker Script.md`)
-    writeFileSync(scriptPath, buildSpeakerScriptMarkdown(bp), 'utf8')
-    files.push({ label: 'Teleprompter Script (.md)', path: scriptPath, kind: 'script' })
-  }
+      const sheetPath = join(folderPath, `${safeTitle} - Talking Points.docx`)
+      writeFileSync(sheetPath, buildDocxBuffer(bp))
+      files.push({ label: 'Talking-Points Sheet (.docx)', path: sheetPath, kind: 'docx' })
+    }
+  } else if (bp.kind === 'study-guide') {
+    if (bp.sections.length > 0 || bp.slides.length > 0) {
+      const guidePath = join(folderPath, `${safeTitle} - Study Guide.docx`)
+      writeFileSync(guidePath, buildDocxBuffer(bp))
+      files.push({ label: 'Study Guide & Formulas (.docx)', path: guidePath, kind: 'docx' })
 
-  if (bp.sections.length > 0 && (bp.kind === 'paper' || bp.kind === 'mixed' || bp.kind === 'project')) {
-    const docxPath = join(folderPath, `${safeTitle} - Paper.docx`)
-    writeFileSync(docxPath, buildDocxBuffer(bp))
-    files.push({ label: 'Paper Draft (.docx)', path: docxPath, kind: 'docx' })
+      const cuesPath = join(folderPath, `${safeTitle} - Quick-Review Cues.md`)
+      writeFileSync(cuesPath, buildSpeakerScriptMarkdown(bp), 'utf8')
+      files.push({ label: 'Quick-Review Cues (.md)', path: cuesPath, kind: 'script' })
+    }
+  } else {
+    if (bp.slides.length > 0 && (bp.kind === 'presentation' || bp.kind === 'mixed' || bp.kind === 'project')) {
+      const pptxPath = join(folderPath, `${safeTitle} - Slides.pptx`)
+      writeFileSync(pptxPath, buildPptxBuffer(bp))
+      files.push({ label: 'Slide Deck (.pptx)', path: pptxPath, kind: 'pptx' })
+
+      const scriptPath = join(folderPath, `${safeTitle} - Speaker Script.md`)
+      writeFileSync(scriptPath, buildSpeakerScriptMarkdown(bp), 'utf8')
+      files.push({ label: 'Teleprompter Script (.md)', path: scriptPath, kind: 'script' })
+    }
+
+    if (bp.sections.length > 0 && (bp.kind === 'paper' || bp.kind === 'mixed' || bp.kind === 'project')) {
+      const docxPath = join(folderPath, `${safeTitle} - Paper.docx`)
+      writeFileSync(docxPath, buildDocxBuffer(bp))
+      files.push({ label: 'Paper Draft (.docx)', path: docxPath, kind: 'docx' })
+    }
   }
 
   return {
@@ -537,10 +701,12 @@ export async function generateDeliverableFromPage(params: {
     params
 
   const voiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, snapshot.documentText).block : ''
-  const systemInstruction = `You are the Academic Deliverable Builder inside AutoFill Desk. Read the assignment rubric and instructions carefully and produce a thorough, ready-to-submit deliverable blueprint as strict JSON.
+  const systemInstruction = `You are the Academic Deliverable Builder inside AutoFill Desk. Read the assignment rubric, exam guide, or instructions carefully and produce a thorough, ready-to-use deliverable blueprint as strict JSON.
 - If kind is "presentation" or "mixed": produce 6-8 substantive slides (concise bullets + natural conversational speakerNotes for a teleprompter).
 - If kind is "paper" or "mixed": produce 4-6 well-structured essay/report sections with complete paragraphs.
-- Always include credible academic/policy citations when requested, and a clear 2-3 item "humanStepsRemaining" checklist covering ONLY what the student must do personally (e.g., review slides, record video if required, upload file).`
+- If kind is "video-script": produce a natural, conversational spoken script broken into 4-6 timed segments in "slides" (each with a timed heading like "0:00-0:45 — Opening Hook", 2-3 quick bullet cues, and full spoken "speakerNotes" ready for a teleprompter), plus a concise printable talking-points outline in "sections".
+- If kind is "study-guide": produce a comprehensive exam study guide in "sections" covering key concepts, exact formulas, worked examples, common pitfalls, and an exam-day checklist, plus 4-6 concise flash-review cards in "slides" (topic heading, bullet key takeaways, and compact spoken/HUD summary in "speakerNotes"). NEVER attempt to answer or submit a proctored exam.
+- Always include credible academic/policy citations when requested, and a clear 2-3 item "humanStepsRemaining" checklist covering ONLY what the student must do personally (e.g., review slides, record video if required, upload file, or take the proctored exam personally).`
 
   const promptText = [
     `Course: ${course}`,
@@ -579,13 +745,24 @@ export async function generateDeliverableFromPage(params: {
     humanStepsRemaining:
       Array.isArray(obj.humanStepsRemaining) && obj.humanStepsRemaining.length > 0
         ? obj.humanStepsRemaining
-        : [
-            'Review the generated files in your AutoFill Deliverables folder.',
-            ...(detection.requiresRecording
-              ? ['Record your presentation using the included Teleprompter Speaker Script.']
-              : []),
-            'Upload the final file on the assignment submission page.'
-          ]
+        : detection.kind === 'study-guide'
+          ? [
+              'Review the generated Study Guide & Formulas (.docx) and Quick-Review Cues (.md).',
+              'Launch and complete the proctored/in-person exam personally (AutoFill Desk left the exam page untouched).'
+            ]
+          : detection.kind === 'video-script'
+            ? [
+                'Click "Load in Teleprompter" to rehearse your timed Teleprompter Script (.md).',
+                'Record your video/audio response using the Talking-Points Sheet (.docx) as reference.',
+                'Upload the final recording on the assignment submission page.'
+              ]
+            : [
+                'Review the generated files in your AutoFill Deliverables folder.',
+                ...(detection.requiresRecording
+                  ? ['Record your presentation using the included Teleprompter Speaker Script.']
+                  : []),
+                'Upload the final file on the assignment submission page.'
+              ]
   }
 
   return writeDeliverableFiles(blueprint, course, baseDir)

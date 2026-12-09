@@ -200,20 +200,20 @@ export const KEYBIND_ROWS: KeybindMeta[] = [
   {
     id: 'fillPage',
     group: 'assignment',
-    label: 'Start or Stop Auto-Fill',
-    description: 'Begin completing the current assignment or stop mid-run'
+    label: 'Fill Page (Start / Stop)',
+    description: 'Start filling the current page or stop an active run'
   },
   {
     id: 'openDashboard',
     group: 'assignment',
-    label: 'Show or Hide App Window',
-    description: 'Bring up this main workspace from anywhere'
+    label: 'Show or Hide AutoFill Desk',
+    description: 'Bring up AutoFill Desk from anywhere'
   },
   {
     id: 'toggleOverlay',
     group: 'assignment',
-    label: 'Toggle Floating Progress Bar',
-    description: 'Show or hide the compact live progress bar on screen'
+    label: 'Show or Hide Status Bar',
+    description: 'Show or hide the floating status bar on screen'
   },
   {
     id: 'stealthCapture',

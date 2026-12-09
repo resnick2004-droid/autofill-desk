@@ -16,6 +16,7 @@ import { AuthService } from './services/auth'
 import { AutoFillConfigStore } from './services/autofill/config-store'
 import { AutoFillController } from './services/autofill/controller'
 import { startDevHarnessServer } from './services/autofill/dev-harness'
+import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
@@ -29,11 +30,15 @@ import { PreferencesStore } from './services/store'
 import { AppTrayManager } from './services/tray'
 import { HudWindowManager } from './services/window'
 
+// Isolated dev-only userData path for automated Simulated Student walkthroughs
+if (!app.isPackaged && process.env.AUTOFILL_DEV_USER_DATA) {
+  app.setPath('userData', process.env.AUTOFILL_DEV_USER_DATA)
+}
+
 const config = loadAppConfig()
 const store = new PreferencesStore()
 const authService = new AuthService(config)
 const windowManager = new HudWindowManager(store)
-const aiProvider = createAiProvider(config, authService)
 const autofillWindow = new AutoFillWindowManager()
 const assignmentOverlay = new AssignmentOverlayManager()
 let trayManager: AppTrayManager | null = null
@@ -69,6 +74,8 @@ const autofill = new AutoFillController(
   }
 )
 
+const aiProvider = createAiProvider(config, authService, () => autofill.getResolvedApiKeys())
+
 let activeRequestId = 0
 let activeAbortController: AbortController | null = null
 let latestAnswer = ''
@@ -93,6 +100,29 @@ function abortActiveStream(): void {
   }
 }
 
+autofill.setStealthHudBridge({
+  getTheme: () => store.load().theme,
+  setTheme: (theme) => {
+    store.update({ theme }, true)
+    windowManager.send(IPC_CHANNELS.HUD_SET_THEME, theme)
+  },
+  isLocked: () => windowManager.isLocked(),
+  toggleLock: () => {
+    windowManager.toggleLock()
+    return windowManager.isLocked()
+  },
+  loadScript: (title, text) => {
+    clearCopyFeedbackTimer()
+    abortActiveStream()
+    activeRequestId += 1
+    latestAnswer = text
+    windowManager.setVisible(true)
+    windowManager.send(IPC_CHANNELS.HUD_ACTIVITY, { text: null })
+    windowManager.send(IPC_CHANNELS.HUD_LOAD_SCRIPT, { title, text })
+    emitStatus('ready')
+  }
+})
+
 async function triggerScreenCapture(): Promise<void> {
   clearCopyFeedbackTimer()
   abortActiveStream()
@@ -109,7 +139,10 @@ async function triggerScreenCapture(): Promise<void> {
   windowManager.send(IPC_CHANNELS.HUD_ACTIVITY, { text: 'Scanning…', tone: 'working' })
 
   try {
-    const imageBase64 = await capturePrimaryScreenJpegBase64()
+    const imageBase64 =
+      process.env.MOCK_SOLVER === '1' && !app.isPackaged
+        ? '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=='
+        : await capturePrimaryScreenJpegBase64()
     if (requestId !== activeRequestId || abortController.signal.aborted) return
 
     windowManager.send(IPC_CHANNELS.HUD_ACTIVITY, { text: 'Working…', tone: 'working' })
@@ -206,7 +239,8 @@ app.whenReady().then(() => {
     store,
     windowManager,
     authService,
-    getStealthBookmark: () => autofill.getStealthBookmark()
+    getStealthBookmark: () => autofill.getStealthBookmark(),
+    onThemeChanged: () => autofill.notifyStealthStateChanged()
   })
   windowManager.create()
 
@@ -216,7 +250,10 @@ app.whenReady().then(() => {
     onCopy: () => copyLatestAnswer(),
     onScroll: (direction) => windowManager.send(IPC_CHANNELS.HUD_NAV_MOVE, direction),
     onCycleTheme: () => windowManager.send(IPC_CHANNELS.HUD_CYCLE_THEME),
-    onToggleLock: () => windowManager.toggleLock(),
+    onToggleLock: () => {
+      windowManager.toggleLock()
+      autofill.notifyStealthStateChanged()
+    },
     onNudge: (dx, dy) => windowManager.nudge(dx, dy),
     onOpenDashboard: () => autofillWindow.toggle(),
     onToggleOverlay: () => {
@@ -228,7 +265,13 @@ app.whenReady().then(() => {
   // Main Dashboard + Assignment Mode + Stealth Mode orchestration
   registerAutoFillIpcHandlers(autofill, assignmentOverlay)
   autofill.init()
-  devHarnessServer = startDevHarnessServer(autofill)
+  devHarnessServer = startDevHarnessServer({
+    autofill,
+    autofillWindow,
+    assignmentOverlay,
+    hudWindow: windowManager,
+    triggerStealthCapture: triggerScreenCapture
+  })
   applyAppShortcuts(autofill.getKeybinds())
   const initialMode = autofill.getOperatingMode()
   if (initialMode === 'assignment') {
@@ -266,8 +309,8 @@ app.whenReady().then(() => {
   screen.on('display-added', clampWindow)
   screen.on('display-removed', clampWindow)
 
-  if (config.mode === 'local' && !config.geminiApiKey) {
-    console.warn('[HUD] GEMINI_API_KEY is not set. Add it to your .env file before capturing.')
+  if (config.mode === 'local' && !autofill.getResolvedApiKeys().primary) {
+    console.warn('[HUD] No API key configured yet. Add one in Settings → General before capturing.')
   }
 })
 
@@ -275,6 +318,7 @@ app.on('will-quit', () => {
   windowManager.stopDragging()
   clearCopyFeedbackTimer()
   abortActiveStream()
+  mockBrowser.dispose()
   autofill.dispose()
   devHarnessServer?.close()
   trayManager?.dispose()

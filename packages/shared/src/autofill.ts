@@ -54,7 +54,12 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_EXPORT_ICS: 'autofill:portal-export-ics',
   PORTAL_OPEN_URL: 'autofill:portal-open-url',
   PORTAL_OPEN_LOCAL_PATH: 'autofill:portal-open-local-path',
+  PORTAL_RESTORE_MISSION: 'autofill:portal-restore-mission',
+  STEALTH_SET_THEME: 'autofill:stealth-set-theme',
+  STEALTH_TOGGLE_LOCK: 'autofill:stealth-toggle-lock',
+  STEALTH_LOAD_SCRIPT: 'autofill:stealth-load-script',
   PORTAL_MISSION: 'autofill:portal-mission',
+  PROGRESS: 'autofill:progress',
   STATUS: 'autofill:status',
   LOG: 'autofill:log',
   HISTORY: 'autofill:history',
@@ -67,6 +72,7 @@ export const AUTOFILL_OVERLAY_CHANNELS = {
   SCAN_PORTAL: 'af-overlay:scan-portal',
   STOP: 'af-overlay:stop',
   OPEN_DASHBOARD: 'af-overlay:open-dashboard',
+  OPEN_LOCAL_PATH: 'af-overlay:open-local-path',
   DISMISS: 'af-overlay:dismiss',
   STATE: 'af-overlay:state'
 } as const
@@ -106,6 +112,7 @@ export type AppOperatingMode = 'assignment' | 'stealth' | 'both'
 export type AutoFillAnswerStyle = 'concise' | 'match-page' | 'detailed'
 export type AutoFillSpeed = 'smooth' | 'fast' | 'instant'
 export type AutoFillTheme = 'dark' | 'midnight' | 'light'
+export type StealthBookmarkTheme = 'chrome-black' | 'chrome-warm' | 'chrome-light' | 'transparent'
 export type AutoFillAccent = 'blue' | 'emerald' | 'violet' | 'rose' | 'amber'
 export type AutoFillOverlayPosition = 'bottom-center' | 'top-right' | 'off'
 export type AutoFillStatus = 'idle' | 'listening' | 'capturing' | 'thinking' | 'typing' | 'scrolling' | 'error'
@@ -230,6 +237,7 @@ export interface CourseMapEntry {
   workUrl: string
   workLabel: string
   enabled: boolean
+  needsSignIn?: boolean
   notes?: string
   lastCheckedAt?: number
   lastFoundCount?: number
@@ -242,6 +250,7 @@ export interface CourseMapPatch {
   workUrl?: string
   workLabel?: string
   enabled?: boolean
+  needsSignIn?: boolean
   notes?: string
   attachActiveTab?: boolean
 }
@@ -261,7 +270,15 @@ export interface DiscoveredClassCandidate {
   selected: boolean
 }
 
-export type PortalDeliverableKind = 'presentation' | 'paper' | 'mixed' | 'project'
+export type PortalDeliverableKind =
+  | 'presentation'
+  | 'paper'
+  | 'video-script'
+  | 'study-guide'
+  | 'mixed'
+  | 'project'
+
+export type PortalWorkLane = 'fillable' | 'copilot-prep' | 'student-only'
 
 export interface PortalDeliverableSummary {
   kind: PortalDeliverableKind
@@ -279,6 +296,12 @@ export interface PortalMissionItem {
   importanceReason: string
   bucket: PortalItemBucket
   itemType: string
+  /** Universal capability lane: fillable (user chooses Review First / Auto-Submit), copilot-prep (hybrid deliverables), or student-only */
+  workLane?: PortalWorkLane
+  /** 1-line summary of the slice AutoFill Desk completes (e.g., "Drafts .pptx slides + Teleprompter script") */
+  appPartHint?: string
+  /** 1-line summary of what remains student-mandated (e.g., "Record 4-min video & upload .mp4") */
+  studentPartHint?: string
   dueLabel: string
   /** Optional ISO local datetime (e.g. "2026-12-09T23:59") for exact chronological sorting */
   dueAt?: string
@@ -348,6 +371,24 @@ export interface AutoFillOverlayState {
   accent: AutoFillAccent
   theme: AutoFillTheme
   running: boolean
+  actionLabel?: string
+  actionPath?: string
+}
+
+export interface AutoFillProgressPayload {
+  active: boolean
+  stage: AutoFillOverlayState['stage']
+  title: string
+  detail: string
+  completed: number
+  total: number
+}
+
+export interface QuickDeliverableRecord {
+  title: string
+  course: string
+  summary: PortalDeliverableSummary
+  createdAt: number
 }
 
 export interface AutoFillLogEntry {
@@ -401,6 +442,11 @@ export interface AutoFillState {
   defaultKeybinds: KeybindMap
   stealthBookmarkLabel: string
   stealthBookmarkIcon: string | null
+  stealthBookmarkTheme: StealthBookmarkTheme
+  stealthBookmarkLocked: boolean
+  portalHomeUrl: string
+  progress: AutoFillProgressPayload
+  lastDeliverable: QuickDeliverableRecord | null
   writingVoice: WritingVoiceProfile
   portalSources: PortalSource[]
   campusMemory: CampusMemorySummary
@@ -543,7 +589,16 @@ export interface AutoFillBridgeApi {
   exportCalendarInvite: (itemId: string) => Promise<{ ok: boolean; error?: string }>
   openPortalUrl: (url: string) => Promise<void>
   openLocalPath: (filePath: string) => Promise<void>
+  restoreMission: (mission: PortalMissionPlan) => Promise<PortalMissionPlan | null>
+  setStealthTheme: (theme: StealthBookmarkTheme) => Promise<AutoFillState>
+  toggleStealthLock: () => Promise<AutoFillState>
+  loadTeleprompterScript: (input: {
+    title: string
+    filePath?: string
+    text?: string
+  }) => Promise<AutoFillResult>
   onStatus: (callback: (payload: AutoFillStatusPayload) => void) => AutoFillUnsubscribe
+  onProgress: (callback: (payload: AutoFillProgressPayload) => void) => AutoFillUnsubscribe
   onLog: (callback: (entry: AutoFillLogEntry) => void) => AutoFillUnsubscribe
   onHistory: (callback: (history: AutoFillRunRecord[]) => void) => AutoFillUnsubscribe
   onPermissions: (callback: (permissions: AutoFillPermissions | null) => void) => AutoFillUnsubscribe
@@ -556,6 +611,7 @@ export interface AutoFillOverlayBridgeApi {
   scanPortal: () => Promise<void>
   stop: () => Promise<void>
   openDashboard: () => Promise<void>
+  openLocalPath: (filePath: string) => Promise<void>
   dismiss: () => Promise<void>
   onState: (callback: (state: AutoFillOverlayState) => void) => AutoFillUnsubscribe
 }

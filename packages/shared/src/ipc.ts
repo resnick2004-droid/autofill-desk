@@ -6,6 +6,8 @@ export const IPC_CHANNELS = {
   AI_TOGGLE_HIDE: 'ai-toggle-hide',
   HUD_NAV_MOVE: 'hud-nav-move',
   HUD_CYCLE_THEME: 'hud-cycle-theme',
+  HUD_SET_THEME: 'hud-set-theme',
+  HUD_LOAD_SCRIPT: 'hud-load-script',
   HUD_DRAG_START: 'hud-drag-start',
   HUD_DRAG_END: 'hud-drag-end',
   HUD_LOCK_CHANGED: 'hud-lock-changed',
@@ -50,6 +52,11 @@ export interface HudBookmarkPayload {
   iconDataUrl: string | null
 }
 
+export interface HudScriptPayload {
+  title: string
+  text: string
+}
+
 export interface HudPrefsPayload {
   theme: BookmarkTheme
   locked: boolean
@@ -85,6 +92,8 @@ export interface HudBridgeApi {
   onAiToggleHide: (callback: () => void) => Unsubscribe
   onNavMove: (callback: (direction: NavDirection) => void) => Unsubscribe
   onCycleTheme: (callback: () => void) => Unsubscribe
+  onSetTheme: (callback: (theme: BookmarkTheme) => void) => Unsubscribe
+  onLoadScript: (callback: (payload: HudScriptPayload) => void) => Unsubscribe
   onLockChanged: (callback: (locked: boolean) => void) => Unsubscribe
   onHudActivity: (callback: (payload: HudActivityPayload) => void) => Unsubscribe
   onBookmarkUpdated: (callback: (payload: HudBookmarkPayload) => void) => Unsubscribe

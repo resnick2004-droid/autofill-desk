@@ -1,4 +1,11 @@
 import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
+import {
+  isMockSolverEnabled,
+  mockAnalyzeCourseWorkspace,
+  mockDecideExternalLaunchStep,
+  mockDetectExternalToolFromSyllabus,
+  mockExtractCourses
+} from '../mock-solver'
 import type { CourseWorkLocation } from '@copilot/shared'
 import {
   computeRateLimitWaitMs,
@@ -90,6 +97,9 @@ export async function extractCoursesFromActionMap(params: {
   signal: AbortSignal
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
 }): Promise<CourseInventoryResult> {
+  if (isMockSolverEnabled()) {
+    return mockExtractCourses(params.scout, params.actionMap, params.signal)
+  }
   const client = new GoogleGenAI({ apiKey: params.apiKey })
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
   const validElIds = new Set<string>()
@@ -282,26 +292,40 @@ const COURSE_WORKSPACE_SCHEMA: Schema = {
 }
 
 /**
- * Detect whether a captured page is a real sign-in / 2FA wall (and NOT merely an LTI launch
+ * Detect whether a captured page is a real sign-in / SSO / 2FA wall (and NOT merely an LTI launch
  * airlock page that mentions "single sign-on" in its explanatory text with a Launch button!).
  */
 export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
-  const hay = `${scout.title} ${scout.url} ${scout.pageText.slice(0, 1200)}`.toLowerCase()
-  const hasAssignmentContent =
-    /\b(due\s|assignment|homework|quiz|module|syllabus|exam|chapter\s+\d|submit)\b/.test(hay)
-  if (hasAssignmentContent) return false
-
-  // A visible password input on a non-assignment page is a genuine login wall
+  // 1. Check password input FIRST so SSO / Shibboleth / Okta forms containing a "Submit" button
+  //    are always recognized as a genuine sign-in wall.
   if (scout.hasPasswordInput) return true
 
-  // Explicit 2FA / Duo / verification gate or login URL with an active form (and no external launch button)
-  const hasLaunchCue = /\b(launch|open external|load in a new|go to courseware|access tool)\b/.test(hay)
+  const hay = `${scout.title} ${scout.url} ${scout.pageText.slice(0, 1400)}`.toLowerCase()
+
+  // 2. Do not confuse an LTI airlock page ("launch external tool via single sign-on") with a login wall
+  const hasLaunchCue = /\b(launch|open external|load in a new|go to courseware|access tool|proceed to)\b/.test(hay)
   if (hasLaunchCue) return false
 
+  // 3. Explicit SSO / Duo / Shibboleth / Okta / 2FA verification wall (even without a password field)
   const isAuthPage =
-    /\/(login|signin|sign-in|cas\/login|idp|sso\/login|auth\/login)/i.test(scout.url) ||
-    /\b(enter your password|forgot password|verify your identity|two-factor|duo security)\b/.test(hay)
-  return isAuthPage && scout.formControlCount > 0
+    /\/(login|signin|sign-in|cas\/login|idp\/|shibboleth|okta|duo|sso\/login|auth\/login|login-wall)/i.test(
+      scout.url
+    ) ||
+    /\b(enter your password|forgot password|verify your identity|two-factor|2fa|duo security|duo push|shibboleth|okta verify|single sign-on|university sso|sign in with your)\b/.test(
+      hay
+    )
+  if (isAuthPage) {
+    const hasRichCoursework =
+      /\b(due\s+(?:date|by|today|tomorrow|in\s+\d)|homework\s+\d|quiz\s+#?\d|chapter\s+\d|syllabus)\b/.test(hay)
+    if (
+      !hasRichCoursework &&
+      (scout.formControlCount > 0 || /\b(duo|two-factor|2fa|okta|shibboleth|verify your identity)\b/.test(hay))
+    ) {
+      return true
+    }
+  }
+
+  return false
 }
 
 /**
@@ -320,6 +344,9 @@ export async function analyzeCourseWorkspace(params: {
   signal: AbortSignal
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
 }): Promise<CourseWorkspaceAnalysis> {
+  if (isMockSolverEnabled()) {
+    return mockAnalyzeCourseWorkspace(params.courseName, params.scout, params.actionMap, params.signal)
+  }
   const client = new GoogleGenAI({ apiKey: params.apiKey })
 
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
@@ -509,6 +536,9 @@ export async function decideExternalLaunchStep(params: {
   if (isLoginWallSnapshot(params.scout) || params.actionMap?.safetyFlag) {
     return { action: 'login-needed', reason: params.actionMap?.safetyFlag || 'Sign-in screen detected.' }
   }
+  if (isMockSolverEnabled() && params.actionMap) {
+    return mockDecideExternalLaunchStep(params.actionMap, params.signal)
+  }
 
   const client = new GoogleGenAI({ apiKey: params.apiKey })
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
@@ -595,6 +625,15 @@ export async function decideExternalLaunchStep(params: {
   try {
     const parsed = JSON.parse(raw) as Partial<ExternalLaunchDecision>
     if (parsed.action === 'click' && parsed.elementId && validElIds.has(parsed.elementId)) {
+      const targetEl = (params.actionMap?.elements ?? []).find((e) => e.id === parsed.elementId)
+      const labelHay = (targetEl?.label || '').toLowerCase()
+      // NEVER click assignment submission or LockDown exam buttons during external platform discovery/mapping!
+      if (/\b(submit|turn\s+in|finish\s*&?\s*submit|grade|lockdown|proctor)\b/i.test(labelHay)) {
+        return {
+          action: 'ready',
+          reason: `Already on external homework page — blocked accidental click on "${targetEl?.label}".`
+        }
+      }
       return {
         action: 'click',
         elementId: parsed.elementId,
@@ -657,6 +696,9 @@ export async function detectExternalToolFromSyllabus(params: {
   scout: PortalScoutSnapshot
   signal: AbortSignal
 }): Promise<SyllabusToolRadarResult> {
+  if (isMockSolverEnabled()) {
+    return mockDetectExternalToolFromSyllabus(params.scout, params.signal)
+  }
   const client = new GoogleGenAI({ apiKey: params.apiKey })
   const validUrls = new Set<string>(params.scout.links.map((l) => l.href))
   const linkLines = params.scout.links

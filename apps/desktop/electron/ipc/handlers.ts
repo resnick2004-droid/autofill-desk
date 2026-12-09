@@ -16,6 +16,7 @@ export interface IpcDeps {
   windowManager: HudWindowManager
   authService: AuthService
   getStealthBookmark: () => { label: string; iconDataUrl: string | null }
+  onThemeChanged?: () => void
 }
 
 export function registerIpcHandlers({
@@ -23,7 +24,8 @@ export function registerIpcHandlers({
   store,
   windowManager,
   authService,
-  getStealthBookmark
+  getStealthBookmark,
+  onThemeChanged
 }: IpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.HUD_GET_PREFS, (): HudPrefsPayload => {
     const bm = getStealthBookmark()
@@ -39,6 +41,7 @@ export function registerIpcHandlers({
   ipcMain.on(IPC_CHANNELS.HUD_SAVE_THEME, (_event, nextTheme: BookmarkTheme) => {
     if (!VALID_THEMES.includes(nextTheme)) return
     store.update({ theme: nextTheme }, true)
+    onThemeChanged?.()
   })
 
   ipcMain.on(IPC_CHANNELS.HUD_DRAG_START, () => {

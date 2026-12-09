@@ -40,7 +40,7 @@ export class AppTrayManager {
     if (this.tray) return
     try {
       this.tray = new Tray(createTrayIcon())
-      this.tray.setToolTip('HUD Copilot · Assignment & Stealth Modes')
+      this.tray.setToolTip('AutoFill Desk · Workspace & Stealth HUD')
       this.tray.on('double-click', () => this.callbacks.onOpenDashboard())
       this.refresh()
     } catch (error) {
@@ -56,7 +56,7 @@ export class AppTrayManager {
     const overlayOn = this.callbacks.isOverlayVisible()
 
     const menu = Menu.buildFromTemplate([
-      { label: 'Open Dashboard', accelerator: kb.openDashboard, click: () => this.callbacks.onOpenDashboard() },
+      { label: 'Open AutoFill Desk', accelerator: kb.openDashboard, click: () => this.callbacks.onOpenDashboard() },
       {
         label: overlayOn ? 'Hide Status Bar' : 'Show Status Bar',
         accelerator: kb.toggleOverlay,
@@ -66,26 +66,26 @@ export class AppTrayManager {
       { type: 'separator' },
       { label: 'Operating Mode', enabled: false },
       {
-        label: 'Assignment Mode',
+        label: 'Workspace Only',
         type: 'radio',
         checked: mode === 'assignment',
         click: () => this.callbacks.onSelectMode('assignment')
       },
       {
-        label: 'Stealth Mode (Bookmark HUD)',
+        label: 'Stealth Bookmark Only',
         type: 'radio',
         checked: mode === 'stealth',
         click: () => this.callbacks.onSelectMode('stealth')
       },
       {
-        label: 'Both Modes',
+        label: 'Workspace + Stealth Bookmark',
         type: 'radio',
         checked: mode === 'both',
         click: () => this.callbacks.onSelectMode('both')
       },
       { type: 'separator' },
       {
-        label: listening ? 'Stop Assignment Listener' : 'Start Assignment Listener',
+        label: listening ? 'Disable Quick-Fill Shortcut' : 'Enable Quick-Fill Shortcut',
         click: () => this.callbacks.onToggleListening()
       },
       { type: 'separator' },

@@ -149,6 +149,21 @@ function App(): React.JSX.Element {
       })
     })
 
+    const unsubSetTheme = api.onSetTheme((nextTheme) => {
+      setTheme(nextTheme)
+    })
+
+    const unsubLoadScript = api.onLoadScript((payload) => {
+      activeRequestIdRef.current += 1
+      setActivity(null)
+      setErrorMessage('')
+      setAnswer(payload.text)
+      setLineIndex(0)
+      setScrollX(0)
+      setStatus('ready')
+      setShowDecoy(false)
+    })
+
     const unsubLockChanged = api.onLockChanged((nextLocked) => {
       setLocked(nextLocked)
       if (nextLocked) setIsDragging(false)
@@ -171,6 +186,8 @@ function App(): React.JSX.Element {
       unsubToggleHide()
       unsubNavMove()
       unsubCycleTheme()
+      unsubSetTheme()
+      unsubLoadScript()
       unsubLockChanged()
       unsubActivity()
       unsubBookmark()

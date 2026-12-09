@@ -1,36 +1,112 @@
 import { GoogleGenAI } from '@google/genai'
+import { isMockSolverEnabled } from '../autofill/mock-solver'
+import {
+  detectProviderFromKey,
+  providerDisplayName,
+  resolveModelForProvider
+} from '../autofill/llm-router'
+import { isRateLimitError, isTransientOverload } from '../autofill/rate-limit'
 import { DEFAULT_SYSTEM_INSTRUCTION, type AiProvider, type StreamAnalysisParams } from './types'
+
+export interface ResolvedApiKeys {
+  primary: string
+  backup: string
+}
+
+const DEFAULT_PROMPT = 'Provide the direct answer or exact next action based on this screen.'
+
+function shouldFailoverToBackup(error: unknown): boolean {
+  if (isRateLimitError(error) || isTransientOverload(error)) return true
+  const lower = (error instanceof Error ? error.message : String(error)).toLowerCase()
+  return (
+    lower.includes('401') ||
+    lower.includes('403') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('incorrect api key') ||
+    lower.includes('authentication') ||
+    lower.includes('unauthorized') ||
+    lower.includes('permission_denied')
+  )
+}
+
+async function readSseLines(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  onData: (data: string) => boolean | void
+): Promise<void> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      let newlineIdx = buffer.indexOf('\n')
+      while (newlineIdx !== -1) {
+        const line = buffer.slice(0, newlineIdx).trim()
+        buffer = buffer.slice(newlineIdx + 1)
+        if (line.startsWith('data:')) {
+          const data = line.slice(5).trim()
+          if (data && onData(data) === true) return
+        }
+        newlineIdx = buffer.indexOf('\n')
+      }
+    }
+
+    const trailing = (buffer + decoder.decode()).trim()
+    if (trailing.startsWith('data:')) {
+      const data = trailing.slice(5).trim()
+      if (data) onData(data)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
 
 export class LocalGeminiProvider implements AiProvider {
   readonly name = 'local' as const
-  private client: GoogleGenAI | null = null
+  private cachedGeminiKey = ''
+  private cachedGeminiClient: GoogleGenAI | null = null
 
   constructor(
-    private readonly apiKey: string,
-    private readonly model: string
+    private readonly fallbackApiKey: string,
+    private readonly model: string,
+    private readonly getApiKeys?: () => ResolvedApiKeys
   ) {}
 
-  private getClient(): GoogleGenAI {
-    if (!this.apiKey) {
-      throw new Error('Missing GEMINI_API_KEY in .env')
+  private resolveKeys(): ResolvedApiKeys {
+    const dynamic = this.getApiKeys?.()
+    const primary = (dynamic?.primary || '').trim() || (this.fallbackApiKey || '').trim()
+    const backup = (dynamic?.backup || '').trim()
+    if (!primary && backup) {
+      return { primary: backup, backup: '' }
     }
-    if (!this.client) {
-      this.client = new GoogleGenAI({ apiKey: this.apiKey })
-    }
-    return this.client
+    return { primary, backup }
   }
 
-  async streamScreenAnalysis({
-    imageBase64,
-    mimeType = 'image/jpeg',
-    prompt,
-    signal,
-    onChunk
-  }: StreamAnalysisParams): Promise<void> {
-    const client = this.getClient()
+  private getGeminiClient(apiKey: string): GoogleGenAI {
+    if (!this.cachedGeminiClient || this.cachedGeminiKey !== apiKey) {
+      this.cachedGeminiKey = apiKey
+      this.cachedGeminiClient = new GoogleGenAI({ apiKey })
+    }
+    return this.cachedGeminiClient
+  }
+
+  private async streamGemini(
+    apiKey: string,
+    model: string,
+    params: StreamAnalysisParams
+  ): Promise<void> {
+    const { imageBase64, mimeType = 'image/jpeg', prompt, signal, onChunk } = params
+    const client = this.getGeminiClient(apiKey)
 
     const responseStream = await client.models.generateContentStream({
-      model: this.model,
+      model,
       contents: [
         {
           role: 'user',
@@ -42,7 +118,7 @@ export class LocalGeminiProvider implements AiProvider {
               }
             },
             {
-              text: prompt || 'Provide the direct answer or exact next action based on this screen.'
+              text: prompt || DEFAULT_PROMPT
             }
           ]
         }
@@ -60,6 +136,226 @@ export class LocalGeminiProvider implements AiProvider {
       if (chunk.text) {
         onChunk(chunk.text)
       }
+    }
+  }
+
+  private async streamOpenAiCompatible(
+    provider: 'openai' | 'openrouter',
+    apiKey: string,
+    model: string,
+    params: StreamAnalysisParams
+  ): Promise<void> {
+    const { imageBase64, mimeType = 'image/jpeg', prompt, signal, onChunk } = params
+    const url =
+      provider === 'openrouter'
+        ? 'https://openrouter.ai/api/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions'
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`
+    }
+    if (provider === 'openrouter') {
+      headers['X-Title'] = 'AutoFill Desk'
+    }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      signal,
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        max_tokens: 150,
+        stream: true,
+        messages: [
+          { role: 'system', content: DEFAULT_SYSTEM_INSTRUCTION },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'image_url',
+                image_url: { url: `data:${mimeType};base64,${imageBase64}` }
+              },
+              { type: 'text', text: prompt || DEFAULT_PROMPT }
+            ]
+          }
+        ]
+      })
+    })
+
+    if (!res.ok) {
+      const rawText = await res.text()
+      throw new Error(`${providerDisplayName(provider)} HTTP ${res.status}: ${rawText.slice(0, 300)}`)
+    }
+
+    const contentType = res.headers.get('content-type') || ''
+    if (contentType.includes('text/event-stream') && res.body) {
+      await readSseLines(res.body, signal, (data) => {
+        if (data === '[DONE]') return true
+        try {
+          const parsed = JSON.parse(data) as {
+            choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>
+          }
+          const delta =
+            parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? ''
+          if (delta) onChunk(delta)
+        } catch {
+          // Ignore non-JSON SSE keepalive frames
+        }
+        return false
+      })
+      return
+    }
+
+    const rawText = await res.text()
+    const json = JSON.parse(rawText) as {
+      choices?: Array<{ message?: { content?: string } }>
+    }
+    const content = json.choices?.[0]?.message?.content || ''
+    if (content && !signal.aborted) {
+      onChunk(content)
+    }
+  }
+
+  private async streamAnthropic(
+    apiKey: string,
+    model: string,
+    params: StreamAnalysisParams
+  ): Promise<void> {
+    const { imageBase64, mimeType = 'image/jpeg', prompt, signal, onChunk } = params
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01'
+      },
+      signal,
+      body: JSON.stringify({
+        model,
+        max_tokens: 150,
+        temperature: 0.2,
+        stream: true,
+        system: DEFAULT_SYSTEM_INSTRUCTION,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'image',
+                source: {
+                  type: 'base64',
+                  media_type: mimeType,
+                  data: imageBase64
+                }
+              },
+              { type: 'text', text: prompt || DEFAULT_PROMPT }
+            ]
+          }
+        ]
+      })
+    })
+
+    if (!res.ok) {
+      const rawText = await res.text()
+      throw new Error(`Claude HTTP ${res.status}: ${rawText.slice(0, 300)}`)
+    }
+
+    const contentType = res.headers.get('content-type') || ''
+    if (contentType.includes('text/event-stream') && res.body) {
+      let streamError: string | null = null
+      await readSseLines(res.body, signal, (data) => {
+        try {
+          const parsed = JSON.parse(data) as {
+            type?: string
+            delta?: { type?: string; text?: string }
+            error?: { message?: string }
+          }
+          if (
+            parsed.type === 'content_block_delta' &&
+            parsed.delta?.type === 'text_delta' &&
+            typeof parsed.delta.text === 'string' &&
+            parsed.delta.text
+          ) {
+            onChunk(parsed.delta.text)
+          } else if (parsed.type === 'error') {
+            streamError = parsed.error?.message || 'Claude stream error'
+            return true
+          }
+        } catch {
+          // Ignore non-JSON SSE keepalive frames
+        }
+        return false
+      })
+      if (streamError) throw new Error(streamError)
+      return
+    }
+
+    const rawText = await res.text()
+    const json = JSON.parse(rawText) as {
+      content?: Array<{ type?: string; text?: string }>
+    }
+    const text = (json.content ?? [])
+      .filter((b) => b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text)
+      .join('')
+    if (text && !signal.aborted) {
+      onChunk(text)
+    }
+  }
+
+  private async streamWithKey(apiKey: string, params: StreamAnalysisParams): Promise<void> {
+    const provider = detectProviderFromKey(apiKey)
+    if (provider === 'gemini') {
+      const model =
+        this.model.trim() || resolveModelForProvider('gemini', 'turbo', undefined, 'vision')
+      return this.streamGemini(apiKey, model, params)
+    }
+    const model = resolveModelForProvider(provider, 'turbo', undefined, 'vision')
+    if (provider === 'anthropic') {
+      return this.streamAnthropic(apiKey, model, params)
+    }
+    return this.streamOpenAiCompatible(provider, apiKey, model, params)
+  }
+
+  async streamScreenAnalysis(params: StreamAnalysisParams): Promise<void> {
+    if (isMockSolverEnabled()) {
+      if (params.signal.aborted) return
+      params.onChunk('Mock Stealth Answer: Reject H0 when p-value < 0.05 (chi-square = 9.333, df = 1).')
+      return
+    }
+    const { primary, backup } = this.resolveKeys()
+    if (!primary) {
+      throw new Error('Missing API key — add one in Settings → General')
+    }
+
+    let emittedAny = false
+    const wrappedParams: StreamAnalysisParams = {
+      ...params,
+      onChunk: (text) => {
+        if (!text) return
+        emittedAny = true
+        params.onChunk(text)
+      }
+    }
+
+    try {
+      await this.streamWithKey(primary, wrappedParams)
+    } catch (error) {
+      const canFailover =
+        !emittedAny &&
+        Boolean(backup) &&
+        backup !== primary &&
+        !params.signal.aborted &&
+        shouldFailoverToBackup(error)
+
+      if (!canFailover) throw error
+
+      const fromProvider = providerDisplayName(detectProviderFromKey(primary))
+      const toProvider = providerDisplayName(detectProviderFromKey(backup))
+      console.warn(`[HUD] Primary ${fromProvider} capture failed, failing over to ${toProvider}`)
+      await this.streamWithKey(backup, wrappedParams)
     }
   }
 }

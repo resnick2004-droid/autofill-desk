@@ -482,14 +482,15 @@ export function buildClickNavElementScript(
       } catch(e){}
     }
 
+    var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 80);
+    var href = (el.tagName === 'A' && el.href && /^https?:\\/\\//i.test(el.href)) ? el.href : '';
+
     el.focus && el.focus();
     el.click();
     if(preferSameTab && origOpen){
       try { win.open = origOpen; } catch(e){}
     }
 
-    var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 80);
-    var href = (el.tagName === 'A' && el.href && /^https?:\\/\\//i.test(el.href)) ? el.href : '';
     return JSON.stringify({ ok: true, label: label, href: href, openedUrl: openedUrl });
   } catch(e){
     return JSON.stringify({ ok: false, reason: String(e && e.message || e) });

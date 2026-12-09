@@ -10,6 +10,7 @@ import {
   type HudBookmarkPayload,
   type HudBridgeApi,
   type HudPrefsPayload,
+  type HudScriptPayload,
   type NavDirection
 } from '@copilot/shared/ipc'
 
@@ -104,6 +105,26 @@ const hudApi: HudBridgeApi = {
     ipcRenderer.on(IPC_CHANNELS.HUD_CYCLE_THEME, listener)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.HUD_CYCLE_THEME, listener)
+    }
+  },
+
+  onSetTheme: (callback) => {
+    const listener = (_event: IpcRendererEvent, theme: BookmarkTheme): void => {
+      callback(theme)
+    }
+    ipcRenderer.on(IPC_CHANNELS.HUD_SET_THEME, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.HUD_SET_THEME, listener)
+    }
+  },
+
+  onLoadScript: (callback) => {
+    const listener = (_event: IpcRendererEvent, payload: HudScriptPayload): void => {
+      callback(payload)
+    }
+    ipcRenderer.on(IPC_CHANNELS.HUD_LOAD_SCRIPT, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.HUD_LOAD_SCRIPT, listener)
     }
   },
 

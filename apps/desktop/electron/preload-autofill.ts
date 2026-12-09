@@ -5,6 +5,7 @@ import {
   type AutoFillBridgeApi,
   type AutoFillLogEntry,
   type AutoFillPermissions,
+  type AutoFillProgressPayload,
   type AutoFillRunRecord,
   type AutoFillStatusPayload,
   type PortalMissionPlan
@@ -81,7 +82,15 @@ const autofillApi: AutoFillBridgeApi = {
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_EXPORT_ICS, itemId),
   openPortalUrl: (url) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_URL, url),
   openLocalPath: (filePath) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_LOCAL_PATH, filePath),
+  restoreMission: (mission) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, mission),
+  setStealthTheme: (theme) => ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_SET_THEME, theme),
+  toggleStealthLock: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_TOGGLE_LOCK),
+  loadTeleprompterScript: (input) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_LOAD_SCRIPT, input),
   onStatus: (callback) => subscribe<AutoFillStatusPayload>(AUTOFILL_CHANNELS.STATUS, callback),
+  onProgress: (callback) =>
+    subscribe<AutoFillProgressPayload>(AUTOFILL_CHANNELS.PROGRESS, callback),
   onLog: (callback) => subscribe<AutoFillLogEntry>(AUTOFILL_CHANNELS.LOG, callback),
   onHistory: (callback) => subscribe<AutoFillRunRecord[]>(AUTOFILL_CHANNELS.HISTORY, callback),
   onPermissions: (callback) =>

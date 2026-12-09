@@ -23,10 +23,13 @@ export function loadAppConfig(): AppConfig {
     resolve(__dirname, '../../../../.env')
   ]
 
-  for (const envPath of candidates) {
-    if (existsSync(envPath)) {
-      dotenv.config({ path: envPath, override: true })
-      break
+  const skipEnvOverride = !app.isPackaged && process.env.MOCK_SOLVER === '1'
+  if (!skipEnvOverride) {
+    for (const envPath of candidates) {
+      if (existsSync(envPath)) {
+        dotenv.config({ path: envPath, override: true })
+        break
+      }
     }
   }
 

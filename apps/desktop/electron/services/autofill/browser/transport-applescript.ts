@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
+import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
 import {
   buildClickNavElementScript,
   buildPortalScoutScript,
@@ -41,6 +42,7 @@ async function runAppleScript(script: string, timeoutMs = 12_000): Promise<strin
  * Desk itself was focused right before the hotkey fired).
  */
 export async function detectActiveBrowserTab(): Promise<BrowserTabTarget | null> {
+  if (isMockBrowserEnabled()) return mockBrowser.getTarget()
   if (process.platform !== 'darwin') return null
 
   // 1. Check frontmost process name first
@@ -125,6 +127,7 @@ end tell`
  * moving the mouse while Gemini thinks never hits the wrong tab.
  */
 export async function executeInLockedTab(target: BrowserTabTarget, jsSource: string): Promise<string> {
+  if (isMockBrowserEnabled()) return mockBrowser.execute(jsSource)
   const safeApp = escapeAppleScriptString(target.appName)
   // Pass JS via an AppleScript variable loaded from a single-line escaped string
   const safeJs = escapeAppleScriptString(jsSource)
@@ -211,6 +214,7 @@ export async function navigateBrowserTabAndWait(
   signal: AbortSignal,
   timeoutMs = 18_000
 ): Promise<BrowserTabTarget | null> {
+  if (isMockBrowserEnabled()) return mockBrowser.navigate(url, signal, timeoutMs)
   if (process.platform !== 'darwin' || signal.aborted) return null
   const safeApp = escapeAppleScriptString(target.appName)
   const safeUrl = escapeAppleScriptString(url)
@@ -343,6 +347,10 @@ export async function listBrowserWindowTabs(
   engine: BrowserEngine,
   windowId?: string
 ): Promise<BrowserTabTarget[]> {
+  if (isMockBrowserEnabled()) {
+    const t = mockBrowser.getTarget()
+    return t ? [t] : []
+  }
   if (process.platform !== 'darwin') return []
   const safeApp = escapeAppleScriptString(appName)
   const sep = '|||AF_COL|||'
@@ -550,6 +558,7 @@ export async function clickAndFollowNewTab(
   label?: string
   navigated: boolean
 }> {
+  if (isMockBrowserEnabled()) return mockBrowser.clickAndFollow(elementId, signal)
   if (process.platform !== 'darwin' || signal.aborted) {
     return { ok: false, target, openedNewTab: false, navigated: false }
   }
@@ -640,6 +649,7 @@ export async function clickAndFollowNewTab(
 
 /** Close a temporary tab spawned during an automated LTI external-tool launch */
 export async function closeBrowserTab(target: BrowserTabTarget): Promise<void> {
+  if (isMockBrowserEnabled()) return
   if (process.platform !== 'darwin') return
   const safeApp = escapeAppleScriptString(target.appName)
   const script =
@@ -671,6 +681,7 @@ export async function openNewBrowserTab(
   signal: AbortSignal,
   timeoutMs = 14_000
 ): Promise<BrowserTabTarget | null> {
+  if (isMockBrowserEnabled()) return mockBrowser.navigate(url, signal, timeoutMs)
   if (process.platform !== 'darwin' || signal.aborted) return null
   const safeApp = escapeAppleScriptString(baseTarget.appName)
   const safeUrl = escapeAppleScriptString(url)

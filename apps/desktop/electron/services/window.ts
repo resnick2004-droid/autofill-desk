@@ -133,6 +133,11 @@ export class HudWindowManager {
     return this.isClickThroughLocked
   }
 
+  getWebContents(): Electron.WebContents | null {
+    if (!this.win || this.win.isDestroyed()) return null
+    return this.win.webContents
+  }
+
   setVisible(visible: boolean): void {
     if (!this.win || this.win.isDestroyed()) return
     if (visible) this.win.showInactive()

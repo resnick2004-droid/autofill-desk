@@ -4,6 +4,7 @@ import {
   type AutoFillLogEntry,
   type AutoFillOptionsPatch,
   type AutoFillPermissions,
+  type AutoFillProgressPayload,
   type AutoFillRunRecord,
   type AutoFillState,
   type AutoFillStatus,
@@ -11,9 +12,11 @@ import {
   type DiscoveredClassCandidate,
   type KeybindActionId,
   type PortalCompletionMode,
+  type PortalDeliverableSummary,
   type PortalMissionItem,
   type PortalMissionPlan,
   type PortalPacingMode,
+  type PortalWorkLane,
   type WritingVoiceRegister,
   type WritingVoiceTestResult
 } from '@copilot/shared'
@@ -109,6 +112,22 @@ export default function AutoFillApp(): React.JSX.Element {
 
   const [listenerBusy, setListenerBusy] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [progress, setProgress] = useState<AutoFillProgressPayload>({
+    active: false,
+    stage: 'idle',
+    title: '',
+    detail: '',
+    completed: 0,
+    total: 0
+  })
+  const [teleprompterFeedback, setTeleprompterFeedback] = useState<Record<string, string>>({})
+  const [dismissedDeliverableAt, setDismissedDeliverableAt] = useState<number | null>(null)
+  const [dismissedPermsBanner, setDismissedPermsBanner] = useState(false)
+  const [undoToast, setUndoToast] = useState<{
+    message: string
+    snapshot: PortalMissionPlan
+  } | null>(null)
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const logRef = useRef<HTMLDivElement | null>(null)
   const stickToBottom = useRef(true)
@@ -120,6 +139,7 @@ export default function AutoFillApp(): React.JSX.Element {
     setPermissions(next.permissions)
     setHistory(next.history)
     setMission(next.mission)
+    if (next.progress) setProgress(next.progress)
   }, [])
 
   useEffect(() => {
@@ -144,6 +164,7 @@ export default function AutoFillApp(): React.JSX.Element {
       setRunning(isRun)
       void api.getState().then(applyState)
     })
+    const offProgress = api.onProgress(setProgress)
     const offLog = api.onLog((entry) => setLogs((prev) => [...prev.slice(-299), entry]))
     const offHistory = api.onHistory((nextHistory) => setHistory(nextHistory))
     const offPerms = api.onPermissions(setPermissions)
@@ -164,6 +185,7 @@ export default function AutoFillApp(): React.JSX.Element {
 
     return () => {
       offStatus()
+      offProgress()
       offLog()
       offHistory()
       offPerms()
@@ -199,8 +221,75 @@ export default function AutoFillApp(): React.JSX.Element {
   useEffect(() => {
     return () => {
       if (profileTimer.current) clearTimeout(profileTimer.current)
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
     }
   }, [])
+
+  const queueUndoSnapshot = useCallback((message: string, snapshot: PortalMissionPlan | null) => {
+    if (!snapshot) return
+    const cloned: PortalMissionPlan = {
+      ...snapshot,
+      items: snapshot.items.map((item) => ({ ...item }))
+    }
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
+    setUndoToast({ message, snapshot: cloned })
+    undoTimerRef.current = setTimeout(() => {
+      setUndoToast(null)
+      undoTimerRef.current = null
+    }, 7000)
+  }, [])
+
+  const handleUndoMissionAction = async (): Promise<void> => {
+    if (!api || !undoToast) return
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current)
+      undoTimerRef.current = null
+    }
+    const target = undoToast.snapshot
+    setUndoToast(null)
+    const restored = await api.restoreMission(target)
+    if (restored) setMission(restored)
+  }
+
+  const handleRemoveMissionItems = async (ids: string[], label: string): Promise<void> => {
+    if (!api || ids.length === 0) return
+    const prevSnapshot = mission
+    const updated = await api.removeMissionItems(ids)
+    setMission(updated)
+    queueUndoSnapshot(label, prevSnapshot)
+  }
+
+  const handleClearMission = async (): Promise<void> => {
+    if (!api) return
+    const prevSnapshot = mission
+    await api.clearMission()
+    setMission(null)
+    queueUndoSnapshot('Cleared workload list', prevSnapshot)
+  }
+
+  const handleLoadTeleprompter = async (
+    key: string,
+    title: string,
+    filePath: string
+  ): Promise<void> => {
+    if (!api) return
+    const res = await api.loadTeleprompterScript({ title, filePath })
+    setTeleprompterFeedback((prev) => ({
+      ...prev,
+      [key]: res.ok ? 'Loaded in Bookmark ✓' : res.error || 'Could not load'
+    }))
+    if (res.ok) {
+      void api.getState().then(applyState)
+    }
+    setTimeout(() => {
+      setTeleprompterFeedback((prev) => {
+        if (!(key in prev)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }, 3000)
+  }
 
   const patchOptions = useCallback(
     async (patch: AutoFillOptionsPatch): Promise<void> => {
@@ -539,7 +628,7 @@ export default function AutoFillApp(): React.JSX.Element {
     return <div className="af-fallback">Launch this workspace from the desktop app.</div>
   }
   if (!state) {
-    return <div className="af-fallback">Loading AutoFill Studio…</div>
+    return <div className="af-fallback">Loading AutoFill Desk…</div>
   }
 
   const previewParts = acceleratorParts(recordPreview, isMac)
@@ -624,7 +713,7 @@ export default function AutoFillApp(): React.JSX.Element {
         <div className="dash-brand">
           <div className="dash-avatar">{initialsFor(state.profileName)}</div>
           <div className="dash-brand-text">
-            <strong>AutoFill Studio</strong>
+            <strong>AutoFill Desk</strong>
             <span>{state.profileName}</span>
           </div>
         </div>
@@ -756,7 +845,9 @@ export default function AutoFillApp(): React.JSX.Element {
               item.course.toLowerCase().includes(searchQ) ||
               item.dueLabel.toLowerCase().includes(searchQ) ||
               item.itemType.toLowerCase().includes(searchQ) ||
-              item.summary.toLowerCase().includes(searchQ)
+              item.summary.toLowerCase().includes(searchQ) ||
+              (item.appPartHint?.toLowerCase().includes(searchQ) ?? false) ||
+              (item.studentPartHint?.toLowerCase().includes(searchQ) ?? false)
             )
           }
 
@@ -854,9 +945,98 @@ export default function AutoFillApp(): React.JSX.Element {
             setExpandedMissionIds((prev) => ({ ...prev, [id]: !prev[id] }))
           }
 
+          const renderDeliverableBlock = (
+            keyPrefix: string,
+            title: string,
+            deliverable: PortalDeliverableSummary
+          ): React.JSX.Element => {
+            const scriptFile = deliverable.files.find((f) => f.kind === 'script')
+            const otherFiles = deliverable.files.filter((f) => f.kind !== 'script')
+            const tpKey = `${keyPrefix}:${scriptFile?.path ?? 'script'}`
+            return (
+              <div className="deliv-block">
+                <div className="deliv-actions">
+                  {otherFiles.map((f) => (
+                    <button
+                      key={f.path}
+                      type="button"
+                      className="af-btn af-btn--secondary af-btn--xs"
+                      onClick={() => void api.openLocalPath(f.path)}
+                    >
+                      Open {f.label}
+                    </button>
+                  ))}
+                  {scriptFile && (
+                    <>
+                      <button
+                        type="button"
+                        className="af-btn af-btn--primary af-btn--xs"
+                        title="Load speaker notes directly into the Stealth Bookmark Teleprompter"
+                        onClick={() => void handleLoadTeleprompter(tpKey, title, scriptFile.path)}
+                      >
+                        {teleprompterFeedback[tpKey] || 'Load in Teleprompter'}
+                      </button>
+                      <button
+                        type="button"
+                        className="af-btn af-btn--ghost af-btn--xs"
+                        onClick={() => void api.openLocalPath(scriptFile.path)}
+                      >
+                        Script (.md)
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="af-btn af-btn--ghost af-btn--xs"
+                    onClick={() => void api.openLocalPath(deliverable.folderPath)}
+                  >
+                    Reveal Folder
+                  </button>
+                </div>
+                {deliverable.humanSteps.length > 0 && (
+                  <div className="deliv-steps-wrap">
+                    <div className="deliv-steps-label">Your part</div>
+                    <ul className="deliv-steps">
+                      {deliverable.humanSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )
+          }
+
+          const resolveWorkLane = (item: PortalMissionItem): PortalWorkLane => {
+            if (item.workLane) return item.workLane
+            if (
+              item.deliverable ||
+              /project|presentation|paper|video|essay|report/i.test(item.itemType)
+            ) {
+              return 'copilot-prep'
+            }
+            if (/proctor|in-person|oral|lockdown/i.test(`${item.itemType} ${item.title}`)) {
+              return 'student-only'
+            }
+            return 'fillable'
+          }
+
           const renderTaskRow = (item: PortalMissionItem): React.JSX.Element => {
             const expanded = Boolean(expandedMissionIds[item.id])
             const canAutomate = Boolean(item.url)
+            const lane = resolveWorkLane(item)
+            const laneChipClass =
+              lane === 'copilot-prep'
+                ? 'ap-lane-chip ap-lane-chip--copilot'
+                : lane === 'student-only'
+                  ? 'ap-lane-chip ap-lane-chip--student'
+                  : 'ap-lane-chip ap-lane-chip--fillable'
+            const laneLabel =
+              lane === 'copilot-prep'
+                ? 'Co-Pilot Prep'
+                : lane === 'student-only'
+                  ? 'Student Only'
+                  : 'Fillable'
             const hasDetails = Boolean(
               item.summary &&
                 item.summary.toLowerCase() !== item.title.toLowerCase() &&
@@ -921,18 +1101,37 @@ export default function AutoFillApp(): React.JSX.Element {
                       )}
                     </div>
                     <div className="ap-row-meta">
-                      <span>{metaParts.join(' · ') || item.course}</span>
-                      {!canAutomate && <span className="ap-meta-chip">Manual</span>}
+                      <span className={laneChipClass}>{laneLabel}</span>
+                      <span className="ap-row-meta-text">
+                        {metaParts.join(' · ') || item.course}
+                      </span>
+                      {!canAutomate && lane !== 'student-only' && (
+                        <span className="ap-meta-chip">Manual</span>
+                      )}
                       {hasDetails && (
                         <span className="ap-expand-hint">
                           {expanded ? 'Hide details' : 'Details'}
                         </span>
                       )}
                     </div>
+                    {(item.appPartHint || item.studentPartHint) && (
+                      <div className="ap-work-split">
+                        {item.appPartHint && (
+                          <span>
+                            <strong>App:</strong> {item.appPartHint}
+                          </span>
+                        )}
+                        {item.studentPartHint && (
+                          <span>
+                            <strong>You:</strong> {item.studentPartHint}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="ap-row-actions">
-                    {canAutomate && (
+                    {lane === 'fillable' && canAutomate && (
                       <select
                         className="af-select ap-mode-select"
                         value={item.completionMode}
@@ -950,6 +1149,26 @@ export default function AutoFillApp(): React.JSX.Element {
                         <option value="submit-steps">Step-by-Step</option>
                         <option value="fill-and-submit">Auto-Submit</option>
                       </select>
+                    )}
+                    {lane === 'copilot-prep' && canAutomate && (
+                      <span
+                        className="ap-mode-pill ap-mode-pill--copilot"
+                        title="Generates ready-to-review files & scripts without touching submission"
+                      >
+                        Prep Deliverables
+                      </span>
+                    )}
+                    {lane === 'student-only' && (
+                      <span
+                        className="ap-mode-pill ap-mode-pill--student"
+                        title={
+                          canAutomate
+                            ? 'Never auto-filled or submitted — select to prepare a study sheet or open manually'
+                            : 'Student-mandated task — complete manually'
+                        }
+                      >
+                        {canAutomate ? 'Prep Study Sheet' : 'Manual Only'}
+                      </span>
                     )}
                     <button
                       type="button"
@@ -979,7 +1198,9 @@ export default function AutoFillApp(): React.JSX.Element {
                       className="ap-icon-btn ap-icon-btn--danger"
                       title="Remove from list"
                       disabled={isMissionRunning && mission?.currentItemId === item.id}
-                      onClick={() => void api.removeMissionItems([item.id]).then(setMission)}
+                      onClick={() =>
+                        void handleRemoveMissionItems([item.id], `Removed "${item.title}"`)
+                      }
                     >
                       ×
                     </button>
@@ -1002,7 +1223,9 @@ export default function AutoFillApp(): React.JSX.Element {
                       }`}
                     >
                       {item.status === 'running'
-                        ? `Working (${item.filledCount}/${item.totalFields || '?'})…`
+                        ? mission?.status === 'paused'
+                          ? 'Paused'
+                          : `Working (${item.filledCount}/${item.totalFields || '?'})…`
                         : item.status === 'ready-review'
                           ? item.deliverable
                             ? `Deliverable Ready (${item.deliverable.files.length} file${item.deliverable.files.length === 1 ? '' : 's'})`
@@ -1015,33 +1238,36 @@ export default function AutoFillApp(): React.JSX.Element {
                   </div>
                 )}
 
-                {item.deliverable && item.deliverable.files.length > 0 && (
-                  <div className="ap-row-status" style={{ marginTop: 6, flexWrap: 'wrap', gap: 6 }}>
-                    {item.deliverable.files.map((f) => (
-                      <button
-                        key={f.path}
-                        type="button"
-                        className="af-btn af-btn--secondary af-btn--xs"
-                        onClick={() => void api?.openLocalPath(f.path)}
-                      >
-                        Open {f.label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="af-btn af-btn--ghost af-btn--xs"
-                      onClick={() => void api?.openLocalPath(item.deliverable!.folderPath)}
-                    >
-                      Reveal Folder
-                    </button>
-                  </div>
-                )}
+                {item.deliverable &&
+                  item.deliverable.files.length > 0 &&
+                  renderDeliverableBlock(item.id, item.title, item.deliverable)}
               </div>
             )
           }
 
           const hasCourseMap = state.courseMap.length > 0
           const silentCourses = mission?.silentCourses ?? []
+          const missingScreenPerm = Boolean(permissions && permissions.screen !== 'granted')
+          const missingAccessPerm = Boolean(permissions && !permissions.accessibility)
+          const showPermNudge =
+            isMac && !noKey && !dismissedPermsBanner && (missingScreenPerm || missingAccessPerm)
+          const showLiveProgress = progress.active || portalScanning
+          const liveProgressPct =
+            progress.total > 0
+              ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
+              : 0
+          const quickDeliverable =
+            state.lastDeliverable && state.lastDeliverable.createdAt !== dismissedDeliverableAt
+              ? state.lastDeliverable
+              : null
+          const savedPortalHost = (() => {
+            if (!state.portalHomeUrl) return ''
+            try {
+              return new URL(state.portalHomeUrl).hostname
+            } catch {
+              return state.portalHomeUrl
+            }
+          })()
 
           return (
             <div className="dash-page">
@@ -1096,11 +1322,43 @@ export default function AutoFillApp(): React.JSX.Element {
                 </div>
               </header>
 
+              {showLiveProgress && (
+                <div className="ws-progress-strip" role="status" aria-live="polite">
+                  <div className="ws-progress-top">
+                    <div className="ws-progress-copy">
+                      <span className="ws-progress-dot" aria-hidden="true" />
+                      <strong>{progress.title || 'Sweeping your classes…'}</strong>
+                      {progress.detail && <span className="af-muted">{progress.detail}</span>}
+                    </div>
+                    <div className="af-inline-compact">
+                      {progress.total > 0 && (
+                        <span className="ws-progress-count">
+                          {progress.completed}/{progress.total}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="af-btn af-btn--stop af-btn--xs"
+                        onClick={() => void api.stopRun()}
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  </div>
+                  <div className="ws-progress-track">
+                    <div
+                      className={`ws-progress-fill ${progress.total === 0 ? 'is-indeterminate' : ''}`}
+                      style={progress.total > 0 ? { width: `${liveProgressPct}%` } : undefined}
+                    />
+                  </div>
+                </div>
+              )}
+
               {noKey && (
                 <div className="setup-banner">
                   <div>
                     <strong>Connect your API key to get started</strong>
-                    <span>Add your key under Settings so solving &amp; class mapping work.</span>
+                    <span>Add your key under Settings → General so solving &amp; class mapping work.</span>
                   </div>
                   <button
                     className="af-btn af-btn--primary"
@@ -1114,7 +1372,74 @@ export default function AutoFillApp(): React.JSX.Element {
                 </div>
               )}
 
+              {showPermNudge && (
+                <div className="ap-silent-slim">
+                  <span>
+                    Enable{' '}
+                    <strong>
+                      {[
+                        missingScreenPerm ? 'Screen Recording' : null,
+                        missingAccessPerm ? 'Accessibility' : null
+                      ]
+                        .filter(Boolean)
+                        .join(' & ')}
+                    </strong>{' '}
+                    for visual charts and typing fallback.
+                  </span>
+                  <div className="af-inline-compact">
+                    {missingScreenPerm && (
+                      <button
+                        type="button"
+                        className="af-btn af-btn--secondary af-btn--xs"
+                        onClick={() => void api.openPermissionSettings('screen')}
+                      >
+                        Screen Recording
+                      </button>
+                    )}
+                    {missingAccessPerm && (
+                      <button
+                        type="button"
+                        className="af-btn af-btn--secondary af-btn--xs"
+                        onClick={() => void api.openPermissionSettings('accessibility')}
+                      >
+                        Accessibility
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="af-btn af-btn--ghost af-btn--xs"
+                      onClick={() => setDismissedPermsBanner(true)}
+                    >
+                      Later
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {(portalErr || actionError) && <p className="af-error">{portalErr || actionError}</p>}
+
+              {undoToast && (
+                <div className="ws-undo-toast" role="status" aria-live="polite">
+                  <span>{undoToast.message}</span>
+                  <div className="af-inline-compact">
+                    <button
+                      type="button"
+                      className="af-btn af-btn--primary af-btn--xs"
+                      onClick={() => void handleUndoMissionAction()}
+                    >
+                      Undo
+                    </button>
+                    <button
+                      type="button"
+                      className="ap-icon-btn"
+                      aria-label="Dismiss notification"
+                      onClick={() => setUndoToast(null)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* SUB-VIEW B: MY CLASSES (DEDICATED CLEAN VIEW — NEVER STACKED ABOVE WORKLOAD) */}
               {workspaceSubView === 'classes' && (
@@ -1206,7 +1531,22 @@ export default function AutoFillApp(): React.JSX.Element {
                         <h2>Active Classes</h2>
                         <p className="af-muted" style={{ marginTop: 2 }}>
                           Click any destination link to verify it opens the right place, or switch
-                          where Autopilot checks.
+                          where Daily Sweep checks.
+                          {savedPortalHost && (
+                            <>
+                              {' '}
+                              · Portal Home:{' '}
+                              <button
+                                type="button"
+                                className="cm-verify-link"
+                                style={{ display: 'inline', padding: 0 }}
+                                title={state.portalHomeUrl}
+                                onClick={() => void api.openPortalUrl(state.portalHomeUrl)}
+                              >
+                                {savedPortalHost} ↗
+                              </button>
+                            </>
+                          )}
                         </p>
                       </div>
                       <div className="af-inline-compact">
@@ -1298,7 +1638,17 @@ export default function AutoFillApp(): React.JSX.Element {
                               className={`cm-row-clean ${!c.enabled ? 'is-disabled' : ''}`}
                             >
                               <div className="cm-clean-left">
-                                <strong>{c.name}</strong>
+                                <div className="ap-title-row">
+                                  <strong>{c.name}</strong>
+                                  {c.needsSignIn && (
+                                    <span
+                                      className="af-tag af-tag--warn"
+                                      title="Sign in once on this site in your browser, then click Retry"
+                                    >
+                                      Sign-in needed
+                                    </span>
+                                  )}
+                                </div>
                                 {c.workUrl ? (
                                   <button
                                     type="button"
@@ -1314,6 +1664,23 @@ export default function AutoFillApp(): React.JSX.Element {
                               </div>
 
                               <div className="cm-actions">
+                                {c.needsSignIn && (
+                                  <button
+                                    type="button"
+                                    className="af-btn af-btn--secondary af-btn--xs"
+                                    disabled={portalScanning || running || inspectingCourse === c.name}
+                                    title={`Re-check ${c.name} after signing in`}
+                                    onClick={() =>
+                                      void handleInspectCourse({
+                                        courseId: c.id,
+                                        name: c.name,
+                                        courseUrl: c.workUrl || c.courseUrl
+                                      })
+                                    }
+                                  >
+                                    {inspectingCourse === c.name ? 'Checking…' : 'Retry'}
+                                  </button>
+                                )}
                                 <select
                                   className="af-select ap-mode-select"
                                   value={locValue}
@@ -1419,6 +1786,33 @@ export default function AutoFillApp(): React.JSX.Element {
                     </div>
                   )}
 
+                  {quickDeliverable && (
+                    <section className="af-card deliv-ready-card">
+                      <div className="af-card-head">
+                        <div className="ap-title-row">
+                          <h2>{quickDeliverable.title}</h2>
+                          <span className="af-tag af-tag--ok">Deliverable Ready</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="ap-icon-btn"
+                          title="Dismiss card"
+                          onClick={() => setDismissedDeliverableAt(quickDeliverable.createdAt)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <p className="af-muted" style={{ fontSize: 12.5 }}>
+                        Generated from your open submission page (Comments box left untouched).
+                      </p>
+                      {renderDeliverableBlock(
+                        `quick-${quickDeliverable.createdAt}`,
+                        quickDeliverable.title,
+                        quickDeliverable.summary
+                      )}
+                    </section>
+                  )}
+
                   {!mission ? (
                     <section className="af-card">
                       <div className="af-card-head">
@@ -1430,16 +1824,6 @@ export default function AutoFillApp(): React.JSX.Element {
                             onClick={() => void handleScanPortal(false)}
                           >
                             Quick-Scan Tab
-                          </button>
-                          <button
-                            className="af-btn af-btn--ghost af-btn--xs"
-                            onClick={() =>
-                              void api.openPortalUrl(
-                                'http://localhost:5173/mock-university-portal.html'
-                              )
-                            }
-                          >
-                            Demo Portal
                           </button>
                         </div>
                       </div>
@@ -1480,103 +1864,96 @@ export default function AutoFillApp(): React.JSX.Element {
                     <>
                       {/* Main Compact Organized Queue Card */}
                       <section className="af-card ap-workspace">
-                        <div className="ap-workspace-head">
-                          <div className="ap-workspace-title">
-                            <div className="ap-title-row">
-                              <h2>Current Workload</h2>
-                              {urgentCount > 0 && (
-                                <span className="af-tag af-tag--err">{urgentCount} urgent</span>
-                              )}
-                              <span className="af-muted" style={{ fontSize: 12 }}>
-                                {activeTasks.length} assignment{activeTasks.length === 1 ? '' : 's'}{' '}
-                                · {activeAlerts.length} alert{activeAlerts.length === 1 ? '' : 's'}
-                              </span>
+                        {/* Unified View Switcher + Urgent Badge + Speed + Run + Clear */}
+                        <div className="ap-toolbar">
+                          <div className="af-inline-compact" style={{ flexWrap: 'wrap' }}>
+                            <div className="seg-control">
+                              <button
+                                type="button"
+                                className={`seg-btn ${autopilotView === 'tasks' ? 'is-active' : ''}`}
+                                onClick={() => setAutopilotView('tasks')}
+                              >
+                                Assignments ({activeTasks.length})
+                              </button>
+                              <button
+                                type="button"
+                                className={`seg-btn ${autopilotView === 'alerts' ? 'is-active' : ''}`}
+                                onClick={() => setAutopilotView('alerts')}
+                              >
+                                Alerts ({activeAlerts.length})
+                              </button>
+                              <button
+                                type="button"
+                                className={`seg-btn ${autopilotView === 'done' ? 'is-active' : ''}`}
+                                onClick={() => setAutopilotView('done')}
+                              >
+                                Done ({doneItems.length})
+                              </button>
                             </div>
+                            {urgentCount > 0 && (
+                              <span className="af-tag af-tag--err">{urgentCount} urgent</span>
+                            )}
                           </div>
-                          <button
-                            className="af-btn af-btn--ghost af-btn--xs"
-                            disabled={isMissionRunning}
-                            onClick={() => void api.clearMission()}
-                          >
-                            Clear
-                          </button>
+
+                          <div className="af-inline-compact">
+                            <select
+                              className="af-select ap-filter-select"
+                              value={mission.pacingMode}
+                              disabled={isMissionRunning}
+                              title={PACING_META[mission.pacingMode].hint}
+                              onChange={(e) =>
+                                void api
+                                  .setMissionPacing(e.target.value as PortalPacingMode)
+                                  .then(setMission)
+                              }
+                            >
+                              <option value="human">Speed: Human-Paced</option>
+                              <option value="balanced">Speed: Balanced</option>
+                              <option value="express">Speed: Express</option>
+                            </select>
+
+                            {isMissionRunning ? (
+                              <>
+                                <button
+                                  className="af-btn af-btn--secondary af-btn--sm"
+                                  onClick={() => void api.togglePauseMission().then(setMission)}
+                                >
+                                  {mission.status === 'paused' ? 'Resume' : 'Pause'}
+                                </button>
+                                <button
+                                  className="af-btn af-btn--ghost af-btn--sm"
+                                  onClick={() => void api.skipCurrentMissionItem()}
+                                >
+                                  Skip
+                                </button>
+                                <button
+                                  className="af-btn af-btn--stop af-btn--sm"
+                                  onClick={() => void api.stopRun()}
+                                >
+                                  Stop
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  className="af-btn af-btn--primary af-btn--sm"
+                                  disabled={selectedRunnable.length === 0 || running}
+                                  onClick={() => void api.runMission()}
+                                >
+                                  Run Selected ({selectedRunnable.length})
+                                </button>
+                                <button
+                                  className="af-btn af-btn--ghost af-btn--xs"
+                                  disabled={isMissionRunning}
+                                  title="Clear entire workload queue (can undo)"
+                                  onClick={() => void handleClearMission()}
+                                >
+                                  Clear
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
-
-                    {/* Unified View Switcher + Compact Speed + Run Action Bar */}
-                    <div className="ap-toolbar">
-                      <div className="seg-control">
-                        <button
-                          type="button"
-                          className={`seg-btn ${autopilotView === 'tasks' ? 'is-active' : ''}`}
-                          onClick={() => setAutopilotView('tasks')}
-                        >
-                          Assignments ({activeTasks.length})
-                        </button>
-                        <button
-                          type="button"
-                          className={`seg-btn ${autopilotView === 'alerts' ? 'is-active' : ''}`}
-                          onClick={() => setAutopilotView('alerts')}
-                        >
-                          Alerts ({activeAlerts.length})
-                        </button>
-                        <button
-                          type="button"
-                          className={`seg-btn ${autopilotView === 'done' ? 'is-active' : ''}`}
-                          onClick={() => setAutopilotView('done')}
-                        >
-                          Done ({doneItems.length})
-                        </button>
-                      </div>
-
-                      <div className="af-inline-compact">
-                        <select
-                          className="af-select ap-filter-select"
-                          value={mission.pacingMode}
-                          disabled={isMissionRunning}
-                          title={PACING_META[mission.pacingMode].hint}
-                          onChange={(e) =>
-                            void api
-                              .setMissionPacing(e.target.value as PortalPacingMode)
-                              .then(setMission)
-                          }
-                        >
-                          <option value="human">Speed: Human-Paced</option>
-                          <option value="balanced">Speed: Balanced</option>
-                          <option value="express">Speed: Express</option>
-                        </select>
-
-                        {isMissionRunning ? (
-                          <>
-                            <button
-                              className="af-btn af-btn--secondary af-btn--sm"
-                              onClick={() => void api.togglePauseMission().then(setMission)}
-                            >
-                              {mission.status === 'paused' ? 'Resume' : 'Pause'}
-                            </button>
-                            <button
-                              className="af-btn af-btn--ghost af-btn--sm"
-                              onClick={() => void api.skipCurrentMissionItem()}
-                            >
-                              Skip
-                            </button>
-                            <button
-                              className="af-btn af-btn--stop af-btn--sm"
-                              onClick={() => void api.stopRun()}
-                            >
-                              Stop
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            className="af-btn af-btn--primary af-btn--sm"
-                            disabled={selectedRunnable.length === 0 || running}
-                            onClick={() => void api.runMission()}
-                          >
-                            Run Selected ({selectedRunnable.length})
-                          </button>
-                        )}
-                      </div>
-                    </div>
 
                     {/* Compact Secondary Filter Row (only shown when helpful) */}
                     {(allItems.length > 2 || autopilotSearch || effectiveCourseFilter !== 'all') && (
@@ -1658,9 +2035,10 @@ export default function AutoFillApp(): React.JSX.Element {
                                 type="button"
                                 className="af-link-btn ap-link-danger"
                                 onClick={() =>
-                                  void api
-                                    .removeMissionItems(unselectedTasks.map((i) => i.id))
-                                    .then(setMission)
+                                  void handleRemoveMissionItems(
+                                    unselectedTasks.map((i) => i.id),
+                                    `Removed ${unselectedTasks.length} unselected item${unselectedTasks.length === 1 ? '' : 's'}`
+                                  )
                                 }
                               >
                                 Remove unselected ({unselectedTasks.length})
@@ -1674,9 +2052,10 @@ export default function AutoFillApp(): React.JSX.Element {
                             type="button"
                             className="af-link-btn ap-link-danger"
                             onClick={() =>
-                              void api
-                                .removeMissionItems(doneItems.map((i) => i.id))
-                                .then(setMission)
+                              void handleRemoveMissionItems(
+                                doneItems.map((i) => i.id),
+                                `Cleared ${doneItems.length} completed item${doneItems.length === 1 ? '' : 's'}`
+                              )
                             }
                           >
                             Clear all done ({doneItems.length})
@@ -1719,9 +2098,10 @@ export default function AutoFillApp(): React.JSX.Element {
                                     type="button"
                                     className="af-link-btn ap-link-muted"
                                     onClick={() =>
-                                      void api
-                                        .removeMissionItems(group.items.map((i) => i.id))
-                                        .then(setMission)
+                                      void handleRemoveMissionItems(
+                                        group.items.map((i) => i.id),
+                                        `Removed "${group.label}" (${group.items.length} items)`
+                                      )
                                     }
                                   >
                                     Remove group
@@ -1817,7 +2197,10 @@ export default function AutoFillApp(): React.JSX.Element {
                                           className="ap-icon-btn ap-icon-btn--danger"
                                           title="Remove alert"
                                           onClick={() =>
-                                            void api.removeMissionItems([item.id]).then(setMission)
+                                            void handleRemoveMissionItems(
+                                              [item.id],
+                                              `Removed "${item.title}"`
+                                            )
                                           }
                                         >
                                           ×
@@ -1977,13 +2360,19 @@ export default function AutoFillApp(): React.JSX.Element {
                                     className="ap-icon-btn ap-icon-btn--danger"
                                     title="Remove permanently"
                                     onClick={() =>
-                                      void api.removeMissionItems([item.id]).then(setMission)
+                                      void handleRemoveMissionItems(
+                                        [item.id],
+                                        `Removed "${item.title}"`
+                                      )
                                     }
                                   >
                                     ×
                                   </button>
                                 </div>
                               </div>
+                              {item.deliverable &&
+                                item.deliverable.files.length > 0 &&
+                                renderDeliverableBlock(`done-${item.id}`, item.title, item.deliverable)}
                             </div>
                           ))}
                         </div>
