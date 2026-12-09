@@ -80,6 +80,7 @@ const autofillApi: AutoFillBridgeApi = {
   exportCalendarInvite: (itemId) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_EXPORT_ICS, itemId),
   openPortalUrl: (url) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_URL, url),
+  openLocalPath: (filePath) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_LOCAL_PATH, filePath),
   onStatus: (callback) => subscribe<AutoFillStatusPayload>(AUTOFILL_CHANNELS.STATUS, callback),
   onLog: (callback) => subscribe<AutoFillLogEntry>(AUTOFILL_CHANNELS.LOG, callback),
   onHistory: (callback) => subscribe<AutoFillRunRecord[]>(AUTOFILL_CHANNELS.HISTORY, callback),

@@ -210,6 +210,11 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_OPEN_URL, (_event, url: unknown) => {
     if (typeof url === 'string') controller.openPortalUrl(url)
   })
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_OPEN_LOCAL_PATH, (_event, filePath: unknown) => {
+    if (typeof filePath === 'string' && filePath.trim()) {
+      controller.openLocalPath(filePath.trim())
+    }
+  })
 
   // Floating Assignment Mode status pill controls
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.GET_STATE, () => overlay.getState())

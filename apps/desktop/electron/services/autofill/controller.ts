@@ -1,6 +1,12 @@
+import { homedir } from 'os'
+import { join, resolve } from 'path'
 import { globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
 import { detectProviderFromKey, providerDisplayName } from './llm-router'
+import {
+  detectDeliverablePage,
+  generateDeliverableFromPage
+} from './portal/deliverable-engine'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_DEFAULT_HOTKEY,
@@ -671,6 +677,13 @@ export class AutoFillController {
   openPortalUrl(url: string): void {
     if (!/^https?:\/\//i.test(url)) return
     void shell.openExternal(url)
+  }
+
+  openLocalPath(filePath: string): void {
+    const allowedRoot = resolve(join(homedir(), 'Documents', 'AutoFill Deliverables'))
+    const resolved = resolve(filePath)
+    if (resolved !== allowedRoot && !resolved.startsWith(`${allowedRoot}/`)) return
+    void shell.openPath(resolved)
   }
 
   // ---------------------------------------------------------------------------
@@ -3313,6 +3326,53 @@ export class AutoFillController {
             if (!snapshot) {
               this.log('warn', `[Autopilot] Snapshot unavailable after reload on step ${step} — stopping cleanly.`)
               break
+            }
+
+            // Universal Deliverable Guard: NEVER type a project/presentation/paper into a Dropbox "Comments" box!
+            // Instead, read the rubric and generate real local .pptx / .docx / Teleprompter Speaker Script files.
+            if (step === 1) {
+              const deliv = detectDeliverablePage(snapshot, {
+                titleHint: item.title,
+                itemTypeHint: item.itemType
+              })
+              if (deliv.isDeliverablePage) {
+                this.log('info', `[Autopilot] ${deliv.reason} Building deliverable files for ${item.title}…`)
+                this.setStatus('thinking')
+                this.emitOverlay(
+                  'solving',
+                  `Task ${tIdx + 1}/${totalTasks} · Building ${deliv.kind}`,
+                  `Generating ready-to-upload files for ${item.title} (Comments box untouched)…`,
+                  0,
+                  1,
+                  true
+                )
+                const built = await generateDeliverableFromPage({
+                  apiKey,
+                  backupApiKey: this.store.getBackupApiKey().key || undefined,
+                  course: item.course,
+                  assignmentTitle: item.title,
+                  detection: deliv,
+                  snapshot,
+                  writingVoice: this.voiceStore.getProfile(),
+                  userContext: settings.profile,
+                  signal: taskSignal
+                })
+                item.deliverable = built
+                item.status = 'ready-review'
+                item.filledCount = built.files.length
+                item.totalFields = built.files.length
+                const labels = built.files.map((f) => f.label).join(' + ')
+                item.note = `Prepared ${labels || 'deliverable'} — review${
+                  deliv.requiresRecording ? ', record presentation,' : ''
+                } & upload manually (Comments box untouched).`
+                this.broadcastMission()
+                this.flightRecorder.record('deliverable_built', {
+                  title: item.title,
+                  kind: built.kind,
+                  files: built.files.map((f) => f.label)
+                })
+                break
+              }
             }
 
             const stepGroups = snapshot.stepSubmitGroups ?? []

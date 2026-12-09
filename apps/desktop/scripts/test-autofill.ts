@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { buildExtractorScript, buildSingleFieldAsyncScript } from '../electron/services/autofill/browser-dom'
 import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from '../electron/services/autofill/calc-engine'
@@ -9,6 +12,10 @@ import {
   generateStructuredJson,
   providerDisplayName
 } from '../electron/services/autofill/llm-router'
+import {
+  detectDeliverablePage,
+  writeDeliverableFiles
+} from '../electron/services/autofill/portal/deliverable-engine'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 
@@ -390,6 +397,71 @@ async function runMockPortalE2ETests(): Promise<void> {
       await navReload
     }
 
+    // ── Archetype 4: Non-Form Project Dropbox (Comments-Trap Guard + Real .pptx / .docx / Script Builder) ──
+    await win.loadURL(`${srv.url}/portal/project-dropbox`)
+    const dropSnap = JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript()))
+    assert.equal(dropSnap.hasFileUpload, true, 'Project dropbox must detect <input type="file">')
+    const delivCheck = detectDeliverablePage(dropSnap, {
+      titleHint: 'Final Project Presentation & Paper',
+      itemTypeHint: 'Presentation'
+    })
+    assert.equal(delivCheck.isDeliverablePage, true, 'Must classify project dropbox as non-form deliverable')
+    assert.equal(delivCheck.hasOnlyCommentInputs, true, 'Must recognize Dropbox Comments textarea as comment-only')
+    assert.equal(delivCheck.kind, 'mixed', 'Must detect both Presentation & Paper requirements')
+    assert.equal(delivCheck.requiresRecording, true, 'Must detect 5-minute spoken presentation requirement')
+
+    const tempOut = mkdtempSync(join(tmpdir(), 'af-deliv-test-'))
+    try {
+      const summary = writeDeliverableFiles(
+        {
+          title: 'Renewable Energy Adoption in Hawaii',
+          subtitle: 'SUST-335 Final Project',
+          kind: 'mixed',
+          slides: [
+            {
+              heading: 'Executive Thesis',
+              bullets: ['Hawaii targets 100% renewable electricity by 2045', 'Solar + battery storage lead transition'],
+              speakerNotes: 'Good morning everyone. Today I will examine Hawaii’s path to 100 percent clean energy.'
+            },
+            {
+              heading: 'Policy Comparison',
+              bullets: ['RPS mandates accelerated utility investment', 'Grid resilience remains key priority'],
+              speakerNotes: 'Next, let us compare renewable portfolio standards across the islands.'
+            }
+          ],
+          sections: [
+            {
+              heading: 'Introduction',
+              paragraphs: ['Hawaii has one of the most ambitious clean energy mandates in the United States.']
+            }
+          ],
+          citations: ['Hawaii State Energy Office (2025). Clean Energy Progress Report.'],
+          humanStepsRemaining: [
+            'Review slides in PowerPoint or Keynote',
+            'Record your 5-minute spoken presentation using the Teleprompter Script',
+            'Upload the .pptx file on the assignment submission page'
+          ]
+        },
+        'SUST-335',
+        tempOut
+      )
+      assert.equal(summary.files.length, 3, 'Should generate .pptx, Teleprompter .md, and .docx')
+      const pptxFile = summary.files.find((f) => f.kind === 'pptx')!
+      const docxFile = summary.files.find((f) => f.kind === 'docx')!
+      const scriptFile = summary.files.find((f) => f.kind === 'script')!
+      assert.ok(existsSync(pptxFile.path) && existsSync(docxFile.path) && existsSync(scriptFile.path))
+      const pptxBuf = readFileSync(pptxFile.path)
+      const docxBuf = readFileSync(docxFile.path)
+      // Verify genuine PK\x03\x04 ZIP header & valid OOXML entry names
+      assert.equal(pptxBuf.readUInt32LE(0), 0x04034b50, 'Generated .pptx must be a valid ZIP OOXML file')
+      assert.ok(pptxBuf.toString('latin1').includes('ppt/slides/slide1.xml'))
+      assert.equal(docxBuf.readUInt32LE(0), 0x04034b50, 'Generated .docx must be a valid ZIP OOXML file')
+      assert.ok(docxBuf.toString('latin1').includes('word/document.xml'))
+      assert.ok(readFileSync(scriptFile.path, 'utf8').includes('Teleprompter Speaker Script'))
+    } finally {
+      rmSync(tempOut, { recursive: true, force: true })
+    }
+
     // ── Assert Server-Side First-Attempt Scorecard (Zero Retries Allowed!) ──
     const card = srv.getScorecard()
     assert.equal(card.quantHw.rejectedCleanSubmits, 0, 'Every text/radio/select control must trip strict dirty tracking!')
@@ -400,6 +472,7 @@ async function runMockPortalE2ETests(): Promise<void> {
     assert.equal(card.singleQuiz.firstAttemptPct, 100)
     assert.equal(card.stepWizard.submitted, true)
     assert.equal(card.stepWizard.firstAttemptPct, 100)
+    assert.equal(card.projectDropbox.commentTrapTriggered, false, 'Dropbox Comments box must NEVER be misfilled!')
 
     // Verify clean 0% reset works
     srv.reset()
@@ -407,7 +480,7 @@ async function runMockPortalE2ETests(): Promise<void> {
     assert.equal(srv.getScorecard().singleQuiz.submitted, false)
 
     console.log(
-      '✓ Mock Multi-Portal E2E tests passed (Quant HW 10/10 Attempt-1 + Answer Wall + Strict Dirty-Tracker, Quiz 4/4 Attempt-1 + Grades guard, 3-Step Wizard 3/3 Attempt-1, Clean 0% Reset)'
+      '✓ Mock Multi-Portal E2E tests passed (Quant HW 10/10 Attempt-1 + Answer Wall + Strict Dirty-Tracker, Quiz 4/4 Attempt-1 + Grades guard, 3-Step Wizard 3/3 Attempt-1, Project Dropbox Comments-Trap Guard + Valid .pptx/.docx/Script, Clean 0% Reset)'
     )
   } finally {
     win.close()

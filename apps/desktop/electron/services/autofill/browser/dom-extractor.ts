@@ -794,7 +794,8 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     totalControlsOnPage: totalControls,
     alreadyAnsweredCount: alreadyAnswered,
     stepSubmitGroups: stepSubmitGroups,
-    hasFinalSubmit: hasFinalSubmit
+    hasFinalSubmit: hasFinalSubmit,
+    hasFileUpload: Boolean(document.querySelector('input[type="file"]'))
   });
 })()`
 }

@@ -69,6 +69,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
       alreadyAnsweredCount?: number
       stepSubmitGroups?: DomStepSubmitGroup[]
       hasFinalSubmit?: boolean
+      hasFileUpload?: boolean
     }
 
     return {
@@ -83,7 +84,8 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
         totalControlsOnPage: Number(parsed.totalControlsOnPage) || 0,
         alreadyAnsweredCount: Number(parsed.alreadyAnsweredCount) || 0,
         stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
-        hasFinalSubmit: Boolean(parsed.hasFinalSubmit)
+        hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
+        hasFileUpload: Boolean(parsed.hasFileUpload)
       }
     }
   } catch (error) {
@@ -107,6 +109,7 @@ export async function recaptureBrowserDomSnapshot(
       alreadyAnsweredCount?: number
       stepSubmitGroups?: DomStepSubmitGroup[]
       hasFinalSubmit?: boolean
+      hasFileUpload?: boolean
     }
     return {
       target,
@@ -118,7 +121,8 @@ export async function recaptureBrowserDomSnapshot(
       totalControlsOnPage: Number(parsed.totalControlsOnPage) || 0,
       alreadyAnsweredCount: Number(parsed.alreadyAnsweredCount) || 0,
       stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
-      hasFinalSubmit: Boolean(parsed.hasFinalSubmit)
+      hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
+      hasFileUpload: Boolean(parsed.hasFileUpload)
     }
   } catch {
     return null

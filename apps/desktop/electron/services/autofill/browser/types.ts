@@ -107,6 +107,8 @@ export interface DomPageSnapshot {
   stepSubmitGroups?: DomStepSubmitGroup[]
   /** Whether a whole-assignment final submit button (e.g. "Submit Assignment", "Turn In") is visible */
   hasFinalSubmit?: boolean
+  /** Whether the page contains an <input type="file"> upload control (presentation/paper dropbox) */
+  hasFileUpload?: boolean
 }
 
 export interface DomAnswerAction {

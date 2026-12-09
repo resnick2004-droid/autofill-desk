@@ -1004,12 +1004,36 @@ export default function AutoFillApp(): React.JSX.Element {
                       {item.status === 'running'
                         ? `Working (${item.filledCount}/${item.totalFields || '?'})…`
                         : item.status === 'ready-review'
-                          ? `Ready to Review (${item.filledCount} filled)`
+                          ? item.deliverable
+                            ? `Deliverable Ready (${item.deliverable.files.length} file${item.deliverable.files.length === 1 ? '' : 's'})`
+                            : `Ready to Review (${item.filledCount} filled)`
                           : item.status === 'flagged'
                             ? 'Flagged — Manual Review'
                             : item.status}
                     </span>
                     {item.note && <span className="af-muted">{item.note}</span>}
+                  </div>
+                )}
+
+                {item.deliverable && item.deliverable.files.length > 0 && (
+                  <div className="ap-row-status" style={{ marginTop: 6, flexWrap: 'wrap', gap: 6 }}>
+                    {item.deliverable.files.map((f) => (
+                      <button
+                        key={f.path}
+                        type="button"
+                        className="af-btn af-btn--secondary af-btn--xs"
+                        onClick={() => void api?.openLocalPath(f.path)}
+                      >
+                        Open {f.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="af-btn af-btn--ghost af-btn--xs"
+                      onClick={() => void api?.openLocalPath(item.deliverable!.folderPath)}
+                    >
+                      Reveal Folder
+                    </button>
                   </div>
                 )}
               </div>

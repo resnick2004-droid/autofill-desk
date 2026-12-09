@@ -53,6 +53,7 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_CLEAR_MISSION: 'autofill:portal-clear-mission',
   PORTAL_EXPORT_ICS: 'autofill:portal-export-ics',
   PORTAL_OPEN_URL: 'autofill:portal-open-url',
+  PORTAL_OPEN_LOCAL_PATH: 'autofill:portal-open-local-path',
   PORTAL_MISSION: 'autofill:portal-mission',
   STATUS: 'autofill:status',
   LOG: 'autofill:log',
@@ -260,6 +261,15 @@ export interface DiscoveredClassCandidate {
   selected: boolean
 }
 
+export type PortalDeliverableKind = 'presentation' | 'paper' | 'mixed' | 'project'
+
+export interface PortalDeliverableSummary {
+  kind: PortalDeliverableKind
+  folderPath: string
+  files: Array<{ label: string; path: string; kind: 'pptx' | 'docx' | 'script' }>
+  humanSteps: string[]
+}
+
 export interface PortalMissionItem {
   id: string
   title: string
@@ -281,6 +291,7 @@ export interface PortalMissionItem {
   totalFields: number
   note?: string
   suggestedAction?: PortalSuggestedAction
+  deliverable?: PortalDeliverableSummary
 }
 
 export interface PortalMissionPlan {
@@ -531,6 +542,7 @@ export interface AutoFillBridgeApi {
   clearMission: () => Promise<void>
   exportCalendarInvite: (itemId: string) => Promise<{ ok: boolean; error?: string }>
   openPortalUrl: (url: string) => Promise<void>
+  openLocalPath: (filePath: string) => Promise<void>
   onStatus: (callback: (payload: AutoFillStatusPayload) => void) => AutoFillUnsubscribe
   onLog: (callback: (entry: AutoFillLogEntry) => void) => AutoFillUnsubscribe
   onHistory: (callback: (history: AutoFillRunRecord[]) => void) => AutoFillUnsubscribe
