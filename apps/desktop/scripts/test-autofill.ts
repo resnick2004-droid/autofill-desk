@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { app, BrowserWindow } from 'electron'
-import { buildExtractorScript } from '../electron/services/autofill/browser-dom'
+import { buildExtractorScript, buildSingleFieldAsyncScript } from '../electron/services/autofill/browser-dom'
 import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from '../electron/services/autofill/calc-engine'
 import { redactUrlForTrace } from '../electron/services/autofill/flight-recorder'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
+import { startMockPortalServer } from './mock-portal-server'
 
 function runUnitTests(): void {
   // 1) Exact chi-square 9-cell calculator precision
@@ -196,13 +197,172 @@ async function runDomTests(): Promise<void> {
   // Ensure final-submit NEVER clicks a top-bar "Grades" navigation button
   const finNav = JSON.parse(await win.webContents.executeJavaScript(buildStepNavigationScript('final-submit')))
   assert.equal(finNav.kind, 'none', 'final-submit must never click a header/nav Grades link')
+  win.close()
   console.log('✓ Headless Electron DOM tests passed (nested-span feedback, hidden icons, attempts, SALT filter, answer-wall, Grades-nav guard)')
+}
+
+async function waitForPageLoad(win: BrowserWindow): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(t)
+      resolve()
+    }
+    const t = setTimeout(done, 1500)
+    win.webContents.once('did-finish-load', done)
+  })
+}
+
+async function runMockPortalE2ETests(): Promise<void> {
+  const srv = await startMockPortalServer(0)
+  const win = new BrowserWindow({ show: false, width: 1100, height: 850 })
+  const instantVis = { speed: 'instant' as const, showGlow: false, scrollToField: false, accent: '#2563eb' }
+
+  try {
+    // ── Archetype 1: Multi-Part Quant HW (Dirty Tracker + Calc Engine + Answer Wall + POST Reload) ──
+    await win.loadURL(`${srv.url}/portal/quant-hw`)
+    const quantAnswers: Record<string, { action: 'fill' | 'check' | 'select'; value: string }> = {
+      mq1_chi2: {
+        action: 'fill',
+        value: evaluateSafeCalcExpr(
+          '((42-35)**2/35) + ((8-15)**2/15) + ((28-35)**2/35) + ((22-15)**2/15)',
+          3
+        )!
+      },
+      mq1_df: { action: 'fill', value: '1' },
+      mq1_pval: { action: 'check', value: '3' }, // index 3 = "P-value < 0.005" (unlocked after Part a/b submit!)
+      mq2_fv: { action: 'fill', value: evaluateSafeCalcExpr('2500 * (1 + 0.06/4)**(4*5)', 2)! },
+      mq2_interest: { action: 'fill', value: evaluateSafeCalcExpr('2500 * (1 + 0.06/4)**(4*5) - 2500', 2)! },
+      mq3_peak: { action: 'check', value: '3' }, // Q4
+      mq3_total: { action: 'fill', value: evaluateSafeCalcExpr('12 + 18 + 15 + 27', 0)! },
+      mq4_slope: { action: 'fill', value: evaluateSafeCalcExpr('0.80 * (15 / 4)', 0)! },
+      mq4_intercept: { action: 'fill', value: evaluateSafeCalcExpr('50 - 3 * 10', 0)! },
+      mq4_dir: { action: 'select', value: 'Positive linear association' }
+    }
+
+    for (let step = 0; step < 8; step++) {
+      const snap = JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript()))
+      assert.equal(snap.figures.length, 1, 'Only the real revenue bar chart figure should be extracted (not tool button)')
+      const nextGroup = (snap.stepSubmitGroups as Array<{ groupId: string; unansweredFieldIds: string[] }>).find(
+        (g) => g.unansweredFieldIds.length > 0
+      )
+      if (!nextGroup) break
+      const targetFields = (snap.fields as Array<{ id: string; kind: string; label: string }>).filter((f) =>
+        nextGroup.unansweredFieldIds.includes(f.id)
+      )
+      for (const f of targetFields) {
+        const domName: string = await win.webContents.executeJavaScript(
+          `(function(){ var e = document.querySelector('[data-af-id="${f.id}"], [data-af-id="${f.id}_0"]'); return e ? (e.name || e.id) : ''; })()`
+        )
+        const plan = quantAnswers[domName]
+        assert.ok(plan, `Expected answer plan for ${domName}`)
+        const valueToApply =
+          f.kind === 'radio-group' && plan.action === 'check'
+            ? `${f.id}_${plan.value}`
+            : plan.value
+        const fillRes = JSON.parse(
+          await win.webContents.executeJavaScript(
+            buildSingleFieldAsyncScript({ id: f.id, action: plan.action, value: valueToApply }, instantVis)
+          )
+        )
+        assert.equal(fillRes.ok, true, `Fill failed for ${domName}: ${fillRes.reason}`)
+      }
+      const reloadP = waitForPageLoad(win)
+      await win.webContents.executeJavaScript(
+        `document.querySelector('[data-af-qsubmit="${nextGroup.groupId}"]').click()`
+      )
+      await reloadP
+    }
+
+    // ── Archetype 2: Single-Page Graded Quiz + Header "Grades" Guard (1 Attempt Only) ──
+    await win.loadURL(`${srv.url}/portal/single-page-quiz`)
+    const quizSnap = JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript()))
+    assert.equal(quizSnap.fields.length, 4)
+    const quizPlans: Record<string, { action: 'fill' | 'check' | 'select'; value: string }> = {
+      qz_q1: { action: 'check', value: '0' },
+      qz_q2: { action: 'select', value: 'Central Limit Theorem' },
+      qz_q3: { action: 'fill', value: evaluateSafeCalcExpr('1 - 0.35', 2)! },
+      qz_q4: { action: 'fill', value: 'We reject the null hypothesis because the observed result is statistically significant.' }
+    }
+    for (const f of quizSnap.fields as Array<{ id: string; kind: string }>) {
+      const domName: string = await win.webContents.executeJavaScript(
+        `(function(){ var e = document.querySelector('[data-af-id="${f.id}"], [data-af-id="${f.id}_0"]'); return e ? e.name : ''; })()`
+      )
+      const plan = quizPlans[domName]
+      const val = f.kind === 'radio-group' ? `${f.id}_${plan.value}` : plan.value
+      const res = JSON.parse(
+        await win.webContents.executeJavaScript(
+          buildSingleFieldAsyncScript({ id: f.id, action: plan.action, value: val }, instantVis)
+        )
+      )
+      assert.equal(res.ok, true, `Quiz fill failed on ${domName}`)
+    }
+    const quizReload = waitForPageLoad(win)
+    const quizSubNav = JSON.parse(await win.webContents.executeJavaScript(buildStepNavigationScript('final-submit')))
+    assert.equal(quizSubNav.kind, 'clicked', 'final-submit must click Submit Quiz, not header Grades')
+    await quizReload
+
+    // ── Archetype 3: Multi-Step Wizard (3 Pages) ──
+    await win.loadURL(`${srv.url}/portal/step-wizard`)
+    const wizPlans: Record<string, { action: 'fill' | 'check' | 'select'; value: string }> = {
+      wiz_1: { action: 'check', value: '1' },
+      wiz_2: { action: 'fill', value: evaluateSafeCalcExpr('(110 / 110) * 100', 0)! },
+      wiz_3: { action: 'select', value: 'Expansionary monetary policy' }
+    }
+    for (let wStep = 1; wStep <= 3; wStep++) {
+      const wSnap = JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript()))
+      assert.equal(wSnap.fields.length, 1, `Wizard step ${wStep} should have 1 field`)
+      const f = wSnap.fields[0]
+      const domName: string = await win.webContents.executeJavaScript(
+        `(function(){ var e = document.querySelector('[data-af-id="${f.id}"], [data-af-id="${f.id}_0"]'); return e ? e.name : ''; })()`
+      )
+      const plan = wizPlans[domName]
+      const val = f.kind === 'radio-group' ? `${f.id}_${plan.value}` : plan.value
+      const res = JSON.parse(
+        await win.webContents.executeJavaScript(
+          buildSingleFieldAsyncScript({ id: f.id, action: plan.action, value: val }, instantVis)
+        )
+      )
+      assert.equal(res.ok, true)
+      const navReload = waitForPageLoad(win)
+      const navRes = JSON.parse(
+        await win.webContents.executeJavaScript(
+          buildStepNavigationScript(wStep < 3 ? 'advance' : 'final-submit')
+        )
+      )
+      assert.equal(navRes.kind, 'clicked', `Wizard step ${wStep} should click Next/Finish`)
+      await navReload
+    }
+
+    // ── Assert Server-Side First-Attempt Scorecard (Zero Retries Allowed!) ──
+    const card = srv.getScorecard()
+    assert.equal(card.quantHw.rejectedCleanSubmits, 0, 'Every text/radio/select control must trip strict dirty tracking!')
+    assert.equal(card.quantHw.firstAttemptPct, 100, `Quant HW Attempt-1 must be 100%, got ${card.quantHw.firstAttemptPct}%`)
+    assert.equal(card.quantHw.currentEarned, 10)
+    assert.equal(card.singleQuiz.submitted, true)
+    assert.equal(card.singleQuiz.hitDecoyGradesLink, false, 'Must NEVER click header Grades link!')
+    assert.equal(card.singleQuiz.firstAttemptPct, 100)
+    assert.equal(card.stepWizard.submitted, true)
+    assert.equal(card.stepWizard.firstAttemptPct, 100)
+
+    // Verify clean 0% reset works
+    srv.reset()
+    assert.equal(srv.getScorecard().quantHw.currentEarned, 0)
+    assert.equal(srv.getScorecard().singleQuiz.submitted, false)
+
+    console.log(
+      '✓ Mock Multi-Portal E2E tests passed (Quant HW 10/10 Attempt-1 + Answer Wall + Strict Dirty-Tracker, Quiz 4/4 Attempt-1 + Grades guard, 3-Step Wizard 3/3 Attempt-1, Clean 0% Reset)'
+    )
+  } finally {
+    win.close()
+    await srv.close()
+  }
 }
 
 app.whenReady().then(async () => {
   try {
     runUnitTests()
     await runDomTests()
+    await runMockPortalE2ETests()
     console.log('\nALL AUTOFILL TESTS PASSED!')
     app.exit(0)
   } catch (err) {
