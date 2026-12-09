@@ -178,6 +178,12 @@ export function registerAutoFillIpcHandlers(
     controller.removeCourseMapEntry(typeof courseId === 'string' ? courseId : '')
   )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_CLEAR_COURSE_MAP, () => controller.clearCourseMap())
+  ipcMain.handle(AUTOFILL_CHANNELS.COURSE_CONTEXT_ATTACH_FILE, (_event, courseName: unknown) =>
+    controller.attachCourseNotes(typeof courseName === 'string' ? courseName : '')
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.COURSE_CONTEXT_CLEAR, (_event, courseName: unknown) =>
+    controller.clearCourseNotes(typeof courseName === 'string' ? courseName : '')
+  )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION, () => void controller.runMission())
   ipcMain.handle(
     AUTOFILL_CHANNELS.PORTAL_UPDATE_ITEM,

@@ -993,6 +993,12 @@ export default function AutoFillApp(): React.JSX.Element {
                     Reveal Folder
                   </button>
                 </div>
+                {deliverable.groundedSources && deliverable.groundedSources.length > 0 && (
+                  <div className="deliv-grounded-line">
+                    <strong>Grounded in:</strong>{' '}
+                    {deliverable.groundedSources.map((s) => s.title).join(' · ')}
+                  </div>
+                )}
                 {deliverable.humanSteps.length > 0 && (
                   <div className="deliv-steps-wrap">
                     <div className="deliv-steps-label">Your part</div>
@@ -1128,6 +1134,36 @@ export default function AutoFillApp(): React.JSX.Element {
                         )}
                       </div>
                     )}
+                    {lane === 'copilot-prep' &&
+                      canAutomate &&
+                      (item.status === 'pending' || item.status === 'error') && (
+                        <div
+                          className="ap-topic-hint-row"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            className="ap-topic-hint-input"
+                            defaultValue={item.topicHint || ''}
+                            disabled={isMissionRunning}
+                            placeholder="Optional topic or angle (e.g. Rural microfinance in SE Asia, 8 min talk)"
+                            aria-label={`Topic or angle for ${item.title}`}
+                            onBlur={(e) => {
+                              const next = e.target.value.trim()
+                              if (next !== (item.topicHint || '')) {
+                                void api
+                                  .updateMissionItem(item.id, { topicHint: next })
+                                  .then(setMission)
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                ;(e.target as HTMLInputElement).blur()
+                              }
+                            }}
+                          />
+                        </div>
+                      )}
                   </div>
 
                   <div className="ap-row-actions">
@@ -1707,6 +1743,21 @@ export default function AutoFillApp(): React.JSX.Element {
                                   <option value="email">School Email</option>
                                   <option value="in-person">Paused</option>
                                 </select>
+                                <button
+                                  type="button"
+                                  className="af-btn af-btn--ghost af-btn--xs"
+                                  disabled={portalScanning || running || inspectingCourse === c.name}
+                                  title="Attach lecture slides, syllabus, or readings (.pdf, .docx, .pptx, .txt) — used reactively when an assignment references them"
+                                  onClick={() =>
+                                    void api.attachCourseNotes(c.name).then((res) => {
+                                      if (res?.state) applyState(res.state)
+                                    })
+                                  }
+                                >
+                                  {(state?.courseContextCounts?.[c.id] ?? 0) > 0
+                                    ? `+ Notes (${state?.courseContextCounts?.[c.id]})`
+                                    : '+ Notes'}
+                                </button>
                                 <button
                                   type="button"
                                   className="af-btn af-btn--ghost af-btn--xs"

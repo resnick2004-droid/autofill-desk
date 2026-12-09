@@ -1,13 +1,15 @@
 import { readFileSync } from 'fs'
 import { homedir } from 'os'
 import { join, resolve } from 'path'
-import { app, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
+import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
 import { detectProviderFromKey, providerDisplayName } from './llm-router'
+import { CourseContextStore, normalizeCourseKey } from './portal/course-context-store'
 import {
   detectDeliverablePage,
   generateDeliverableFromPage
 } from './portal/deliverable-engine'
+import { gatherReactiveCourseContext } from './portal/reactive-grounding'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_DEFAULT_HOTKEY,
@@ -211,6 +213,7 @@ export class AutoFillController {
   private readonly voiceStore = new WritingVoiceStore()
   private readonly campusMemory = new CampusMemoryStore()
   private readonly courseMap = new CourseMapStore()
+  private readonly courseContextStore = new CourseContextStore()
   private readonly flightRecorder = new FlightRecorder()
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
@@ -325,6 +328,9 @@ export class AutoFillController {
       portalSources: settings.portalSources,
       campusMemory: this.campusMemory.getSummary(),
       courseMap: this.courseMap.list(),
+      courseContextCounts: Object.fromEntries(
+        this.courseMap.list().map((c) => [c.id, this.courseContextStore.listForCourse(c.name).length])
+      ),
       mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
       hideWindowWhileFilling: settings.hideWindowWhileFilling,
       listening: this.listening,
@@ -737,6 +743,7 @@ export class AutoFillController {
     try {
       const { summary, avoidWords } = await analyzeVoiceProfile({
         apiKey,
+        backupApiKey: this.getBackupKey(),
         model: settings.model,
         samples: profile.samples,
         metrics: profile.metrics
@@ -765,6 +772,7 @@ export class AutoFillController {
     try {
       return await testWritingVoice({
         apiKey,
+        backupApiKey: this.getBackupKey(),
         model: settings.model,
         profile,
         prompt
@@ -812,12 +820,68 @@ export class AutoFillController {
     this.window.send(AUTOFILL_CHANNELS.PORTAL_MISSION, payload)
   }
 
+  async attachCourseNotes(
+    courseName: string
+  ): Promise<{ ok: boolean; added?: number; state: AutoFillState; error?: string }> {
+    const cleanCourse = courseName.trim()
+    if (!cleanCourse) {
+      return { ok: false, state: this.getState(), error: 'Course name is required.' }
+    }
+    try {
+      const result = await dialog.showOpenDialog({
+        title: `Add Course Notes / Slides for ${cleanCourse}`,
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          {
+            name: 'Course Materials',
+            extensions: ['pdf', 'docx', 'pptx', 'txt', 'md', 'html']
+          }
+        ]
+      })
+      if (result.canceled || result.filePaths.length === 0) {
+        return { ok: true, added: 0, state: this.getState() }
+      }
+      let added = 0
+      for (const filePath of result.filePaths) {
+        const snippet = this.courseContextStore.ingestLocalFile(cleanCourse, filePath)
+        if (snippet) added += 1
+      }
+      if (added > 0) {
+        this.log(
+          'success',
+          `[Course Notes] Attached ${added} file(s) for ${cleanCourse} (used reactively when assignments reference them).`
+        )
+      }
+      return { ok: true, added, state: this.getState() }
+    } catch (error) {
+      return {
+        ok: false,
+        state: this.getState(),
+        error: error instanceof Error ? error.message : 'Could not attach course notes.'
+      }
+    }
+  }
+
+  clearCourseNotes(courseName: string): AutoFillState {
+    const existing = this.courseContextStore.listForCourse(courseName)
+    for (const s of existing) {
+      this.courseContextStore.removeSnippet(s.id)
+    }
+    if (existing.length > 0) {
+      this.log('info', `[Course Notes] Cleared ${existing.length} cached note(s) for ${courseName}.`)
+    }
+    return this.getState()
+  }
+
   private applyItemPatch(
     item: PortalMissionPlan['items'][number],
     patch: PortalItemPatch
   ): void {
     if (typeof patch.selected === 'boolean') {
       item.selected = patch.selected && Boolean(item.url) && item.bucket === 'task'
+    }
+    if (typeof patch.topicHint === 'string') {
+      item.topicHint = patch.topicHint.trim() || undefined
     }
     if (
       patch.completionMode === 'fill-and-review' ||
@@ -3875,6 +3939,30 @@ export class AutoFillController {
                     true
                   )
                 }
+                // Reactive Pull-on-Demand Grounding: inspect assignment & pull only referenced rubrics/readings/slides
+                const matchedCourseEntry = this.courseMap
+                  .list()
+                  .find((c) => {
+                    const a = normalizeCourseKey(c.name)
+                    const b = normalizeCourseKey(item.course)
+                    return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
+                  })
+                const pageScoutForLinks = await captureExternalPortalScout(activeTab).catch(() => null)
+                const grounding = await gatherReactiveCourseContext({
+                  tabTarget: activeTab,
+                  courseName: item.course || matchedCourseEntry?.name || 'General',
+                  courseUrl: matchedCourseEntry?.courseUrl,
+                  assignmentTitle: item.title,
+                  itemType: item.itemType,
+                  pageText: snapshot.documentText,
+                  pageUrl: snapshot.url,
+                  pageLinks: pageScoutForLinks?.scout.links,
+                  isDeliverable: true,
+                  store: this.courseContextStore,
+                  signal: taskSignal,
+                  onLog: (lvl, msg) => this.log(lvl, msg)
+                }).catch(() => ({ block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }))
+
                 const built = await generateDeliverableFromPage({
                   apiKey,
                   backupApiKey: this.getBackupKey(),
@@ -3885,6 +3973,9 @@ export class AutoFillController {
                   snapshot,
                   writingVoice: this.voiceStore.getProfile(),
                   userContext: settings.profile,
+                  courseContextBlock: grounding.block || undefined,
+                  courseSources: grounding.sources.length > 0 ? grounding.sources : undefined,
+                  topicHint: item.topicHint,
                   signal: taskSignal,
                   onRateLimitWait: (sec) => {
                     this.emitHud(`Cooling ${sec}s…`, 'warn')
@@ -3898,6 +3989,9 @@ export class AutoFillController {
                     )
                   }
                 })
+                if (grounding.sources.length > 0) {
+                  built.groundedSources = grounding.sources
+                }
                 item.deliverable = built
                 item.status = 'ready-review'
                 item.filledCount = built.files.length
@@ -4160,6 +4254,36 @@ export class AutoFillController {
                 )
 
                 const voiceProfile = this.voiceStore.getProfile()
+                // Reactive Pull-on-Demand Grounding for open-ended discussions/essays only (0 hops on WebAssign/math!)
+                let reactiveFormContext = ''
+                const hasProseField = fieldsToSolve.some(
+                  (f) => f.kind === 'textarea' || f.kind === 'contenteditable'
+                )
+                if (hasProseField && step === 1) {
+                  const matchedCourseEntry = this.courseMap
+                    .list()
+                    .find((c) => {
+                      const a = normalizeCourseKey(c.name)
+                      const b = normalizeCourseKey(item.course)
+                      return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
+                    })
+                  const pageScoutForLinks = await captureExternalPortalScout(activeTab).catch(() => null)
+                  const formGrounding = await gatherReactiveCourseContext({
+                    tabTarget: activeTab,
+                    courseName: item.course || matchedCourseEntry?.name || 'General',
+                    courseUrl: matchedCourseEntry?.courseUrl,
+                    assignmentTitle: item.title,
+                    itemType: item.itemType,
+                    pageText: snapshot.documentText,
+                    pageUrl: snapshot.url,
+                    pageLinks: pageScoutForLinks?.scout.links,
+                    isDeliverable: false,
+                    store: this.courseContextStore,
+                    signal: taskSignal,
+                    onLog: (lvl, msg) => this.log(lvl, msg)
+                  }).catch(() => ({ block: '', sources: [], fetchedCount: 0 }))
+                  reactiveFormContext = formGrounding.block
+                }
                 let hitRateLimit = false
                 const batchSolved = await solveDomSnapshot({
                   apiKey,
@@ -4170,7 +4294,8 @@ export class AutoFillController {
                     `Course: ${item.course} — ${item.title}`,
                     fieldsToSolve.length === targetFields.length && activeStepGroup
                       ? `Current question section: ${activeStepGroup.heading}`
-                      : ''
+                      : '',
+                    reactiveFormContext
                   ]
                     .filter(Boolean)
                     .join('\n'),
@@ -5172,6 +5297,23 @@ export class AutoFillController {
         1,
         true
       )
+      const quickTab = await detectActiveBrowserTab().catch(() => null)
+      const quickScout = quickTab ? await captureExternalPortalScout(quickTab).catch(() => null) : null
+      const quickGrounding = quickTab
+        ? await gatherReactiveCourseContext({
+            tabTarget: quickTab,
+            courseName: '',
+            assignmentTitle: snapshot.title || 'Assignment Deliverable',
+            pageText: snapshot.documentText,
+            pageUrl: snapshot.url,
+            pageLinks: quickScout?.scout.links,
+            isDeliverable: true,
+            store: this.courseContextStore,
+            signal: run.signal,
+            onLog: (lvl, msg) => this.log(lvl, msg)
+          }).catch(() => ({ block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }))
+        : { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
+
       const built = await generateDeliverableFromPage({
         apiKey,
         backupApiKey: this.getBackupKey(),
@@ -5182,6 +5324,8 @@ export class AutoFillController {
         snapshot,
         writingVoice: this.voiceStore.getProfile(),
         userContext: settings.profile,
+        courseContextBlock: quickGrounding.block || undefined,
+        courseSources: quickGrounding.sources.length > 0 ? quickGrounding.sources : undefined,
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${sec}s…`, 'warn')
@@ -5195,6 +5339,9 @@ export class AutoFillController {
           )
         }
       })
+      if (quickGrounding.sources.length > 0) {
+        built.groundedSources = quickGrounding.sources
+      }
       if (run.signal.aborted) return
 
       const title = snapshot.title || 'Assignment Deliverable'
@@ -5547,7 +5694,11 @@ export class AutoFillController {
     let activeModel = params.model
     while (true) {
       try {
-        return await detectFormFields({ ...params, model: activeModel })
+        return await detectFormFields({
+          ...params,
+          backupApiKey: params.backupApiKey ?? this.getBackupKey(),
+          model: activeModel
+        })
       } catch (error) {
         if (params.signal.aborted) throw error
 

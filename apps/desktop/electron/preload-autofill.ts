@@ -67,6 +67,10 @@ const autofillApi: AutoFillBridgeApi = {
   removeCourseMapEntry: (courseId) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REMOVE_COURSE, courseId),
   clearCourseMap: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_CLEAR_COURSE_MAP),
+  attachCourseNotes: (courseName) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.COURSE_CONTEXT_ATTACH_FILE, courseName),
+  clearCourseNotes: (courseName) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.COURSE_CONTEXT_CLEAR, courseName),
   runMission: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION),
   updateMissionItem: (itemId, patch) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UPDATE_ITEM, itemId, patch),

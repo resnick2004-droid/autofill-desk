@@ -2950,6 +2950,43 @@ kbd {
   border-top: 1px solid var(--border);
 }
 
+.deliv-grounded-line {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.deliv-grounded-line strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ap-topic-hint-row {
+  margin-top: 6px;
+}
+
+.ap-topic-hint-input {
+  width: 100%;
+  max-width: 520px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.ap-topic-hint-input:focus {
+  border-color: var(--accent);
+}
+
+.ap-topic-hint-input::placeholder {
+  color: var(--muted);
+  opacity: 0.78;
+}
+
 .deliv-actions {
   display: flex;
   align-items: center;

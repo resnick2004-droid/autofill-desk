@@ -43,6 +43,8 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_UPDATE_COURSE: 'autofill:portal-update-course',
   PORTAL_REMOVE_COURSE: 'autofill:portal-remove-course',
   PORTAL_CLEAR_COURSE_MAP: 'autofill:portal-clear-course-map',
+  COURSE_CONTEXT_ATTACH_FILE: 'autofill:course-context-attach-file',
+  COURSE_CONTEXT_CLEAR: 'autofill:course-context-clear',
   PORTAL_RUN_MISSION: 'autofill:portal-run-mission',
   PORTAL_UPDATE_ITEM: 'autofill:portal-update-item',
   PORTAL_BULK_UPDATE_ITEMS: 'autofill:portal-bulk-update-items',
@@ -285,6 +287,8 @@ export interface PortalDeliverableSummary {
   folderPath: string
   files: Array<{ label: string; path: string; kind: 'pptx' | 'docx' | 'script' }>
   humanSteps: string[]
+  /** Course materials/rubrics reactively pulled and cited while generating this deliverable */
+  groundedSources?: Array<{ title: string; sourceKind: string }>
 }
 
 export interface PortalMissionItem {
@@ -302,6 +306,8 @@ export interface PortalMissionItem {
   appPartHint?: string
   /** 1-line summary of what remains student-mandated (e.g., "Record 4-min video & upload .mp4") */
   studentPartHint?: string
+  /** Optional 1-line student topic/angle note for Co-Pilot Prep deliverables */
+  topicHint?: string
   dueLabel: string
   /** Optional ISO local datetime (e.g. "2026-12-09T23:59") for exact chronological sorting */
   dueAt?: string
@@ -336,6 +342,7 @@ export interface PortalItemPatch {
   selected?: boolean
   completionMode?: PortalCompletionMode
   status?: PortalItemStatus
+  topicHint?: string
 }
 
 export interface AutoFillRunItem {
@@ -451,6 +458,8 @@ export interface AutoFillState {
   portalSources: PortalSource[]
   campusMemory: CampusMemorySummary
   courseMap: CourseMapEntry[]
+  /** Cached reactive course-material snippet counts keyed by course id */
+  courseContextCounts?: Record<string, number>
   mission: PortalMissionPlan | null
   hideWindowWhileFilling: boolean
   listening: boolean
@@ -575,6 +584,8 @@ export interface AutoFillBridgeApi {
   updateCourseMapEntry: (courseId: string, patch: CourseMapPatch) => Promise<AutoFillState>
   removeCourseMapEntry: (courseId: string) => Promise<AutoFillState>
   clearCourseMap: () => Promise<AutoFillState>
+  attachCourseNotes: (courseName: string) => Promise<{ ok: boolean; added?: number; state: AutoFillState; error?: string }>
+  clearCourseNotes: (courseName: string) => Promise<AutoFillState>
   runMission: () => Promise<void>
   updateMissionItem: (itemId: string, patch: PortalItemPatch) => Promise<PortalMissionPlan | null>
   bulkUpdateMissionItems: (

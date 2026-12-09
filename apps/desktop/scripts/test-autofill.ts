@@ -25,6 +25,8 @@ import {
   detectDeliverablePage,
   writeDeliverableFiles
 } from '../electron/services/autofill/portal/deliverable-engine'
+import { extractTextFromBuffer } from '../electron/services/autofill/portal/document-extractor'
+import { assessAssignmentContextNeed } from '../electron/services/autofill/portal/reactive-grounding'
 import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course-discovery'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
@@ -598,12 +600,90 @@ async function runMockPortalE2ETests(): Promise<void> {
       // Verify genuine PK\x03\x04 ZIP header & valid OOXML entry names
       assert.equal(pptxBuf.readUInt32LE(0), 0x04034b50, 'Generated .pptx must be a valid ZIP OOXML file')
       assert.ok(pptxBuf.toString('latin1').includes('ppt/slides/slide1.xml'))
+      assert.ok(
+        pptxBuf.toString('latin1').includes('ppt/notesSlides/notesSlide1.xml'),
+        'Generated .pptx must embed native PowerPoint speaker notes'
+      )
       assert.equal(docxBuf.readUInt32LE(0), 0x04034b50, 'Generated .docx must be a valid ZIP OOXML file')
       assert.ok(docxBuf.toString('latin1').includes('word/document.xml'))
+      assert.ok(
+        docxBuf.toString('latin1').includes('word/styles.xml'),
+        'Generated .docx must include academic word/styles.xml'
+      )
       assert.ok(readFileSync(scriptFile.path, 'utf8').includes('Teleprompter Speaker Script'))
+      // Round-trip pure-Node document extraction on generated .pptx & .docx
+      const extractedPptx = extractTextFromBuffer(pptxBuf, 'slides.pptx')
+      assert.ok(
+        extractedPptx.includes('Renewable Energy Adoption in Hawaii') &&
+          extractedPptx.includes('100 percent clean energy'),
+        'Document extractor must read both slide text and embedded speaker notes from .pptx'
+      )
+      const extractedDocx = extractTextFromBuffer(docxBuf, 'paper.docx')
+      assert.ok(
+        extractedDocx.includes('most ambitious clean energy mandates'),
+        'Document extractor must read paragraphs from .docx'
+      )
     } finally {
       rmSync(tempOut, { recursive: true, force: true })
     }
+
+    // ── Reactive Grounding Triage + Chaos Web-Invariant Fixtures ──
+    const selfContainedNeed = assessAssignmentContextNeed({
+      title: 'CH11 H.W.',
+      itemType: 'Homework',
+      pageText: 'Compute the chi-square test statistic rounded to 3 decimal places.',
+      pageUrl: 'https://www.webassign.net/web/Student/Assignment-Responses/last?dep=123',
+      isDeliverable: false
+    })
+    assert.equal(selfContainedNeed.needed, false, 'Reactive grounding must stay dormant on self-contained WebAssign math')
+
+    const rubricNeed = assessAssignmentContextNeed({
+      title: 'FINAL PROJECT PRESENTATION',
+      itemType: 'Presentation',
+      pageText: 'Review the attached Capstone Rubric and apply Sen Capabilities Approach from Module 4.',
+      pageUrl: `${srv.url}/portal/project-dropbox`,
+      links: [
+        {
+          text: 'Download Capstone Rubric & Reading Requirements (.txt)',
+          href: `${srv.url}/portal/rubric/capstone-rubric.txt`
+        }
+      ],
+      isDeliverable: true
+    })
+    assert.equal(rubricNeed.needed, true, 'Reactive grounding must trigger on deliverable with attached rubric')
+    assert.ok(
+      rubricNeed.directAttachments.some((a) => a.url.includes('capstone-rubric.txt')),
+      'Reactive grounding must detect direct attached rubric link'
+    )
+
+    // Chaos logout wall (0 password inputs) must be flagged as login wall
+    await win.loadURL(`${srv.url}/portal/chaos-logout`)
+    const chaosLogoutText = (await win.webContents.executeJavaScript(`document.body.innerText`)) as string
+    const chaosLogoutTitle = await win.webContents.getTitle()
+    assert.equal(
+      isLoginWallSnapshot({
+        url: win.webContents.getURL(),
+        title: chaosLogoutTitle,
+        pageText: chaosLogoutText,
+        links: [],
+        hasPasswordInput: false,
+        capturedAt: Date.now()
+      }),
+      true,
+      'Chaos /portal/chaos-logout must be detected as a login/session wall'
+    )
+
+    // Chaos slow SPA must hydrate assignments after spinner clears
+    await win.loadURL(`${srv.url}/portal/chaos-slow-spa`)
+    const initialBusy = (await win.webContents.executeJavaScript(
+      `!!document.querySelector('[aria-busy="true"], [role="progressbar"]')`
+    )) as boolean
+    assert.equal(initialBusy, true, 'Chaos slow SPA should initially show busy/loading state')
+    await new Promise((r) => setTimeout(r, 2100))
+    const hydratedLinks = (await win.webContents.executeJavaScript(
+      `document.querySelectorAll('a[href*="/portal/"]').length`
+    )) as number
+    assert.ok(hydratedLinks >= 2, 'Chaos slow SPA should hydrate >= 2 assignment links after settling')
 
     // ── Assert Server-Side First-Attempt Scorecard (Zero Retries Allowed!) ──
     const card = srv.getScorecard()

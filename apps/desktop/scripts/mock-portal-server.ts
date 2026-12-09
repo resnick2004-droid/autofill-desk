@@ -3497,6 +3497,16 @@ export async function startMockPortalServer(port = 17930): Promise<RunningMockPo
             <tr><td><strong>Research Paper &amp; Citations</strong></td><td>Cohesive policy synthesis citing at least 4 credible peer-reviewed or regulatory sources.</td><td>20 pts</td></tr>
           </tbody>
         </table>
+        <div class="part-row" style="margin-top:14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+          <div>
+            <strong>Attached Capstone Rubric &amp; Course Readings:</strong>
+            <div style="font-size:12.5px;color:#475569;">Review the detailed rubric attachment and Module 4 theoretical readings before submitting.</div>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <a href="/portal/rubric/capstone-rubric.txt" class="btn-secondary">Download Capstone Rubric &amp; Reading Requirements (.txt)</a>
+            <a href="/portal/course/econ361/modules" class="btn-secondary">ECON-361 Course Modules</a>
+          </div>
+        </div>
       </div>
       <form method="POST" action="/portal/project-dropbox/submit" class="card">
         <h2>Assignment Dropbox Submission</h2>
@@ -3518,6 +3528,272 @@ export async function startMockPortalServer(port = 17930): Promise<RunningMockPo
           { label: 'Dashboard', href: '/portal/home' },
           { label: 'SUST-435', href: '/portal/course/sust-435' },
           { label: 'Final Project Presentation & Paper' }
+        ]
+      }
+    )
+
+  // Chaos Web-Invariant Fixtures (Session/Auth, Async SPA Hydration, LTI Redirect, Reactive Grounding)
+  const CAPSTONE_RUBRIC_TXT = [
+    'PACIFIC STATE UNIVERSITY — CAPSTONE RUBRIC & READING REQUIREMENTS',
+    'Courses: SUST-435 / ECON-361 (Graduate Energy & Institutional Policy Seminar)',
+    '=========================================================================',
+    '',
+    '1. DELIVERABLE FORMAT & LENGTH REQUIREMENTS (100 POINTS TOTAL)',
+    '   - Policy Analysis Paper (.docx / .pdf): Minimum 1,800-word policy analysis',
+    '     evaluating Hawaii renewable energy adoption, grid storage deployment, and',
+    '     equitable transition governance across urban and outer-island communities.',
+    '   - Presentation Deck & Spoken Script (.pptx + speaker notes): Structured for a',
+    '     10-minute presentation (~1,350 spoken words at natural delivery pace) with',
+    '     explicit slide transitions and Q&A defense notes.',
+    '',
+    '2. MANDATORY THEORETICAL GROUNDING (40 POINTS)',
+    '   Submissions MUST explicitly apply BOTH core frameworks from Module 4:',
+    '   (a) Amartya Sen\'s Capabilities Approach (Sen, 1999, Development as Freedom):',
+    '       Evaluate energy policy not merely by aggregate kWh or cost per MWh, but by',
+    '       substantive human capabilities and functionings — household energy',
+    '       affordability, cooling resilience, medical device power continuity, and',
+    '       distributional agency for low-income and rural island households.',
+    '   (b) Elinor Ostrom\'s polycentric governance framework (Ostrom, 2010):',
+    '       Analyze multi-level institutional coordination across the Hawaii PUC,',
+    '       county councils, Kauai Island Utility Cooperative (KIUC), and community-',
+    '       based solar microgrids, highlighting local monitoring, nested enterprises,',
+    '       and graduated accountability over rigid top-down utility mandates.',
+    '',
+    '3. REQUIRED COURSE READING (20 POINTS)',
+    '   Cite key arguments and empirical findings from:',
+    '   - ECON-361 Module 4 Reading (/portal/course/econ361/module-4-reading)',
+    '     "Capabilities, Polycentricity, and Island Energy Transitions"',
+    '   - Browse all ECON-361 readings at /portal/course/econ361/modules',
+    '',
+    '4. EMPIRICAL EVIDENCE & POLICY RECOMMENDATIONS (25 POINTS)',
+    '   - Cite Hawaii 100% Renewable Portfolio Standard (Act 97) milestones,',
+    '     utility-scale battery storage (e.g., Kapolei Energy Storage), and',
+    '     community-based renewable energy (CBRE) tariff design.',
+    '   - Provide 3 actionable, sequenced recommendations with equity metrics.',
+    '',
+    '5. PRESENTATION CRAFT & EXECUTIVE DELIVERY (15 POINTS)',
+    '   - 10-minute presentation pacing with clear visual hierarchy, concise bullet',
+    '     points, and conversational speaker notes ready for live delivery.'
+  ].join('\n')
+
+  const renderChaosLogout = (): string => `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Logout - External Courseware</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f1f5f9; color: #0f172a; }
+    .ext-header { background: linear-gradient(135deg, #334155 0%, #475569 100%); color: #fff; padding: 14px 28px; display: flex; align-items: center; justify-content: space-between; }
+    .ext-brand { font-size: 16px; font-weight: 800; }
+    .ext-sub { font-size: 12px; opacity: 0.88; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; max-width: 560px; margin: 40px auto; padding: 30px; text-align: center; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06); }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #e2e8f0; color: #334155; margin-bottom: 12px; }
+    a.btn { display: inline-block; padding: 9px 16px; border-radius: 8px; background: #1e293b; color: #fff; text-decoration: none; font-weight: 600; font-size: 13.5px; }
+  </style>
+</head>
+<body>
+  <header class="ext-header">
+    <div>
+      <div class="ext-brand">External Courseware</div>
+      <div class="ext-sub">Session Notice</div>
+    </div>
+  </header>
+  <main>
+    <div class="card">
+      <span class="badge">Session Terminated</span>
+      <h1 style="margin:0 0 10px;font-size:22px;">Logout - External Courseware</h1>
+      <p style="font-size:15px;color:#0f172a;margin:0 0 12px;">
+        You have been logged out. Your session has expired.
+      </p>
+      <p style="font-size:13.5px;color:#475569;margin:0 0 20px;">
+        For security, your external courseware session ended due to inactivity. Return to your university LMS and relaunch the courseware link to sign back in.
+      </p>
+      <a href="/portal/home" class="btn">Return to Pacific State LMS</a>
+    </div>
+  </main>
+</body>
+</html>`
+
+  const renderChaosSlowSpa = (): string =>
+    pageShell(
+      'Course Assignments — Async SPA Hydration',
+      `
+      <h1>Course Assignments</h1>
+      <div id="spa-assignments-root" class="card" aria-busy="true">
+        <div id="spa-loading-banner" role="progressbar" aria-busy="true" aria-label="Loading course assignments" style="padding:22px 12px;text-align:center;">
+          <div style="font-size:15px;font-weight:700;color:#1e293b;">Loading course assignments...</div>
+          <div style="font-size:13px;color:#64748b;margin-top:6px;">Syncing due dates and open items from courseware backend.</div>
+        </div>
+      </div>
+      <script>
+        (function () {
+          setTimeout(function () {
+            var root = document.getElementById('spa-assignments-root');
+            if (!root) return;
+            root.setAttribute('aria-busy', 'false');
+            root.innerHTML = '' +
+              '<h2>Open Assignments (2)</h2>' +
+              '<div class="list-row">' +
+                '<div>' +
+                  '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">' +
+                    '<strong>Problem Set 7: Welfare Economics &amp; Quantitative Methods</strong>' +
+                    '<span class="badge badge-due">Open &middot; Due Tomorrow</span>' +
+                  '</div>' +
+                  '<div style="font-size:13px;color:#475569;">4 quantitative problems &middot; 50 pts &middot; Hydrated dynamically via SPA</div>' +
+                '</div>' +
+                '<a href="/portal/quant-hw" class="btn-primary">Open Assignment &rarr;</a>' +
+              '</div>' +
+              '<div class="list-row">' +
+                '<div>' +
+                  '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">' +
+                    '<strong>Module 4 Policy Foundations Quiz</strong>' +
+                    '<span class="badge badge-open">Open &middot; Due in 3 days</span>' +
+                  '</div>' +
+                  '<div style="font-size:13px;color:#475569;">4 questions &middot; 25 pts &middot; Single attempt</div>' +
+                '</div>' +
+                '<a href="/portal/single-page-quiz" class="btn-primary">Open Quiz &rarr;</a>' +
+              '</div>';
+          }, 1800);
+        })();
+      </script>
+      `,
+      {
+        activeNav: 'courses',
+        breadcrumbs: [
+          { label: 'Dashboard', href: '/portal/home' },
+          { label: 'Course Assignments (Async SPA)' }
+        ]
+      }
+    )
+
+  const renderChaosLtiPost = (): string =>
+    externalShell(
+      'Launching External Courseware — LTI Handoff',
+      'Pacific State LMS · LTI Gateway',
+      'Secure Tool Redirect',
+      'linear-gradient(135deg, #0f4c81 0%, #2563eb 100%)',
+      `
+      <div class="card" style="max-width:560px;margin:32px auto;padding:30px;text-align:center;" role="progressbar" aria-busy="true">
+        <span class="badge badge-external" style="margin-bottom:12px;">LTI Launch Handoff</span>
+        <h1 style="margin:0 0 10px;">Connecting to External Courseware...</h1>
+        <p style="font-size:14px;color:#475569;margin:0 0 16px;">
+          Verifying LTI credentials and redirecting to your external assignment hub automatically.
+        </p>
+        <form id="lti-auto-post-form" method="POST" action="/portal/external-hub">
+          <input type="hidden" name="lti_message_type" value="basic-lti-launch-request" />
+          <input type="hidden" name="lti_version" value="LTI-1p0" />
+          <input type="hidden" name="resource_link_id" value="chaos-lti-hub-01" />
+          <input type="hidden" name="context_id" value="STAT-401-FALL2026" />
+          <noscript><button type="submit" class="btn-primary">Continue to External Courseware</button></noscript>
+        </form>
+      </div>
+      <script>
+        setTimeout(function () {
+          window.location.replace('/portal/external-hub');
+        }, 600);
+      </script>
+      `
+    )
+
+  const renderEcon361Modules = (): string =>
+    pageShell(
+      'ECON-361 · Course Modules',
+      `
+      <h1>ECON-361 &middot; Institutional Economics &amp; Energy Policy</h1>
+      <div class="card">
+        <h2>Course Modules &amp; Required Readings</h2>
+        <div class="list-row">
+          <div>
+            <strong>Module 1: Market Failures &amp; Externalities in Grid Infrastructure</strong>
+            <div style="font-size:12.5px;color:#64748b;">Completed &middot; Pigouvian pricing and natural monopoly regulation</div>
+          </div>
+          <span class="badge badge-completed">Completed</span>
+        </div>
+        <div class="list-row">
+          <div>
+            <strong>Module 2: Utility Cost-of-Service vs. Performance-Based Regulation</strong>
+            <div style="font-size:12.5px;color:#64748b;">Completed &middot; Hawaii PUC PBR framework</div>
+          </div>
+          <span class="badge badge-completed">Completed</span>
+        </div>
+        <div class="list-row">
+          <div>
+            <strong>Module 3: Renewable Portfolio Standards &amp; Battery Storage Economics</strong>
+            <div style="font-size:12.5px;color:#64748b;">Completed &middot; Act 97 benchmarks and duck-curve curtailment</div>
+          </div>
+          <span class="badge badge-completed">Completed</span>
+        </div>
+        <div class="list-row">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+              <strong><a href="/portal/course/econ361/module-4-reading">Module 4 Reading: Sen's Capabilities Approach &amp; Ostrom's Polycentric Governance</a></strong>
+              <span class="badge badge-due">Required for Capstone</span>
+            </div>
+            <div style="font-size:13px;color:#475569;">Core theoretical synthesis required for the 1,800-word policy analysis and 10-minute capstone presentation.</div>
+          </div>
+          <a href="/portal/course/econ361/module-4-reading" class="btn-primary">Open Reading &rarr;</a>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Capstone Deliverables &amp; Rubric</h2>
+        <div class="list-row">
+          <div>
+            <strong><a href="/portal/project-dropbox">Final Project Presentation &amp; Paper Dropbox</a></strong>
+            <div style="font-size:13px;color:#475569;">Download the <a href="/portal/rubric/capstone-rubric.txt">Capstone Rubric &amp; Reading Requirements (.txt)</a></div>
+          </div>
+          <a href="/portal/project-dropbox" class="btn-secondary">Open Dropbox</a>
+        </div>
+      </div>
+      `,
+      {
+        activeNav: 'courses',
+        breadcrumbs: [
+          { label: 'Dashboard', href: '/portal/home' },
+          { label: 'ECON-361' },
+          { label: 'Modules' }
+        ]
+      }
+    )
+
+  const renderEcon361Module4Reading = (): string =>
+    pageShell(
+      'Module 4 Reading — ECON-361',
+      `
+      <h1>Module 4 Reading: Capabilities, Polycentricity, and Island Energy Transitions</h1>
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <span class="badge badge-open">ECON-361 &middot; Required Capstone Reading</span>
+          <a href="/portal/course/econ361/modules" class="btn-secondary">&larr; Back to Modules</a>
+        </div>
+
+        <h2>1. Amartya Sen's Capabilities Approach Applied to Energy Equity</h2>
+        <p style="font-size:14px;color:#334155;line-height:1.6;">
+          In <em>Development as Freedom</em> (1999), Amartya Sen argues that public policy should be evaluated by whether it expands people's <strong>substantive freedoms (capabilities)</strong> to lead lives they have reason to value, rather than solely by aggregate income or utilitarian averages. Applied to island decarbonization, measuring success strictly by utility-wide renewable generation share or average levelized cost per MWh conceals severe distributional gaps. Low-income renters and rural outer-island households face high residential tariffs (exceeding $0.40/kWh on neighbor islands), limited rooftop solar access, and heightened vulnerability during outage events. Under Sen's framework, energy policy must secure core <strong>functionings</strong>: affordable thermal comfort, uninterrupted power for home medical equipment, and participatory agency in community energy investments.
+        </p>
+
+        <h2>2. Elinor Ostrom's Polycentric Governance in Decarbonizing Grids</h2>
+        <p style="font-size:14px;color:#334155;line-height:1.6;">
+          Elinor Ostrom (2010, <em>Polycentric Systems for Coping with Collective Action and Global Environmental Change</em>) demonstrates that complex common-pool resource challenges rarely succeed under purely monocentric top-down regulation. Instead, resilient transitions rely on <strong>polycentric governance</strong>: multiple overlapping, semi-autonomous decision centers operating across nested scales. In Hawaii's grid transition, effective polycentricity links state-level Hawaii Public Utilities Commission (PUC) Performance-Based Regulation (PBR) with county land-use permitting, member-owned utilities such as the <strong>Kauai Island Utility Cooperative (KIUC)</strong>, and neighborhood microgrid or Community-Based Renewable Energy (CBRE) cooperatives. Ostrom's design principles — clearly defined boundaries, local monitoring, conflict-resolution mechanisms, and graduated accountability — help resolve siting disputes, reduce curtailment, and build durable community trust.
+        </p>
+
+        <h2>3. Synthesis for Your Capstone Policy Analysis &amp; Presentation</h2>
+        <p style="font-size:14px;color:#334155;line-height:1.6;">
+          When preparing your <strong>1,800-word policy analysis</strong> and <strong>10-minute presentation</strong>, demonstrate how combining Sen's capabilities lens (defining equitable outcomes) with Ostrom's polycentric institutional design (defining multi-level governance mechanisms) produces concrete policy reforms: targeted CBRE low-to-moderate income carve-outs, resilience hub storage co-managed by neighborhood boards, and transparent PUC equity scorecards.
+        </p>
+
+        <div class="part-row" style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;">
+          <a href="/portal/rubric/capstone-rubric.txt" class="btn-secondary">Download Capstone Rubric &amp; Reading Requirements (.txt)</a>
+          <a href="/portal/project-dropbox" class="btn-primary">Go to Capstone Dropbox &rarr;</a>
+        </div>
+      </div>
+      `,
+      {
+        activeNav: 'courses',
+        breadcrumbs: [
+          { label: 'Dashboard', href: '/portal/home' },
+          { label: 'ECON-361', href: '/portal/course/econ361/modules' },
+          { label: 'Module 4 Reading' }
         ]
       }
     )
@@ -3627,6 +3903,43 @@ export async function startMockPortalServer(port = 17930): Promise<RunningMockPo
       ltiCoursewareReached = true
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       res.end(renderExternalCoursewareHub())
+      return
+    }
+
+    // Chaos Web-Invariant Fixtures
+    if (req.method === 'GET' && p === '/portal/chaos-logout') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(renderChaosLogout())
+      return
+    }
+    if (req.method === 'GET' && p === '/portal/chaos-slow-spa') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(renderChaosSlowSpa())
+      return
+    }
+    if (req.method === 'GET' && p === '/portal/chaos-lti-post') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(renderChaosLtiPost())
+      return
+    }
+    if ((req.method === 'GET' || req.method === 'POST') && p === '/portal/external-hub') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(renderExternalCoursewareHub())
+      return
+    }
+    if (req.method === 'GET' && p === '/portal/rubric/capstone-rubric.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end(CAPSTONE_RUBRIC_TXT)
+      return
+    }
+    if (req.method === 'GET' && p === '/portal/course/econ361/modules') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(renderEcon361Modules())
+      return
+    }
+    if (req.method === 'GET' && p === '/portal/course/econ361/module-4-reading') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(renderEcon361Module4Reading())
       return
     }
 

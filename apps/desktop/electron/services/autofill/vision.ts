@@ -1,5 +1,6 @@
-import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
+import { Type, type Schema } from '@google/genai'
 import type { AutoFillAnswerStyle } from '@copilot/shared'
+import { detectProviderFromKey, generateStructuredJson } from './llm-router'
 
 export type FieldType = 'text' | 'textarea' | 'checkbox' | 'radio' | 'option'
 export type FieldAction = 'type' | 'click' | 'skip'
@@ -24,6 +25,7 @@ export interface DetectFieldsResult {
 
 export interface DetectFieldsParams {
   apiKey: string
+  backupApiKey?: string
   model: string
   context: string
   answerStyle: AutoFillAnswerStyle
@@ -142,6 +144,7 @@ const RESPONSE_SCHEMA: Schema = {
 
 export async function detectFormFields({
   apiKey,
+  backupApiKey,
   model,
   context,
   answerStyle,
@@ -151,7 +154,7 @@ export async function detectFormFields({
   mimeType = 'image/jpeg',
   signal
 }: DetectFieldsParams): Promise<DetectFieldsResult> {
-  const client = new GoogleGenAI({ apiKey })
+  const activeModel = model
 
   const promptParts = [ANSWER_STYLE_RULES[answerStyle]]
   if (context.trim()) {
@@ -173,30 +176,19 @@ export async function detectFormFields({
 
   let response
   try {
-    response = await client.models.generateContent({
-      model,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { inlineData: { mimeType, data: imageBase64 } },
-            { text: promptParts.join('\n') }
-          ]
-        }
-      ],
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        temperature: 0,
-        maxOutputTokens: 8192,
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
-        // Gemini 3.x: low thinking balances reasoning accuracy for webpage answers with fast latency.
-        // 2.x models use thinkingBudget instead and ignore/reject thinkingLevel, so only send it to 3+.
-        ...(/gemini-(?:[3-9]|\d{2,})/.test(model) || /-latest$/.test(model)
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-          : {}),
-        abortSignal: requestSignal
-      }
+    response = await generateStructuredJson({
+      apiKey,
+      backupApiKey,
+      tier: 'deep',
+      taskRole: 'vision',
+      geminiModelOverride: detectProviderFromKey(apiKey) === 'gemini' ? activeModel : undefined,
+      systemInstruction: SYSTEM_INSTRUCTION,
+      promptText: promptParts.join('\n'),
+      images: [{ mimeType, dataBase64: imageBase64 }],
+      geminiSchema: RESPONSE_SCHEMA,
+      thinkingLevel: 'LOW',
+      maxOutputTokens: 8192,
+      signal: requestSignal
     })
   } catch (error) {
     if (!signal.aborted && timeoutSignal.aborted) {
@@ -207,13 +199,17 @@ export async function detectFormFields({
 
   const raw = response.text
   if (!raw) {
-    const reason = response.candidates?.[0]?.finishReason
+    const reason = response.finishReason
     throw new Error(`Solver returned no response${reason ? ` (${reason})` : ''}`)
   }
 
   let parsed: unknown
   try {
-    parsed = JSON.parse(raw)
+    const trimmed = raw.trim()
+    const stripped = trimmed.startsWith('```')
+      ? trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+      : trimmed
+    parsed = JSON.parse(stripped)
   } catch {
     throw new Error('Solver returned an invalid response format')
   }
