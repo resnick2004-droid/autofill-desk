@@ -333,6 +333,17 @@ export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
 
   const hay = `${scout.title} ${scout.url} ${scout.pageText.slice(0, 1400)}`.toLowerCase()
 
+  // 1b. Detect signed-out / logged-out / session-expired pages (e.g. /logout/success) so a stale
+  //     logged-out browser tab NEVER hijacks an external platform LTI launch or saves as workUrl!
+  const isLoggedOutPage =
+    /\/(logout|logged[-_]?out|signout|sign[-_]?out|signed[-_]?out|session[-_]?expired|session[-_]?timeout|goodbye|sso\/error)\b/i.test(
+      scout.url
+    ) ||
+    /\b(you have been (logged|signed) out|logged out|signed out|logout successful|session has expired|your session (?:has )?expired|log back in|sign back in)\b/i.test(
+      hay
+    )
+  if (isLoggedOutPage) return true
+
   // 2. Do not confuse an LTI airlock page ("launch external tool via single sign-on") with a login wall
   const hasLaunchCue = /\b(launch|open external|load in a new|go to courseware|access tool|proceed to)\b/.test(hay)
   if (hasLaunchCue) return false

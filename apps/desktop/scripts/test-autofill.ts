@@ -25,6 +25,7 @@ import {
   detectDeliverablePage,
   writeDeliverableFiles
 } from '../electron/services/autofill/portal/deliverable-engine'
+import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course-discovery'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 
@@ -207,6 +208,32 @@ async function runLlmRouterTests(): Promise<void> {
       calcExprProvided: true
     }).bucket,
     'B-model'
+  )
+
+  // 7) External platform stale /logout & session-expired wall detection (zero password inputs)
+  assert.equal(
+    isLoginWallSnapshot({
+      url: 'https://account.cengage.com/logout/success',
+      title: 'Logout - Cengage Learning',
+      pageText: 'You have been logged out of Cengage. Close this window or log back in.',
+      links: [],
+      hasPasswordInput: false,
+      capturedAt: Date.now()
+    }),
+    true,
+    'Stale /logout/success page must be detected as a login wall even without password inputs'
+  )
+  assert.equal(
+    isLoginWallSnapshot({
+      url: 'https://portal.edu/d2l/common/dialogs/quickLink/quickLink.d2l?ou=123',
+      title: 'Launch External Tool',
+      pageText: 'Click Launch External Tool to open your courseware via Single Sign-On.',
+      links: [{ text: 'Launch External Tool', href: 'https://portal.edu/lti/launch', context: '' }],
+      hasPasswordInput: false,
+      capturedAt: Date.now()
+    }),
+    false,
+    'LTI airlock launch page must NOT be mistaken for a login wall'
   )
 
   // Local mock server: OpenAI endpoint returns HTTP 429; OpenRouter backup returns HTTP 200 JSON!

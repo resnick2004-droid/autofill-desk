@@ -458,9 +458,18 @@ export async function findMatchingOpenBrowserTab(
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 4 && !STOP_MATCH_WORDS.has(w))
 
+  // Never hijack an external platform launch with a stale logged-out, sign-in, or error tab
+  const isStaleAuthTab = (t: BrowserTabTarget): boolean =>
+    /\/(logout|logged[-_]?out|signout|sign[-_]?out|login|signin|sign[-_]?in|session[-_]?expired)\b/i.test(
+      t.url
+    ) || /\b(logout|logged out|signed out|sign in|log in|session expired)\b/i.test(t.title || '')
+
+  const usableTabs = tabs.filter((t) => !isStaleAuthTab(t))
+  if (usableTabs.length === 0) return null
+
   // Prefer exact non-portal hostname match first
   if (targetHost && targetHost !== excluded) {
-    const hostHit = tabs.find((t) => {
+    const hostHit = usableTabs.find((t) => {
       const h = getHost(t.url)
       return h && (h === targetHost || h.endsWith(`.${targetHost}`) || targetHost.endsWith(`.${h}`))
     })
@@ -469,7 +478,7 @@ export async function findMatchingOpenBrowserTab(
 
   // Otherwise match by distinctive platform keywords from workLabel (e.g. "webassign", "cengage", "gradescope")
   if (keywords.length > 0) {
-    const kwHit = tabs.find((t) => {
+    const kwHit = usableTabs.find((t) => {
       const h = getHost(t.url)
       if (!h || (excluded && (h === excluded || h.endsWith(`.${excluded}`)))) return false
       if (/^(chrome|about|edge|brave|arc):/i.test(t.url)) return false

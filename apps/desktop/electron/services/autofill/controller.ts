@@ -1047,6 +1047,12 @@ export class AutoFillController {
     }
   }
 
+  private isStaleAuthUrl(url: string): boolean {
+    return /\/(logout|logged[-_]?out|signout|sign[-_]?out|signed[-_]?out|login|signin|sign[-_]?in|session[-_]?expired|session[-_]?timeout|sso\/error)\b/i.test(
+      url
+    )
+  }
+
   private normalizeCourseTag(name: string): string {
     return name
       .toLowerCase()
@@ -1277,13 +1283,22 @@ export class AutoFillController {
         for (const item of openPlan.items) {
           if (!item.course || item.course.toLowerCase() === 'general') item.course = params.courseName
         }
-        return {
-          baseTab: params.baseTab,
-          plan: openPlan,
-          reachedUrl: openCap.scout.url,
-          loginNeeded: false,
-          fromOpenTab: true
+        // Only trust the already-open tab shortcut if it actually yielded tasks/alerts OR we have
+        // no course launch URL to follow. If an open tab returned 0 items (e.g. stale landing or
+        // expired session page), fall through and follow the real LTI launch URL!
+        if (openPlan.items.length > 0 || !params.startUrl) {
+          return {
+            baseTab: params.baseTab,
+            plan: openPlan,
+            reachedUrl: openCap.scout.url,
+            loginNeeded: false,
+            fromOpenTab: true
+          }
         }
+        this.log(
+          'info',
+          `[External] ${params.courseName}: open tab "${openCap.scout.title || openMatch.url}" had 0 items — following course LTI launch instead.`
+        )
       }
     }
 
@@ -1624,9 +1639,16 @@ export class AutoFillController {
       const extTasks = mergedExtPlan?.items.filter((i) => i.bucket === 'task').length ?? 0
       const extAlerts = mergedExtPlan?.items.filter((i) => i.bucket !== 'task').length ?? 0
       const reachedHost = this.getHostname(extRes.reachedUrl)
-      // Keep the real external URL if we crossed off the portal domain, else preserve the LTI launch URL
+      // Keep the real external URL only if we crossed off the portal domain, did NOT hit a login/logout wall,
+      // and actually found work; otherwise preserve the course's LTI launch URL so future sweeps re-authenticate cleanly!
       const savedUrl =
-        reachedHost && reachedHost !== params.portalDomain ? extRes.reachedUrl : extStartUrl
+        !extRes.loginNeeded &&
+        reachedHost &&
+        reachedHost !== params.portalDomain &&
+        !this.isStaleAuthUrl(extRes.reachedUrl) &&
+        (mergedExtPlan?.items.length ?? 0) > 0
+          ? extRes.reachedUrl
+          : extStartUrl
 
       this.log(
         'info',
@@ -1687,12 +1709,19 @@ export class AutoFillController {
           progressLabel: stepLabel
         })
         activeTarget = extRes.baseTab
+        const safeWorkUrl =
+          !extRes.loginNeeded &&
+          extRes.reachedUrl &&
+          !this.isStaleAuthUrl(extRes.reachedUrl) &&
+          (extRes.plan?.items.length ?? 0) > 0
+            ? extRes.reachedUrl
+            : radar.externalUrl || params.courseUrl
         const entry = this.courseMap.upsert({
           name: params.courseName,
           portalDomain: params.portalDomain,
           courseUrl: params.courseUrl,
           location: 'external',
-          workUrl: extRes.reachedUrl || radar.externalUrl || params.courseUrl,
+          workUrl: safeWorkUrl,
           workLabel: radar.platformName,
           enabled: true,
           notes:
@@ -1799,12 +1828,19 @@ export class AutoFillController {
             if (extRes.plan && extRes.plan.items.length > 0) {
               subPlan = mergeMissionPlans(subPlan, extRes.plan)
             }
+            const safeWorkUrl =
+              !extRes.loginNeeded &&
+              extRes.reachedUrl &&
+              !this.isStaleAuthUrl(extRes.reachedUrl) &&
+              (extRes.plan?.items.length ?? 0) > 0
+                ? extRes.reachedUrl
+                : radar.externalUrl || params.courseUrl
             const entry = this.courseMap.upsert({
               name: params.courseName,
               portalDomain: params.portalDomain,
               courseUrl: params.courseUrl,
               location: 'external',
-              workUrl: extRes.reachedUrl || radar.externalUrl || params.courseUrl,
+              workUrl: safeWorkUrl,
               workLabel: radar.platformName,
               enabled: true,
               notes:
@@ -2519,6 +2555,7 @@ export class AutoFillController {
       const destinations: Array<{
         label: string
         url: string
+        courseUrl?: string
         courseId?: string
         courseName?: string
         isExternal?: boolean
@@ -2528,12 +2565,18 @@ export class AutoFillController {
       // 1) Add every enabled non-dashboard Course Map destination (e.g. Cengage, Modules, WebAssign)
       for (const c of this.courseMap.list()) {
         if (!c.enabled || c.location === 'dashboard' || c.location === 'in-person') continue
-        const clean = c.workUrl.split('#')[0]
+        // Self-heal if an earlier sweep accidentally saved a stale /logout or /login URL: fall back to courseUrl!
+        const rawUrl =
+          c.workUrl && !this.isStaleAuthUrl(c.workUrl)
+            ? c.workUrl
+            : c.courseUrl || c.workUrl
+        const clean = rawUrl.split('#')[0]
         if (!clean || visited.has(clean)) continue
         visited.add(clean)
         destinations.push({
           label: `${c.name} (${c.workLabel || 'External'})`,
-          url: c.workUrl,
+          url: rawUrl,
+          courseUrl: c.courseUrl,
           courseId: c.id,
           courseName: c.name,
           isExternal: c.location === 'external',
@@ -2570,7 +2613,7 @@ export class AutoFillController {
         if (dest.isExternal) {
           // For external platforms (e.g. WebAssign Cengage), check already-open tabs first,
           // then follow LTI launch + newly opened tabs automatically!
-          const extRes = await this.reachAndScoutExternalPlatform({
+          let extRes = await this.reachAndScoutExternalPlatform({
             baseTab: activeTab,
             portalDomain: this.getHostname(startUrl),
             courseName: dest.courseName || dest.label,
@@ -2583,6 +2626,34 @@ export class AutoFillController {
             progressLabel: `Daily Sweep (${i + 2}/${totalSteps})`
           })
           activeTab = extRes.baseTab
+
+          // If a saved direct external URL had an expired session (login/logout wall), automatically
+          // retry via the course's LMS LTI launch page so single sign-on re-authenticates seamlessly!
+          if (
+            extRes.loginNeeded &&
+            !run.signal.aborted &&
+            dest.courseUrl &&
+            dest.courseUrl.split('#')[0] !== dest.url.split('#')[0]
+          ) {
+            this.log(
+              'info',
+              `[Daily Sweep] ${dest.label} external session expired — retrying via course LTI launch…`
+            )
+            extRes = await this.reachAndScoutExternalPlatform({
+              baseTab: activeTab,
+              portalDomain: this.getHostname(startUrl),
+              courseName: dest.courseName || dest.label,
+              expectedPlatform: dest.workLabel || dest.label,
+              startUrl: dest.courseUrl,
+              apiKey,
+              model: settings.model,
+              pacingMode: combined.pacingMode,
+              signal: run.signal,
+              progressLabel: `Daily Sweep (${i + 2}/${totalSteps})`
+            })
+            activeTab = extRes.baseTab
+          }
+
           subPlan = extRes.plan
           if (extRes.loginNeeded) {
             this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — left tab open for you.`)
@@ -2592,11 +2663,23 @@ export class AutoFillController {
           } else if (dest.courseId) {
             const reachedHost = extRes.reachedUrl ? this.getHostname(extRes.reachedUrl) : ''
             const portalHost = this.getHostname(startUrl)
+            const savedCourse = this.courseMap.findById(dest.courseId)
+            const canSaveWorkUrl =
+              Boolean(reachedHost) &&
+              reachedHost !== portalHost &&
+              Boolean(extRes.reachedUrl) &&
+              !this.isStaleAuthUrl(extRes.reachedUrl) &&
+              (subPlan?.items.length ?? 0) > 0
+            const shouldHealSavedUrl = Boolean(
+              dest.courseUrl && savedCourse?.workUrl && this.isStaleAuthUrl(savedCourse.workUrl)
+            )
             this.courseMap.update(dest.courseId, {
               needsSignIn: false,
-              ...(reachedHost && reachedHost !== portalHost && extRes.reachedUrl
+              ...(canSaveWorkUrl
                 ? { workUrl: extRes.reachedUrl }
-                : {})
+                : shouldHealSavedUrl
+                  ? { workUrl: dest.courseUrl }
+                  : {})
             })
           }
         } else {
