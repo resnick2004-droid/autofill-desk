@@ -1,0 +1,50 @@
+name: Release Desktop Installers
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:shared
+      - name: Build, Sign & Notarize macOS DMG/ZIP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.MAC_CERTS_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          HUD_MODE: cloud
+          API_BASE_URL: ${{ secrets.PROD_API_BASE_URL }}
+          WEB_APP_URL: ${{ secrets.PROD_WEB_APP_URL }}
+        run: npm run package:mac
+
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:shared
+      - name: Build & Sign Windows NSIS Installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Configure Azure Trusted Signing or EV cert secrets here before production release
+          HUD_MODE: cloud
+          API_BASE_URL: ${{ secrets.PROD_API_BASE_URL }}
+          WEB_APP_URL: ${{ secrets.PROD_WEB_APP_URL }}
+        run: npm run package:win
+

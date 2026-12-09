@@ -1,0 +1,4950 @@
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { app, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
+import {
+  AUTOFILL_CHANNELS,
+  AUTOFILL_DEFAULT_HOTKEY,
+  DEFAULT_KEYBINDS,
+  type AppOperatingMode,
+  type AutoFillAccent,
+  type AutoFillAnswerStyle,
+  type AutoFillLogEntry,
+  type AutoFillLogLevel,
+  type AutoFillOptionsPatch,
+  type AutoFillOverlayPosition,
+  type AutoFillOverlayState,
+  type AutoFillPermissionKind,
+  type AutoFillPermissions,
+  type AutoFillResult,
+  type AutoFillRunItem,
+  type AutoFillRunRecord,
+  type AutoFillSpeed,
+  type AutoFillState,
+  type AutoFillStatus,
+  type AutoFillStatusPayload,
+  type AutoFillTheme,
+  type CourseMapEntry,
+  type CourseMapPatch,
+  type CourseWorkLocation,
+  type DiscoveredClassCandidate,
+  type HudActivityPayload,
+  type HudActivityTone,
+  type HudBookmarkPayload,
+  type KeybindActionId,
+  type KeybindMap,
+  type PortalItemPatch,
+  type PortalMissionPlan,
+  type PortalPacingMode,
+  type PortalSource,
+  type PortalSourceKind,
+  type SilentCourseHint,
+  type WritingVoiceSampleInput,
+  type WritingVoiceSettingsPatch,
+  type WritingVoiceTestResult
+} from '@copilot/shared'
+import { formatAiErrorMessage } from '../ai'
+import { capturePrimaryScreen, fingerprintDiff, type PrimaryScreenCapture } from '../capture'
+import { validateCustomKeybind } from '../shortcuts'
+import {
+  applyBrowserDomAnswerAnimated,
+  captureBrowserDomSnapshot,
+  captureBrowserUniversalActionMap,
+  captureExternalPortalScout,
+  clickAndFollowNewTab,
+  clickBrowserNavElement,
+  clickBrowserQuestionSubmit,
+  closeBrowserTab,
+  detectActiveBrowserTab,
+  findMatchingOpenBrowserTab,
+  navigateBrowserTabAndWait,
+  openNewBrowserTab,
+  recaptureBrowserDomSnapshot,
+  runBrowserStepNavigation,
+  type BrowserTabTarget,
+  type DomPageSnapshot,
+  type DomVisualConfig
+} from './browser-dom'
+import { AutoFillConfigStore, maskApiKey } from './config-store'
+import { CampusMemoryStore } from './campus-memory'
+import { CourseMapStore } from './course-map-store'
+import { solveDomSnapshot, type SolvedDomAnswer } from './dom-solver'
+import {
+  isInputAutomationSupported,
+  runFillSteps,
+  scrollPageDown,
+  scrollPageUp,
+  type FillStep,
+  type ScreenRect
+} from './input-driver'
+import type { AssignmentOverlayManager } from './overlay-window'
+import {
+  analyzeCourseWorkspace,
+  comparePortalItemsByDueDate,
+  decideDiscoveryTargets,
+  decideExternalLaunchStep,
+  decideUniversalTaskStep,
+  detectExternalToolFromSyllabus,
+  exportIcsCalendarInvite,
+  extractCoursesFromActionMap,
+  isLoginWallSnapshot,
+  looksLikePortalDashboard,
+  mergeMissionPlans,
+  scoutPortalDashboard,
+  type DiscoveredCourseLink,
+  type PortalScoutSnapshot
+} from './portal-autopilot'
+import {
+  computeRateLimitWaitMs,
+  isRateLimitError,
+  MAX_RATE_LIMIT_WAITS,
+  waitWithCountdown
+} from './rate-limit'
+import { detectFormFields, type DetectedField } from './vision'
+import {
+  analyzeVoiceProfile,
+  buildWritingVoiceBlock,
+  testWritingVoice
+} from './voice-engine'
+import { WritingVoiceStore } from './voice-store'
+import type { AutoFillWindowManager } from './window'
+
+const MAX_LOG_ENTRIES = 300
+const MAX_HISTORY_ENTRIES = 25
+const ABORT_ACCELERATOR = 'Escape'
+const CAPTURE_MAX_EDGE = 1920
+/** Time for the AutoFill window to disappear before the screenshot is taken */
+const HIDE_SETTLE_MS = 250
+/** Safety cap on how many screen sections a single full-page sweep will scroll through */
+const MAX_SCROLL_PASSES = 120
+/** Scroll ~48% of display height (~55% of browser viewport in exact pixels) so ~45% overlap keeps every question intact */
+const VIEWPORT_SCROLL_FRACTION = 0.48
+/** Wait after scrolling so smooth scroll animations and lazy webpage content finish painting */
+const SCROLL_SETTLE_MS = 400
+/** Screen is considered unmoved only when BOTH mean RGB diff AND changed-pixel ratio are tiny */
+const END_OF_PAGE_MAD_THRESHOLD = 0.45
+const END_OF_PAGE_CHANGED_RATIO_THRESHOLD = 0.006
+/** Max characters of accumulated page context kept across scroll passes */
+const MAX_PAGE_MEMORY_CHARS = 4500
+/** Threshold above which a screen change while thinking means the user switched tabs/scrolled */
+const STALE_SCREEN_MAD_THRESHOLD = 4.5
+const STALE_SCREEN_CHANGED_RATIO_THRESHOLD = 0.12
+/** Retry backoff delays (ms) when Gemini returns transient 503 overload */
+const OVERLOAD_RETRY_DELAYS_MS = [1500, 3000]
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms))
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function isTransientOverload(error: unknown): boolean {
+  const lower = (error instanceof Error ? error.message : String(error)).toLowerCase()
+  return (
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('timed out') ||
+    lower.includes('timeout')
+  )
+}
+
+const FALLBACK_FAST_MODEL = 'gemini-3.5-flash-lite'
+
+function engineTierLabel(model: string): string {
+  const lower = model.toLowerCase()
+  if (lower.includes('lite')) return 'Turbo Engine'
+  if (lower.includes('pro')) return 'Precision Engine'
+  return 'Deep Engine'
+}
+
+export class AutoFillController {
+  private status: AutoFillStatus = 'idle'
+  private listening = false
+  private registeredHotkey: string | null = null
+  private hotkeySuspended = false
+  private logs: AutoFillLogEntry[] = []
+  private nextLogId = 1
+  private history: AutoFillRunRecord[] = []
+  private nextRunId = 1
+  private run: AbortController | null = null
+  private hudClearTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly voiceStore = new WritingVoiceStore()
+  private readonly campusMemory = new CampusMemoryStore()
+  private readonly courseMap = new CourseMapStore()
+  private mission: PortalMissionPlan | null = null
+  private missionTabTarget: BrowserTabTarget | null = null
+  private nextMissionId = 1
+  private missionPaused = false
+  private skipCurrentTask = false
+  private currentTaskAbort: AbortController | null = null
+
+  constructor(
+    private readonly store: AutoFillConfigStore,
+    private readonly window: AutoFillWindowManager,
+    private readonly overlay: AssignmentOverlayManager,
+    private readonly onHudActivity?: (payload: HudActivityPayload) => void,
+    private readonly onModeOrListenerChanged?: (mode: AppOperatingMode, listening: boolean) => void,
+    private readonly onKeybindsChanged?: (keybinds: KeybindMap) => void,
+    private readonly onRecordingChanged?: (recording: boolean) => void,
+    private readonly onStealthBookmarkChanged?: (payload: HudBookmarkPayload) => void
+  ) {}
+
+  // ---------------------------------------------------------------------------
+  // Lifecycle
+  // ---------------------------------------------------------------------------
+
+  init(): void {
+    const settings = this.store.getSettings()
+    this.loadPersistedMission()
+    this.overlay.setVisibilityListener(() => {
+      this.setStatus(this.status)
+      this.onModeOrListenerChanged?.(this.store.getSettings().operatingMode, this.listening)
+    })
+    this.syncOverlayConfig()
+    this.log('info', `Config: ${this.store.getFilePath()}`)
+    if (!isInputAutomationSupported()) {
+      this.log('warn', `Typing automation isn't supported on ${process.platform}; only macOS and Windows.`)
+    }
+    if (settings.listenerEnabled && settings.operatingMode !== 'stealth') {
+      const result = this.setListening(true)
+      if (!result.ok) this.log('warn', `Listener not restored: ${result.error}`)
+    } else {
+      this.setStatus('idle')
+    }
+    this.onModeOrListenerChanged?.(settings.operatingMode, this.listening)
+  }
+
+  private syncOverlayConfig(): void {
+    const settings = this.store.getSettings()
+    this.overlay.syncConfig({
+      enabled: settings.operatingMode !== 'stealth',
+      position: settings.overlayPosition,
+      accent: settings.accent,
+      theme: settings.theme,
+      hotkeyHint: settings.hotkey.replace('CommandOrControl', process.platform === 'darwin' ? '⌘' : 'Ctrl')
+    })
+  }
+
+  dispose(): void {
+    this.clearHudTimer()
+    this.run?.abort()
+    this.overlay.dispose()
+    this.unregisterHotkey()
+    this.unregisterAbortKey()
+  }
+
+  // ---------------------------------------------------------------------------
+  // State for the renderer
+  // ---------------------------------------------------------------------------
+
+  getState(): AutoFillState {
+    const settings = this.store.getSettings()
+    const apiKey = this.store.getApiKey()
+    return {
+      platform: process.platform,
+      apiKey: { source: apiKey.source, hint: maskApiKey(apiKey.key) },
+      profile: settings.profile,
+      profileName: settings.profileName,
+      operatingMode: settings.operatingMode,
+      model: settings.model,
+      answerStyle: settings.answerStyle,
+      fillSpeed: settings.fillSpeed,
+      showFieldGlow: settings.showFieldGlow,
+      autoScrollToField: settings.autoScrollToField,
+      autoScrollFullPage: settings.autoScrollFullPage,
+      theme: settings.theme,
+      accent: settings.accent,
+      overlayPosition: settings.overlayPosition,
+      overlayVisible: this.overlay.isVisible(),
+      hotkey: settings.hotkey,
+      defaultHotkey: AUTOFILL_DEFAULT_HOTKEY,
+      keybinds: settings.keybinds,
+      defaultKeybinds: { ...DEFAULT_KEYBINDS },
+      stealthBookmarkLabel: settings.stealthBookmarkLabel,
+      stealthBookmarkIcon: settings.stealthBookmarkIcon,
+      writingVoice: this.voiceStore.getProfile(),
+      portalSources: settings.portalSources,
+      campusMemory: this.campusMemory.getSummary(),
+      courseMap: this.courseMap.list(),
+      mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
+      hideWindowWhileFilling: settings.hideWindowWhileFilling,
+      listening: this.listening,
+      status: this.status,
+      running: this.run !== null,
+      logs: [...this.logs],
+      history: [...this.history],
+      permissions: this.getPermissions()
+    }
+  }
+
+  getOperatingMode(): AppOperatingMode {
+    return this.store.getSettings().operatingMode
+  }
+
+  getKeybinds(): KeybindMap {
+    return this.store.getSettings().keybinds
+  }
+
+  getStealthBookmark(): HudBookmarkPayload {
+    const s = this.store.getSettings()
+    return { label: s.stealthBookmarkLabel, iconDataUrl: s.stealthBookmarkIcon }
+  }
+
+  isListening(): boolean {
+    return this.listening
+  }
+
+  getPermissions(): AutoFillPermissions | null {
+    if (process.platform !== 'darwin') return null
+    return {
+      screen: systemPreferences.getMediaAccessStatus('screen'),
+      accessibility: systemPreferences.isTrustedAccessibilityClient(false)
+    }
+  }
+
+  refreshPermissions(): void {
+    this.window.send(AUTOFILL_CHANNELS.PERMISSIONS, this.getPermissions())
+  }
+
+  async openPermissionSettings(kind: AutoFillPermissionKind): Promise<void> {
+    if (process.platform !== 'darwin') return
+    if (kind === 'accessibility') {
+      // Registers the app in the Accessibility list and shows the system prompt
+      systemPreferences.isTrustedAccessibilityClient(true)
+    }
+    const pane = kind === 'accessibility' ? 'Privacy_Accessibility' : 'Privacy_ScreenCapture'
+    await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Settings mutations
+  // ---------------------------------------------------------------------------
+
+  saveApiKey(apiKey: string): AutoFillState {
+    this.store.setApiKey(apiKey)
+    this.log('success', apiKey.trim() ? 'Gemini API key saved.' : 'Saved API key removed.')
+    return this.getState()
+  }
+
+  saveProfile(profile: string): AutoFillResult {
+    try {
+      this.store.update({ profile: profile.slice(0, 50_000) })
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  saveOptions(patch: AutoFillOptionsPatch): AutoFillState {
+    const next: {
+      profileName?: string
+      operatingMode?: AppOperatingMode
+      model?: string
+      answerStyle?: AutoFillAnswerStyle
+      fillSpeed?: AutoFillSpeed
+      showFieldGlow?: boolean
+      autoScrollToField?: boolean
+      autoScrollFullPage?: boolean
+      theme?: AutoFillTheme
+      accent?: AutoFillAccent
+      overlayPosition?: AutoFillOverlayPosition
+      stealthBookmarkLabel?: string
+      stealthBookmarkIcon?: string | null
+      hideWindowWhileFilling?: boolean
+    } = {}
+
+    if (typeof patch.profileName === 'string' && patch.profileName.trim()) {
+      next.profileName = patch.profileName.trim().slice(0, 40)
+    }
+    if (
+      patch.operatingMode === 'assignment' ||
+      patch.operatingMode === 'stealth' ||
+      patch.operatingMode === 'both'
+    ) {
+      next.operatingMode = patch.operatingMode
+    }
+    if (typeof patch.model === 'string' && patch.model.trim()) next.model = patch.model.trim()
+    if (
+      patch.answerStyle === 'concise' ||
+      patch.answerStyle === 'match-page' ||
+      patch.answerStyle === 'detailed'
+    ) {
+      next.answerStyle = patch.answerStyle
+    }
+    if (patch.fillSpeed === 'smooth' || patch.fillSpeed === 'fast' || patch.fillSpeed === 'instant') {
+      next.fillSpeed = patch.fillSpeed
+    }
+    if (typeof patch.showFieldGlow === 'boolean') next.showFieldGlow = patch.showFieldGlow
+    if (typeof patch.autoScrollToField === 'boolean') next.autoScrollToField = patch.autoScrollToField
+    if (typeof patch.autoScrollFullPage === 'boolean') {
+      next.autoScrollFullPage = patch.autoScrollFullPage
+    }
+    if (patch.theme === 'dark' || patch.theme === 'midnight' || patch.theme === 'light') {
+      next.theme = patch.theme
+    }
+    if (
+      patch.accent === 'blue' ||
+      patch.accent === 'emerald' ||
+      patch.accent === 'violet' ||
+      patch.accent === 'rose' ||
+      patch.accent === 'amber'
+    ) {
+      next.accent = patch.accent
+    }
+    if (
+      patch.overlayPosition === 'bottom-center' ||
+      patch.overlayPosition === 'top-right' ||
+      patch.overlayPosition === 'off'
+    ) {
+      next.overlayPosition = patch.overlayPosition
+    }
+    if (typeof patch.stealthBookmarkLabel === 'string') {
+      next.stealthBookmarkLabel = patch.stealthBookmarkLabel
+    }
+    if ('stealthBookmarkIcon' in patch) {
+      next.stealthBookmarkIcon = patch.stealthBookmarkIcon ?? null
+    }
+    if (typeof patch.hideWindowWhileFilling === 'boolean') {
+      next.hideWindowWhileFilling = patch.hideWindowWhileFilling
+    }
+
+    const updated = this.store.update(next)
+
+    if (typeof patch.stealthBookmarkLabel === 'string' || 'stealthBookmarkIcon' in patch) {
+      this.onStealthBookmarkChanged?.({
+        label: updated.stealthBookmarkLabel,
+        iconDataUrl: updated.stealthBookmarkIcon
+      })
+    }
+
+    if (next.operatingMode) {
+      if (next.operatingMode === 'stealth') {
+        if (this.listening) this.setListening(false)
+      }
+      this.log('info', `Switched to ${next.operatingMode} mode.`)
+      this.onModeOrListenerChanged?.(next.operatingMode, this.listening)
+    }
+
+    if (next.overlayPosition && next.overlayPosition !== 'off') {
+      this.overlay.clearDismissed()
+    }
+    if (next.operatingMode || next.overlayPosition || next.theme || next.accent) {
+      this.syncOverlayConfig()
+    }
+
+    return this.getState()
+  }
+
+  setHotkey(accelerator: string): AutoFillResult & { hotkey: string } {
+    const res = this.setKeybind('fillPage', accelerator)
+    return { ok: res.ok, error: res.error, hotkey: res.hotkey }
+  }
+
+  setKeybind(
+    action: KeybindActionId,
+    accelerator: string
+  ): AutoFillResult & { keybinds: KeybindMap; hotkey: string } {
+    const settings = this.store.getSettings()
+    const currentMap = settings.keybinds
+    const candidate = accelerator.trim()
+    const check = validateCustomKeybind(candidate, currentMap, action)
+    if (!check.ok) {
+      return { ok: false, error: check.error, keybinds: currentMap, hotkey: settings.hotkey }
+    }
+
+    if (action === 'fillPage') {
+      const hadRegistration = this.registeredHotkey !== null
+      this.unregisterHotkey()
+      if (!this.registerHotkey(candidate)) {
+        if (hadRegistration) this.registerHotkey(settings.hotkey)
+        return {
+          ok: false,
+          error: `${candidate} is unavailable or invalid on this OS.`,
+          keybinds: currentMap,
+          hotkey: settings.hotkey
+        }
+      }
+      if (!this.listening || this.hotkeySuspended) this.unregisterHotkey()
+    } else {
+      // Probe availability with Electron before saving (shortcuts are suspended while recording)
+      const wasAlreadyReg = globalShortcut.isRegistered(candidate)
+      if (!wasAlreadyReg) {
+        let probeOk = false
+        try {
+          probeOk = globalShortcut.register(candidate, () => undefined)
+        } catch {
+          probeOk = false
+        }
+        if (!probeOk) {
+          return {
+            ok: false,
+            error: `${candidate} is unavailable or reserved by another app.`,
+            keybinds: currentMap,
+            hotkey: settings.hotkey
+          }
+        }
+        globalShortcut.unregister(candidate)
+      }
+    }
+
+    const updated = this.store.update({
+      keybinds: { ...currentMap, [action]: candidate }
+    })
+    if (!this.hotkeySuspended) {
+      this.onKeybindsChanged?.(updated.keybinds)
+    }
+    this.syncOverlayConfig()
+    this.log('info', `Keybind "${action}" updated to ${candidate}`)
+    return { ok: true, keybinds: updated.keybinds, hotkey: updated.hotkey }
+  }
+
+  resetKeybinds(): AutoFillState {
+    const updated = this.store.update({ keybinds: { ...DEFAULT_KEYBINDS } })
+    if (this.listening && !this.hotkeySuspended) {
+      this.unregisterHotkey()
+      this.registerHotkey(updated.hotkey)
+    }
+    if (!this.hotkeySuspended) {
+      this.onKeybindsChanged?.(updated.keybinds)
+    }
+    this.syncOverlayConfig()
+    this.log('info', 'All keybinds reset to defaults.')
+    return this.getState()
+  }
+
+  /** While the renderer records a new shortcut, release all shortcuts so the keypress reaches the window */
+  setHotkeyRecording(recording: boolean): void {
+    this.hotkeySuspended = recording
+    this.onRecordingChanged?.(recording)
+    if (!this.listening) return
+    if (recording) {
+      this.unregisterHotkey()
+    } else if (!this.registeredHotkey) {
+      const { hotkey } = this.store.getSettings()
+      if (!this.registerHotkey(hotkey)) this.log('error', `Couldn't re-register ${hotkey}.`)
+    }
+  }
+
+  setListening(listening: boolean): AutoFillResult & { listening: boolean } {
+    if (!listening) {
+      this.unregisterHotkey()
+      this.listening = false
+      this.store.update({ listenerEnabled: false })
+      this.log('info', 'Background listener stopped.')
+      if (!this.run) this.setStatus('idle')
+      this.onModeOrListenerChanged?.(this.store.getSettings().operatingMode, false)
+      return { ok: true, listening: false }
+    }
+
+    const settings = this.store.getSettings()
+    if (settings.operatingMode === 'stealth') {
+      this.store.update({ operatingMode: 'both' })
+    }
+    const { hotkey } = settings
+    if (!this.hotkeySuspended && !this.registerHotkey(hotkey)) {
+      return { ok: false, error: `Couldn't register ${hotkey} (in use by another app?)`, listening: false }
+    }
+
+    this.listening = true
+    this.store.update({ listenerEnabled: true })
+    this.log('success', `Listening — press ${hotkey} over a webpage to auto-fill answers.`)
+    if (process.platform === 'darwin' && !systemPreferences.isTrustedAccessibilityClient(false)) {
+      this.log('warn', 'Accessibility permission is missing — clicks and typing will be blocked by macOS.')
+    }
+    if (!this.run) this.setStatus('listening')
+    this.onModeOrListenerChanged?.(this.store.getSettings().operatingMode, true)
+    return { ok: true, listening: true }
+  }
+
+  clearLog(): void {
+    this.logs = []
+  }
+
+  clearHistory(): void {
+    this.history = []
+    this.window.send(AUTOFILL_CHANNELS.HISTORY, [])
+  }
+
+  saveVoiceSample(input: WritingVoiceSampleInput): AutoFillState {
+    this.voiceStore.saveSample(input)
+    return this.getState()
+  }
+
+  deleteVoiceSample(sampleId: string): AutoFillState {
+    this.voiceStore.deleteSample(sampleId)
+    return this.getState()
+  }
+
+  updateVoiceSettings(patch: WritingVoiceSettingsPatch): AutoFillState {
+    this.voiceStore.updateSettings(patch)
+    return this.getState()
+  }
+
+  async analyzeVoice(): Promise<{ ok: boolean; state: AutoFillState; error?: string }> {
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return {
+        ok: false,
+        state: this.getState(),
+        error: 'Add an API key under Appearance first to generate your Voice Blueprint.'
+      }
+    }
+    const settings = this.store.getSettings()
+    const profile = this.voiceStore.getProfile()
+    try {
+      const { summary, avoidWords } = await analyzeVoiceProfile({
+        apiKey,
+        model: settings.model,
+        samples: profile.samples,
+        metrics: profile.metrics
+      })
+      this.voiceStore.saveAnalysis(summary, avoidWords)
+      return { ok: true, state: this.getState() }
+    } catch (error) {
+      return {
+        ok: false,
+        state: this.getState(),
+        error: error instanceof Error ? error.message : 'Could not analyze writing voice.'
+      }
+    }
+  }
+
+  async testVoice(prompt: string): Promise<WritingVoiceTestResult> {
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return {
+        ok: false,
+        error: 'Add an API key under Appearance first to preview your writing voice.'
+      }
+    }
+    const settings = this.store.getSettings()
+    const profile = this.voiceStore.getProfile()
+    try {
+      return await testWritingVoice({
+        apiKey,
+        model: settings.model,
+        profile,
+        prompt
+      })
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Could not generate preview.'
+      }
+    }
+  }
+
+  openPortalUrl(url: string): void {
+    if (!/^https?:\/\//i.test(url)) return
+    void shell.openExternal(url)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Portal Autopilot — Scout, Mission Queue & Autonomous Multi-Step Runner
+  // ---------------------------------------------------------------------------
+
+  private getMissionFilePath(): string {
+    return join(app.getPath('userData'), 'portal-mission.json')
+  }
+
+  private loadPersistedMission(): void {
+    try {
+      const filePath = this.getMissionFilePath()
+      if (!existsSync(filePath)) return
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as PortalMissionPlan | null
+      if (!parsed || !Array.isArray(parsed.items)) return
+      const restoredItems = parsed.items.map((item) => ({
+        ...item,
+        status: item.status === 'running' ? ('pending' as const) : item.status
+      }))
+      const restoredStatus =
+        parsed.status === 'running' || parsed.status === 'scanning' || parsed.status === 'paused'
+          ? ('awaiting-approval' as const)
+          : parsed.status
+      this.mission = {
+        ...parsed,
+        status: restoredStatus,
+        currentItemId: null,
+        items: restoredItems
+      }
+      this.nextMissionId = Math.max(1, (Number(parsed.id) || 0) + 1)
+    } catch {
+      // Ignore corrupt or unreadable workload cache
+    }
+  }
+
+  private persistMission(): void {
+    const filePath = this.getMissionFilePath()
+    try {
+      if (!this.mission) {
+        if (existsSync(filePath)) unlinkSync(filePath)
+        return
+      }
+      // Don't overwrite a saved workload with an empty in-progress scan placeholder
+      if (this.mission.status === 'scanning' && this.mission.items.length === 0) return
+      const tmpPath = `${filePath}.tmp`
+      writeFileSync(tmpPath, JSON.stringify(this.mission, null, 2), 'utf8')
+      renameSync(tmpPath, filePath)
+    } catch {
+      // Non-fatal persistence error
+    }
+  }
+
+  private broadcastMission(): void {
+    this.persistMission()
+    const payload = this.mission
+      ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) }
+      : null
+    this.window.send(AUTOFILL_CHANNELS.PORTAL_MISSION, payload)
+  }
+
+  private applyItemPatch(
+    item: PortalMissionPlan['items'][number],
+    patch: PortalItemPatch
+  ): void {
+    if (typeof patch.selected === 'boolean') {
+      item.selected = patch.selected && Boolean(item.url) && item.bucket === 'task'
+    }
+    if (
+      patch.completionMode === 'fill-and-review' ||
+      patch.completionMode === 'submit-steps' ||
+      patch.completionMode === 'fill-and-submit'
+    ) {
+      item.completionMode = patch.completionMode
+    }
+    if (
+      patch.status === 'pending' ||
+      patch.status === 'ready-review' ||
+      patch.status === 'completed' ||
+      patch.status === 'skipped' ||
+      patch.status === 'flagged'
+    ) {
+      item.status = patch.status
+      if (patch.status === 'completed' || patch.status === 'skipped') {
+        item.selected = false
+        if (!item.note) item.note = patch.status === 'completed' ? 'Marked done.' : 'Dismissed.'
+      } else if (patch.status === 'pending') {
+        if (item.note === 'Marked done.' || item.note === 'Dismissed.') {
+          item.note = undefined
+        }
+      }
+    }
+  }
+
+  updateMissionItem(itemId: string, patch: PortalItemPatch): PortalMissionPlan | null {
+    if (!this.mission) return null
+    const item = this.mission.items.find((i) => i.id === itemId)
+    if (!item) return this.mission
+    this.applyItemPatch(item, patch)
+    this.broadcastMission()
+    return this.mission
+  }
+
+  bulkUpdateMissionItems(itemIds: string[], patch: PortalItemPatch): PortalMissionPlan | null {
+    if (!this.mission || itemIds.length === 0) return this.mission
+    const targetSet = new Set(itemIds)
+    for (const item of this.mission.items) {
+      if (targetSet.has(item.id)) {
+        this.applyItemPatch(item, patch)
+      }
+    }
+    this.broadcastMission()
+    return this.mission
+  }
+
+  removeMissionItems(itemIds: string[]): PortalMissionPlan | null {
+    if (!this.mission || itemIds.length === 0) return this.mission
+    const removeSet = new Set(itemIds)
+    // Never delete the actively executing task mid-run
+    if (this.mission.currentItemId) {
+      removeSet.delete(this.mission.currentItemId)
+    }
+    this.mission.items = this.mission.items.filter((item) => !removeSet.has(item.id))
+    this.broadcastMission()
+    return this.mission
+  }
+
+  setMissionPacing(pacing: PortalPacingMode): PortalMissionPlan | null {
+    if (!this.mission) return null
+    if (pacing === 'human' || pacing === 'balanced' || pacing === 'express') {
+      this.mission.pacingMode = pacing
+      this.broadcastMission()
+    }
+    return this.mission
+  }
+
+  togglePauseMission(): PortalMissionPlan | null {
+    if (!this.mission || (this.mission.status !== 'running' && this.mission.status !== 'paused')) {
+      return this.mission
+    }
+    this.missionPaused = !this.missionPaused
+    this.mission.status = this.missionPaused ? 'paused' : 'running'
+    this.broadcastMission()
+    this.emitOverlay(
+      this.missionPaused ? 'stopped' : 'solving',
+      this.missionPaused ? 'Autopilot paused' : 'Resuming Autopilot…',
+      this.missionPaused ? 'Click Resume in AutoFill Studio to continue' : this.mission.portalTitle,
+      0,
+      0,
+      !this.missionPaused
+    )
+    return this.mission
+  }
+
+  skipCurrentMissionItem(): void {
+    if (!this.mission || this.mission.status !== 'running') return
+    this.skipCurrentTask = true
+    this.currentTaskAbort?.abort()
+  }
+
+  clearMission(): void {
+    if (this.run && this.mission?.status === 'running') {
+      this.abort('Mission cleared')
+    }
+    this.mission = null
+    this.missionPaused = false
+    this.broadcastMission()
+  }
+
+  async exportCalendarInvite(itemId: string): Promise<{ ok: boolean; error?: string }> {
+    const item = this.mission?.items.find((i) => i.id === itemId)
+    if (!item) return { ok: false, error: 'Item not found.' }
+    return exportIcsCalendarInvite(item)
+  }
+
+  async addPortalSource(input?: {
+    name?: string
+    url?: string
+    kind?: PortalSourceKind
+  }): Promise<{ ok: boolean; state: AutoFillState; error?: string }> {
+    let url = input?.url?.trim() || ''
+    let name = input?.name?.trim() || ''
+
+    if (!url) {
+      const captured = await captureExternalPortalScout()
+      if (!captured) {
+        return {
+          ok: false,
+          state: this.getState(),
+          error: 'Open a school portal, email inbox, or homework site in Chrome/Safari first, or enter its URL.'
+        }
+      }
+      url = captured.scout.url
+      if (!name) name = captured.scout.title || new URL(url).hostname.replace(/^www\./, '')
+    }
+
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`
+    try {
+      const parsed = new URL(url)
+      if (!name) name = parsed.hostname.replace(/^www\./, '')
+    } catch {
+      return { ok: false, state: this.getState(), error: 'Enter a valid http(s) URL.' }
+    }
+
+    const lower = `${name} ${url}`.toLowerCase()
+    const inferredKind: PortalSourceKind =
+      input?.kind ||
+      (/mail|outlook|gmail|inbox/.test(lower)
+        ? 'email'
+        : /webassign|pearson|vitalsource|mheducation|connect|gradescope|zybooks|aleks/.test(lower)
+          ? 'homework'
+          : 'portal')
+
+    const existing = this.store.getSettings().portalSources
+    const cleanUrl = url.split('#')[0]
+    if (existing.some((s) => s.url.split('#')[0] === cleanUrl)) {
+      return { ok: true, state: this.getState() }
+    }
+
+    const nextSource: PortalSource = {
+      id: `src_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: name.slice(0, 48),
+      url,
+      kind: inferredKind
+    }
+    this.store.update({ portalSources: [...existing, nextSource].slice(0, 12) })
+    return { ok: true, state: this.getState() }
+  }
+
+  removePortalSource(sourceId: string): AutoFillState {
+    const existing = this.store.getSettings().portalSources
+    this.store.update({ portalSources: existing.filter((s) => s.id !== sourceId) })
+    return this.getState()
+  }
+
+  clearCampusMemory(): AutoFillState {
+    this.campusMemory.clear()
+    this.log('info', 'Cleared learned Campus Memory routes.')
+    return this.getState()
+  }
+
+  private getHostname(url: string): string {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '').toLowerCase()
+    } catch {
+      return ''
+    }
+  }
+
+  private normalizeCourseTag(name: string): string {
+    return name
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  private courseNameMatchesItem(courseName: string, itemCourse: string): boolean {
+    const a = this.normalizeCourseTag(courseName)
+    const b = this.normalizeCourseTag(itemCourse)
+    if (!a || !b) return false
+    return a === b || (a.length >= 5 && b.startsWith(`${a} `)) || (b.length >= 5 && a.startsWith(`${b} `))
+  }
+
+  private computeSilentCourses(
+    discoveredCourses: Array<{ name: string; courseUrl: string }> | undefined,
+    items: PortalMissionPlan['items'],
+    portalUrl: string
+  ): SilentCourseHint[] {
+    if (!discoveredCourses || discoveredCourses.length === 0) return []
+    const portalDomain = this.getHostname(portalUrl)
+    const silent: SilentCourseHint[] = []
+    for (const c of discoveredCourses) {
+      const hasItems = items.some((i) => this.courseNameMatchesItem(c.name, i.course))
+      if (hasItems) continue
+      const mapped = this.courseMap.find(c.name, c.courseUrl)
+      // If already explicitly mapped (external / course-page / in-person / disabled), don't nag
+      if (mapped && (mapped.location !== 'unknown' || !mapped.enabled)) continue
+      silent.push({ name: c.name, courseUrl: c.courseUrl, portalDomain })
+    }
+    return silent
+  }
+
+  async addCourseMapEntry(input: {
+    name: string
+    courseUrl?: string
+    location?: CourseWorkLocation
+    workUrl?: string
+    workLabel?: string
+    attachActiveTab?: boolean
+  }): Promise<{ ok: boolean; state: AutoFillState; error?: string }> {
+    const name = input.name.trim()
+    if (!name) {
+      return { ok: false, state: this.getState(), error: 'Enter a class name.' }
+    }
+
+    let workUrl = (input.workUrl || '').trim()
+    let workLabel = (input.workLabel || '').trim()
+    let location: CourseWorkLocation = input.location || 'external'
+    let portalDomain = input.courseUrl ? this.getHostname(input.courseUrl) : ''
+
+    if (input.attachActiveTab) {
+      const captured = await captureExternalPortalScout()
+      if (!captured) {
+        return {
+          ok: false,
+          state: this.getState(),
+          error: 'Open the class site (e.g. Cengage, WebAssign, or course tab) in Chrome or Safari first.'
+        }
+      }
+      workUrl = captured.scout.url
+      const host = this.getHostname(workUrl)
+      if (!workLabel) workLabel = captured.scout.title?.slice(0, 36) || host || 'Linked Tab'
+      location = portalDomain && host && host !== portalDomain ? 'external' : 'external'
+      if (!portalDomain) portalDomain = host
+    }
+
+    if (workUrl && !/^https?:\/\//i.test(workUrl)) workUrl = `https://${workUrl}`
+    if (!portalDomain && workUrl) portalDomain = this.getHostname(workUrl)
+
+    this.courseMap.upsert({
+      name,
+      portalDomain,
+      courseUrl: input.courseUrl || '',
+      location,
+      workUrl,
+      workLabel: workLabel || (location === 'in-person' ? 'In-Person Only' : this.getHostname(workUrl) || 'Linked Site'),
+      enabled: location !== 'in-person'
+    })
+
+    // Clear from silentCourses banner if present
+    if (this.mission?.silentCourses?.length) {
+      this.mission.silentCourses = this.mission.silentCourses.filter(
+        (s) => !this.courseNameMatchesItem(s.name, name)
+      )
+      this.broadcastMission()
+    }
+
+    return { ok: true, state: this.getState() }
+  }
+
+  async updateCourseMapEntry(courseId: string, patch: CourseMapPatch): Promise<AutoFillState> {
+    const existing = this.courseMap.findById(courseId)
+    if (!existing) return this.getState()
+
+    const nextPatch: CourseMapPatch = { ...patch }
+    if (patch.attachActiveTab) {
+      const captured = await captureExternalPortalScout()
+      if (captured) {
+        const url = captured.scout.url
+        const host = this.getHostname(url)
+        nextPatch.workUrl = url
+        nextPatch.workLabel = captured.scout.title?.slice(0, 36) || host || 'Linked Tab'
+        nextPatch.location =
+          existing.portalDomain && host && host !== existing.portalDomain
+            ? 'external'
+            : 'course-page'
+        nextPatch.enabled = true
+        nextPatch.notes = `Linked directly to ${host || 'browser tab'}.`
+      }
+    }
+    if (nextPatch.workUrl && !/^https?:\/\//i.test(nextPatch.workUrl)) {
+      nextPatch.workUrl = `https://${nextPatch.workUrl}`
+    }
+
+    const updated = this.courseMap.update(courseId, nextPatch)
+    if (updated && this.mission) {
+      let missionChanged = false
+      if (updated.enabled === false) {
+        const before = this.mission.items.length
+        this.mission.items = this.mission.items.filter(
+          (i) => !this.courseNameMatchesItem(updated.name, i.course)
+        )
+        if (this.mission.items.length !== before) {
+          const t = this.mission.items.filter((i) => i.bucket === 'task').length
+          const a = this.mission.items.filter((i) => i.bucket !== 'task').length
+          this.mission.summary = `${t} assignment${t === 1 ? '' : 's'} · ${a} alert${a === 1 ? '' : 's'}`
+          missionChanged = true
+        }
+      }
+      if (this.mission.silentCourses?.length) {
+        this.mission.silentCourses = this.mission.silentCourses.filter(
+          (s) => !this.courseNameMatchesItem(s.name, updated.name)
+        )
+        missionChanged = true
+      }
+      if (missionChanged) this.broadcastMission()
+    }
+    return this.getState()
+  }
+
+  removeCourseMapEntry(courseId: string): AutoFillState {
+    const existing = this.courseMap.findById(courseId)
+    this.courseMap.remove(courseId)
+    // Also immediately remove any stale items belonging to the removed class from the active Workload queue
+    if (existing && this.mission) {
+      const before = this.mission.items.length
+      this.mission.items = this.mission.items.filter(
+        (i) => !this.courseNameMatchesItem(existing.name, i.course)
+      )
+      if (this.mission.items.length !== before) {
+        const t = this.mission.items.filter((i) => i.bucket === 'task').length
+        const a = this.mission.items.filter((i) => i.bucket !== 'task').length
+        this.mission.summary = `${t} assignment${t === 1 ? '' : 's'} · ${a} alert${a === 1 ? '' : 's'}`
+      }
+      if (this.mission.silentCourses?.length) {
+        this.mission.silentCourses = this.mission.silentCourses.filter(
+          (s) => !this.courseNameMatchesItem(s.name, existing.name)
+        )
+      }
+      this.broadcastMission()
+    }
+    return this.getState()
+  }
+
+  clearCourseMap(): AutoFillState {
+    this.courseMap.clear()
+    this.log('info', 'Cleared saved Course Map.')
+    return this.getState()
+  }
+
+  /**
+   * Cross an external platform barrier cleanly (zero vendor hardcoding):
+   * 1) FIRST checks if a matching external tab (e.g. WebAssign/Cengage/Gradescope/Outlook)
+   *    is ALREADY open & signed in inside Chrome/Safari — reads due dates straight off it!
+   * 2) Otherwise navigates to the launch/wrapper URL and runs up to 3 Universal Observe->Click
+   *    hops while tracking newly spawned LTI tabs (e.g. Lamaku -> VitalSource -> WebAssign).
+   * 3) Closes any temporary spawned tab cleanly if read succeeded (leaves login walls open so
+   *    the student can sign in once if needed).
+   */
+  private async reachAndScoutExternalPlatform(params: {
+    baseTab: BrowserTabTarget
+    portalDomain: string
+    courseName: string
+    expectedPlatform: string
+    startUrl: string
+    apiKey: string
+    model: string
+    pacingMode: PortalPacingMode
+    signal: AbortSignal
+    progressLabel: string
+  }): Promise<{
+    baseTab: BrowserTabTarget
+    plan: PortalMissionPlan | null
+    reachedUrl: string
+    loginNeeded: boolean
+    fromOpenTab: boolean
+  }> {
+    // 1) Check if the student ALREADY has this external platform open in another Chrome/Safari tab
+    const openMatch = await findMatchingOpenBrowserTab(params.baseTab, {
+      workUrl: params.startUrl,
+      workLabel: params.expectedPlatform,
+      excludePortalDomain: params.portalDomain
+    })
+    if (openMatch && !params.signal.aborted) {
+      const openCap = await captureExternalPortalScout(openMatch)
+      if (openCap && !isLoginWallSnapshot(openCap.scout)) {
+        this.log(
+          'info',
+          `[External] ${params.courseName}: reading already-open tab "${openCap.scout.title || openMatch.url}"`
+        )
+        const openPlan = await scoutPortalDashboard({
+          apiKey: params.apiKey,
+          model: params.model,
+          scout: openCap.scout,
+          sourceName: `${params.courseName} · ${params.expectedPlatform}`,
+          writingVoice: this.voiceStore.getProfile(),
+          pacingMode: params.pacingMode,
+          missionId: this.nextMissionId++,
+          signal: params.signal,
+          onRateLimitWait: (sec) => {
+            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+          }
+        })
+        for (const item of openPlan.items) {
+          if (!item.course || item.course.toLowerCase() === 'general') item.course = params.courseName
+        }
+        return {
+          baseTab: params.baseTab,
+          plan: openPlan,
+          reachedUrl: openCap.scout.url,
+          loginNeeded: false,
+          fromOpenTab: true
+        }
+      }
+    }
+
+    // 2) Navigate baseTab to the wrapper/launch URL if needed
+    let baseTab = params.baseTab
+    if (params.startUrl && baseTab.url.split('#')[0] !== params.startUrl.split('#')[0]) {
+      const nav = await navigateBrowserTabAndWait(baseTab, params.startUrl, params.signal, 10_000)
+      if (!nav || params.signal.aborted) {
+        return { baseTab, plan: null, reachedUrl: params.startUrl, loginNeeded: false, fromOpenTab: false }
+      }
+      baseTab = nav
+    }
+
+    // 3) Up to 5 universal launch hops across LTI airlocks, VitalSource wrappers & new tabs
+    let activeExternalTab: BrowserTabTarget = baseTab
+    const spawnedTabs: BrowserTabTarget[] = []
+    let finalScout: PortalScoutSnapshot | null = null
+    let loginNeeded = false
+
+    for (let hop = 0; hop < 5; hop++) {
+      if (params.signal.aborted) break
+      const cap = await captureExternalPortalScout(activeExternalTab)
+      if (!cap) break
+      activeExternalTab = cap.target
+      finalScout = cap.scout
+
+      if (isLoginWallSnapshot(cap.scout)) {
+        loginNeeded = true
+        break
+      }
+
+      const actionMap = await captureBrowserUniversalActionMap(activeExternalTab)
+      const decision = await decideExternalLaunchStep({
+        apiKey: params.apiKey,
+        model: params.model,
+        courseName: params.courseName,
+        expectedPlatform: params.expectedPlatform,
+        portalDomain: params.portalDomain,
+        scout: cap.scout,
+        actionMap,
+        signal: params.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+        }
+      })
+
+      if (decision.action === 'ready') break
+      if (decision.action === 'login-needed') {
+        loginNeeded = true
+        break
+      }
+      if (decision.action === 'stop') break
+
+      if (decision.action === 'click' && decision.elementId) {
+        const clk = await clickAndFollowNewTab(activeExternalTab, decision.elementId, params.signal)
+        if (!clk.ok) break
+        if (clk.openedNewTab) {
+          spawnedTabs.push(clk.target)
+          activeExternalTab = clk.target
+        } else {
+          activeExternalTab = clk.target
+          if (activeExternalTab.tabId === baseTab.tabId) baseTab = activeExternalTab
+        }
+        this.log(
+          'info',
+          `[External] ${params.courseName}: hop ${hop + 1} clicked "${clk.label || decision.elementId}"${
+            clk.openedNewTab ? ' → followed new tab' : ''
+          }`
+        )
+        continue
+      }
+
+      if (decision.action === 'open-url' && decision.url) {
+        const nav = await navigateBrowserTabAndWait(activeExternalTab, decision.url, params.signal, 10_000)
+        if (!nav) break
+        activeExternalTab = nav
+        if (activeExternalTab.tabId === baseTab.tabId) baseTab = activeExternalTab
+        this.log('info', `[External] ${params.courseName}: hop ${hop + 1} opened ${decision.url}`)
+        continue
+      }
+      break
+    }
+
+    // Re-capture final page after last hop if needed
+    if (!loginNeeded && !params.signal.aborted) {
+      const cap = await captureExternalPortalScout(activeExternalTab)
+      if (cap) {
+        activeExternalTab = cap.target
+        finalScout = cap.scout
+        if (isLoginWallSnapshot(cap.scout)) loginNeeded = true
+      }
+    }
+
+    let plan: PortalMissionPlan | null = null
+    if (finalScout && !loginNeeded && !params.signal.aborted) {
+      plan = await scoutPortalDashboard({
+        apiKey: params.apiKey,
+        model: params.model,
+        scout: finalScout,
+        sourceName: `${params.courseName} · ${params.expectedPlatform}`,
+        writingVoice: this.voiceStore.getProfile(),
+        pacingMode: params.pacingMode,
+        missionId: this.nextMissionId++,
+        signal: params.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+        }
+      })
+      for (const item of plan.items) {
+        if (!item.course || item.course.toLowerCase() === 'general') item.course = params.courseName
+      }
+    }
+
+    // Close temporary spawned LTI tabs cleanly when finished (leave open if sign-in is needed so user can log in!)
+    if (!loginNeeded && spawnedTabs.length > 0) {
+      for (const tmpTab of spawnedTabs) {
+        await closeBrowserTab(tmpTab)
+      }
+    }
+
+    return {
+      baseTab,
+      plan,
+      reachedUrl: finalScout?.url || params.startUrl,
+      loginNeeded,
+      fromOpenTab: false
+    }
+  }
+
+  /**
+   * Inspect ONE course inside the locked real browser tab:
+   * - Opens the course URL
+   * - Uses Universal analyzeCourseWorkspace (zero hardcoded vendors) to spot native tabs OR external LTI tools (Cengage, WebAssign, Pearson, etc.)
+   * - Follows 1 hop if needed to reach the real assignment list or external platform
+   * - Saves the learned destination to CourseMapStore & returns any harvested assignments
+   */
+  private async inspectSingleCourseInTab(params: {
+    tabTarget: BrowserTabTarget
+    courseName: string
+    courseUrl: string
+    portalDomain: string
+    apiKey: string
+    model: string
+    pacingMode: PortalPacingMode
+    signal: AbortSignal
+    progressLabel?: string
+  }): Promise<{
+    tabTarget: BrowserTabTarget
+    entry: CourseMapEntry
+    plan: PortalMissionPlan | null
+  }> {
+    let activeTarget = params.tabTarget
+    const stepLabel = params.progressLabel || `Inspecting ${params.courseName}`
+
+    if (params.courseUrl && activeTarget.url.split('#')[0] !== params.courseUrl.split('#')[0]) {
+      const nav = await navigateBrowserTabAndWait(activeTarget, params.courseUrl, params.signal)
+      if (!nav || params.signal.aborted) {
+        const fallback = this.courseMap.upsert({
+          name: params.courseName,
+          portalDomain: params.portalDomain,
+          courseUrl: params.courseUrl,
+          location: 'unknown',
+          workUrl: params.courseUrl,
+          workLabel: 'Could not open'
+        })
+        return { tabTarget: activeTarget, entry: fallback, plan: null }
+      }
+      activeTarget = nav
+    }
+
+    const firstCap = await captureExternalPortalScout(activeTarget)
+    if (!firstCap || params.signal.aborted) {
+      const fallback = this.courseMap.upsert({
+        name: params.courseName,
+        portalDomain: params.portalDomain,
+        courseUrl: params.courseUrl,
+        location: 'unknown',
+        workUrl: params.courseUrl,
+        workLabel: 'Course Page'
+      })
+      return { tabTarget: activeTarget, entry: fallback, plan: null }
+    }
+    activeTarget = firstCap.target
+
+    if (isLoginWallSnapshot(firstCap.scout)) {
+      const entry = this.courseMap.upsert({
+        name: params.courseName,
+        portalDomain: params.portalDomain,
+        courseUrl: params.courseUrl,
+        location: 'external',
+        workUrl: firstCap.scout.url,
+        workLabel: this.getHostname(firstCap.scout.url) || 'External Login',
+        enabled: true,
+        notes: 'Sign in once on this site in Chrome/Safari so Daily Sweep can read assignments.'
+      })
+      return { tabTarget: activeTarget, entry, plan: null }
+    }
+
+    const actionMap = await captureBrowserUniversalActionMap(activeTarget)
+    const analysis = await analyzeCourseWorkspace({
+      apiKey: params.apiKey,
+      model: params.model,
+      courseName: params.courseName,
+      scout: firstCap.scout,
+      actionMap,
+      portalDomain: params.portalDomain,
+      signal: params.signal,
+      onRateLimitWait: (sec) => {
+        this.emitHud(`Cooling ${sec}s…`, 'warn')
+        this.emitOverlay('retrying', `${stepLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+      }
+    })
+
+    let finalScout = firstCap.scout
+    if (analysis.needsFollowUp && !params.signal.aborted) {
+      if (analysis.workUrl && analysis.workUrl.split('#')[0] !== firstCap.scout.url.split('#')[0]) {
+        const nav = await navigateBrowserTabAndWait(activeTarget, analysis.workUrl, params.signal)
+        if (nav) {
+          activeTarget = nav
+          const secondCap = await captureExternalPortalScout(activeTarget)
+          if (secondCap) {
+            activeTarget = secondCap.target
+            finalScout = secondCap.scout
+          }
+        }
+      } else if (analysis.nextClickElementId) {
+        const clk = await clickBrowserNavElement(activeTarget, analysis.nextClickElementId, params.signal)
+        if (clk.ok) {
+          activeTarget = { ...activeTarget, url: clk.url }
+          await delay(900, params.signal)
+          const secondCap = await captureExternalPortalScout(activeTarget)
+          if (secondCap) {
+            activeTarget = secondCap.target
+            finalScout = secondCap.scout
+          }
+        }
+      }
+    }
+
+    const finalHost = this.getHostname(finalScout.url)
+    const resolvedLocation: CourseWorkLocation =
+      analysis.location === 'in-person' || analysis.location === 'email'
+        ? analysis.location
+        : params.portalDomain && finalHost && finalHost !== params.portalDomain
+          ? 'external'
+          : analysis.location
+
+    if (isLoginWallSnapshot(finalScout)) {
+      const entry = this.courseMap.upsert({
+        name: params.courseName,
+        portalDomain: params.portalDomain,
+        courseUrl: params.courseUrl,
+        location: 'external',
+        workUrl: finalScout.url,
+        workLabel: analysis.workLabel || finalHost || 'External Platform',
+        enabled: true,
+        notes: 'Sign in once on this external platform in Chrome/Safari to sync assignments.'
+      })
+      return { tabTarget: activeTarget, entry, plan: null }
+    }
+
+    if (resolvedLocation === 'in-person') {
+      const entry = this.courseMap.upsert({
+        name: params.courseName,
+        portalDomain: params.portalDomain,
+        courseUrl: params.courseUrl,
+        location: 'in-person',
+        workUrl: '',
+        workLabel: analysis.workLabel || 'In-Person Only',
+        enabled: false,
+        notes: analysis.notes || 'No online homework detected.',
+        lastCheckedAt: Date.now(),
+        lastFoundCount: 0
+      })
+      return { tabTarget: activeTarget, entry, plan: null }
+    }
+
+    // If this class hosts homework on an EXTERNAL platform (e.g. WebAssign Cengage, Pearson, VitalSource),
+    // automatically cross LTI airlocks / new browser tabs OR read an already-open tab!
+    if (resolvedLocation === 'external' && !params.signal.aborted) {
+      const extLabel = analysis.workLabel || finalHost || 'External Platform'
+      const extStartUrl = analysis.workUrl || finalScout.url
+      const extRes = await this.reachAndScoutExternalPlatform({
+        baseTab: activeTarget,
+        portalDomain: params.portalDomain,
+        courseName: params.courseName,
+        expectedPlatform: extLabel,
+        startUrl: extStartUrl,
+        apiKey: params.apiKey,
+        model: params.model,
+        pacingMode: params.pacingMode,
+        signal: params.signal,
+        progressLabel: stepLabel
+      })
+      activeTarget = extRes.baseTab
+      let mergedExtPlan = extRes.plan
+
+      // If this class ALSO has a portal Assignments tab alongside the external tool, check it too!
+      if (
+        analysis.secondaryWorkUrl &&
+        !params.signal.aborted &&
+        analysis.secondaryWorkUrl.split('#')[0] !== extRes.reachedUrl.split('#')[0]
+      ) {
+        const secNav = await navigateBrowserTabAndWait(activeTarget, analysis.secondaryWorkUrl, params.signal, 9000)
+        if (secNav && !params.signal.aborted) {
+          activeTarget = secNav
+          const secCap = await captureExternalPortalScout(activeTarget)
+          if (secCap && !isLoginWallSnapshot(secCap.scout)) {
+            activeTarget = secCap.target
+            const secPlan = await scoutPortalDashboard({
+              apiKey: params.apiKey,
+              model: params.model,
+              scout: secCap.scout,
+              sourceName: `${params.courseName} · Portal`,
+              writingVoice: this.voiceStore.getProfile(),
+              pacingMode: params.pacingMode,
+              missionId: this.nextMissionId++,
+              signal: params.signal
+            })
+            for (const item of secPlan.items) {
+              if (!item.course || item.course.toLowerCase() === 'general') item.course = params.courseName
+            }
+            if (secPlan.items.length > 0) {
+              mergedExtPlan = mergedExtPlan ? mergeMissionPlans(mergedExtPlan, secPlan) : secPlan
+            }
+          }
+        }
+      }
+
+      const extTasks = mergedExtPlan?.items.filter((i) => i.bucket === 'task').length ?? 0
+      const extAlerts = mergedExtPlan?.items.filter((i) => i.bucket !== 'task').length ?? 0
+      const reachedHost = this.getHostname(extRes.reachedUrl)
+      // Keep the real external URL if we crossed off the portal domain, else preserve the LTI launch URL
+      const savedUrl =
+        reachedHost && reachedHost !== params.portalDomain ? extRes.reachedUrl : extStartUrl
+
+      this.log(
+        'info',
+        `[Map] ${params.courseName} → ${extLabel}${extRes.fromOpenTab ? ' (open tab)' : ''} (${extTasks} assignment(s), ${extAlerts} alert(s))`
+      )
+
+      const entry = this.courseMap.upsert({
+        name: params.courseName,
+        portalDomain: params.portalDomain,
+        courseUrl: params.courseUrl,
+        location: 'external',
+        workUrl: savedUrl,
+        workLabel: extLabel,
+        enabled: true,
+        notes: extRes.loginNeeded
+          ? `Sign in once on ${extLabel} in Chrome/Safari — Daily Sweep will read it automatically.`
+          : extRes.fromOpenTab
+            ? `Synced directly from your open ${extLabel} tab.`
+            : analysis.notes,
+        lastCheckedAt: Date.now(),
+        lastFoundCount: mergedExtPlan?.items.length ?? 0
+      })
+
+      return { tabTarget: activeTarget, entry, plan: mergedExtPlan }
+    }
+
+    // If we landed on the course's Syllabus page directly, run the Syllabus "Tool Radar" FIRST
+    // (never treat a syllabus page itself as a live assignment queue!)
+    const landedOnSyllabus = Boolean(
+      analysis.syllabusUrl &&
+        finalScout.url.split('#')[0] === analysis.syllabusUrl.split('#')[0]
+    )
+    if (landedOnSyllabus && !params.signal.aborted) {
+      const radar = await detectExternalToolFromSyllabus({
+        apiKey: params.apiKey,
+        model: params.model,
+        courseName: params.courseName,
+        portalDomain: params.portalDomain,
+        scout: finalScout,
+        signal: params.signal
+      })
+      if (radar.hasExternalTool) {
+        this.log(
+          'info',
+          `[Syllabus Radar] ${params.courseName} uses external platform: ${radar.platformName}`
+        )
+        const extRes = await this.reachAndScoutExternalPlatform({
+          baseTab: activeTarget,
+          portalDomain: params.portalDomain,
+          courseName: params.courseName,
+          expectedPlatform: radar.platformName,
+          startUrl: radar.externalUrl || params.courseUrl,
+          apiKey: params.apiKey,
+          model: params.model,
+          pacingMode: params.pacingMode,
+          signal: params.signal,
+          progressLabel: stepLabel
+        })
+        activeTarget = extRes.baseTab
+        const entry = this.courseMap.upsert({
+          name: params.courseName,
+          portalDomain: params.portalDomain,
+          courseUrl: params.courseUrl,
+          location: 'external',
+          workUrl: extRes.reachedUrl || radar.externalUrl || params.courseUrl,
+          workLabel: radar.platformName,
+          enabled: true,
+          notes:
+            radar.note ||
+            `Detected ${radar.platformName} in syllabus — open it in Chrome or click Link Tab.`,
+          lastCheckedAt: Date.now(),
+          lastFoundCount: extRes.plan?.items.length ?? 0
+        })
+        return { tabTarget: activeTarget, entry, plan: extRes.plan }
+      }
+    }
+
+    // Scout any open assignments on the primary destination page!
+    let subPlan = await scoutPortalDashboard({
+      apiKey: params.apiKey,
+      model: params.model,
+      scout: finalScout,
+      sourceName: `${params.courseName} · ${analysis.workLabel || finalHost || 'Course'}`,
+      writingVoice: this.voiceStore.getProfile(),
+      pacingMode: params.pacingMode,
+      missionId: this.nextMissionId++,
+      signal: params.signal,
+      onRateLimitWait: (sec) => {
+        this.emitHud(`Cooling ${sec}s…`, 'warn')
+        this.emitOverlay('retrying', `${stepLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+      }
+    })
+
+    // Also check secondary coursework tab (e.g. Quizzes or Content/External Tool alongside Assignments)
+    if (
+      analysis.secondaryWorkUrl &&
+      !params.signal.aborted &&
+      analysis.secondaryWorkUrl.split('#')[0] !== finalScout.url.split('#')[0]
+    ) {
+      const secNav = await navigateBrowserTabAndWait(activeTarget, analysis.secondaryWorkUrl, params.signal, 9000)
+      if (secNav && !params.signal.aborted) {
+        activeTarget = secNav
+        const secCap = await captureExternalPortalScout(activeTarget)
+        if (secCap && !isLoginWallSnapshot(secCap.scout)) {
+          activeTarget = secCap.target
+          const secPlan = await scoutPortalDashboard({
+            apiKey: params.apiKey,
+            model: params.model,
+            scout: secCap.scout,
+            sourceName: `${params.courseName} · Secondary`,
+            writingVoice: this.voiceStore.getProfile(),
+            pacingMode: params.pacingMode,
+            missionId: this.nextMissionId++,
+            signal: params.signal
+          })
+          if (secPlan.items.length > 0) {
+            subPlan = mergeMissionPlans(subPlan, secPlan)
+            // If primary tab had 0 items and secondary had items, remember the productive secondary URL!
+            if (subPlan.items.length === secPlan.items.length) {
+              finalScout = secCap.scout
+            }
+          }
+        }
+      }
+    }
+
+    // Syllabus "Tool Radar" fallback: if a portal class returned 0 tasks, check its Syllabus ONCE
+    // purely to see if homework lives on an external platform (never trusting static syllabus dates!).
+    if (
+      subPlan.items.filter((i) => i.bucket === 'task').length === 0 &&
+      analysis.syllabusUrl &&
+      !params.signal.aborted
+    ) {
+      const sylNav = await navigateBrowserTabAndWait(activeTarget, analysis.syllabusUrl, params.signal, 9000)
+      if (sylNav && !params.signal.aborted) {
+        activeTarget = sylNav
+        const sylCap = await captureExternalPortalScout(activeTarget)
+        if (sylCap && !isLoginWallSnapshot(sylCap.scout)) {
+          activeTarget = sylCap.target
+          const radar = await detectExternalToolFromSyllabus({
+            apiKey: params.apiKey,
+            model: params.model,
+            courseName: params.courseName,
+            portalDomain: params.portalDomain,
+            scout: sylCap.scout,
+            signal: params.signal
+          })
+          if (radar.hasExternalTool) {
+            this.log(
+              'info',
+              `[Syllabus Radar] ${params.courseName} uses external platform: ${radar.platformName}`
+            )
+            const extRes = await this.reachAndScoutExternalPlatform({
+              baseTab: activeTarget,
+              portalDomain: params.portalDomain,
+              courseName: params.courseName,
+              expectedPlatform: radar.platformName,
+              startUrl: radar.externalUrl || params.courseUrl,
+              apiKey: params.apiKey,
+              model: params.model,
+              pacingMode: params.pacingMode,
+              signal: params.signal,
+              progressLabel: stepLabel
+            })
+            activeTarget = extRes.baseTab
+            if (extRes.plan && extRes.plan.items.length > 0) {
+              subPlan = mergeMissionPlans(subPlan, extRes.plan)
+            }
+            const entry = this.courseMap.upsert({
+              name: params.courseName,
+              portalDomain: params.portalDomain,
+              courseUrl: params.courseUrl,
+              location: 'external',
+              workUrl: extRes.reachedUrl || radar.externalUrl || params.courseUrl,
+              workLabel: radar.platformName,
+              enabled: true,
+              notes:
+                radar.note ||
+                `Detected ${radar.platformName} in syllabus — open it in Chrome or click Link Tab.`,
+              lastCheckedAt: Date.now(),
+              lastFoundCount: subPlan.items.length
+            })
+            return { tabTarget: activeTarget, entry, plan: subPlan }
+          }
+        }
+      }
+    }
+
+    // Ensure items found inside a course page carry the course name if the page omitted it
+    for (const item of subPlan.items) {
+      if (!item.course || item.course.toLowerCase() === 'general') {
+        item.course = params.courseName
+      }
+    }
+
+    const foundTasks = subPlan.items.filter((i) => i.bucket === 'task').length
+    const foundAlerts = subPlan.items.filter((i) => i.bucket !== 'task').length
+    this.log(
+      'info',
+      `[Map] ${params.courseName} → ${analysis.workLabel || finalHost || 'Course Page'} (${foundTasks} assignment(s), ${foundAlerts} alert(s))`
+    )
+
+    const workUrl = analysis.workUrl || finalScout.url
+    if (subPlan.items.length > 0 && workUrl) {
+      this.campusMemory.recordProductiveRoute(
+        params.courseUrl || finalScout.url,
+        workUrl,
+        `${params.courseName} (${analysis.workLabel})`,
+        subPlan.items.length
+      )
+    }
+
+    const entry = this.courseMap.upsert({
+      name: params.courseName,
+      portalDomain: params.portalDomain,
+      courseUrl: params.courseUrl,
+      location: resolvedLocation,
+      workUrl,
+      workLabel: analysis.workLabel || finalHost || 'Course Page',
+      enabled: true,
+      notes: analysis.notes,
+      lastCheckedAt: Date.now(),
+      lastFoundCount: subPlan.items.length
+    })
+
+    return { tabTarget: activeTarget, entry, plan: subPlan }
+  }
+
+  /**
+   * Step 1 of "Map My Classes": Fast 2-second class discovery pass.
+   * Lists every class found on the student's school portal tagged as active / past / future
+   * so the user can confirm their exact current-semester classes BEFORE we scrape anything.
+   */
+  async discoverClasses(): Promise<{
+    ok: boolean
+    portalTitle?: string
+    portalUrl?: string
+    candidates: DiscoveredClassCandidate[]
+    error?: string
+  }> {
+    if (this.run) {
+      return { ok: false, candidates: [], error: 'Another task is currently running.' }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return { ok: false, candidates: [], error: 'Add an API key under Settings first.' }
+    }
+
+    const settings = this.store.getSettings()
+    const run = new AbortController()
+    this.run = run
+    this.registerAbortKey()
+
+    try {
+      this.setStatus('capturing')
+      this.emitHud('Finding classes…', 'working')
+      this.emitOverlay(
+        'reading',
+        'Finding your current classes…',
+        'Checking dashboard for active semester courses',
+        0,
+        0,
+        true
+      )
+
+      const captured = await captureExternalPortalScout()
+      if (!captured) {
+        const msg = 'Open your school portal home screen in Chrome, Safari, Brave, Edge, or Arc first.'
+        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
+        return { ok: false, candidates: [], error: msg }
+      }
+
+      const activeTab = captured.target
+      this.missionTabTarget = activeTab
+      const actionMap = await captureBrowserUniversalActionMap(activeTab)
+
+      this.setStatus('thinking')
+      const inv = await extractCoursesFromActionMap({
+        apiKey,
+        model: settings.model,
+        scout: captured.scout,
+        actionMap,
+        signal: run.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay('retrying', `Finding classes · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+        }
+      })
+
+      const candidates: DiscoveredClassCandidate[] = inv.courses.map((c) => {
+        const existing = this.courseMap.find(c.name, c.courseUrl)
+        return {
+          name: c.name,
+          courseUrl: c.courseUrl,
+          elementId: c.elementId,
+          termLabel: c.termLabel,
+          termStatus: c.termStatus,
+          // Pre-check only current active semester classes (or ones the user already explicitly enabled)
+          selected: existing ? existing.enabled : c.termStatus === 'active'
+        }
+      })
+
+      // Sort active classes first so current semester is right at the top
+      const rank = { active: 0, future: 1, past: 2 }
+      candidates.sort((a, b) => rank[a.termStatus] - rank[b.termStatus])
+
+      this.emitOverlay(
+        'done',
+        `Found ${candidates.filter((c) => c.selected).length} active class(es)`,
+        'Confirm your classes in AutoFill Studio',
+        1,
+        1,
+        false,
+        3000
+      )
+      this.window.show()
+      return {
+        ok: true,
+        portalTitle: captured.scout.title,
+        portalUrl: captured.scout.url,
+        candidates
+      }
+    } catch (error) {
+      const errMsg = describeError(error, settings.model)
+      this.fail(errMsg, shortHudError(error))
+      return { ok: false, candidates: [], error: errMsg }
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  /**
+   * Step 2 of "Map My Classes": Maps ONLY the user's confirmed active classes
+   * (skipping past/future semester classes cleanly) and merges their assignments.
+   */
+  async mapClasses(selectedCandidates?: DiscoveredClassCandidate[]): Promise<{
+    ok: boolean
+    state: AutoFillState
+    mission: PortalMissionPlan | null
+    error?: string
+  }> {
+    if (this.run) {
+      return { ok: false, state: this.getState(), mission: this.mission, error: 'Another task is currently running.' }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Settings first.' }
+    }
+
+    const settings = this.store.getSettings()
+    const run = new AbortController()
+    this.run = run
+    this.registerAbortKey()
+    this.overlay.clearDismissed()
+
+    try {
+      this.setStatus('capturing')
+      this.emitHud('Mapping classes…', 'working')
+      this.emitOverlay(
+        'reading',
+        'Map My Classes · Scanning dashboard',
+        'Checking where each active class hosts its homework',
+        0,
+        0,
+        true
+      )
+
+      const captured = await captureExternalPortalScout()
+      if (!captured) {
+        const msg =
+          'Open your school portal dashboard in Chrome, Safari, Brave, Edge, or Arc first.'
+        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
+        return { ok: false, state: this.getState(), mission: this.mission, error: msg }
+      }
+
+      let activeTab = captured.target
+      const portalUrl = captured.scout.url
+      const portalDomain = this.getHostname(portalUrl)
+      this.missionTabTarget = activeTab
+
+      this.setStatus('thinking')
+      let combined: PortalMissionPlan = await scoutPortalDashboard({
+        apiKey,
+        model: settings.model,
+        scout: captured.scout,
+        writingVoice: this.voiceStore.getProfile(),
+        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        missionId: this.nextMissionId++,
+        signal: run.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay('retrying', `Map My Classes · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+        }
+      })
+
+      let discovered: DiscoveredCourseLink[] = []
+      if (selectedCandidates && selectedCandidates.length > 0) {
+        // User explicitly confirmed their current-semester classes!
+        // Only inspect & map the checked ones; never scrape past/future unchecked ones.
+        discovered = selectedCandidates
+          .filter((c) => c.selected)
+          .map((c) => ({
+            name: c.name,
+            courseUrl: c.courseUrl,
+            elementId: c.elementId,
+            termLabel: c.termLabel,
+            termStatus: c.termStatus
+          }))
+      } else {
+        // Fallback when called directly without pre-selection: auto-filter to active semester only!
+        const homeActionMap = await captureBrowserUniversalActionMap(activeTab)
+        const homeInventory = await extractCoursesFromActionMap({
+          apiKey,
+          model: settings.model,
+          scout: captured.scout,
+          actionMap: homeActionMap,
+          signal: run.signal
+        })
+        discovered = homeInventory.courses.filter((c) => c.termStatus === 'active')
+      }
+
+      // Filter dashboard items to keep only active classes (if user picked specific classes, drop unchecked past/future classes!)
+      if (selectedCandidates && selectedCandidates.length > 0) {
+        const excluded = selectedCandidates.filter((c) => !c.selected)
+        if (excluded.length > 0) {
+          combined.items = combined.items.filter(
+            (item) => !excluded.some((ex) => this.courseNameMatchesItem(ex.name, item.course))
+          )
+        }
+      }
+
+      this.mission = { ...combined, status: 'scanning', silentCourses: [] }
+      this.broadcastMission()
+
+      // Inspect EVERY confirmed active class so assignments inside course tabs / external tools
+      // (like Assignments, Quizzes, Content, WebAssign Cengage) are harvested right into Workload!
+      const toInspect: DiscoveredCourseLink[] = []
+      for (const course of discovered) {
+        const homeTasks = combined.items.filter(
+          (i) => i.bucket === 'task' && this.courseNameMatchesItem(course.name, i.course)
+        ).length
+        const existing = this.courseMap.find(course.name, course.courseUrl)
+        if (course.courseUrl || course.elementId) {
+          toInspect.push(course)
+        } else if (homeTasks > 0) {
+          this.courseMap.upsert({
+            name: course.name,
+            portalDomain,
+            courseUrl: course.courseUrl,
+            location: 'dashboard',
+            workUrl: portalUrl,
+            workLabel: 'Portal Home',
+            enabled: true,
+            lastCheckedAt: Date.now(),
+            lastFoundCount: homeTasks
+          })
+        } else {
+          this.courseMap.upsert({
+            name: course.name,
+            portalDomain,
+            courseUrl: '',
+            location: existing?.location ?? 'unknown',
+            workUrl: existing?.workUrl ?? '',
+            workLabel: existing?.workLabel ?? 'Link open tab',
+            enabled: existing?.enabled ?? true
+          })
+        }
+      }
+
+      // Inspect every confirmed class (up to 10)
+      const maxCourses = Math.min(toInspect.length, 10)
+      for (let i = 0; i < maxCourses; i++) {
+        if (run.signal.aborted) break
+        const course = toInspect[i]
+        this.emitHud(`Mapping ${i + 1}/${maxCourses}`, 'working')
+        this.emitOverlay(
+          'reading',
+          `Mapping ${i + 1}/${maxCourses} · ${course.name}`,
+          'Finding assignments & external tools for this class…',
+          i,
+          maxCourses,
+          true
+        )
+
+        let resolvedCourseUrl = course.courseUrl
+        // If this course was a clickable JS card without a direct URL, return to home,
+        // re-tag fresh [E#] elements (since page reload clears old tags), and click by name!
+        if (!resolvedCourseUrl && course.elementId) {
+          if (activeTab.url.split('#')[0] !== portalUrl.split('#')[0]) {
+            const back = await navigateBrowserTabAndWait(activeTab, portalUrl, run.signal, 9000)
+            if (back) activeTab = back
+          }
+          const freshMap = await captureBrowserUniversalActionMap(activeTab)
+          const normTarget = this.normalizeCourseTag(course.name)
+          const matchedEl = freshMap?.elements.find((e) => {
+            const normLabel = this.normalizeCourseTag(`${e.label} ${e.context}`)
+            return normTarget && normLabel.includes(normTarget)
+          })
+          if (matchedEl?.href) {
+            resolvedCourseUrl = matchedEl.href
+          } else {
+            const idToClick = matchedEl?.id || course.elementId
+            const clk = await clickBrowserNavElement(activeTab, idToClick, run.signal)
+            if (clk.ok) {
+              activeTab = { ...activeTab, url: clk.url }
+              await delay(900, run.signal)
+              resolvedCourseUrl = clk.url
+            }
+          }
+        }
+
+        const result = await this.inspectSingleCourseInTab({
+          tabTarget: activeTab,
+          courseName: course.name,
+          courseUrl: resolvedCourseUrl,
+          portalDomain,
+          apiKey,
+          model: settings.model,
+          pacingMode: combined.pacingMode,
+          signal: run.signal,
+          progressLabel: `Map ${i + 1}/${maxCourses} · ${course.name}`
+        })
+        activeTab = result.tabTarget
+        if (result.plan && result.plan.items.length > 0) {
+          combined = mergeMissionPlans(combined, result.plan)
+          this.mission = { ...combined, status: 'scanning', silentCourses: [] }
+          this.broadcastMission()
+        }
+      }
+
+      // If the home portal exposes a dedicated "Work To Do" / "Upcoming" rollup page, check it once too
+      const workToDoLink = captured.scout.links.find((l) =>
+        /worktodo|to-?do|upcoming|planner/i.test(`${l.text} ${l.href}`) &&
+        l.href.split('#')[0] !== portalUrl.split('#')[0]
+      )
+      if (workToDoLink && !run.signal.aborted) {
+        const wNav = await navigateBrowserTabAndWait(activeTab, workToDoLink.href, run.signal, 9000)
+        if (wNav && !run.signal.aborted) {
+          activeTab = wNav
+          const wCap = await captureExternalPortalScout(activeTab)
+          if (wCap && !isLoginWallSnapshot(wCap.scout)) {
+            activeTab = wCap.target
+            const wPlan = await scoutPortalDashboard({
+              apiKey,
+              model: settings.model,
+              scout: wCap.scout,
+              sourceName: 'Work To Do',
+              writingVoice: this.voiceStore.getProfile(),
+              pacingMode: combined.pacingMode,
+              missionId: this.nextMissionId++,
+              signal: run.signal
+            })
+            if (selectedCandidates && selectedCandidates.length > 0) {
+              const excluded = selectedCandidates.filter((c) => !c.selected)
+              wPlan.items = wPlan.items.filter(
+                (item) => !excluded.some((ex) => this.courseNameMatchesItem(ex.name, item.course))
+              )
+            }
+            if (wPlan.items.length > 0) {
+              combined = mergeMissionPlans(combined, wPlan)
+            }
+          }
+        }
+      }
+
+      // Return cleanly to the student's starting portal home page
+      if (!run.signal.aborted && activeTab.url.split('#')[0] !== portalUrl.split('#')[0]) {
+        await navigateBrowserTabAndWait(activeTab, portalUrl, run.signal, 9000)
+      }
+
+      const finalTasks = combined.items.filter((i) => i.bucket === 'task').length
+      const finalAlerts = combined.items.filter((i) => i.bucket !== 'task').length
+      combined.summary = `${finalTasks} assignment${finalTasks === 1 ? '' : 's'} · ${finalAlerts} alert${
+        finalAlerts === 1 ? '' : 's'
+      }`
+      combined.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
+      combined.silentCourses = this.computeSilentCourses(discovered, combined.items, portalUrl)
+      this.mission = combined
+      this.broadcastMission()
+
+      const mappedCount = this.courseMap.list().length
+      const taskCount = combined.items.filter((i) => i.bucket === 'task').length
+      this.log(
+        'success',
+        `Mapped ${mappedCount} class(es) & found ${taskCount} assignment(s). Future Daily Sweeps will jump straight to your saved destinations.`
+      )
+      this.emitHud(`Mapped (${mappedCount})`, 'success', 3500)
+      this.emitOverlay(
+        'done',
+        `Mapped ${mappedCount} class${mappedCount === 1 ? '' : 'es'} · ${taskCount} task${taskCount === 1 ? '' : 's'}`,
+        'Review your Course Map & organized queue in AutoFill Studio',
+        maxCourses || 1,
+        maxCourses || 1,
+        false,
+        4500
+      )
+      this.window.show()
+      return { ok: true, state: this.getState(), mission: combined }
+    } catch (error) {
+      if (run.signal.aborted) {
+        return { ok: false, state: this.getState(), mission: this.mission, error: 'Class mapping stopped.' }
+      }
+      const errMsg = describeError(error, settings.model)
+      this.fail(errMsg, shortHudError(error))
+      return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  /** Inspect ONE specific class (e.g. from the Silent Class banner or Course Map) and merge its work */
+  async inspectCourse(input: {
+    courseId?: string
+    name: string
+    courseUrl?: string
+  }): Promise<{
+    ok: boolean
+    state: AutoFillState
+    mission: PortalMissionPlan | null
+    error?: string
+  }> {
+    if (this.run) {
+      return { ok: false, state: this.getState(), mission: this.mission, error: 'Another task is currently running.' }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Appearance first.' }
+    }
+
+    const existing = input.courseId
+      ? this.courseMap.findById(input.courseId)
+      : this.courseMap.find(input.name, input.courseUrl)
+    const courseName = existing?.name || input.name.trim()
+    const targetUrl = existing?.workUrl || existing?.courseUrl || input.courseUrl || ''
+    if (!targetUrl) {
+      return {
+        ok: false,
+        state: this.getState(),
+        mission: this.mission,
+        error: `No URL saved for ${courseName} yet — open it in Chrome/Safari and click "Link open tab".`
+      }
+    }
+
+    const settings = this.store.getSettings()
+    const run = new AbortController()
+    this.run = run
+    this.registerAbortKey()
+    this.overlay.clearDismissed()
+
+    try {
+      this.setStatus('capturing')
+      this.emitHud(`Checking ${courseName}`, 'working')
+      this.emitOverlay(
+        'reading',
+        `Inspecting ${courseName}…`,
+        'Finding where assignments & external tools live for this class',
+        0,
+        1,
+        true
+      )
+
+      let activeTab = this.missionTabTarget ?? (await detectActiveBrowserTab())
+      if (!activeTab) {
+        void shell.openExternal(targetUrl)
+        await delay(1400, run.signal)
+        activeTab = await detectActiveBrowserTab()
+      }
+      if (!activeTab) {
+        return {
+          ok: false,
+          state: this.getState(),
+          mission: this.mission,
+          error: 'Open Chrome or Safari first so Autopilot can inspect this class.'
+        }
+      }
+      const startUrl = activeTab.url
+      const portalDomain = existing?.portalDomain || this.getHostname(startUrl)
+
+      const result = await this.inspectSingleCourseInTab({
+        tabTarget: activeTab,
+        courseName,
+        courseUrl: existing?.courseUrl || targetUrl,
+        portalDomain,
+        apiKey,
+        model: settings.model,
+        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        signal: run.signal,
+        progressLabel: `Inspecting ${courseName}`
+      })
+
+      if (result.plan && result.plan.items.length > 0) {
+        const merged = this.mission ? mergeMissionPlans(this.mission, result.plan) : result.plan
+        merged.silentCourses = (merged.silentCourses ?? []).filter(
+          (s) => !this.courseNameMatchesItem(s.name, courseName)
+        )
+        this.mission = merged
+      } else if (this.mission?.silentCourses) {
+        this.mission.silentCourses = this.mission.silentCourses.filter(
+          (s) => !this.courseNameMatchesItem(s.name, courseName)
+        )
+      }
+      this.broadcastMission()
+
+      const found = result.plan?.items.length ?? 0
+      this.log(
+        'success',
+        `Mapped ${courseName} → ${result.entry.workLabel}${found > 0 ? ` (${found} item(s) merged)` : ''}.`
+      )
+      this.emitHud(`Mapped ${courseName}`, 'success', 3000)
+      this.emitOverlay(
+        'done',
+        `${courseName} → ${result.entry.workLabel}`,
+        found > 0 ? `Added ${found} item(s) to your workspace` : result.entry.notes || 'Saved to My Classes',
+        1,
+        1,
+        false,
+        4000
+      )
+      this.window.show()
+      return { ok: true, state: this.getState(), mission: this.mission }
+    } catch (error) {
+      const errMsg = describeError(error, settings.model)
+      this.fail(errMsg, shortHudError(error))
+      return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  /**
+   * Fast Everyday "Daily Sweep":
+   * Reads the portal home screen once, then jumps DIRECTLY to every enabled non-dashboard
+   * class destination in CourseMapStore (e.g. Cengage, Course Modules, External site) + saved
+   * Portal Sources — zero slow exploratory crawling.
+   */
+  async runDailySweep(): Promise<{
+    ok: boolean
+    mission: PortalMissionPlan | null
+    error?: string
+  }> {
+    if (this.run) {
+      return { ok: false, mission: this.mission, error: 'Another task is currently running.' }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return { ok: false, mission: this.mission, error: 'Add an API key under Appearance first.' }
+    }
+
+    const settings = this.store.getSettings()
+    const run = new AbortController()
+    this.run = run
+    this.registerAbortKey()
+    this.overlay.clearDismissed()
+
+    try {
+      this.setStatus('capturing')
+      this.emitHud('Daily Sweep…', 'working')
+      this.emitOverlay('reading', 'Daily Sweep · Reading dashboard', 'Checking your portal & mapped classes', 0, 1, true)
+
+      const captured = await captureExternalPortalScout()
+      if (!captured) {
+        const msg = 'Open your school portal in Chrome, Safari, Brave, Edge, or Arc first.'
+        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
+        return { ok: false, mission: this.mission, error: msg }
+      }
+
+      let activeTab = captured.target
+      const startUrl = captured.scout.url
+      this.missionTabTarget = activeTab
+
+      let combined: PortalMissionPlan = await scoutPortalDashboard({
+        apiKey,
+        model: settings.model,
+        scout: captured.scout,
+        writingVoice: this.voiceStore.getProfile(),
+        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        missionId: this.nextMissionId++,
+        signal: run.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay('retrying', `Daily Sweep · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+        }
+      })
+
+      const discovered = (combined as PortalMissionPlan & {
+        discoveredCourses?: Array<{ name: string; courseUrl: string }>
+      }).discoveredCourses ?? []
+
+      const visited = new Set<string>([startUrl.split('#')[0]])
+      const destinations: Array<{
+        label: string
+        url: string
+        courseId?: string
+        courseName?: string
+        isExternal?: boolean
+        workLabel?: string
+      }> = []
+
+      // 1) Add every enabled non-dashboard Course Map destination (e.g. Cengage, Modules, WebAssign)
+      for (const c of this.courseMap.list()) {
+        if (!c.enabled || c.location === 'dashboard' || c.location === 'in-person') continue
+        const clean = c.workUrl.split('#')[0]
+        if (!clean || visited.has(clean)) continue
+        visited.add(clean)
+        destinations.push({
+          label: `${c.name} (${c.workLabel || 'External'})`,
+          url: c.workUrl,
+          courseId: c.id,
+          courseName: c.name,
+          isExternal: c.location === 'external',
+          workLabel: c.workLabel
+        })
+      }
+
+      // 2) Add any extra saved Portal Sources (e.g. School Email / Outlook / Gmail)
+      for (const src of settings.portalSources) {
+        const clean = src.url.split('#')[0]
+        if (!clean || visited.has(clean)) continue
+        visited.add(clean)
+        destinations.push({ label: src.name, url: src.url })
+      }
+
+      const totalSteps = destinations.length + 1
+      this.mission = { ...combined, status: destinations.length > 0 ? 'scanning' : 'awaiting-approval' }
+      this.broadcastMission()
+
+      for (let i = 0; i < destinations.length; i++) {
+        if (run.signal.aborted) break
+        const dest = destinations[i]
+        this.emitHud(`Sweep ${i + 2}/${totalSteps}`, 'working')
+        this.emitOverlay(
+          'reading',
+          `Daily Sweep (${i + 2}/${totalSteps})`,
+          `Checking ${dest.label}…`,
+          i + 1,
+          totalSteps,
+          true
+        )
+
+        let subPlan: PortalMissionPlan | null = null
+        if (dest.isExternal) {
+          // For external platforms (e.g. WebAssign Cengage), check already-open tabs first,
+          // then follow LTI launch + newly opened tabs automatically!
+          const extRes = await this.reachAndScoutExternalPlatform({
+            baseTab: activeTab,
+            portalDomain: this.getHostname(startUrl),
+            courseName: dest.courseName || dest.label,
+            expectedPlatform: dest.workLabel || dest.label,
+            startUrl: dest.url,
+            apiKey,
+            model: settings.model,
+            pacingMode: combined.pacingMode,
+            signal: run.signal,
+            progressLabel: `Daily Sweep (${i + 2}/${totalSteps})`
+          })
+          activeTab = extRes.baseTab
+          subPlan = extRes.plan
+          if (extRes.loginNeeded) {
+            this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — left tab open for you.`)
+          } else if (dest.courseId && extRes.reachedUrl) {
+            const reachedHost = this.getHostname(extRes.reachedUrl)
+            const portalHost = this.getHostname(startUrl)
+            if (reachedHost && reachedHost !== portalHost) {
+              this.courseMap.update(dest.courseId, { workUrl: extRes.reachedUrl })
+            }
+          }
+        } else {
+          const nav = await navigateBrowserTabAndWait(activeTab, dest.url, run.signal)
+          if (!nav || run.signal.aborted) continue
+          activeTab = nav
+
+          const subCap = await captureExternalPortalScout(activeTab)
+          if (!subCap || run.signal.aborted) continue
+          activeTab = subCap.target
+
+          if (isLoginWallSnapshot(subCap.scout)) {
+            this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — skipped cleanly.`)
+            continue
+          }
+
+          subPlan = await scoutPortalDashboard({
+            apiKey,
+            model: settings.model,
+            scout: subCap.scout,
+            sourceName: dest.label,
+            writingVoice: this.voiceStore.getProfile(),
+            pacingMode: combined.pacingMode,
+            missionId: this.nextMissionId++,
+            signal: run.signal,
+            onRateLimitWait: (sec) => {
+              this.emitHud(`Cooling ${sec}s…`, 'warn')
+              this.emitOverlay('retrying', `Daily Sweep · resuming in ${sec}s`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
+            }
+          })
+        }
+
+        if (!subPlan) continue
+
+        if (dest.courseName) {
+          for (const item of subPlan.items) {
+            if (!item.course || item.course.toLowerCase() === 'general') {
+              item.course = dest.courseName
+            }
+          }
+        }
+        if (dest.courseId) {
+          this.courseMap.upsert({
+            name: dest.courseName || dest.label,
+            portalDomain: this.getHostname(startUrl),
+            location: this.courseMap.findById(dest.courseId)?.location ?? 'external',
+            lastCheckedAt: Date.now(),
+            lastFoundCount: subPlan.items.length
+          })
+        }
+
+        combined = mergeMissionPlans(combined, subPlan)
+        this.mission = { ...combined, status: 'scanning' }
+        this.broadcastMission()
+      }
+
+      if (!run.signal.aborted && destinations.length > 0 && activeTab.url.split('#')[0] !== startUrl.split('#')[0]) {
+        await navigateBrowserTabAndWait(activeTab, startUrl, run.signal, 9000)
+      }
+
+      // Exclude any items belonging to paused/disabled classes in the user's Course Map
+      const pausedCourses = this.courseMap.list().filter((c) => !c.enabled)
+      if (pausedCourses.length > 0) {
+        combined.items = combined.items.filter(
+          (item) => !pausedCourses.some((pc) => this.courseNameMatchesItem(pc.name, item.course))
+        )
+      }
+
+      const finalTasks = combined.items.filter((i) => i.bucket === 'task').length
+      const finalAlerts = combined.items.filter((i) => i.bucket !== 'task').length
+      combined.summary = `${finalTasks} assignment${finalTasks === 1 ? '' : 's'} · ${finalAlerts} alert${
+        finalAlerts === 1 ? '' : 's'
+      }`
+      combined.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
+      combined.silentCourses = this.computeSilentCourses(discovered, combined.items, startUrl)
+      this.mission = combined
+      this.broadcastMission()
+
+      const taskCount = combined.items.filter((i) => i.bucket === 'task').length
+      this.log('success', `Daily Sweep complete: ${taskCount} open assignment(s) across ${totalSteps} stop(s).`)
+      this.emitHud(`Sweep (${taskCount})`, 'success', 3500)
+      this.emitOverlay(
+        'done',
+        `Daily Sweep ready · ${taskCount} task${taskCount === 1 ? '' : 's'}`,
+        `Checked ${totalSteps} mapped location${totalSteps === 1 ? '' : 's'}`,
+        totalSteps,
+        totalSteps,
+        false,
+        4500
+      )
+      this.window.show()
+      return { ok: true, mission: combined }
+    } catch (error) {
+      if (run.signal.aborted) {
+        return { ok: false, mission: this.mission, error: 'Daily Sweep stopped.' }
+      }
+      const errMsg = describeError(error, settings.model)
+      this.fail(errMsg, shortHudError(error))
+      return { ok: false, mission: this.mission, error: errMsg }
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  /**
+   * Universal Discovery Explorer (Zero site templates):
+   * 1) Checks local Campus Memory for previously learned high-signal pages on this school's domain.
+   * 2) When deepCourses is enabled OR the home dashboard didn't list individual assignments,
+   *    uses the Universal Action Map [E1..E120] + AI Navigator to dynamically open tabs/courses/views,
+   *    extract specific assignment titles & deadlines, and save productive routes to Campus Memory.
+   */
+  private async explorePortalUniversally(params: {
+    basePlan: PortalMissionPlan
+    portalUrl: string
+    tabTarget: BrowserTabTarget
+    sourcePrefix?: string
+    deepCourses: boolean
+    apiKey: string
+    model: string
+    signal: AbortSignal
+  }): Promise<PortalMissionPlan> {
+    let plan = params.basePlan
+    let activeTarget = params.tabTarget
+    const homeTaskCount = plan.items.filter((i) => i.bucket === 'task').length
+    const learnedRoutes = this.campusMemory.getRoutesForUrl(params.portalUrl, 4)
+
+    const shouldExplore =
+      params.deepCourses || learnedRoutes.length > 0 || homeTaskCount < 2
+    if (!shouldExplore || params.signal.aborted) return plan
+
+    const visited = new Set<string>([params.portalUrl.split('#')[0]])
+    const targets: Array<{ label: string; url?: string; elementId?: string }> = []
+
+    for (const r of learnedRoutes) {
+      if (visited.has(r.url)) continue
+      targets.push({ label: r.label, url: r.url })
+    }
+
+    if (targets.length < 4 && (params.deepCourses || homeTaskCount < 2)) {
+      if (activeTarget.url.split('#')[0] !== params.portalUrl.split('#')[0]) {
+        const nav = await navigateBrowserTabAndWait(activeTarget, params.portalUrl, params.signal)
+        if (!nav || params.signal.aborted) return plan
+        activeTarget = nav
+      }
+
+      const actionMap = await captureBrowserUniversalActionMap(activeTarget)
+      if (actionMap && !actionMap.safetyFlag && !params.signal.aborted) {
+        const picked = await decideDiscoveryTargets({
+          apiKey: params.apiKey,
+          model: params.model,
+          actionMap,
+          visitedUrls: visited,
+          maxTargets: Math.max(1, 5 - targets.length),
+          signal: params.signal,
+          onRateLimitWait: (sec) => {
+            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitOverlay(
+              'retrying',
+              `Rate limit · resuming in ${sec}s`,
+              'Paused cleanly during universal portal discovery',
+              0,
+              0,
+              true
+            )
+          }
+        })
+        for (const p of picked) {
+          const cleanHref = p.href ? p.href.split('#')[0] : ''
+          if (cleanHref && targets.some((t) => t.url === cleanHref)) continue
+          targets.push({ label: p.label, url: p.href || undefined, elementId: p.elementId })
+        }
+      }
+    }
+
+    const maxHops = Math.min(5, targets.length)
+    for (let i = 0; i < maxHops; i++) {
+      if (params.signal.aborted) break
+      const t = targets[i]
+      if (t.url && visited.has(t.url.split('#')[0])) continue
+
+      this.emitOverlay(
+        'reading',
+        `Exploring ${i + 1}/${maxHops} · ${t.label}`,
+        'Finding exact assignment titles, due dates & announcements…',
+        i,
+        maxHops,
+        true
+      )
+
+      let reachedUrl = ''
+      if (t.url) {
+        const loaded = await navigateBrowserTabAndWait(activeTarget, t.url, params.signal)
+        if (!loaded || params.signal.aborted) continue
+        activeTarget = loaded
+        reachedUrl = loaded.url
+      } else if (t.elementId) {
+        if (activeTarget.url.split('#')[0] !== params.portalUrl.split('#')[0]) {
+          const back = await navigateBrowserTabAndWait(activeTarget, params.portalUrl, params.signal)
+          if (!back || params.signal.aborted) continue
+          activeTarget = back
+          await captureBrowserUniversalActionMap(activeTarget)
+        }
+        const clicked = await clickBrowserNavElement(activeTarget, t.elementId, params.signal)
+        if (!clicked.ok || params.signal.aborted) continue
+        reachedUrl = clicked.url
+        activeTarget = { ...activeTarget, url: reachedUrl }
+      } else {
+        continue
+      }
+
+      if (reachedUrl) visited.add(reachedUrl.split('#')[0])
+      const subCaptured = await captureExternalPortalScout(activeTarget)
+      if (!subCaptured || params.signal.aborted) continue
+      activeTarget = subCaptured.target
+
+      const subPlan = await scoutPortalDashboard({
+        apiKey: params.apiKey,
+        model: params.model,
+        scout: subCaptured.scout,
+        sourceName: params.sourcePrefix ? `${params.sourcePrefix} · ${t.label}` : t.label,
+        writingVoice: this.voiceStore.getProfile(),
+        pacingMode: plan.pacingMode,
+        missionId: this.nextMissionId++,
+        signal: params.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay(
+            'retrying',
+            `Rate limit · resuming in ${sec}s`,
+            `Paused cleanly while reading ${t.label}`,
+            i,
+            maxHops,
+            true
+          )
+        }
+      })
+
+      const foundCount = subPlan.items.length
+      if (foundCount > 0 && reachedUrl) {
+        this.campusMemory.recordProductiveRoute(params.portalUrl, reachedUrl, t.label, foundCount)
+      }
+      plan = mergeMissionPlans(plan, subPlan)
+    }
+
+    return plan
+  }
+
+  async scanPortal(
+    preCaptured?: { target: BrowserTabTarget; scout: PortalScoutSnapshot } | null,
+    opts?: { merge?: boolean; deepCourses?: boolean; sourceName?: string }
+  ): Promise<{ ok: boolean; mission: PortalMissionPlan | null; error?: string }> {
+    if (this.run) {
+      return { ok: false, mission: this.mission, error: 'Another task is currently running.' }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return {
+        ok: false,
+        mission: this.mission,
+        error: 'Add an API key under Appearance first.'
+      }
+    }
+
+    const settings = this.store.getSettings()
+    const run = new AbortController()
+    this.run = run
+    this.registerAbortKey()
+    this.overlay.clearDismissed()
+
+    const previousMission = opts?.merge ? this.mission : null
+    const missionId = previousMission?.id ?? this.nextMissionId++
+    if (!previousMission) {
+      this.mission = {
+        id: missionId,
+        portalTitle: preCaptured?.scout.title || 'School Portal',
+        portalUrl: preCaptured?.scout.url || '',
+        scannedAt: Date.now(),
+        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        status: 'scanning',
+        summary: 'Scanning full page top-to-bottom for assignments, emails & deadlines…',
+        currentItemId: null,
+        items: []
+      }
+      this.broadcastMission()
+    }
+
+    try {
+      this.setStatus('capturing')
+      this.emitHud('Scanning page…', 'working')
+      this.emitOverlay(
+        'reading',
+        opts?.merge ? 'Scanning & merging page…' : 'Scanning page top-to-bottom…',
+        'Capturing every assignment, due date, email & announcement',
+        0,
+        0,
+        true
+      )
+
+      const captured = preCaptured ?? (await captureExternalPortalScout())
+      if (!captured) {
+        const msg =
+          'Open your school dashboard, email inbox, or homework site in Chrome, Safari, Brave, Edge, or Arc first (with Allow JavaScript from Apple Events enabled).'
+        if (!previousMission && this.mission) {
+          this.mission = { ...this.mission, status: 'error', error: msg }
+          this.broadcastMission()
+        }
+        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
+        return { ok: false, mission: this.mission, error: msg }
+      }
+
+      const { target: tabTarget, scout } = captured
+      this.missionTabTarget = tabTarget
+
+      this.setStatus('thinking')
+      this.emitHud('Organizing queue…', 'working')
+      this.emitOverlay(
+        'solving',
+        'Extracting exact assignments & deadlines…',
+        'Prioritizing critical exams, urgent due dates & emails',
+        0,
+        0,
+        true
+      )
+
+      let plan = await scoutPortalDashboard({
+        apiKey,
+        model: settings.model,
+        scout,
+        sourceName: opts?.sourceName,
+        writingVoice: this.voiceStore.getProfile(),
+        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        missionId,
+        signal: run.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitOverlay(
+            'retrying',
+            `Rate limit · resuming in ${sec}s`,
+            'Paused cleanly on portal scan — will continue automatically',
+            0,
+            0,
+            true
+          )
+        }
+      })
+
+      const discoveredFromScan = (plan as PortalMissionPlan & {
+        discoveredCourses?: Array<{ name: string; courseUrl: string }>
+      }).discoveredCourses
+
+      // Universal Discovery Explorer + Campus Memory (zero site-specific URL rules)
+      plan = await this.explorePortalUniversally({
+        basePlan: plan,
+        portalUrl: scout.url,
+        tabTarget,
+        sourcePrefix: opts?.sourceName,
+        deepCourses: Boolean(opts?.deepCourses),
+        apiKey,
+        model: settings.model,
+        signal: run.signal
+      })
+
+      const finalPlan = previousMission ? mergeMissionPlans(previousMission, plan) : plan
+      finalPlan.silentCourses = this.computeSilentCourses(
+        discoveredFromScan,
+        finalPlan.items,
+        scout.url
+      )
+      this.mission = finalPlan
+      this.broadcastMission()
+
+      const taskCount = finalPlan.items.filter((i) => i.bucket === 'task').length
+      const alertCount = finalPlan.items.filter((i) => i.bucket !== 'task').length
+      this.log(
+        'success',
+        `Portal Scout ready: ${taskCount} task(s) & ${alertCount} alert(s) awaiting approval.`
+      )
+      this.emitHud(`Queue ready (${taskCount})`, 'success', 3500)
+      this.emitOverlay(
+        'done',
+        `Mission Queue ready · ${taskCount} task${taskCount === 1 ? '' : 's'}`,
+        'Review & approve in AutoFill Studio',
+        taskCount,
+        taskCount,
+        false,
+        4500
+      )
+      this.window.show()
+      return { ok: true, mission: finalPlan }
+    } catch (error) {
+      if (run.signal.aborted) {
+        if (this.mission) {
+          this.mission.status = 'stopped'
+          this.broadcastMission()
+        }
+        return { ok: false, mission: this.mission, error: 'Scan stopped.' }
+      }
+      const errMsg = describeError(error, settings.model)
+      if (this.mission && !previousMission) {
+        this.mission.status = 'error'
+        this.mission.error = errMsg
+        this.broadcastMission()
+      }
+      this.fail(errMsg, shortHudError(error))
+      return { ok: false, mission: this.mission, error: errMsg }
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  /** Sweep across ALL saved School Sources (University Portal, Email Inbox, VitalSource, WebAssign, etc.) */
+  async scanAllPortalSources(opts?: {
+    deepCourses?: boolean
+  }): Promise<{ ok: boolean; mission: PortalMissionPlan | null; error?: string }> {
+    if (this.run) {
+      return { ok: false, mission: this.mission, error: 'Another task is currently running.' }
+    }
+    const sources = this.store.getSettings().portalSources
+    if (sources.length === 0) {
+      return {
+        ok: false,
+        mission: this.mission,
+        error: 'Add at least one School Source (portal, email, or homework site) first.'
+      }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return { ok: false, mission: this.mission, error: 'Add an API key under Appearance first.' }
+    }
+
+    const settings = this.store.getSettings()
+    const run = new AbortController()
+    this.run = run
+    this.registerAbortKey()
+    this.overlay.clearDismissed()
+
+    const missionId = this.nextMissionId++
+    let combined: PortalMissionPlan | null = null
+    this.mission = {
+      id: missionId,
+      portalTitle: `Scanning ${sources.length} School Source${sources.length === 1 ? '' : 's'}…`,
+      portalUrl: sources[0].url,
+      scannedAt: Date.now(),
+      pacingMode: this.mission?.pacingMode ?? 'balanced',
+      status: 'scanning',
+      summary: `Checking ${sources.map((s) => s.name).join(', ')}…`,
+      currentItemId: null,
+      items: []
+    }
+    this.broadcastMission()
+
+    try {
+      let activeTab = this.missionTabTarget ?? (await detectActiveBrowserTab())
+      if (!activeTab) {
+        void shell.openExternal(sources[0].url)
+        await delay(1400, run.signal)
+        activeTab = await detectActiveBrowserTab()
+      }
+      if (!activeTab) {
+        const msg = 'Open Chrome or Safari first so Autopilot can scan your saved sources.'
+        this.mission = { ...this.mission!, status: 'error', error: msg }
+        this.broadcastMission()
+        return { ok: false, mission: this.mission, error: msg }
+      }
+      this.missionTabTarget = activeTab
+
+      for (let i = 0; i < sources.length; i++) {
+        if (run.signal.aborted) break
+        const src = sources[i]
+        this.setStatus('capturing')
+        this.emitHud(`Source ${i + 1}/${sources.length}`, 'working')
+        this.emitOverlay(
+          'reading',
+          `Source ${i + 1}/${sources.length} · ${src.name}`,
+          'Scrolling full page to capture every task, email & due date…',
+          i,
+          sources.length,
+          true
+        )
+
+        const loaded = await navigateBrowserTabAndWait(activeTab, src.url, run.signal)
+        if (!loaded || run.signal.aborted) continue
+        activeTab = loaded
+
+        const captured = await captureExternalPortalScout(activeTab)
+        if (!captured || run.signal.aborted) continue
+        activeTab = captured.target
+        const { scout } = captured
+
+        this.setStatus('thinking')
+        this.emitOverlay(
+          'solving',
+          `Source ${i + 1}/${sources.length} · Reading ${src.name}`,
+          'Extracting specific assignments, dates & messages…',
+          i,
+          sources.length,
+          true
+        )
+
+        let srcPlan = await scoutPortalDashboard({
+          apiKey,
+          model: settings.model,
+          scout,
+          sourceName: src.name,
+          writingVoice: this.voiceStore.getProfile(),
+          pacingMode: this.mission?.pacingMode ?? 'balanced',
+          missionId: this.nextMissionId++,
+          signal: run.signal,
+          onRateLimitWait: (sec) => {
+            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitOverlay(
+              'retrying',
+              `Rate limit · resuming in ${sec}s`,
+              `Paused cleanly on ${src.name} — will continue automatically`,
+              i,
+              sources.length,
+              true
+            )
+          }
+        })
+
+        if (src.kind === 'portal' && !run.signal.aborted) {
+          srcPlan = await this.explorePortalUniversally({
+            basePlan: srcPlan,
+            portalUrl: scout.url,
+            tabTarget: activeTab,
+            sourcePrefix: src.name,
+            deepCourses: Boolean(opts?.deepCourses),
+            apiKey,
+            model: settings.model,
+            signal: run.signal
+          })
+        }
+
+        combined = mergeMissionPlans(combined, srcPlan)
+        this.mission = { ...combined, status: 'scanning' }
+        this.broadcastMission()
+      }
+
+      if (!combined) {
+        const msg =
+          'Could not read any saved sources — verify you are logged in inside Chrome or Safari.'
+        this.mission = { ...this.mission!, status: 'error', error: msg }
+        this.broadcastMission()
+        return { ok: false, mission: this.mission, error: msg }
+      }
+
+      combined.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
+      this.mission = combined
+      this.broadcastMission()
+
+      const taskCount = combined.items.filter((i) => i.bucket === 'task').length
+      this.emitHud(`Unified (${taskCount})`, 'success', 3500)
+      this.emitOverlay(
+        'done',
+        `Scanned ${sources.length} source${sources.length === 1 ? '' : 's'} · ${taskCount} task(s)`,
+        'Review & approve your unified queue in AutoFill Studio',
+        sources.length,
+        sources.length,
+        false,
+        4500
+      )
+      this.window.show()
+      return { ok: true, mission: combined }
+    } catch (error) {
+      const errMsg = describeError(error, settings.model)
+      if (this.mission) {
+        this.mission.status = 'error'
+        this.mission.error = errMsg
+        this.broadcastMission()
+      }
+      this.fail(errMsg, shortHudError(error))
+      return { ok: false, mission: this.mission, error: errMsg }
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  async runMission(): Promise<void> {
+    if (this.run || !this.mission) return
+    const queue = this.mission.items
+      .filter(
+        (i) =>
+          i.selected &&
+          i.bucket === 'task' &&
+          Boolean(i.url) &&
+          i.status !== 'completed' &&
+          i.status !== 'skipped'
+      )
+      .sort(comparePortalItemsByDueDate)
+    if (queue.length === 0) return
+
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      this.fail('No API key configured — add one under Appearance.', 'No API key')
+      return
+    }
+
+    const settings = this.store.getSettings()
+    const run = new AbortController()
+    this.run = run
+    this.missionPaused = false
+    this.skipCurrentTask = false
+    this.registerAbortKey()
+    this.overlay.clearDismissed()
+
+    this.mission.status = 'running'
+    this.mission.error = undefined
+    this.broadcastMission()
+
+    const pacing = this.mission.pacingMode
+    const speedForPacing: AutoFillSpeed =
+      pacing === 'human' ? 'smooth' : pacing === 'express' ? 'instant' : 'fast'
+
+    const waitIfPaused = async (): Promise<boolean> => {
+      while (this.missionPaused && !run.signal.aborted && !this.skipCurrentTask) {
+        await delay(250, run.signal)
+      }
+      return !run.signal.aborted
+    }
+
+    const waitHumanPause = async (signal: AbortSignal): Promise<void> => {
+      if (pacing === 'express') {
+        await delay(40, signal)
+      } else if (pacing === 'balanced') {
+        await delay(300, signal)
+      } else {
+        // Human-paced natural reading/thinking pause (1.6s - 3.6s)
+        const ms = 1600 + Math.floor(Math.random() * 2000)
+        await delay(ms, signal)
+      }
+    }
+
+    let completedTasks = 0
+    const totalTasks = queue.length
+
+    try {
+      const baseTab = this.missionTabTarget ?? (await detectActiveBrowserTab())
+      let anchorTab = baseTab
+      if (!anchorTab) {
+        void shell.openExternal(queue[0].url)
+        await delay(1400, run.signal)
+        anchorTab = await detectActiveBrowserTab()
+      }
+      if (!anchorTab) {
+        this.fail('Open Chrome or Safari first so Autopilot can run your queued tasks.', 'No browser')
+        return
+      }
+      this.missionTabTarget = anchorTab
+      let runnerTab = anchorTab
+      const portalHost = this.getHostname(this.mission.portalUrl || anchorTab.url)
+      const getUrlPath = (u: string): string => {
+        try {
+          return new URL(u).pathname.replace(/\/+$/, '').toLowerCase()
+        } catch {
+          return ''
+        }
+      }
+
+      for (let tIdx = 0; tIdx < queue.length; tIdx++) {
+        if (run.signal.aborted) break
+        if (!(await waitIfPaused())) break
+
+        const item = queue[tIdx]
+        this.skipCurrentTask = false
+        const taskAbort = new AbortController()
+        this.currentTaskAbort = taskAbort
+        const taskSignal = AbortSignal.any([run.signal, taskAbort.signal])
+
+        item.status = 'running'
+        item.filledCount = 0
+        item.totalFields = 0
+        item.note = undefined
+        this.mission.currentItemId = item.id
+        this.broadcastMission()
+
+        this.log(
+          'info',
+          `[Autopilot ${tIdx + 1}/${totalTasks}] Opening "${item.title}" (${item.course})…`
+        )
+        this.emitHud(`Task ${tIdx + 1}/${totalTasks}`, 'working')
+        this.emitOverlay(
+          'reading',
+          `Task ${tIdx + 1}/${totalTasks} · ${item.course}`,
+          `Opening ${item.title}…`,
+          completedTasks,
+          totalTasks,
+          true
+        )
+
+        const taskStarted = Date.now()
+        const taskItems: AutoFillRunItem[] = []
+        let taskFilled = 0
+        let taskTotal = 0
+        let taskSkipped = 0
+        let taskFailed = 0
+
+        try {
+          // 1) Resolve destination URL — if this task belongs to an external courseware platform
+          //    (e.g. WebAssign/Cengage/Pearson), prefer the live already-open external tab's fresh URL
+          //    whenever the queued URL is still a portal fallback or dashboard URL.
+          let effectiveUrl = item.url
+          const itemHost = this.getHostname(item.url)
+          const isExternalUrl = Boolean(itemHost && portalHost && itemHost !== portalHost)
+          const mappedCourse = this.courseMap
+            .list()
+            .find((c) => this.courseNameMatchesItem(c.name, item.course))
+          const isExternalCourse = mappedCourse?.location === 'external'
+
+          if (isExternalUrl || isExternalCourse) {
+            const matchedExtTab = await findMatchingOpenBrowserTab(anchorTab, {
+              workUrl: isExternalUrl ? item.url : mappedCourse?.workUrl,
+              workLabel: mappedCourse?.workLabel || item.sourceName || item.course,
+              excludePortalDomain: portalHost
+            })
+            if (matchedExtTab) {
+              const itemPath = getUrlPath(effectiveUrl)
+              const extPath = getUrlPath(matchedExtTab.url)
+              if (!isExternalUrl || (itemPath && itemPath === extPath)) {
+                effectiveUrl = matchedExtTab.url
+                this.log(
+                  'info',
+                  `[Autopilot] Routing "${item.title}" to signed-in external site (${this.getHostname(matchedExtTab.url)}).`
+                )
+              }
+            } else if (!isExternalUrl && mappedCourse?.workUrl) {
+              effectiveUrl = mappedCourse.workUrl
+            }
+          }
+
+          // 2) Keep Review First / Step-by-Step tasks AND external courseware tasks (e.g. WebAssign)
+          //    in their OWN dedicated browser tab so we never hijack the user's portal tab or overwrite
+          //    filled assignments waiting for review!
+          const keepTabOpen = item.completionMode !== 'fill-and-submit'
+          const openDedicated = keepTabOpen || isExternalUrl || isExternalCourse
+          let activeTab: BrowserTabTarget | null = null
+          let openedDedicatedTab = false
+
+          this.log(
+            'info',
+            `[Autopilot ${tIdx + 1}/${totalTasks}] Navigating to ${this.getHostname(effectiveUrl) || 'page'} (${openDedicated ? 'new tab' : 'runner tab'})…`
+          )
+
+          if (openDedicated) {
+            const freshTab = await openNewBrowserTab(anchorTab, effectiveUrl, taskSignal)
+            if (freshTab) {
+              activeTab = freshTab
+              openedDedicatedTab = true
+            }
+          }
+          if (!activeTab && !taskSignal.aborted) {
+            const navTab = await navigateBrowserTabAndWait(runnerTab, effectiveUrl, taskSignal)
+            if (navTab) {
+              activeTab = navTab
+              runnerTab = navTab
+            }
+          }
+
+          if (taskSignal.aborted) {
+            item.status = this.skipCurrentTask ? 'skipped' : 'pending'
+            this.broadcastMission()
+            continue
+          }
+          if (!activeTab) {
+            item.status = 'error'
+            item.note = 'Page failed to load.'
+            this.broadcastMission()
+            continue
+          }
+
+          // 3) Universal Observe -> Decide -> Act gate & launch loop (up to 3 hops:
+          //    e.g. click assignment on WebAssign list -> Start Assignment -> questions)
+          for (let launchHop = 0; launchHop < 3; launchHop++) {
+            if (taskSignal.aborted) break
+            const initialSnap = await recaptureBrowserDomSnapshot(activeTab)
+            const hasRealQuestionPage =
+              Boolean(initialSnap) &&
+              ((initialSnap!.stepSubmitGroups?.length ?? 0) > 0 ||
+                initialSnap!.fields.length >= 2 ||
+                initialSnap!.alreadyAnsweredCount >= 2)
+            if (hasRealQuestionPage) break
+
+            const preActionMap = await captureBrowserUniversalActionMap(activeTab)
+            if (!preActionMap) break
+
+            const preDecision = await decideUniversalTaskStep({
+              apiKey,
+              model: settings.model,
+              actionMap: preActionMap,
+              taskTitle: `${item.course} — ${item.title}`,
+              completionMode: item.completionMode,
+              stage: 'before-solve',
+              unansweredCount: initialSnap?.fields.length ?? 0,
+              signal: taskSignal,
+              onRateLimitWait: (sec) => {
+                item.note = `Rate limit reached — paused cleanly, resuming in ${sec}s…`
+                this.broadcastMission()
+                this.emitHud(`Cooling ${sec}s…`, 'warn')
+                this.emitOverlay(
+                  'retrying',
+                  `Task ${tIdx + 1}/${totalTasks} · Resuming in ${sec}s`,
+                  `Paused cleanly on ${item.title}`,
+                  taskFilled,
+                  taskTotal,
+                  true
+                )
+              }
+            })
+            if (preDecision.action === 'flag') {
+              item.status = 'flagged'
+              item.note = openedDedicatedTab
+                ? `${preDecision.reason} (left open in its tab)`
+                : preDecision.reason
+              this.broadcastMission()
+              break
+            }
+            if (preDecision.action === 'click' && preDecision.elementId) {
+              const prevTab = activeTab
+              const clk = await clickAndFollowNewTab(activeTab, preDecision.elementId, taskSignal)
+              if (clk.ok && (clk.navigated || clk.openedNewTab)) {
+                activeTab = clk.target
+                // If an intermediate dedicated launch tab spawned a real assignment child tab, close the empty launch tab
+                if (
+                  clk.openedNewTab &&
+                  openedDedicatedTab &&
+                  prevTab.tabId !== anchorTab.tabId &&
+                  prevTab.tabId !== activeTab.tabId
+                ) {
+                  await closeBrowserTab(prevTab)
+                }
+                if (clk.openedNewTab) openedDedicatedTab = true
+                this.log(
+                  'info',
+                  `[Autopilot] Universal agent clicked "${clk.label || preDecision.elementId}" (${preDecision.reason})`
+                )
+                await delay(650, taskSignal)
+                continue
+              }
+            }
+            break
+          }
+          if (item.status === 'flagged') {
+            continue
+          }
+
+          const maxSteps = item.completionMode === 'fill-and-review' ? 3 : 70
+          const isExamOrQuiz = /\b(exam|midterm|final|test|quiz)\b/i.test(`${item.title} ${item.itemType}`)
+          let lastDocSig = ''
+          let submittedFinal = false
+          let submittedStepsCount = 0
+          let retriedIncorrectSteps = 0
+          let pausedAtAnswerWall = false
+          let sawStepGroupsBefore = false
+          const groupSubmitAttempts = new Map<string, number>()
+          const groupRetryCounts = new Map<string, number>()
+          const submittedPreFilledKeys = new Set<string>()
+          const blockedGroupKeys = new Set<string>()
+          // Reload-safe answer cache: solves ALL visible questions in 1 batched API call instead of 16 separate calls
+          // (cuts rate-limit usage & latency by ~10x while still submitting one-by-one safely across POST reloads!)
+          interface CachedFieldAnswer {
+            action: 'fill' | 'select' | 'check' | 'skip'
+            value: string
+            label: string
+            reason: string
+            radioOptionLabel?: string
+            radioOptionIdx?: number
+          }
+          const solvedAnswerCache = new Map<string, CachedFieldAnswer>()
+          const makeFieldSig = (
+            gk: string,
+            f: DomPageSnapshot['fields'][number],
+            idxInGroup: number
+          ): string =>
+            `${gk}|${f.kind}|${f.label.toLowerCase().slice(0, 80)}|${idxInGroup}|${f.previousWrongValue || ''}`
+
+          for (let step = 1; step <= maxSteps; step++) {
+            if (taskSignal.aborted) break
+            if (!(await waitIfPaused())) break
+
+            // Retry snapshot capture cleanly across slow POST reloads (e.g. WebAssign 16-question Submit Answer reload)
+            let snapshot: DomPageSnapshot | null = null
+            for (let snapTry = 0; snapTry < 12 && !taskSignal.aborted; snapTry++) {
+              const cand = await recaptureBrowserDomSnapshot(activeTab)
+              if (cand) {
+                const groupsNow = cand.stepSubmitGroups?.length ?? 0
+                // If we already know this page has per-question blocks and it briefly returns 0 mid-reload, wait & retry!
+                if (sawStepGroupsBefore && groupsNow === 0 && snapTry < 5) {
+                  await delay(850, taskSignal)
+                  continue
+                }
+                snapshot = cand
+                break
+              }
+              await delay(900, taskSignal)
+            }
+            if (taskSignal.aborted) break
+            if (!snapshot) {
+              this.log('warn', `[Autopilot] Snapshot unavailable after reload on step ${step} — stopping cleanly.`)
+              break
+            }
+
+            const stepGroups = snapshot.stepSubmitGroups ?? []
+            if (stepGroups.length > 0) sawStepGroupsBefore = true
+            const canSubmitSteps = item.completionMode !== 'fill-and-review'
+            const keyForGroup = (g: { groupId: string; heading: string; label: string }): string => {
+              // Strip dynamic score bracket like "[– / 9 Points]" or "[5 / 9 Points]" from heading so Q5 keeps
+              // the EXACT same key before AND after grading!
+              const stableHead = (g.heading || g.groupId)
+                .replace(/\[\s*[^\]]*(?:points?|pts?)\s*\]/gi, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase()
+              return `${stableHead || g.groupId.toLowerCase()}|${g.label.toLowerCase()}`
+            }
+
+            if (step === 1 && stepGroups.length > 0) {
+              const emptyCnt = stepGroups.filter((g) => g.unansweredFieldIds.length > 0).length
+              const savedUnsubCnt = stepGroups.filter(
+                (g) => g.unansweredFieldIds.length === 0 && g.filledInputCount > 0 && g.submissionState === 'unsubmitted'
+              ).length
+              const wrongCnt = stepGroups.filter((g) => (g.incorrectFieldIds?.length ?? 0) > 0).length
+              const gradedCnt = stepGroups.filter(
+                (g) =>
+                  g.unansweredFieldIds.length === 0 &&
+                  (g.incorrectFieldIds?.length ?? 0) === 0 &&
+                  g.submissionState === 'submitted'
+              ).length
+              this.log(
+                'info',
+                `[Autopilot] Detected ${stepGroups.length} question block(s): ${emptyCnt} empty, ${savedUnsubCnt} saved-unsubmitted, ${wrongCnt} with incorrect part(s), ${gradedCnt} graded (${snapshot.fields.length} actionable / ${snapshot.alreadyAnsweredCount} filled total).`
+              )
+            }
+
+            // TWO-PASS PRIORITY ORDER (Q1 -> Q16):
+            //  Pass 1 (Finish the whole assignment FIRST):
+            //    - Handle ALL empty questions and ALL filled-but-unsubmitted ("[– / X Points]") questions top-to-bottom
+            //      so retries on an earlier stubborn question NEVER block unfinished questions at the bottom!
+            //  Pass 2 (Self-correction polish AFTER every question has been answered & submitted):
+            //    - Retry graded-incorrect inputs on multi-attempt homework (max 1 retry per question, >=2 attempts left).
+            let activeStepGroup: (typeof stepGroups)[number] | null = null
+            let stepActionKind: 'empty' | 'prefilled' | 'retry-incorrect' | 'none' = 'none'
+            if (canSubmitSteps && stepGroups.length > 0) {
+              // Pass 1: empty or saved-unsubmitted questions first
+              for (const g of stepGroups) {
+                const gk = keyForGroup(g)
+                if (blockedGroupKeys.has(gk) || (groupSubmitAttempts.get(gk) ?? 0) >= 6) continue
+                if (g.unansweredFieldIds.length > 0) {
+                  activeStepGroup = g
+                  stepActionKind = 'empty'
+                  break
+                }
+                if (
+                  g.filledInputCount > 0 &&
+                  g.submissionState === 'unsubmitted' &&
+                  !submittedPreFilledKeys.has(gk)
+                ) {
+                  activeStepGroup = g
+                  stepActionKind = 'prefilled'
+                  break
+                }
+              }
+
+              // Pass 2: only once ALL questions are answered & submitted, self-correct graded-incorrect parts (1 retry max)
+              if (!activeStepGroup && !isExamOrQuiz) {
+                for (const g of stepGroups) {
+                  const gk = keyForGroup(g)
+                  if (blockedGroupKeys.has(gk) || (groupSubmitAttempts.get(gk) ?? 0) >= 6) continue
+                  const wrongIds = g.incorrectFieldIds ?? []
+                  const hasSafeAttempts = g.remainingAttempts === null || g.remainingAttempts >= 2
+                  if (wrongIds.length > 0 && hasSafeAttempts && (groupRetryCounts.get(gk) ?? 0) < 1) {
+                    activeStepGroup = g
+                    stepActionKind = 'retry-incorrect'
+                    break
+                  }
+                }
+              }
+            }
+            const isSubmittingPreFilledGroup = stepActionKind === 'prefilled'
+            const isRetryingIncorrectGroup = stepActionKind === 'retry-incorrect'
+
+            // Focus ONLY on the active question block's fields (empty or incorrect) so a POST reload never wipes
+            // later questions AND the solver gets ONLY this question's clean text + charts!
+            const groupKeyById = new Map(stepGroups.map((g) => [g.groupId, keyForGroup(g)]))
+            const targetFields = activeStepGroup
+              ? stepActionKind === 'empty'
+                ? snapshot.fields.filter((f) => activeStepGroup.unansweredFieldIds.includes(f.id))
+                : stepActionKind === 'retry-incorrect'
+                  ? snapshot.fields.filter((f) => (activeStepGroup.incorrectFieldIds ?? []).includes(f.id))
+                  : []
+              : snapshot.fields.filter((f) => {
+                  if (f.previousWrongValue) return false
+                  if (!f.qGroup) return true
+                  const k = groupKeyById.get(f.qGroup)
+                  return !k || !blockedGroupKeys.has(k)
+                })
+
+            const docSig = `${snapshot.url}|${targetFields.map((f) => `${f.label}:${f.previousWrongValue || ''}`).join('|')}|${
+              activeStepGroup ? keyForGroup(activeStepGroup) : ''
+            }|${stepActionKind}`
+            if (step > 1 && docSig === lastDocSig && targetFields.length === 0 && !isSubmittingPreFilledGroup) {
+              break
+            }
+            lastDocSig = docSig
+
+            let filledThisStep = 0
+            if (targetFields.length > 0) {
+              // Build reload-safe signatures for the active question's target fields
+              const activeGk = activeStepGroup ? keyForGroup(activeStepGroup) : '__page__'
+              const targetSigs = targetFields.map((f, idx) => makeFieldSig(activeGk, f, idx))
+              const allActiveCached =
+                activeStepGroup !== null && targetSigs.every((sig) => solvedAnswerCache.has(sig))
+
+              let solved: SolvedDomAnswer[] = []
+              if (allActiveCached) {
+                // 0 API calls! Re-bind cached answers to this reloaded page's fresh field & radio option IDs
+                for (let fi = 0; fi < targetFields.length; fi++) {
+                  const f = targetFields[fi]
+                  const cached = solvedAnswerCache.get(targetSigs[fi])!
+                  let resolvedValue = cached.value
+                  let resolvedAction = cached.action
+                  if (f.kind === 'radio-group' && resolvedAction === 'check') {
+                    const opts = f.options ?? []
+                    const optMatch =
+                      (cached.radioOptionLabel
+                        ? opts.find((o) => o.label === cached.radioOptionLabel)
+                        : undefined) ??
+                      (typeof cached.radioOptionIdx === 'number' ? opts[cached.radioOptionIdx] : undefined)
+                    if (optMatch) {
+                      resolvedValue = optMatch.id
+                    } else {
+                      resolvedAction = 'skip'
+                      resolvedValue = ''
+                    }
+                  }
+                  solved.push({
+                    id: f.id,
+                    action: resolvedAction,
+                    value: resolvedValue,
+                    label: f.label,
+                    reason: cached.reason
+                  })
+                }
+                this.log(
+                  'info',
+                  `[Autopilot] Using cached batch answer(s) for ${activeStepGroup!.heading.slice(0, 40)} (0 API calls)`
+                )
+              } else {
+                // Batch-solve ALL uncached fields of the current pass (Pass 1 empty OR Pass 2 retries)
+                // in ONE batched API call instead of 1 call per question — 10x fewer calls & virtually zero rate limits!
+                const batchFields: DomPageSnapshot['fields'] = []
+                const batchSigByFieldId = new Map<string, string>()
+                if (activeStepGroup && (stepActionKind === 'empty' || stepActionKind === 'retry-incorrect')) {
+                  for (const g of stepGroups) {
+                    const gk = keyForGroup(g)
+                    if (blockedGroupKeys.has(gk) || (groupSubmitAttempts.get(gk) ?? 0) >= 6) continue
+                    const ids =
+                      stepActionKind === 'empty'
+                        ? g.unansweredFieldIds
+                        : !isExamOrQuiz &&
+                            (g.remainingAttempts === null || g.remainingAttempts >= 2) &&
+                            (groupRetryCounts.get(gk) ?? 0) < 1
+                          ? (g.incorrectFieldIds ?? [])
+                          : []
+                    if (ids.length === 0) continue
+                    const gFields = snapshot.fields.filter((f) => ids.includes(f.id))
+                    for (let gi = 0; gi < gFields.length; gi++) {
+                      const gf = gFields[gi]
+                      const sig = makeFieldSig(gk, gf, gi)
+                      if (!solvedAnswerCache.has(sig)) {
+                        batchFields.push(gf)
+                        batchSigByFieldId.set(gf.id, sig)
+                      }
+                    }
+                  }
+                }
+                const fieldsToSolve = batchFields.length > targetFields.length ? batchFields : targetFields
+                if (fieldsToSolve === targetFields) {
+                  for (let ti = 0; ti < targetFields.length; ti++) {
+                    batchSigByFieldId.set(targetFields[ti].id, targetSigs[ti])
+                  }
+                }
+
+                const solveSnapshot =
+                  fieldsToSolve.length === snapshot.fields.length
+                    ? snapshot
+                    : { ...snapshot, fields: fieldsToSolve }
+
+                taskTotal += targetFields.length
+                item.totalFields = taskTotal
+                this.broadcastMission()
+
+                const stepLabel =
+                  fieldsToSolve.length > targetFields.length
+                    ? `Batch (${fieldsToSolve.length} parts)`
+                    : activeStepGroup
+                      ? activeStepGroup.heading
+                      : step > 1
+                        ? `Step ${step}`
+                        : ''
+
+                this.setStatus('thinking')
+                this.emitOverlay(
+                  'solving',
+                  `Task ${tIdx + 1}/${totalTasks} · Solving ${fieldsToSolve.length} item(s)`,
+                  `${item.title}${stepLabel ? ` · ${stepLabel}` : ''}`,
+                  taskFilled,
+                  taskTotal,
+                  true
+                )
+
+                const voiceProfile = this.voiceStore.getProfile()
+                let hitRateLimit = false
+                const batchSolved = await solveDomSnapshot({
+                  apiKey,
+                  model: settings.model,
+                  context: [
+                    settings.profile,
+                    `Course: ${item.course} — ${item.title}`,
+                    fieldsToSolve.length === targetFields.length && activeStepGroup
+                      ? `Current question section: ${activeStepGroup.heading}`
+                      : ''
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
+                  answerStyle: settings.answerStyle,
+                  writingVoice: voiceProfile,
+                  snapshot: solveSnapshot,
+                  signal: taskSignal,
+                  onRateLimitWait: (sec) => {
+                    hitRateLimit = true
+                    item.note = `Rate limit reached — paused cleanly, resuming in ${sec}s…`
+                    this.broadcastMission()
+                    this.emitHud(`Cooling ${sec}s…`, 'warn')
+                    this.emitOverlay(
+                      'retrying',
+                      `Task ${tIdx + 1}/${totalTasks} · Resuming in ${sec}s`,
+                      `Paused cleanly on ${item.title} — no progress lost`,
+                      taskFilled,
+                      taskTotal,
+                      true
+                    )
+                  }
+                })
+                if (hitRateLimit) {
+                  item.note = undefined
+                  this.broadcastMission()
+                }
+                if (taskSignal.aborted) break
+
+                // Store every batch-solved answer in our reload-safe cache so subsequent questions use 0 API calls!
+                const solveFieldMap = new Map(fieldsToSolve.map((f) => [f.id, f]))
+                for (const ans of batchSolved) {
+                  const sig = batchSigByFieldId.get(ans.id)
+                  const f = solveFieldMap.get(ans.id)
+                  if (!sig || !f) continue
+                  let radioOptionLabel: string | undefined
+                  let radioOptionIdx: number | undefined
+                  if (f.kind === 'radio-group' && ans.action === 'check' && f.options) {
+                    const idx = f.options.findIndex((o) => o.id === ans.value)
+                    if (idx >= 0) {
+                      radioOptionIdx = idx
+                      radioOptionLabel = f.options[idx].label
+                    }
+                  }
+                  solvedAnswerCache.set(sig, {
+                    action: ans.action,
+                    value: ans.value,
+                    label: ans.label,
+                    reason: ans.reason,
+                    radioOptionLabel,
+                    radioOptionIdx
+                  })
+                }
+                const targetIdSet = new Set(targetFields.map((f) => f.id))
+                solved = batchSolved.filter((a) => targetIdSet.has(a.id))
+              }
+
+              if (allActiveCached) {
+                taskTotal += targetFields.length
+                item.totalFields = taskTotal
+                this.broadcastMission()
+              }
+
+              const visual: DomVisualConfig = {
+                speed: speedForPacing,
+                showGlow: settings.showFieldGlow,
+                scrollToField: settings.autoScrollToField,
+                accent: settings.accent
+              }
+
+              this.setStatus('typing')
+              const fieldById = new Map(targetFields.map((f) => [f.id, f]))
+              for (const ans of solved) {
+                if (taskSignal.aborted) break
+                if (!(await waitIfPaused())) break
+                if (ans.action === 'skip') {
+                  taskSkipped += 1
+                  taskItems.push({
+                    label: ans.label,
+                    value: '',
+                    outcome: 'skipped',
+                    reason: ans.reason
+                  })
+                  continue
+                }
+                // Never waste a retry attempt by re-submitting the exact same previous wrong answer!
+                const origField = fieldById.get(ans.id)
+                if (
+                  origField?.previousWrongValue &&
+                  ans.value.trim().toLowerCase() === origField.previousWrongValue.trim().toLowerCase()
+                ) {
+                  taskSkipped += 1
+                  taskItems.push({
+                    label: ans.label,
+                    value: ans.value,
+                    outcome: 'skipped',
+                    reason: 'Matched previous incorrect answer — skipped to save attempt'
+                  })
+                  continue
+                }
+                await waitHumanPause(taskSignal)
+                if (taskSignal.aborted) break
+
+                this.emitOverlay(
+                  'filling',
+                  `Task ${tIdx + 1}/${totalTasks} · Answering (${taskFilled + 1}/${taskTotal})`,
+                  ans.label || item.title,
+                  taskFilled,
+                  taskTotal,
+                  true
+                )
+                const res = await applyBrowserDomAnswerAnimated(activeTab, ans, taskSignal, visual)
+                if (res.ok) {
+                  taskFilled += 1
+                  filledThisStep += 1
+                  item.filledCount = taskFilled
+                  taskItems.push({ label: ans.label, value: res.value, outcome: 'verified' })
+                } else {
+                  taskFailed += 1
+                  taskItems.push({
+                    label: ans.label,
+                    value: res.value,
+                    outcome: 'unverified',
+                    reason: res.reason
+                  })
+                }
+              }
+              this.broadcastMission()
+            }
+
+            // If this page has per-question / per-part submit buttons (answer wall):
+            if (stepGroups.length > 0) {
+              if (!canSubmitSteps) {
+                // Review First mode: NEVER submit, but warn clearly that hidden parts may sit behind the answer wall!
+                pausedAtAnswerWall = true
+                break
+              }
+
+              if (activeStepGroup) {
+                const activeGroupKey = keyForGroup(activeStepGroup)
+                if (filledThisStep > 0 || isSubmittingPreFilledGroup) {
+                  this.emitOverlay(
+                    'filling',
+                    `Task ${tIdx + 1}/${totalTasks} · Submitting ${activeStepGroup.heading}`,
+                    isSubmittingPreFilledGroup
+                      ? `Submitting saved answer via "${activeStepGroup.label}"…`
+                      : `Clicking "${activeStepGroup.label}" & checking for unlocked parts…`,
+                    taskFilled,
+                    taskTotal,
+                    true
+                  )
+                  const qSub = await clickBrowserQuestionSubmit(
+                    activeTab,
+                    activeStepGroup.groupId,
+                    taskSignal
+                  )
+                  if (qSub.ok) {
+                    activeTab = qSub.target
+                    submittedStepsCount += 1
+                    groupSubmitAttempts.set(
+                      activeGroupKey,
+                      (groupSubmitAttempts.get(activeGroupKey) ?? 0) + 1
+                    )
+                    if (isSubmittingPreFilledGroup) {
+                      submittedPreFilledKeys.add(activeGroupKey)
+                    }
+                    if (isRetryingIncorrectGroup) {
+                      retriedIncorrectSteps += 1
+                      groupRetryCounts.set(activeGroupKey, (groupRetryCounts.get(activeGroupKey) ?? 0) + 1)
+                    }
+                    this.log(
+                      'info',
+                      `[Autopilot] Submitted ${activeStepGroup.heading}${
+                        isSubmittingPreFilledGroup
+                          ? ' (saved answer)'
+                          : isRetryingIncorrectGroup
+                            ? ` (self-correction retry #${groupRetryCounts.get(activeGroupKey)})`
+                            : ''
+                      } via "${qSub.label || activeStepGroup.label}" (step #${submittedStepsCount})`
+                    )
+                    await delay(pacing === 'human' ? 1200 : 280, taskSignal)
+                    // Loop immediately so any newly unlocked answer-wall Part B or retry feedback is handled right away!
+                    continue
+                  } else {
+                    blockedGroupKeys.add(activeGroupKey)
+                    continue
+                  }
+                } else {
+                  // No fillable/changed answers for this question block — don't submit unchanged/blank answers!
+                  if (isRetryingIncorrectGroup) {
+                    groupRetryCounts.set(activeGroupKey, 99)
+                  } else {
+                    blockedGroupKeys.add(activeGroupKey)
+                  }
+                  continue
+                }
+              } else {
+                const stillEmpty = stepGroups.filter((g) => g.unansweredFieldIds.length > 0).length
+                const stillUnsub = stepGroups.filter((g) => g.submissionState === 'unsubmitted' && g.filledInputCount > 0).length
+                const stillWrong = stepGroups.filter((g) => (g.incorrectFieldIds?.length ?? 0) > 0).length
+                this.log(
+                  'info',
+                  `[Autopilot] Question loop complete after ${submittedStepsCount} submit(s) (${retriedIncorrectSteps} self-correction retry/retries) — remaining: ${stillEmpty} empty, ${stillUnsub} unsubmitted, ${stillWrong} with incorrect mark.`
+                )
+              }
+            }
+
+            // Universal Observe -> Decide -> Act step progression (multi-page Next Question / final Submit Assignment)
+            const postMap = await captureBrowserUniversalActionMap(activeTab)
+            if (postMap) {
+              const nextDecision = await decideUniversalTaskStep({
+                apiKey,
+                model: settings.model,
+                actionMap: postMap,
+                taskTitle: `${item.course} — ${item.title}`,
+                completionMode: item.completionMode,
+                stage: 'after-solve',
+                unansweredCount: 0,
+                signal: taskSignal,
+                onRateLimitWait: (sec) => {
+                  item.note = `Rate limit reached — paused cleanly, resuming in ${sec}s…`
+                  this.broadcastMission()
+                  this.emitHud(`Cooling ${sec}s…`, 'warn')
+                  this.emitOverlay(
+                    'retrying',
+                    `Task ${tIdx + 1}/${totalTasks} · Resuming in ${sec}s`,
+                    `Paused cleanly on ${item.title}`,
+                    taskFilled,
+                    taskTotal,
+                    true
+                  )
+                }
+              })
+              if (nextDecision.action === 'flag') {
+                item.status = 'flagged'
+                item.note = nextDecision.reason
+                break
+              }
+              if (nextDecision.action === 'click' && nextDecision.elementId) {
+                const clk = await clickBrowserNavElement(activeTab, nextDecision.elementId, taskSignal)
+                if (clk.ok) {
+                  activeTab = { ...activeTab, url: clk.url }
+                  this.log(
+                    'info',
+                    `[Autopilot] Universal agent clicked "${clk.label || nextDecision.elementId}" — ${nextDecision.reason}`
+                  )
+                  if (
+                    item.completionMode === 'fill-and-submit' &&
+                    /submit\s+(assignment|quiz|exam|all)|turn\s+in|finish/i.test(
+                      `${clk.label || ''} ${nextDecision.reason}`
+                    )
+                  ) {
+                    submittedFinal = true
+                  }
+                  await delay(pacing === 'human' ? 1400 : 750, taskSignal)
+                  continue
+                }
+              }
+            }
+
+            // Check if a conditional follow-up field appeared on the same page
+            if (step === 1) {
+              await delay(300, taskSignal)
+              const recheck = await recaptureBrowserDomSnapshot(activeTab)
+              if (recheck && recheck.fields.length > 0) continue
+            }
+            break
+          }
+
+          if (taskSignal.aborted) {
+            item.status = this.skipCurrentTask ? 'skipped' : 'pending'
+            this.broadcastMission()
+            continue
+          }
+
+          if (item.status !== 'flagged') {
+            if (taskFilled === 0 && taskTotal === 0 && submittedStepsCount === 0) {
+              item.status = 'flagged'
+              item.note = openedDedicatedTab
+                ? 'No fillable or unsubmitted questions found on this page — left open in its own tab to check manually.'
+                : 'No fillable or unsubmitted questions found on this page — check manually.'
+            } else if (item.completionMode === 'fill-and-submit' && submittedFinal) {
+              item.status = 'completed'
+              item.note =
+                submittedStepsCount > 0
+                  ? taskFilled > 0
+                    ? `Filled ${taskFilled} answer(s), submitted ${submittedStepsCount} step(s) & finished assignment.`
+                    : `Submitted ${submittedStepsCount} saved question step(s) & finished assignment.`
+                  : `Filled ${taskFilled} answer(s) & submitted.`
+              completedTasks += 1
+            } else if (item.completionMode === 'fill-and-submit') {
+              const fin = await runBrowserStepNavigation(activeTab, 'final-submit')
+              item.status = 'completed'
+              item.note =
+                fin.kind === 'clicked'
+                  ? taskFilled > 0
+                    ? `Submitted ${taskFilled} answer(s) via "${fin.label}".`
+                    : `Submitted ${submittedStepsCount} saved step(s) via "${fin.label}".`
+                  : submittedStepsCount > 0
+                    ? taskFilled > 0
+                      ? `Filled ${taskFilled} answer(s) & submitted ${submittedStepsCount} question step(s).`
+                      : `Submitted ${submittedStepsCount} saved question step(s).`
+                    : `Completed ${taskFilled} answer(s).`
+              completedTasks += 1
+            } else if (pausedAtAnswerWall) {
+              item.status = 'ready-review'
+              item.note = `Filled ${taskFilled} visible answer(s) — paused at answer wall (each part requires submitting to unlock the next). Review in tab, or switch to Step-by-Step / Auto-Submit to unlock all parts.`
+              completedTasks += 1
+            } else if (item.completionMode === 'submit-steps' && submittedStepsCount > 0) {
+              item.status = 'ready-review'
+              item.note =
+                taskFilled > 0
+                  ? `Filled ${taskFilled} answer(s) across ${submittedStepsCount} unlocked step(s) — stopped before final assignment submit.`
+                  : `Submitted ${submittedStepsCount} saved question step(s) — stopped before final assignment submit.`
+              completedTasks += 1
+            } else {
+              item.status = 'ready-review'
+              item.note = openedDedicatedTab
+                ? `Filled ${taskFilled} answer(s) — left open in its own tab for review.`
+                : `Filled ${taskFilled} answer(s) — ready for your review.`
+              completedTasks += 1
+            }
+          }
+
+          this.recordHistory({
+            title: `${item.course} · ${item.title}`,
+            url: item.url,
+            mode: 'html',
+            totalFields: taskTotal,
+            filledCount: taskFilled,
+            failedCount: taskFailed,
+            skippedCount: taskSkipped,
+            durationMs: Date.now() - taskStarted,
+            status: 'completed',
+            items: taskItems
+          })
+          this.broadcastMission()
+        } catch (err) {
+          if (taskSignal.aborted) {
+            item.status = this.skipCurrentTask ? 'skipped' : 'pending'
+          } else {
+            item.status = 'error'
+            item.note = describeError(err, settings.model)
+            this.log('error', `[Autopilot] "${item.title}" failed: ${item.note}`)
+          }
+          this.broadcastMission()
+        } finally {
+          this.currentTaskAbort = null
+        }
+      }
+
+      if (this.mission) {
+        this.mission.currentItemId = null
+        this.mission.status = run.signal.aborted ? 'stopped' : 'completed'
+        this.broadcastMission()
+      }
+
+      if (!run.signal.aborted) {
+        this.log(
+          'success',
+          `Autopilot complete — finished ${completedTasks}/${totalTasks} queued assignment(s).`
+        )
+        this.emitHud(`Done (${completedTasks}/${totalTasks})`, 'success', 4000)
+        this.emitOverlay(
+          'done',
+          `Autopilot done · ${completedTasks}/${totalTasks} tasks`,
+          'Review completed tasks & alerts in AutoFill Studio',
+          completedTasks,
+          totalTasks,
+          false,
+          5000
+        )
+        this.window.show()
+      }
+    } finally {
+      this.currentTaskAbort = null
+      this.missionPaused = false
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  openSettings(): void {
+    this.window.show()
+  }
+
+  stopActiveRun(): void {
+    this.abort('Stopped by user')
+  }
+
+  toggleOverlay(): AutoFillState {
+    const settings = this.store.getSettings()
+    if (settings.operatingMode === 'stealth') return this.getState()
+    if (this.overlay.isVisible()) {
+      this.overlay.dismiss()
+    } else {
+      if (settings.overlayPosition === 'off') {
+        this.store.update({ overlayPosition: 'bottom-center' })
+      }
+      this.overlay.clearDismissed()
+      this.syncOverlayConfig()
+      this.overlay.restore()
+    }
+    return this.getState()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hotkey plumbing
+  // ---------------------------------------------------------------------------
+
+  private registerHotkey(accelerator: string): boolean {
+    try {
+      const ok = globalShortcut.register(accelerator, () => this.onHotkey())
+      if (ok) this.registeredHotkey = accelerator
+      return ok
+    } catch {
+      return false
+    }
+  }
+
+  private unregisterHotkey(): void {
+    if (!this.registeredHotkey) return
+    globalShortcut.unregister(this.registeredHotkey)
+    this.registeredHotkey = null
+  }
+
+  private registerAbortKey(): void {
+    try {
+      globalShortcut.register(ABORT_ACCELERATOR, () => this.abort('Esc pressed'))
+    } catch {
+      // Non-fatal: corner failsafe and the hotkey still abort
+    }
+  }
+
+  private unregisterAbortKey(): void {
+    if (globalShortcut.isRegistered(ABORT_ACCELERATOR)) globalShortcut.unregister(ABORT_ACCELERATOR)
+  }
+
+  private onHotkey(): void {
+    if (this.run) {
+      this.abort('Hotkey pressed again')
+      return
+    }
+    void this.fillScreen()
+  }
+
+  private abort(reason: string): void {
+    if (!this.run) return
+    this.log('warn', `Aborted — ${reason}.`)
+    this.emitHud('Stopped', 'warn', 2000)
+    this.emitOverlay('stopped', 'Stopped', reason, 0, 0, false, 2400)
+    this.run.abort()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Capture → Gemini → type pipeline
+  // ---------------------------------------------------------------------------
+
+  async fillScreen(): Promise<void> {
+    if (this.run) return
+
+    const { key: apiKey } = this.store.getApiKey()
+    const settings = this.store.getSettings()
+
+    if (!apiKey) {
+      this.fail('No API key configured — add one under Appearance.', 'No API key')
+      return
+    }
+
+    const run = new AbortController()
+    this.run = run
+    this.registerAbortKey()
+    this.overlay.clearDismissed()
+
+    // -------------------------------------------------------------------------
+    // Tier 1 (macOS Direct Browser): Direct Webpage HTML/DOM extraction & filling
+    // Reads all visible + off-screen questions & dropdowns directly from the
+    // live tab in Chrome/Safari/Brave/Edge/Arc, locks onto that tab ID,
+    // and verifies every single filled value via DOM read-back.
+    // -------------------------------------------------------------------------
+    if (process.platform === 'darwin') {
+      try {
+        this.setStatus('capturing')
+        this.emitHud('Reading HTML…', 'working')
+        this.emitOverlay('reading', 'Connecting to browser…', 'Checking live webpage HTML', 0, 0, true)
+        const domResult = await captureBrowserDomSnapshot()
+        if (run.signal.aborted) {
+          this.unregisterAbortKey()
+          this.run = null
+          this.setStatus(this.listening ? 'listening' : 'idle')
+          return
+        }
+
+        if (domResult.ok) {
+          const { snapshot } = domResult
+          if (snapshot.fields.length > 3) {
+            await this.runDomFill(snapshot, apiKey, settings, run)
+            return
+          }
+          const captured = await captureExternalPortalScout(snapshot.target)
+          if (captured && looksLikePortalDashboard(snapshot, captured.scout)) {
+            this.unregisterAbortKey()
+            this.run = null
+            const hasMappedDestinations = this.courseMap
+              .list()
+              .some(
+                (c) =>
+                  c.enabled &&
+                  c.location !== 'dashboard' &&
+                  c.location !== 'in-person' &&
+                  Boolean(c.workUrl)
+              )
+            if (hasMappedDestinations) {
+              await this.runDailySweep()
+            } else {
+              await this.scanPortal(captured)
+            }
+            return
+          }
+          if (snapshot.fields.length > 0 || snapshot.totalControlsOnPage > 0) {
+            await this.runDomFill(snapshot, apiKey, settings, run)
+            return
+          }
+          this.log(
+            'info',
+            `HTML mode (${snapshot.target.appName}) found 0 standard DOM inputs — falling back to screenshot mode.`
+          )
+        } else if (
+          domResult.reason === 'js-apple-events-disabled' ||
+          domResult.reason === 'automation-denied'
+        ) {
+          this.log('warn', `${domResult.message} Falling back to screenshot mode.`)
+        }
+      } catch (error) {
+        if (run.signal.aborted) {
+          this.unregisterAbortKey()
+          this.run = null
+          this.setStatus(this.listening ? 'listening' : 'idle')
+          return
+        }
+        this.log(
+          'warn',
+          `HTML mode unavailable (${error instanceof Error ? error.message : String(error)}) — falling back to screenshot mode.`
+        )
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Mode 2 (Fallback): Screenshot + Auto-Scroll with stale-screen guard
+    // -------------------------------------------------------------------------
+    if (!isInputAutomationSupported()) {
+      this.unregisterAbortKey()
+      this.run = null
+      this.fail(`Typing automation isn't supported on ${process.platform}.`, 'Unsupported')
+      return
+    }
+    if (process.platform === 'darwin' && !systemPreferences.isTrustedAccessibilityClient(false)) {
+      this.unregisterAbortKey()
+      this.run = null
+      systemPreferences.isTrustedAccessibilityClient(true)
+      this.refreshPermissions()
+      this.fail(
+        'Grant Accessibility permission (System Settings → Privacy & Security), then retry.',
+        'Need access'
+      )
+      return
+    }
+
+    const hideWindow = settings.hideWindowWhileFilling && this.window.isVisible()
+    const maxPasses = settings.autoScrollFullPage ? MAX_SCROLL_PASSES : 1
+
+    const captureFull = async (fingerprintOnly = false): Promise<PrimaryScreenCapture> => {
+      const display = screen.getPrimaryDisplay()
+      const scale = Math.min(1, CAPTURE_MAX_EDGE / Math.max(display.size.width, display.size.height))
+      return capturePrimaryScreen({
+        maxWidth: Math.round(display.size.width * scale),
+        maxHeight: Math.round(display.size.height * scale),
+        jpegQuality: 85,
+        fingerprintOnly
+      })
+    }
+
+    try {
+      // 1. Initial capture
+      this.setStatus('capturing')
+      this.emitHud('Scanning…', 'working')
+      this.emitOverlay('reading', 'Scanning screen…', 'Preparing full-page capture', 0, 0, true)
+      this.log(
+        'info',
+        settings.autoScrollFullPage
+          ? 'Starting full-page AutoFill sweep (move mouse to a corner or press Esc to abort)…'
+          : 'Capturing primary screen…'
+      )
+      if (hideWindow) {
+        this.window.hide()
+        await delay(HIDE_SETTLE_MS, run.signal)
+        if (run.signal.aborted) return
+      }
+
+      // If full-page sweep is enabled, scroll all the way to the top of the webpage first
+      // so the user never has to manually start at the top to avoid missing earlier questions.
+      if (settings.autoScrollFullPage) {
+        const topOutcome = await this.scrollToPageTop(run.signal)
+        if (topOutcome === 'failsafe') {
+          this.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
+          this.emitHud('Stopped', 'warn', 2000)
+          return
+        }
+        if (topOutcome === 'cancelled' || run.signal.aborted) return
+      }
+
+      this.setStatus('capturing')
+      this.emitHud('Scanning…', 'working')
+      this.emitOverlay('reading', 'Capturing screen…', 'Section 1 snapshot', 0, 0, true)
+      let currentCapture = await captureFull()
+      if (run.signal.aborted) return
+
+      const pageMemory: string[] = []
+      const runStarted = Date.now()
+      const runItems: AutoFillRunItem[] = []
+      let totalAnswered = 0
+      let totalSkipped = 0
+      let passesRun = 0
+      let hitFailsafe = false
+
+      for (let pass = 1; pass <= maxPasses; pass++) {
+        passesRun = pass
+        const passPrefix = settings.autoScrollFullPage ? `[Section ${pass}] ` : ''
+
+        // 2. Analyze single current screenshot with Gemini (single-image grounding gives best box_2d accuracy)
+        this.setStatus('thinking')
+        this.emitHud(pass > 1 ? `Working (p${pass})…` : 'Working…', 'working')
+        this.emitOverlay(
+          'solving',
+          pass > 1 ? `Analyzing section ${pass}…` : 'Analyzing screen…',
+          totalAnswered > 0 ? `${totalAnswered} answered so far` : engineTierLabel(settings.model),
+          totalAnswered,
+          0,
+          true
+        )
+        this.log('info', `${passPrefix}Analyzing ${currentCapture.width}×${currentCapture.height} (${engineTierLabel(settings.model)})…`)
+        const started = Date.now()
+        const { block: voiceBlock } = buildWritingVoiceBlock(
+          this.voiceStore.getProfile(),
+          pageMemory.join('\n') || settings.profile
+        )
+        const { fields, pageContext } = await this.detectWithRetry(
+          {
+            apiKey,
+            model: settings.model,
+            context: settings.profile,
+            answerStyle: settings.answerStyle,
+            writingVoiceBlock: voiceBlock,
+            earlierPageContext: pageMemory.join('\n---\n'),
+            imageBase64: currentCapture.imageBase64,
+            signal: run.signal
+          },
+          pass
+        )
+        if (run.signal.aborted) return
+
+        if (pageContext) {
+          pageMemory.push(pageContext)
+          while (pageMemory.join('\n---\n').length > MAX_PAGE_MEMORY_CHARS && pageMemory.length > 1) {
+            pageMemory.shift()
+          }
+        }
+
+        this.log(
+          'info',
+          `${passPrefix}Found ${fields.length} field(s) in ${((Date.now() - started) / 1000).toFixed(1)}s.`
+        )
+
+        const actionable = fields.filter((f) => f.action !== 'skip')
+        for (const field of fields) {
+          if (field.action === 'skip') {
+            totalSkipped += 1
+            runItems.push({ label: field.label, value: '', outcome: 'skipped', reason: field.reason })
+            this.log('info', `${passPrefix}Skip "${field.label}"${field.reason ? ` — ${field.reason}` : ''}`)
+          }
+        }
+
+        // 3. Click & type all answers visible in this viewport (with stale-screen / tab-change guard)
+        if (actionable.length > 0) {
+          // Use identical capture dimensions as currentCapture so unchanged pixels have ~0.0% diff
+          const preFillFp = (await captureFull(true)).fingerprint
+          if (run.signal.aborted) break
+
+          const stale = fingerprintDiff(currentCapture.fingerprint, preFillFp)
+          if (
+            stale.mad >= STALE_SCREEN_MAD_THRESHOLD ||
+            stale.changedRatio >= STALE_SCREEN_CHANGED_RATIO_THRESHOLD
+          ) {
+            hitFailsafe = true
+            this.log(
+              'warn',
+              `Screen/tab changed while thinking (mad=${stale.mad.toFixed(1)}, changed=${(stale.changedRatio * 100).toFixed(1)}%) — stopped to avoid clicking the wrong place.`
+            )
+            this.emitHud('Tab changed', 'warn', 3000)
+            this.emitOverlay('stopped', 'Screen changed', 'Stopped safely to avoid clicking wrong tab', totalAnswered, 0, false, 3000)
+            break
+          }
+
+          const { steps, screenRect } = this.toFillSteps(actionable, currentCapture.display)
+          this.setStatus('typing')
+          this.emitHud(`Answering 1/${steps.length}`, 'working')
+          this.emitOverlay('filling', `Filling section ${pass}`, actionable[0]?.label ?? '', 0, steps.length, true)
+          this.log('info', `${passPrefix}Filling ${steps.length} answer(s)…`)
+
+          const outcome = await runFillSteps({
+            steps,
+            screen: screenRect,
+            signal: run.signal,
+            startDelayMs: pass === 1 ? 750 : 200,
+            onStepStart: (index) => {
+              this.emitHud(`Answering ${index + 1}/${steps.length}`, 'working')
+              this.emitOverlay(
+                'filling',
+                `Filling section ${pass}`,
+                actionable[index]?.label ?? '',
+                index,
+                steps.length,
+                true
+              )
+            },
+            onStepDone: (index) => {
+              const step = steps[index]
+              const field = actionable[index]
+              if (!step || !field) return
+              totalAnswered += 1
+              runItems.push({ label: field.label, value: field.value || 'clicked', outcome: 'verified' })
+              this.log(
+                'success',
+                field.action === 'click'
+                  ? `Clicked "${field.label}"${field.value ? ` → ${preview(field.value)}` : ''}`
+                  : `Typed "${field.label}": ${preview(field.value)}`
+              )
+            }
+          })
+
+          if (outcome === 'failsafe') {
+            hitFailsafe = true
+            this.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
+            this.emitHud('Stopped', 'warn', 2000)
+            break
+          }
+          if (outcome === 'cancelled' || run.signal.aborted) break
+        }
+
+        // 4. Scroll down to the next section of the webpage; physical viewport diff detects the true bottom
+        if (!settings.autoScrollFullPage || pass >= maxPasses) break
+
+        // Grab a post-fill fingerprint at identical capture dimensions right before scrolling
+        const preScrollFp =
+          actionable.length > 0 ? (await captureFull(true)).fingerprint : currentCapture.fingerprint
+        if (run.signal.aborted) break
+
+        // Try scrolling at primary anchor (center), and if the screen didn't move, confirm with a
+        // second scroll at an alternate anchor (in case center was over a non-scrollable widget)
+        const anchors: Array<{ xFrac: number; yFrac: number; scale: number }> = [
+          { xFrac: 0.5, yFrac: 0.55, scale: 1.0 },
+          { xFrac: 0.25, yFrac: 0.5, scale: 1.35 }
+        ]
+
+        let nextCapture: PrimaryScreenCapture | null = null
+        for (const anchor of anchors) {
+          this.setStatus('scrolling')
+          this.emitHud(totalAnswered > 0 ? `Scroll (${totalAnswered})…` : 'Scrolling…', 'working')
+          this.emitOverlay(
+            'scrolling',
+            `Moving to section ${pass + 1}…`,
+            totalAnswered > 0 ? `${totalAnswered} answered so far` : 'Advancing down the page',
+            totalAnswered,
+            0,
+            true
+          )
+          const { scrollPoint, screenRect, deltaPx } = this.toScrollTarget(
+            currentCapture.display,
+            anchor.xFrac,
+            anchor.yFrac,
+            anchor.scale
+          )
+          const scrollOutcome = await scrollPageDown({
+            x: scrollPoint.x,
+            y: scrollPoint.y,
+            deltaPx,
+            screen: screenRect,
+            signal: run.signal
+          })
+          if (scrollOutcome === 'failsafe') {
+            hitFailsafe = true
+            this.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
+            this.emitHud('Stopped', 'warn', 2000)
+            break
+          }
+          if (scrollOutcome === 'cancelled' || run.signal.aborted) break
+
+          await delay(SCROLL_SETTLE_MS, run.signal)
+          if (run.signal.aborted) break
+
+          this.setStatus('capturing')
+          this.emitHud('Scanning…', 'working')
+          this.emitOverlay(
+            'reading',
+            `Scanning section ${pass + 1}…`,
+            totalAnswered > 0 ? `${totalAnswered} answered so far` : 'Capturing next viewport',
+            totalAnswered,
+            0,
+            true
+          )
+          const candidate = await captureFull()
+          if (run.signal.aborted) break
+
+          const { mad, changedRatio } = fingerprintDiff(preScrollFp, candidate.fingerprint)
+          const moved =
+            mad >= END_OF_PAGE_MAD_THRESHOLD || changedRatio >= END_OF_PAGE_CHANGED_RATIO_THRESHOLD
+          if (moved) {
+            nextCapture = candidate
+            break
+          }
+          this.log(
+            'info',
+            `${passPrefix}Scroll check: minimal change (mad=${mad.toFixed(2)}, changed=${(changedRatio * 100).toFixed(2)}%)`
+          )
+        }
+
+        if (hitFailsafe || run.signal.aborted) break
+        if (!nextCapture) {
+          this.log('info', 'Reached the bottom of the webpage.')
+          break
+        }
+
+        currentCapture = nextCapture
+      }
+
+      if (!hitFailsafe && !run.signal.aborted) {
+        this.recordHistory({
+          title: 'Screen Capture Fill',
+          url: '',
+          mode: 'screenshot',
+          totalFields: totalAnswered + totalSkipped,
+          filledCount: totalAnswered,
+          failedCount: 0,
+          skippedCount: totalSkipped,
+          durationMs: Date.now() - runStarted,
+          status: 'completed',
+          items: runItems
+        })
+        if (totalAnswered > 0) {
+          this.log(
+            'success',
+            `Done — answered ${totalAnswered} field(s)${passesRun > 1 ? ` across ${passesRun} page sections` : ''}.`
+          )
+          this.emitHud(`Done (${totalAnswered})`, 'success', 3000)
+          this.emitOverlay('done', `Completed · ${totalAnswered} filled`, `Across ${passesRun} screen section(s)`, totalAnswered, totalAnswered, false, 4000)
+        } else {
+          this.log('warn', 'No unanswered fields detected on this webpage.')
+          this.emitHud('No fields', 'warn', 2500)
+          this.emitOverlay('stopped', 'No unanswered fields found', 'Everything visible appears filled', 0, 0, false, 3000)
+        }
+      }
+    } catch (error) {
+      if (run.signal.aborted) return
+      this.fail(describeError(error, settings.model), shortHudError(error))
+      return
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (hideWindow) this.window.showInactive()
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  private async runDomFill(
+    snapshot: DomPageSnapshot,
+    apiKey: string,
+    settings: ReturnType<AutoFillConfigStore['getSettings']>,
+    run: AbortController
+  ): Promise<void> {
+    const runStarted = Date.now()
+    const runItems: AutoFillRunItem[] = []
+    const visual: DomVisualConfig = {
+      speed: settings.fillSpeed,
+      showGlow: settings.showFieldGlow,
+      scrollToField: settings.autoScrollToField,
+      accent: settings.accent
+    }
+
+    try {
+      const figNote =
+        snapshot.figures.length > 0 ? `, ${snapshot.figures.length} figure(s)` : ''
+      this.log(
+        'info',
+        `HTML mode (${snapshot.target.appName}): ${snapshot.fields.length} unanswered field(s)${figNote}, ${snapshot.alreadyAnsweredCount} already answered on "${snapshot.title || snapshot.url}".`
+      )
+
+      if (snapshot.fields.length === 0) {
+        this.log('info', 'All fields on this webpage are already answered.')
+        this.emitHud('All filled', 'success', 2500)
+        this.emitOverlay(
+          'done',
+          'All fields already answered',
+          snapshot.title || snapshot.url,
+          snapshot.alreadyAnsweredCount,
+          snapshot.alreadyAnsweredCount,
+          false,
+          3000
+        )
+        return
+      }
+
+      let activeSnapshot = snapshot
+      let totalTarget = snapshot.fields.length
+      let totalFilled = 0
+      let totalFailed = 0
+      let totalSkipped = 0
+      const skippedLabels = new Set<string>()
+      const maxDomPasses = 2
+
+      for (let domPass = 1; domPass <= maxDomPasses; domPass++) {
+        if (run.signal.aborted) return
+        if (activeSnapshot.fields.length === 0) break
+
+        const labelById = new Map(activeSnapshot.fields.map((f) => [f.id, f.label]))
+        const passPrefix = domPass > 1 ? `[Verify pass ${domPass}] ` : ''
+        let filledThisPass = 0
+
+        const readyBatches = new Map<number, SolvedDomAnswer[]>()
+        let nextBatchToAnimate = 1
+        let drainPromise: Promise<void> = Promise.resolve()
+
+        const animateSingleBatch = async (
+          batchIndex: number,
+          totalBatches: number,
+          solved: SolvedDomAnswer[]
+        ): Promise<void> => {
+          for (const item of solved) {
+            if (run.signal.aborted) return
+            if (item.action === 'skip') {
+              totalSkipped += 1
+              skippedLabels.add(item.label)
+              runItems.push({ label: item.label, value: '', outcome: 'skipped', reason: item.reason })
+              this.log(
+                'info',
+                `${passPrefix}[Batch ${batchIndex}/${totalBatches}] Skip "${item.label}"${item.reason ? ` — ${item.reason}` : ''}`
+              )
+              continue
+            }
+
+            const lbl = labelById.get(item.id) ?? item.label
+            this.setStatus('typing')
+            this.emitHud(`Filling ${totalFilled + 1}/${totalTarget}`, 'working')
+            this.emitOverlay(
+              'filling',
+              `Filling · ${snapshot.target.appName}`,
+              `${lbl}${item.value ? ` → ${preview(item.value)}` : ''}`,
+              totalFilled,
+              totalTarget,
+              true
+            )
+
+            const result = await applyBrowserDomAnswerAnimated(
+              activeSnapshot.target,
+              item,
+              run.signal,
+              visual
+            )
+            if (run.signal.aborted) return
+
+            if (result.ok) {
+              totalFilled += 1
+              filledThisPass += 1
+              runItems.push({ label: lbl, value: result.value, outcome: 'verified' })
+              this.log('success', `Verified "${lbl}" → ${preview(result.value)}`)
+            } else {
+              totalFailed += 1
+              runItems.push({
+                label: lbl,
+                value: '',
+                outcome: 'unverified',
+                reason: result.reason || 'Failed'
+              })
+              this.log('warn', `Unverified "${lbl}" — ${result.reason || 'Failed'}`)
+            }
+            this.emitHud(`Filled ${totalFilled}/${totalTarget}`, 'working')
+            this.emitOverlay(
+              'filling',
+              `Filling · ${snapshot.target.appName}`,
+              `${lbl} → ${preview(result.value || item.value)}`,
+              totalFilled,
+              totalTarget,
+              true
+            )
+          }
+        }
+
+        const scheduleDrain = (totalBatches: number): void => {
+          drainPromise = drainPromise.then(async () => {
+            while (!run.signal.aborted && readyBatches.has(nextBatchToAnimate)) {
+              const batch = readyBatches.get(nextBatchToAnimate)!
+              readyBatches.delete(nextBatchToAnimate)
+              const idx = nextBatchToAnimate++
+              await animateSingleBatch(idx, totalBatches, batch)
+            }
+          })
+        }
+
+        this.setStatus('thinking')
+        const voiceProfile = this.voiceStore.getProfile()
+        await solveDomSnapshot({
+          apiKey,
+          model: settings.model,
+          context: settings.profile,
+          answerStyle: settings.answerStyle,
+          writingVoice: voiceProfile,
+          snapshot: activeSnapshot,
+          signal: run.signal,
+          onChunkStart: ({ chunkIndex, totalChunks, chunkFields }) => {
+            if (totalFilled === 0) {
+              this.setStatus('thinking')
+              const hudLabel =
+                domPass > 1
+                  ? 'Re-checking…'
+                  : totalChunks > 1
+                    ? `Solving ${chunkIndex}/${totalChunks}…`
+                    : 'Solving HTML…'
+              this.emitHud(hudLabel, 'working')
+              this.emitOverlay(
+                'solving',
+                domPass > 1 ? 'Checking follow-up fields…' : `Solving ${totalTarget} fields…`,
+                `${snapshot.title || snapshot.url} · Batch ${chunkIndex}/${totalChunks}`,
+                totalFilled,
+                totalTarget,
+                true
+              )
+            }
+            this.log(
+              'info',
+              `${passPrefix}[Batch ${chunkIndex}/${totalChunks}] Solving ${chunkFields} field(s) (${engineTierLabel(settings.model)})…`
+            )
+          },
+          onChunkRetry: (attempt, total) => {
+            this.log('warn', `Solver busy — retrying (${attempt}/${total})…`)
+            if (totalFilled === 0) {
+              this.emitHud(`Retrying (${attempt}/${total})…`, 'warn')
+              this.emitOverlay(
+                'retrying',
+                `High load — retrying (${attempt}/${total})`,
+                'Switching to backup solver automatically…',
+                totalFilled,
+                totalTarget,
+                true
+              )
+            }
+          },
+          onRateLimitWait: (sec) => {
+            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitOverlay(
+              'retrying',
+              `Rate limit · resuming in ${sec}s`,
+              'Paused cleanly on current question — progress preserved',
+              totalFilled,
+              totalTarget,
+              true
+            )
+          },
+          onChunkSolved: (solved, { chunkIndex, totalChunks }) => {
+            if (run.signal.aborted) return
+            readyBatches.set(chunkIndex, solved)
+            scheduleDrain(totalChunks)
+          }
+        })
+
+        await drainPromise
+
+        if (run.signal.aborted || domPass >= maxDomPasses || filledThisPass === 0) break
+
+        // Quick re-scan on the locked tab to catch any dynamically revealed or missed fields
+        await delay(250, run.signal)
+        if (run.signal.aborted) return
+        const refreshed = await recaptureBrowserDomSnapshot(snapshot.target)
+        if (!refreshed || refreshed.fields.length === 0) break
+        const genuinelyRemaining = refreshed.fields.filter((f) => !skippedLabels.has(f.label))
+        if (genuinelyRemaining.length === 0) break
+        totalTarget += genuinelyRemaining.length
+        this.log(
+          'info',
+          `Re-scan found ${genuinelyRemaining.length} remaining unanswered field(s) — running pass ${domPass + 1}…`
+        )
+        activeSnapshot = { ...refreshed, fields: genuinelyRemaining }
+      }
+
+      if (run.signal.aborted) {
+        this.recordHistory({
+          title: snapshot.title || snapshot.url,
+          url: snapshot.url,
+          mode: 'html',
+          totalFields: totalTarget,
+          filledCount: totalFilled,
+          failedCount: totalFailed,
+          skippedCount: totalSkipped,
+          durationMs: Date.now() - runStarted,
+          status: 'stopped',
+          items: runItems
+        })
+        return
+      }
+
+      this.recordHistory({
+        title: snapshot.title || snapshot.url,
+        url: snapshot.url,
+        mode: 'html',
+        totalFields: totalTarget,
+        filledCount: totalFilled,
+        failedCount: totalFailed,
+        skippedCount: totalSkipped,
+        durationMs: Date.now() - runStarted,
+        status: 'completed',
+        items: runItems
+      })
+
+      if (totalFilled > 0) {
+        const extra = [
+          totalFailed > 0 ? `${totalFailed} unverified` : '',
+          totalSkipped > 0 ? `${totalSkipped} skipped` : ''
+        ]
+          .filter(Boolean)
+          .join(', ')
+        this.log(
+          'success',
+          `Done (HTML mode) — verified ${totalFilled}/${totalTarget} field(s)${extra ? ` (${extra})` : ''}.`
+        )
+        this.emitHud(`Done (${totalFilled})`, 'success', 3500)
+        this.emitOverlay(
+          'done',
+          `Done · ${totalFilled} verified`,
+          `${snapshot.title || snapshot.url} · ${((Date.now() - runStarted) / 1000).toFixed(1)}s`,
+          totalFilled,
+          totalFilled,
+          false,
+          4500
+        )
+      } else {
+        this.log('warn', 'No fields could be verified/filled on this webpage.')
+        this.emitHud('No fields', 'warn', 2500)
+        this.emitOverlay('stopped', 'No fields filled', snapshot.title || snapshot.url, 0, 0, false, 3000)
+      }
+    } catch (error) {
+      if (run.signal.aborted) return
+      const errMsg = describeError(error, settings.model)
+      this.recordHistory({
+        title: snapshot.title || snapshot.url,
+        url: snapshot.url,
+        mode: 'html',
+        totalFields: snapshot.fields.length,
+        filledCount: 0,
+        failedCount: 0,
+        skippedCount: 0,
+        durationMs: Date.now() - runStarted,
+        status: 'error',
+        error: errMsg,
+        items: runItems
+      })
+      this.fail(errMsg, shortHudError(error))
+    } finally {
+      this.unregisterAbortKey()
+      this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  private async detectWithRetry(
+    params: Parameters<typeof detectFormFields>[0],
+    pass: number
+  ): ReturnType<typeof detectFormFields> {
+    let attempt = 0
+    let rateLimitWaits = 0
+    let activeModel = params.model
+    while (true) {
+      try {
+        return await detectFormFields({ ...params, model: activeModel })
+      } catch (error) {
+        if (params.signal.aborted) throw error
+
+        if (isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
+          const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
+          this.log(
+            'warn',
+            `Rate limit reached — pausing cleanly for ${Math.ceil(waitMs / 1000)}s before continuing section ${pass}…`
+          )
+          await waitWithCountdown(waitMs, params.signal, (sec) => {
+            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitOverlay(
+              'retrying',
+              `Rate limit · resuming in ${sec}s`,
+              `Paused cleanly on section ${pass} — will continue automatically`,
+              0,
+              0,
+              true
+            )
+          })
+          if (params.signal.aborted) throw error
+          continue
+        }
+
+        if (!isTransientOverload(error) || attempt >= OVERLOAD_RETRY_DELAYS_MS.length) {
+          throw error
+        }
+        const waitMs = OVERLOAD_RETRY_DELAYS_MS[attempt++]
+        // If a heavier engine stalled or returned 503, switch to Turbo Engine on retry
+        if (activeModel !== FALLBACK_FAST_MODEL) {
+          this.log('warn', `${engineTierLabel(activeModel)} busy — retrying with Turbo Engine…`)
+          activeModel = FALLBACK_FAST_MODEL
+        } else {
+          this.log('warn', `Solver busy — retrying in ${(waitMs / 1000).toFixed(1)}s…`)
+        }
+        this.emitHud(`Retrying (${attempt}/${OVERLOAD_RETRY_DELAYS_MS.length})…`, 'warn')
+        this.emitOverlay(
+          'retrying',
+          `High load — retry ${attempt}/${OVERLOAD_RETRY_DELAYS_MS.length}`,
+          `Waiting ${(waitMs / 1000).toFixed(1)}s before retrying section ${pass}…`,
+          0,
+          0,
+          true
+        )
+        await delay(waitMs, params.signal)
+        if (params.signal.aborted) throw error
+        this.emitHud(pass > 1 ? `Working (p${pass})…` : 'Working…', 'working')
+        this.emitOverlay(
+          'solving',
+          pass > 1 ? `Analyzing section ${pass}…` : 'Analyzing screen…',
+          `Retrying with ${engineTierLabel(activeModel)}`,
+          0,
+          0,
+          true
+        )
+      }
+    }
+  }
+
+  /** Convert Gemini's normalized [ymin, xmin, ymax, xmax] boxes into OS click coordinates */
+  private toFillSteps(fields: DetectedField[], display: Display): { steps: FillStep[]; screenRect: ScreenRect } {
+    const { bounds } = display
+
+    const toInputPoint = (x: number, y: number): { x: number; y: number } =>
+      // Windows SendInput/SetCursorPos run DPI-aware, i.e. physical pixels; macOS CG uses points (= DIPs)
+      process.platform === 'win32' ? screen.dipToScreenPoint({ x, y }) : { x, y }
+
+    const steps = fields.map<FillStep>((field) => {
+      const [ymin, xmin, ymax, xmax] = field.box
+      const dipX = bounds.x + ((xmin + xmax) / 2 / 1000) * bounds.width
+      const dipY = bounds.y + ((ymin + ymax) / 2 / 1000) * bounds.height
+      const point = toInputPoint(dipX, dipY)
+      return {
+        label: field.label,
+        x: point.x,
+        y: point.y,
+        text: field.action === 'type' ? field.value : null,
+        multiline: field.fieldType === 'textarea'
+      }
+    })
+
+    const screenRect =
+      process.platform === 'win32'
+        ? screen.dipToScreenRect(null, bounds)
+        : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+
+    return { steps, screenRect }
+  }
+
+  private async scrollToPageTop(signal: AbortSignal): Promise<'completed' | 'failsafe' | 'cancelled'> {
+    const display = screen.getPrimaryDisplay()
+    const maxUpSweeps = 35
+    let prevFp = (
+      await capturePrimaryScreen({ maxWidth: 640, maxHeight: 360, fingerprintOnly: true })
+    ).fingerprint
+    if (signal.aborted) return 'cancelled'
+
+    let movedAny = false
+    for (let i = 0; i < maxUpSweeps; i++) {
+      this.setStatus('scrolling')
+      this.emitHud('To top…', 'working')
+      this.emitOverlay('scrolling', 'Scrolling to top…', 'Checking from the beginning of the page', 0, 0, true)
+      const { scrollPoint, screenRect } = this.toScrollTarget(display, 0.5, 0.55, 1.0)
+      const outcome = await scrollPageUp({
+        x: scrollPoint.x,
+        y: scrollPoint.y,
+        deltaPx: Math.round(display.bounds.height * 1.15),
+        screen: screenRect,
+        signal
+      })
+      if (outcome !== 'completed') return outcome
+
+      await delay(200, signal)
+      if (signal.aborted) return 'cancelled'
+
+      const nextFp = (
+        await capturePrimaryScreen({ maxWidth: 640, maxHeight: 360, fingerprintOnly: true })
+      ).fingerprint
+      if (signal.aborted) return 'cancelled'
+
+      const { mad, changedRatio } = fingerprintDiff(prevFp, nextFp)
+      const moved =
+        mad >= END_OF_PAGE_MAD_THRESHOLD || changedRatio >= END_OF_PAGE_CHANGED_RATIO_THRESHOLD
+      if (!moved) {
+        if (movedAny) this.log('info', 'Scrolled to top of webpage — starting full-page sweep.')
+        return 'completed'
+      }
+      movedAny = true
+      prevFp = nextFp
+    }
+
+    return 'completed'
+  }
+
+  private toScrollTarget(
+    display: Display,
+    xFrac = 0.5,
+    yFrac = 0.55,
+    scale = 1.0
+  ): {
+    scrollPoint: { x: number; y: number }
+    screenRect: ScreenRect
+    deltaPx: number
+  } {
+    const { bounds } = display
+    const dipX = bounds.x + bounds.width * xFrac
+    const dipY = bounds.y + bounds.height * yFrac
+    const scrollPoint =
+      process.platform === 'win32' ? screen.dipToScreenPoint({ x: dipX, y: dipY }) : { x: dipX, y: dipY }
+    const screenRect =
+      process.platform === 'win32'
+        ? screen.dipToScreenRect(null, bounds)
+        : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+    return {
+      scrollPoint,
+      screenRect,
+      deltaPx: Math.round(bounds.height * VIEWPORT_SCROLL_FRACTION * scale)
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Status + log
+  // ---------------------------------------------------------------------------
+
+  private fail(message: string, hudLabel = 'Failed'): void {
+    this.log('error', message)
+    this.setStatus('error')
+    this.emitHud(hudLabel, 'error', 4500)
+    this.emitOverlay('error', hudLabel, message, 0, 0, false, 4500)
+    // Fall back to the resting state after a moment so the pill doesn't stay red forever
+    setTimeout(() => {
+      if (this.status === 'error' && !this.run) this.setStatus(this.listening ? 'listening' : 'idle')
+    }, 4000)
+  }
+
+  private recordHistory(entry: Omit<AutoFillRunRecord, 'id' | 'timestamp'>): void {
+    const record: AutoFillRunRecord = {
+      id: this.nextRunId++,
+      timestamp: Date.now(),
+      ...entry
+    }
+    this.history.unshift(record)
+    if (this.history.length > MAX_HISTORY_ENTRIES) {
+      this.history.length = MAX_HISTORY_ENTRIES
+    }
+    this.window.send(AUTOFILL_CHANNELS.HISTORY, [...this.history])
+  }
+
+  private emitOverlay(
+    stage: AutoFillOverlayState['stage'],
+    title: string,
+    detail: string,
+    completed: number,
+    total: number,
+    running: boolean,
+    autoHideMs?: number
+  ): void {
+    const settings = this.store.getSettings()
+    if (settings.operatingMode === 'stealth') return
+    this.overlay.update(
+      {
+        stage,
+        title,
+        detail,
+        completed,
+        total,
+        accent: settings.accent,
+        theme: settings.theme,
+        running
+      },
+      autoHideMs
+    )
+  }
+
+  private clearHudTimer(): void {
+    if (this.hudClearTimer) {
+      clearTimeout(this.hudClearTimer)
+      this.hudClearTimer = null
+    }
+  }
+
+  private emitHud(text: string | null, tone?: HudActivityTone, autoClearMs?: number): void {
+    this.clearHudTimer()
+    const settings = this.store.getSettings()
+    // Only send Assignment status into the Stealth bookmark strip if Both modes are active
+    if (settings.operatingMode !== 'assignment') {
+      this.onHudActivity?.(text ? { text, tone } : { text: null })
+    }
+    if (text && autoClearMs) {
+      this.hudClearTimer = setTimeout(() => {
+        this.hudClearTimer = null
+        if (this.store.getSettings().operatingMode !== 'assignment') {
+          this.onHudActivity?.({ text: null })
+        }
+      }, autoClearMs)
+    }
+  }
+
+  private setStatus(status: AutoFillStatus): void {
+    this.status = status
+    const payload: AutoFillStatusPayload = { status, running: this.run !== null }
+    this.window.send(AUTOFILL_CHANNELS.STATUS, payload)
+  }
+
+  private log(level: AutoFillLogLevel, message: string): void {
+    const entry: AutoFillLogEntry = { id: this.nextLogId++, timestamp: Date.now(), level, message }
+    this.logs.push(entry)
+    if (this.logs.length > MAX_LOG_ENTRIES) this.logs.splice(0, this.logs.length - MAX_LOG_ENTRIES)
+    this.window.send(AUTOFILL_CHANNELS.LOG, entry)
+    console.log(`[AutoFill] ${level.toUpperCase()} ${message}`)
+  }
+}
+
+function describeError(error: unknown, model: string): string {
+  const tier = engineTierLabel(model)
+  const raw = error instanceof Error ? error.message : String(error)
+  const lower = raw.toLowerCase()
+  if ((error instanceof Error && error.name === 'TimeoutError') || lower.includes('timed out') || lower.includes('timeout')) {
+    return `${tier} timed out — retry or switch solver profile under Appearance.`
+  }
+  if (lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
+    return 'API key was rejected — check your key under Appearance.'
+  }
+  if (lower.includes('404') || (lower.includes('model') && lower.includes('not found'))) {
+    return `${tier} isn't available right now — switch solver profile under Appearance.`
+  }
+  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand')) {
+    return `${tier} is overloaded right now — wait a moment and try again.`
+  }
+  if (lower.startsWith('input automation failed')) return raw
+  return formatAiErrorMessage(error)
+}
+
+function shortHudError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const lower = raw.toLowerCase()
+  if ((error instanceof Error && error.name === 'TimeoutError') || lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Timed out'
+  }
+  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand')) {
+    return 'Overloaded'
+  }
+  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return 'Rate limit'
+  }
+  if (lower.includes('api_key_invalid') || lower.includes('api key not valid') || lower.includes('401')) {
+    return 'Bad API key'
+  }
+  if (lower.includes('screen') && lower.includes('permission')) {
+    return 'Need screen perm'
+  }
+  if (lower.includes('404') || (lower.includes('model') && lower.includes('not found'))) {
+    return 'Engine error'
+  }
+  return 'Failed'
+}
+
+function preview(value: string): string {
+  const single = value.replace(/\s+/g, ' ')
+  return single.length > 48 ? `"${single.slice(0, 45)}…"` : `"${single}"`
+}

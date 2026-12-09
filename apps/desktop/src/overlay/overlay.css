@@ -1,0 +1,316 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Text', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.ov-stage {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ov-pill {
+  --bg: rgba(18, 21, 29, 0.94);
+  --border: rgba(255, 255, 255, 0.12);
+  --text: #eef1f7;
+  --muted: #98a2b8;
+  --accent: #5b8cff;
+  --track: rgba(255, 255, 255, 0.1);
+  --ok: #3ecf8e;
+  --warn: #f5a524;
+  --danger: #f2555a;
+
+  width: 100%;
+  padding: 11px 14px 10px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(16px);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ov-theme--midnight {
+  --bg: rgba(9, 11, 18, 0.96);
+  --border: rgba(130, 155, 255, 0.18);
+}
+
+.ov-theme--light {
+  --bg: rgba(255, 255, 255, 0.96);
+  --border: rgba(15, 23, 42, 0.12);
+  --text: #111827;
+  --muted: #64748b;
+  --track: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+}
+
+.ov-accent--blue { --accent: #5b8cff; }
+.ov-accent--emerald { --accent: #3ecf8e; }
+.ov-accent--violet { --accent: #a78bfa; }
+.ov-accent--rose { --accent: #fb7185; }
+.ov-accent--amber { --accent: #f5a524; }
+
+.ov-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ov-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ov-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.ov-stage--done .ov-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 26%, transparent);
+}
+
+.ov-stage--retrying .ov-dot,
+.ov-stage--stopped .ov-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 26%, transparent);
+}
+
+.ov-stage--error .ov-dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 26%, transparent);
+}
+
+.ov-dot--pulse {
+  animation: ov-pulse 1.15s ease-in-out infinite;
+}
+
+@keyframes ov-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+.ov-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ov-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ov-stage-tag {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.ov-stage--done .ov-stage-tag {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: var(--ok);
+}
+
+.ov-stage--retrying .ov-stage-tag,
+.ov-stage--stopped .ov-stage-tag {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+
+.ov-stage--error .ov-stage-tag {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+
+.ov-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-elapsed {
+  flex: 0 0 auto;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ov-detail {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.ov-count {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.ov-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ov-btn:hover {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.ov-btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.ov-btn--primary:hover {
+  filter: brightness(1.1);
+}
+
+.ov-btn--stop {
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: #ff9fa2;
+}
+
+.ov-theme--light .ov-btn--stop {
+  color: #c81e1e;
+}
+
+.ov-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.ov-close:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+.ov-bar-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+  position: relative;
+}
+
+.ov-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ov-stage--done .ov-bar-fill {
+  width: 100% !important;
+  background: var(--ok);
+}
+
+.ov-stage--error .ov-bar-fill {
+  width: 100% !important;
+  background: var(--danger);
+}
+
+.ov-bar-fill--indeterminate,
+.ov-bar-shimmer {
+  height: 100%;
+  width: 34%;
+  border-radius: 999px;
+  position: absolute;
+  top: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 85%, #fff),
+    transparent
+  );
+  animation: ov-slide 1.15s ease-in-out infinite;
+}
+
+.ov-stage--retrying .ov-bar-shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--warn) 90%, #fff),
+    transparent
+  );
+}
+
+@keyframes ov-slide {
+  0% { left: -38%; }
+  100% { left: 100%; }
+}
+

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ENGL 202 — Week 8 Multi-Step Reading Check &amp; Discussion</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 36px 20px 100px;
+        background: #f4f6fa;
+        color: #18202c;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+        line-height: 1.55;
+      }
+      .page {
+        max-width: 740px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      header {
+        background: linear-gradient(135deg, #4c1d95, #6d28d9);
+        color: #fff;
+        padding: 22px 26px;
+        border-radius: 14px;
+      }
+      header h1 { margin: 0 0 6px; font-size: 20px; }
+      header p { margin: 0; color: #ddd6fe; font-size: 13px; }
+      .stepper {
+        display: flex;
+        gap: 10px;
+      }
+      .step-pill {
+        flex: 1;
+        text-align: center;
+        padding: 8px 10px;
+        border-radius: 9px;
+        background: #e2e8f0;
+        color: #475569;
+        font-size: 12.5px;
+        font-weight: 700;
+      }
+      .step-pill.active { background: #6d28d9; color: #fff; }
+      .step-pill.done { background: #dcfce7; color: #166534; }
+      .card {
+        background: #fff;
+        border: 1px solid #d7dfe9;
+        border-radius: 12px;
+        padding: 22px 24px;
+      }
+      .step-panel { display: none; }
+      .step-panel.active { display: block; }
+      h2 { margin: 0 0 10px; font-size: 16.5px; }
+      .part { margin: 14px 0; font-size: 14px; }
+      .radios { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+      label.opt { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+      textarea, select, input[type='text'] {
+        width: 100%;
+        font: inherit;
+        font-size: 13.5px;
+        border: 1px solid #b6c2d2;
+        border-radius: 8px;
+        padding: 9px 11px;
+        margin-top: 6px;
+      }
+      textarea { min-height: 110px; resize: vertical; }
+      .actions {
+        margin-top: 18px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      button {
+        padding: 10px 18px;
+        border-radius: 8px;
+        border: none;
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      .btn-primary { background: #6d28d9; color: #fff; }
+      .btn-done { background: #15803d; color: #fff; }
+      .feedback {
+        margin-top: 12px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .ok { color: #15803d; }
+      .err { color: #b91c1c; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1>ENGL 202 — Week 8 Multi-Step Reading Check &amp; Discussion</h1>
+        <p>Submit each step to unlock the next part (simulates multi-step portal homework).</p>
+      </header>
+
+      <div class="stepper">
+        <div class="step-pill active" id="sp1">Step 1 of 3 · Comprehension</div>
+        <div class="step-pill" id="sp2">Step 2 of 3 · Literary Analysis</div>
+        <div class="step-pill" id="sp3">Step 3 of 3 · Peer Discussion</div>
+      </div>
+
+      <!-- STEP 1 -->
+      <section class="card step-panel active" id="panel1">
+        <h2>Step 1 — The Great Gatsby Reading Check</h2>
+        <div class="part">
+          <strong>1.</strong> Who serves as the first-person narrator of F. Scott Fitzgerald's <em>The Great Gatsby</em>?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="s1q1" value="o1" /> Jay Gatsby</label>
+            <label class="opt"><input type="radio" name="s1q1" value="o2" /> Nick Carraway</label>
+            <label class="opt"><input type="radio" name="s1q1" value="o3" /> Tom Buchanan</label>
+            <label class="opt"><input type="radio" name="s1q1" value="o4" /> George Wilson</label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>2.</strong> Which color light sits at the end of Daisy Buchanan's dock across the bay from Gatsby's mansion?
+          <select id="s1q2">
+            <option value="">---Select Color---</option>
+            <option value="c1">Blue</option>
+            <option value="c2">Green</option>
+            <option value="c3">Gold</option>
+            <option value="c4">White</option>
+          </select>
+        </div>
+        <div class="actions">
+          <span class="feedback" id="fb1"></span>
+          <button type="button" class="btn-primary" id="btn1">Submit Answer &amp; Continue</button>
+        </div>
+      </section>
+
+      <!-- STEP 2 -->
+      <section class="card step-panel" id="panel2">
+        <h2>Step 2 — Short Analytical Response</h2>
+        <div class="part">
+          <strong>3.</strong> In 2–4 natural sentences, explain what the green light symbolizes for Jay Gatsby and how that connects to the broader theme of the American Dream in the novel:
+          <textarea id="s2q1"></textarea>
+        </div>
+        <div class="actions">
+          <span class="feedback" id="fb2"></span>
+          <button type="button" class="btn-primary" id="btn2">Submit Answer &amp; Continue</button>
+        </div>
+      </section>
+
+      <!-- STEP 3 -->
+      <section class="card step-panel" id="panel3">
+        <h2>Step 3 — Classmate Discussion Reply</h2>
+        <p style="background: #f8fafc; border-left: 3px solid #7c3aed; padding: 10px 14px; border-radius: 0 8px 8px 0; font-size: 13.5px;">
+          <strong>Classmate Post (Jordan M.):</strong> &ldquo;I think Gatsby is actually the most honest character in the book because at least he openly chases what he wants, unlike Tom and Daisy who hide behind old money.&rdquo;
+        </p>
+        <div class="part">
+          <strong>4.</strong> Write a 2–4 sentence reply to Jordan sharing whether you agree or partially disagree, using one specific detail from the novel:
+          <textarea id="s3q1"></textarea>
+        </div>
+        <div class="actions">
+          <span class="feedback" id="fb3"></span>
+          <button type="button" class="btn-done" id="btn3">Submit Assignment</button>
+        </div>
+      </section>
+
+      <!-- COMPLETE -->
+      <section class="card step-panel" id="panelDone">
+        <h2>Assignment Submitted</h2>
+        <p id="finalSummary" class="ok" style="font-weight: 600;"></p>
+        <p style="margin-top: 10px;"><a href="/mock-university-portal.html">← Return to Student Dashboard</a></p>
+      </section>
+    </div>
+
+    <script>
+      function goStep(n) {
+        ;[1, 2, 3].forEach((i) => {
+          document.getElementById('panel' + i).classList.toggle('active', i === n)
+          const pill = document.getElementById('sp' + i)
+          pill.classList.remove('active', 'done')
+          if (i < n) pill.classList.add('done')
+          else if (i === n) pill.classList.add('active')
+        })
+        document.getElementById('panelDone').classList.toggle('active', n === 4)
+      }
+
+      document.getElementById('btn1').addEventListener('click', () => {
+        const r = document.querySelector('input[name="s1q1"]:checked')
+        const s = document.getElementById('s1q2').value
+        if (!r || !s) {
+          document.getElementById('fb1').textContent = 'Please answer both questions before continuing.'
+          document.getElementById('fb1').className = 'feedback err'
+          return
+        }
+        goStep(2)
+      })
+
+      document.getElementById('btn2').addEventListener('click', () => {
+        const txt = document.getElementById('s2q1').value.trim()
+        if (txt.length < 20) {
+          document.getElementById('fb2').textContent = 'Please write at least 2 sentences.'
+          document.getElementById('fb2').className = 'feedback err'
+          return
+        }
+        goStep(3)
+      })
+
+      document.getElementById('btn3').addEventListener('click', () => {
+        const txt = document.getElementById('s3q1').value.trim()
+        if (txt.length < 20) {
+          document.getElementById('fb3').textContent = 'Please write a short reply before submitting.'
+          document.getElementById('fb3').className = 'feedback err'
+          return
+        }
+        const q1ok = document.querySelector('input[name="s1q1"]:checked')?.value === 'o2'
+        const q2ok = document.getElementById('s1q2').value === 'c2'
+        const score = (q1ok ? 1 : 0) + (q2ok ? 1 : 0) + 2
+        document.getElementById('finalSummary').textContent =
+          `Completed all 3 steps! Comprehension: ${(q1ok ? 1 : 0) + (q2ok ? 1 : 0)}/2 · Written responses saved (${score}/4).`
+        goStep(4)
+      })
+    </script>
+  </body>
+</html>
+

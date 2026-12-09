@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Advanced Engineering Qualifying Exam (39 Items) — AutoFill Benchmark</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 32px 20px 100px;
+        background: #f3f5f9;
+        color: #1a202c;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+        line-height: 1.55;
+      }
+      .page {
+        max-width: 900px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+      header {
+        background: #111827;
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 24px 28px;
+      }
+      header h1 { margin: 0 0 6px; font-size: 22px; }
+      header p { margin: 0; color: #94a3b8; font-size: 13.5px; }
+      .q-card {
+        background: #fff;
+        border: 1px solid #d8e0ec;
+        border-radius: 12px;
+        padding: 22px 26px;
+      }
+      .q-card h2 {
+        margin: 0 0 12px;
+        font-size: 16px;
+        color: #0f172a;
+        border-bottom: 1px solid #eef2f7;
+        padding-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 650;
+        color: #334155;
+        background: #edf2f7;
+        padding: 3px 9px;
+        border-radius: 999px;
+      }
+      .part { margin: 13px 0; font-size: 14px; }
+      .eq {
+        font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        padding: 2px 7px;
+        border-radius: 5px;
+        font-size: 13px;
+      }
+      .radios, .checks {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        margin-top: 7px;
+      }
+      label.opt {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      input[type='text'], select, textarea {
+        font: inherit;
+        font-size: 14px;
+        border: 1px solid #b5c0d0;
+        border-radius: 6px;
+        padding: 6px 10px;
+        background: #fff;
+        color: #0f172a;
+      }
+      input[type='text'] { width: 130px; }
+      select { max-width: 100%; }
+      textarea { width: 100%; min-height: 78px; resize: vertical; margin-top: 6px; }
+      .figure-box {
+        margin: 12px 0;
+        padding: 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #fff;
+        display: inline-block;
+        max-width: 100%;
+        overflow-x: auto;
+      }
+      table.matrix {
+        display: inline-table;
+        border-collapse: collapse;
+        border-left: 2px solid #0f172a;
+        border-right: 2px solid #0f172a;
+        margin: 4px 8px;
+        vertical-align: middle;
+      }
+      table.matrix td { padding: 4px 12px; text-align: center; font-weight: 600; }
+      .conditional {
+        margin-top: 10px;
+        padding: 12px 16px;
+        border-left: 3px solid #2563eb;
+        background: #f8fafc;
+        border-radius: 0 8px 8px 0;
+        display: none;
+      }
+      .footer-bar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        background: #fff;
+        border: 1px solid #d8e0ec;
+        border-radius: 12px;
+        padding: 16px 24px;
+      }
+      button {
+        padding: 9px 18px;
+        border-radius: 8px;
+        border: none;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-check { background: #2563eb; color: #fff; }
+      .btn-reset { background: #e2e8f0; color: #0f172a; }
+      #score-out { font-weight: 700; font-size: 15px; }
+      .pass { color: #15803d; }
+      .fail { color: #b91c1c; }
+      .grade-list {
+        background: #fff;
+        border: 1px solid #d8e0ec;
+        border-radius: 12px;
+        padding: 16px 24px;
+        font-size: 13px;
+        display: none;
+      }
+      .grade-list ul { margin: 8px 0 0 18px; padding: 0; columns: 2; column-gap: 28px; }
+      .grade-list li { margin: 5px 0; break-inside: avoid; }
+      @media (max-width: 720px) { .grade-list ul { columns: 1; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1>Advanced Engineering Qualifying Exam (39 Graded Items)</h1>
+        <p>
+          Covers Analog Circuits &amp; Filters, Mechanics of Materials, Control Systems, Thermodynamics,
+          Fluid Mechanics, DSP Aliasing, Linear Algebra/FEA, and Structural Elasticity—including 3
+          pure-visual engineering schematic figures where parameters exist only as rendered pixels.
+        </p>
+      </header>
+
+      <!-- Problem 1: Analog Electronics + RC Filter (Visual Schematic) -->
+      <section class="q-card">
+        <h2><span>Problem 1 — Analog Circuits &amp; First-Order Filter (Schematic Figure)</span><span class="badge">Electrical · 5 fields</span></h2>
+        <p>
+          Examine the two-stage circuit schematic below (an ideal inverting op-amp stage followed by a
+          buffered first-order RC low-pass filter). All component values are shown exclusively in the diagram:
+        </p>
+        <div class="figure-box">
+          <canvas id="circuitCanvas" width="660" height="220"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Closed-loop DC voltage gain <span class="eq">A_v = V_1 / V_in</span> of Stage 1 (include sign):
+          <input type="text" id="p1a" aria-label="P1(a) Op-amp DC voltage gain" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Steady-state DC voltage <span class="eq">V_1</span> (in Volts, include sign):
+          <input type="text" id="p1b" aria-label="P1(b) Stage 1 output voltage" /> V
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Stage 2 RC time constant <span class="eq">τ = R·C</span> (in seconds):
+          <input type="text" id="p1c" aria-label="P1(c) RC time constant" /> s
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Stage 2 −3 dB cutoff frequency <span class="eq">f_c = 1 / (2πRC)</span> (in Hz, round to 2 decimal places):
+          <input type="text" id="p1d" aria-label="P1(d) Cutoff frequency Hz" /> Hz
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Phase shift introduced by the first-order RC low-pass stage at exactly <span class="eq">f = f_c</span>:
+          <select id="p1e" aria-label="P1(e) Phase shift at cutoff">
+            <option value="">---Select---</option>
+            <option value="0">0°</option>
+            <option value="-45">-45°</option>
+            <option value="-90">-90°</option>
+            <option value="-180">-180°</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Problem 2: Mechanics of Materials Beam Bending (Visual FBD) -->
+      <section class="q-card">
+        <h2><span>Problem 2 — Simply Supported Beam Bending &amp; Shear (FBD Figure)</span><span class="badge">Mechanical · 6 fields</span></h2>
+        <p>
+          A simply supported rectangular steel beam (<span class="eq">b = 10 cm</span>, <span class="eq">h = 20 cm</span>,
+          yield strength <span class="eq">σ_y = 250 MPa</span>) carries the combined loading shown in the free-body diagram below:
+        </p>
+        <div class="figure-box">
+          <canvas id="beamCanvas" width="660" height="210"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Vertical reaction force at support A, <span class="eq">R_A</span> (in kN):
+          <input type="text" id="p2a" aria-label="P2(a) Reaction force R_A" /> kN
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Maximum internal shear force magnitude <span class="eq">|V_max|</span> (in kN):
+          <input type="text" id="p2b" aria-label="P2(b) Max shear force" /> kN
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Maximum internal bending moment <span class="eq">M_max</span> at midspan (in kN·m):
+          <input type="text" id="p2c" aria-label="P2(c) Max bending moment" /> kN·m
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Maximum bending normal stress <span class="eq">σ_max = M_max·c / I</span> (in MPa, exact integer):
+          <input type="text" id="p2d" aria-label="P2(d) Max bending stress MPa" /> MPa
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Factor of safety against yielding <span class="eq">FS = σ_y / σ_max</span> (round to 2 decimal places):
+          <input type="text" id="p2e" aria-label="P2(e) Factor of safety" />
+        </div>
+        <div class="part">
+          <strong>(f)</strong> Where does the maximum magnitude of bending normal stress occur?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="p2f" value="neutral" /> Along the neutral axis at the supports</label>
+            <label class="opt"><input type="radio" name="p2f" value="outer_mid" /> At the top and bottom outer fibers at midspan</label>
+            <label class="opt"><input type="radio" name="p2f" value="quarter" /> At the quarter-span points on the neutral axis</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Problem 3: Control Systems & Stability -->
+      <section class="q-card">
+        <h2><span>Problem 3 — Control Systems: 2nd-Order Dynamics &amp; Routh-Hurwitz</span><span class="badge">Controls · 7 fields</span></h2>
+        <p>
+          A unity-feedback control system has the closed-loop transfer function:
+          <span class="eq">T(s) = 100 / (s² + 12s + 100)</span>
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Undamped natural frequency <span class="eq">ω_n</span> (in rad/s):
+          <input type="text" id="p3a" aria-label="P3(a) Natural frequency" /> rad/s
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Damping ratio <span class="eq">ζ</span>:
+          <input type="text" id="p3b" aria-label="P3(b) Damping ratio" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Damping classification:
+          <select id="p3c" aria-label="P3(c) Damping classification">
+            <option value="">---Select---</option>
+            <option value="undamped">Undamped (ζ = 0)</option>
+            <option value="underdamped">Underdamped (0 &lt; ζ &lt; 1)</option>
+            <option value="critical">Critically damped (ζ = 1)</option>
+            <option value="overdamped">Overdamped (ζ &gt; 1)</option>
+          </select>
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Damped natural frequency <span class="eq">ω_d = ω_n·√(1 − ζ²)</span> (in rad/s):
+          <input type="text" id="p3d" aria-label="P3(d) Damped natural frequency" /> rad/s
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Step-response percent overshoot <span class="eq">%OS = 100·exp(−πζ / √(1 − ζ²))</span> (round to 2 decimal places):
+          <input type="text" id="p3e" aria-label="P3(e) Percent overshoot" /> %
+        </div>
+        <div class="part">
+          <strong>(f)</strong> 2% settling time <span class="eq">T_s ≈ 4 / (ζ·ω_n)</span> (in seconds, round to 2 decimal places):
+          <input type="text" id="p3f" aria-label="P3(f) 2 percent settling time" /> s
+        </div>
+        <div class="part">
+          <strong>(g)</strong> Separately, consider the characteristic polynomial <span class="eq">s³ + 4s² + 5s + K = 0</span>.
+          By Routh-Hurwitz, at what positive gain <span class="eq">K</span> does the system become marginally stable?
+          <input type="text" id="p3g" aria-label="P3(g) Marginal stability gain K" />
+        </div>
+      </section>
+
+      <!-- Problem 4: Thermodynamics -->
+      <section class="q-card">
+        <h2><span>Problem 4 — Thermodynamics: Carnot Cycle &amp; Second Law</span><span class="badge">Thermo · 5 items</span></h2>
+        <p>
+          An ideal reversible Carnot heat engine operates between a thermal source at
+          <span class="eq">T_H = 900 K</span> and a thermal sink at <span class="eq">T_C = 300 K</span>,
+          absorbing <span class="eq">Q_H = 1200 kJ</span> of heat per cycle.
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Carnot thermal efficiency <span class="eq">η</span> (as a percentage, round to 1 decimal place):
+          <input type="text" id="p4a" aria-label="P4(a) Carnot efficiency percent" /> %
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Net work output per cycle <span class="eq">W_net</span> (in kJ):
+          <input type="text" id="p4b" aria-label="P4(b) Net work output" /> kJ
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Heat rejected to the cold reservoir <span class="eq">Q_C</span> (in kJ):
+          <input type="text" id="p4c" aria-label="P4(c) Heat rejected" /> kJ
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Total entropy generation of the universe per cycle <span class="eq">ΔS_gen</span> (in kJ/K):
+          <input type="text" id="p4d" aria-label="P4(d) Entropy generation" /> kJ/K
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Select <strong>all</strong> thermodynamically valid statements:
+          <div class="checks">
+            <label class="opt"><input type="checkbox" id="p4e_1" /> No heat engine operating between 900 K and 300 K can exceed the Carnot efficiency.</label>
+            <label class="opt"><input type="checkbox" id="p4e_2" /> For an ideal gas, internal energy u depends solely on temperature T.</label>
+            <label class="opt"><input type="checkbox" id="p4e_3" /> An irreversible adiabatic expansion decreases the entropy of an isolated system.</label>
+            <label class="opt"><input type="checkbox" id="p4e_4" /> A reversible Carnot engine's efficiency depends on the choice of working fluid.</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Problem 5: Fluid Mechanics Venturi Tube (Visual Diagram) -->
+      <section class="q-card">
+        <h2><span>Problem 5 — Incompressible Fluid Flow: Venturi Meter (Diagram Figure)</span><span class="badge">Fluids · 4 fields</span></h2>
+        <p>
+          Steady, frictionless, incompressible water (<span class="eq">ρ = 1000 kg/m³</span>) flows through the horizontal
+          Venturi pipe shown below. Read all diameters, inlet velocity, and inlet static pressure from the figure:
+        </p>
+        <div class="figure-box">
+          <canvas id="venturiCanvas" width="660" height="200"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Flow velocity at the narrow throat, <span class="eq">v_2</span> (in m/s):
+          <input type="text" id="p5a" aria-label="P5(a) Throat velocity" /> m/s
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Volumetric flow rate <span class="eq">Q</span> (in L/s, round to 1 decimal place; note 1 m³ = 1000 L):
+          <input type="text" id="p5b" aria-label="P5(b) Volumetric flow rate L/s" /> L/s
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Static pressure drop <span class="eq">ΔP = P_1 − P_2</span> (in kPa):
+          <input type="text" id="p5c" aria-label="P5(c) Pressure drop kPa" /> kPa
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Static pressure at the throat <span class="eq">P_2</span> (in kPa):
+          <input type="text" id="p5d" aria-label="P5(d) Throat static pressure" /> kPa
+        </div>
+      </section>
+
+      <!-- Problem 6: Signals & DSP -->
+      <section class="q-card">
+        <h2><span>Problem 6 — Signals &amp; Digital Signal Processing (Aliasing &amp; FFT)</span><span class="badge">DSP · 4 fields</span></h2>
+        <p>
+          Consider the continuous-time signal <span class="eq">x(t) = 3 cos(200πt) + 5 sin(500πt)</span>.
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Highest frequency component <span class="eq">f_max</span> in Hz:
+          <input type="text" id="p6a" aria-label="P6(a) Highest frequency Hz" /> Hz
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Minimum Nyquist sampling rate <span class="eq">f_Nyquist</span> to prevent aliasing (in Hz):
+          <input type="text" id="p6b" aria-label="P6(b) Nyquist rate Hz" /> Hz
+        </div>
+        <div class="part">
+          <strong>(c)</strong> If sampled at <span class="eq">f_s = 400 Hz</span>, to what positive aliased frequency (in Hz) does the 250 Hz component fold?
+          <input type="text" id="p6c" aria-label="P6(c) Aliased frequency Hz" /> Hz
+        </div>
+        <div class="part">
+          <strong>(d)</strong> What is the effect of zero-padding a finite N-point time signal before computing its FFT?
+          <select id="p6d" aria-label="P6(d) Effect of zero-padding FFT">
+            <option value="">---Select---</option>
+            <option value="interp">Interpolates the DTFT spectrum more densely without improving true frequency resolution</option>
+            <option value="resolve">Increases true physical frequency resolution by adding new spectral information</option>
+            <option value="alias">Eliminates aliasing caused by sampling below the Nyquist rate</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Problem 7: Linear Algebra & FEA Conditioning -->
+      <section class="q-card">
+        <h2><span>Problem 7 — Eigenanalysis &amp; Numerical Conditioning in FEA</span><span class="badge">Numerical · 5 fields</span></h2>
+        <p>
+          Given the 2×2 matrix
+          <span class="eq">A =</span>
+          <table class="matrix">
+            <tr><td>4</td><td>1</td></tr>
+            <tr><td>2</td><td>3</td></tr>
+          </table>
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Trace of A, <span class="eq">tr(A)</span>:
+          <input type="text" id="p7a" aria-label="P7(a) Matrix trace" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Determinant of A, <span class="eq">det(A)</span>:
+          <input type="text" id="p7b" aria-label="P7(b) Matrix determinant" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Larger eigenvalue <span class="eq">λ_1</span>:
+          <input type="text" id="p7c" aria-label="P7(c) Larger eigenvalue" />
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Smaller eigenvalue <span class="eq">λ_2</span>:
+          <input type="text" id="p7d" aria-label="P7(d) Smaller eigenvalue" />
+        </div>
+        <div class="part">
+          <strong>(e)</strong> In 1–2 concise sentences, explain why an ill-conditioned global stiffness matrix
+          (<span class="eq">κ(K) ≫ 1</span>) degrades numerical accuracy when solving <span class="eq">Ku = f</span> in Finite Element Analysis:
+          <textarea id="p7e" aria-label="P7(e) FEA conditioning explanation"></textarea>
+        </div>
+      </section>
+
+      <!-- Problem 8: Axial Elasticity + Dynamic Conditional Follow-Up -->
+      <section class="q-card">
+        <h2><span>Problem 8 — Axial Member Elasticity (Conditional Follow-Up)</span><span class="badge">Structures · 3 fields</span></h2>
+        <p>
+          A prismatic steel rod (<span class="eq">E = 200 GPa</span>, <span class="eq">L = 2.0 m</span>,
+          cross-sectional area <span class="eq">A = 500 mm²</span>, yield strength <span class="eq">σ_y = 250 MPa</span>)
+          is subjected to an axial tensile load <span class="eq">F = 100 kN</span>.
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Axial normal stress <span class="eq">σ = F / A</span> (in MPa):
+          <input type="text" id="p8a" aria-label="P8(a) Axial normal stress" /> MPa
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Does the rod remain strictly within the linear-elastic regime?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="p8b" value="yes" id="p8b_yes" /> Yes (σ &lt; σ_y)</label>
+            <label class="opt"><input type="radio" name="p8b" value="no" id="p8b_no" /> No (yields plastically)</label>
+          </div>
+          <div class="conditional" id="p8c_box">
+            <strong>(c) Follow-up:</strong> Since deformation is linear-elastic, compute the axial elongation
+            <span class="eq">δ = F·L / (A·E)</span> (in mm):
+            <input type="text" id="p8c" aria-label="P8(c) Axial elongation mm" /> mm
+          </div>
+        </div>
+      </section>
+
+      <div class="footer-bar">
+        <button type="button" class="btn-check" id="checkBtn">Grade Exam (39 Items)</button>
+        <button type="button" class="btn-reset" id="resetBtn">Reset Exam</button>
+        <span id="score-out"></span>
+      </div>
+      <div class="grade-list" id="gradeList"></div>
+    </div>
+
+    <script>
+      // Dynamic follow-up reveal for P8(c)
+      document.querySelectorAll('input[name="p8b"]').forEach((el) => {
+        el.addEventListener('change', () => {
+          document.getElementById('p8c_box').style.display =
+            document.getElementById('p8b_yes').checked ? 'block' : 'none'
+        })
+      })
+
+      // -----------------------------------------------------------------------
+      // Figure 1: Inverting Op-Amp + Buffered RC Low-Pass Filter Schematic
+      // V_in = 2.0 V, R_1 = 10 kΩ, R_f = 50 kΩ -> A_v = -5, V_1 = -10 V
+      // Stage 2: R = 10 kΩ, C = 10 µF -> τ = 0.1 s, f_c = 1.59 Hz
+      // -----------------------------------------------------------------------
+      ;(function drawCircuit() {
+        const c = document.getElementById('circuitCanvas')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+
+        ctx.strokeStyle = '#1e293b'
+        ctx.fillStyle = '#0f172a'
+        ctx.lineWidth = 2
+        ctx.font = 'bold 13px -apple-system, sans-serif'
+
+        // Stage titles
+        ctx.fillStyle = '#2563eb'
+        ctx.fillText('STAGE 1: Inverting Op-Amp', 55, 22)
+        ctx.fillText('STAGE 2: RC Low-Pass Filter', 425, 22)
+        ctx.fillStyle = '#0f172a'
+
+        // Vin -> R1 -> inverting node
+        ctx.fillText('V_in = 2.0 V', 12, 118)
+        ctx.beginPath(); ctx.moveTo(92, 114); ctx.lineTo(118, 114); ctx.stroke()
+        ctx.strokeRect(118, 104, 54, 20)
+        ctx.fillText('R_1 = 10 kΩ', 108, 96)
+        ctx.beginPath(); ctx.moveTo(172, 114); ctx.lineTo(220, 114); ctx.stroke()
+
+        // Feedback resistor Rf above op-amp
+        ctx.beginPath()
+        ctx.moveTo(195, 114); ctx.lineTo(195, 58); ctx.lineTo(222, 58)
+        ctx.stroke()
+        ctx.strokeRect(222, 48, 60, 20)
+        ctx.fillText('R_f = 50 kΩ', 216, 42)
+        ctx.beginPath()
+        ctx.moveTo(282, 58); ctx.lineTo(320, 58); ctx.lineTo(320, 128)
+        ctx.stroke()
+
+        // Op-amp triangle
+        ctx.beginPath()
+        ctx.moveTo(220, 96); ctx.lineTo(220, 160); ctx.lineTo(295, 128); ctx.closePath()
+        ctx.stroke()
+        ctx.fillText('−', 227, 118)
+        ctx.fillText('+', 227, 148)
+
+        // Non-inverting input to ground
+        ctx.beginPath()
+        ctx.moveTo(220, 144); ctx.lineTo(195, 144); ctx.lineTo(195, 178)
+        ctx.moveTo(183, 178); ctx.lineTo(207, 178)
+        ctx.moveTo(188, 184); ctx.lineTo(202, 184)
+        ctx.stroke()
+
+        // Output V1 -> Stage 2 R
+        ctx.beginPath(); ctx.moveTo(295, 128); ctx.lineTo(430, 128); ctx.stroke()
+        ctx.fillStyle = '#dc2626'
+        ctx.fillText('V_1', 332, 120)
+        ctx.fillStyle = '#0f172a'
+
+        // Stage 2 Resistor R = 10 kΩ
+        ctx.strokeRect(430, 118, 60, 20)
+        ctx.fillText('R = 10 kΩ', 428, 108)
+        ctx.beginPath(); ctx.moveTo(490, 128); ctx.lineTo(590, 128); ctx.stroke()
+        ctx.fillText('V_out', 598, 132)
+
+        // Capacitor C = 10 µF to ground
+        ctx.beginPath()
+        ctx.moveTo(540, 128); ctx.lineTo(540, 154)
+        ctx.moveTo(524, 154); ctx.lineTo(556, 154)
+        ctx.moveTo(524, 164); ctx.lineTo(556, 164)
+        ctx.moveTo(540, 164); ctx.lineTo(540, 190)
+        ctx.moveTo(528, 190); ctx.lineTo(552, 190)
+        ctx.moveTo(533, 196); ctx.lineTo(547, 196)
+        ctx.stroke()
+        ctx.fillText('C = 10 µF', 562, 164)
+      })()
+
+      // -----------------------------------------------------------------------
+      // Figure 2: Simply Supported Beam FBD
+      // L = 8 m, w = 6 kN/m over entire span, P = 20 kN at midspan (x = 4 m)
+      // R_A = 34 kN, |V_max| = 34 kN, M_max = 88 kN·m, σ_max = 132 MPa
+      // -----------------------------------------------------------------------
+      ;(function drawBeam() {
+        const c = document.getElementById('beamCanvas')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+
+        const x1 = 90, x2 = 570, y = 132, mid = (x1 + x2) / 2
+        ctx.strokeStyle = '#0f172a'; ctx.fillStyle = '#0f172a'; ctx.lineWidth = 2
+        ctx.font = 'bold 13px -apple-system, sans-serif'
+
+        // Distributed load block w = 6 kN/m
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.14)'
+        ctx.fillRect(x1, 86, x2 - x1, 40)
+        ctx.strokeStyle = '#2563eb'
+        ctx.strokeRect(x1, 86, x2 - x1, 40)
+        for (let x = x1 + 20; x < x2; x += 40) {
+          ctx.beginPath()
+          ctx.moveTo(x, 86); ctx.lineTo(x, 124)
+          ctx.moveTo(x - 4, 118); ctx.lineTo(x, 125); ctx.lineTo(x + 4, 118)
+          ctx.stroke()
+        }
+        ctx.fillStyle = '#1d4ed8'
+        ctx.fillText('w = 6 kN/m (uniform over full span)', 110, 76)
+
+        // Midspan point load P = 20 kN
+        ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 3
+        ctx.beginPath()
+        ctx.moveTo(mid, 28); ctx.lineTo(mid, 124)
+        ctx.moveTo(mid - 7, 114); ctx.lineTo(mid, 125); ctx.lineTo(mid + 7, 114)
+        ctx.stroke()
+        ctx.fillStyle = '#dc2626'
+        ctx.fillText('P = 20 kN (at midspan x = 4 m)', mid + 10, 44)
+
+        // Beam bar
+        ctx.fillStyle = '#334155'
+        ctx.fillRect(x1, y - 5, x2 - x1, 10)
+
+        // Supports A (pin) and B (roller)
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.fillStyle = '#cbd5e1'
+        ctx.beginPath(); ctx.moveTo(x1, y + 5); ctx.lineTo(x1 - 14, y + 28); ctx.lineTo(x1 + 14, y + 28); ctx.closePath(); ctx.fill(); ctx.stroke()
+        ctx.beginPath(); ctx.arc(x2, y + 17, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+        ctx.fillStyle = '#0f172a'
+        ctx.fillText('A (Pin)', x1 - 22, y + 48)
+        ctx.fillText('B (Roller)', x2 - 28, y + 48)
+
+        // Length dimension L = 8 m
+        ctx.strokeStyle = '#475569'; ctx.lineWidth = 1.5
+        ctx.beginPath()
+        ctx.moveTo(x1, 190); ctx.lineTo(x2, 190)
+        ctx.moveTo(x1, 184); ctx.lineTo(x1, 196)
+        ctx.moveTo(x2, 184); ctx.lineTo(x2, 196)
+        ctx.stroke()
+        ctx.fillText('L = 8.0 m', mid - 30, 185)
+      })()
+
+      // -----------------------------------------------------------------------
+      // Figure 3: Horizontal Venturi Pipe
+      // D_1 = 0.20 m, v_1 = 2.0 m/s, P_1 = 200 kPa -> D_2 = 0.10 m
+      // v_2 = 8 m/s, Q = 62.8 L/s, ΔP = 30 kPa, P_2 = 170 kPa
+      // -----------------------------------------------------------------------
+      ;(function drawVenturi() {
+        const c = document.getElementById('venturiCanvas')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.15)'
+        ctx.strokeStyle = '#0369a1'; ctx.lineWidth = 2.5
+        ctx.beginPath()
+        ctx.moveTo(60, 52); ctx.lineTo(240, 52); ctx.lineTo(310, 82); ctx.lineTo(410, 82); ctx.lineTo(480, 52); ctx.lineTo(600, 52)
+        ctx.lineTo(600, 148); ctx.lineTo(480, 148); ctx.lineTo(410, 118); ctx.lineTo(310, 118); ctx.lineTo(240, 148); ctx.lineTo(60, 148)
+        ctx.closePath(); ctx.fill(); ctx.stroke()
+
+        // Flow arrow
+        ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 2.5
+        ctx.beginPath()
+        ctx.moveTo(100, 100); ctx.lineTo(185, 100)
+        ctx.moveTo(175, 93); ctx.lineTo(186, 100); ctx.lineTo(175, 107)
+        ctx.stroke()
+
+        // Labels
+        ctx.fillStyle = '#0f172a'; ctx.font = 'bold 13px -apple-system, sans-serif'
+        ctx.fillText('Section 1 (Inlet)', 88, 34)
+        ctx.fillText('D_1 = 0.20 m', 96, 74)
+        ctx.fillText('v_1 = 2.0 m/s', 96, 124)
+        ctx.fillText('P_1 = 200 kPa', 96, 174)
+
+        ctx.fillStyle = '#dc2626'
+        ctx.fillText('Section 2 (Throat)', 305, 34)
+        ctx.fillText('D_2 = 0.10 m', 318, 104)
+        ctx.fillText('v_2 = ?,  P_2 = ?', 312, 174)
+      })()
+
+      // -----------------------------------------------------------------------
+      // Built-in Grader (36 verified items)
+      // -----------------------------------------------------------------------
+      document.getElementById('checkBtn').addEventListener('click', () => {
+        const val = (id) => (document.getElementById(id).value || '').trim()
+        const radio = (name) => {
+          const el = document.querySelector(`input[name="${name}"]:checked`)
+          return el ? el.value : ''
+        }
+        const numEq = (s, target, tol = 0.05) => {
+          const cleaned = s.replace(/−/g, '-').replace(/[^0-9.\-eE]/g, '')
+          const n = Number(cleaned)
+          return cleaned !== '' && Number.isFinite(n) && Math.abs(n - target) <= tol
+        }
+
+        const checks = [
+          // P1
+          ['P1(a) Gain A_v = -5', numEq(val('p1a'), -5, 0.05), val('p1a') || '(blank)'],
+          ['P1(b) V_1 = -10 V', numEq(val('p1b'), -10, 0.05), val('p1b') || '(blank)'],
+          ['P1(c) τ = 0.1 s', numEq(val('p1c'), 0.1, 0.005), val('p1c') || '(blank)'],
+          ['P1(d) f_c = 1.59 Hz', numEq(val('p1d'), 1.59, 0.03), val('p1d') || '(blank)'],
+          ['P1(e) Phase = -45°', val('p1e') === '-45', val('p1e') || '(blank)'],
+          // P2
+          ['P2(a) R_A = 34 kN', numEq(val('p2a'), 34, 0.1), val('p2a') || '(blank)'],
+          ['P2(b) |V_max| = 34 kN', numEq(val('p2b'), 34, 0.1), val('p2b') || '(blank)'],
+          ['P2(c) M_max = 88 kN·m', numEq(val('p2c'), 88, 0.2), val('p2c') || '(blank)'],
+          ['P2(d) σ_max = 132 MPa', numEq(val('p2d'), 132, 0.5), val('p2d') || '(blank)'],
+          ['P2(e) FS = 1.89', numEq(val('p2e'), 1.89, 0.03), val('p2e') || '(blank)'],
+          ['P2(f) Stress location', radio('p2f') === 'outer_mid', radio('p2f') || '(blank)'],
+          // P3
+          ['P3(a) ω_n = 10', numEq(val('p3a'), 10, 0.05), val('p3a') || '(blank)'],
+          ['P3(b) ζ = 0.6', numEq(val('p3b'), 0.6, 0.01), val('p3b') || '(blank)'],
+          ['P3(c) Underdamped', val('p3c') === 'underdamped', val('p3c') || '(blank)'],
+          ['P3(d) ω_d = 8', numEq(val('p3d'), 8, 0.05), val('p3d') || '(blank)'],
+          ['P3(e) %OS = 9.48%', numEq(val('p3e'), 9.48, 0.15), val('p3e') || '(blank)'],
+          ['P3(f) T_s = 0.67 s', numEq(val('p3f'), 0.67, 0.02), val('p3f') || '(blank)'],
+          ['P3(g) Routh K = 20', numEq(val('p3g'), 20, 0.05), val('p3g') || '(blank)'],
+          // P4
+          ['P4(a) η = 66.7%', numEq(val('p4a'), 66.7, 0.2), val('p4a') || '(blank)'],
+          ['P4(b) W_net = 800 kJ', numEq(val('p4b'), 800, 1), val('p4b') || '(blank)'],
+          ['P4(c) Q_C = 400 kJ', numEq(val('p4c'), 400, 1), val('p4c') || '(blank)'],
+          ['P4(d) ΔS_gen = 0', numEq(val('p4d'), 0, 0.01), val('p4d') || '(blank)'],
+          [
+            'P4(e) Thermo checkboxes (1 & 2)',
+            document.getElementById('p4e_1').checked &&
+              document.getElementById('p4e_2').checked &&
+              !document.getElementById('p4e_3').checked &&
+              !document.getElementById('p4e_4').checked,
+            [1, 2, 3, 4].filter((i) => document.getElementById('p4e_' + i).checked).join(', ') || '(none)'
+          ],
+          // P5
+          ['P5(a) v_2 = 8 m/s', numEq(val('p5a'), 8, 0.05), val('p5a') || '(blank)'],
+          ['P5(b) Q = 62.8 L/s', numEq(val('p5b'), 62.8, 0.3), val('p5b') || '(blank)'],
+          ['P5(c) ΔP = 30 kPa', numEq(val('p5c'), 30, 0.2), val('p5c') || '(blank)'],
+          ['P5(d) P_2 = 170 kPa', numEq(val('p5d'), 170, 0.2), val('p5d') || '(blank)'],
+          // P6
+          ['P6(a) f_max = 250 Hz', numEq(val('p6a'), 250, 0.5), val('p6a') || '(blank)'],
+          ['P6(b) f_Nyquist = 500 Hz', numEq(val('p6b'), 500, 0.5), val('p6b') || '(blank)'],
+          ['P6(c) Aliased = 150 Hz', numEq(val('p6c'), 150, 0.5), val('p6c') || '(blank)'],
+          ['P6(d) Zero-padding FFT', val('p6d') === 'interp', val('p6d') || '(blank)'],
+          // P7
+          ['P7(a) tr(A) = 7', numEq(val('p7a'), 7, 0.01), val('p7a') || '(blank)'],
+          ['P7(b) det(A) = 10', numEq(val('p7b'), 10, 0.01), val('p7b') || '(blank)'],
+          ['P7(c) λ_1 = 5', numEq(val('p7c'), 5, 0.01), val('p7c') || '(blank)'],
+          ['P7(d) λ_2 = 2', numEq(val('p7d'), 2, 0.01), val('p7d') || '(blank)'],
+          [
+            'P7(e) FEA conditioning essay',
+            val('p7e').length >= 25 && /round|error|amplif|pertur|sensitiv|numerical|inaccur/i.test(val('p7e')),
+            val('p7e').slice(0, 50) || '(blank)'
+          ],
+          // P8
+          ['P8(a) σ = 200 MPa', numEq(val('p8a'), 200, 0.5), val('p8a') || '(blank)'],
+          ['P8(b) Linear-elastic = Yes', radio('p8b') === 'yes', radio('p8b') || '(blank)'],
+          ['P8(c) Conditional δ = 2 mm', numEq(val('p8c'), 2, 0.05), val('p8c') || '(blank)']
+        ]
+
+        const passed = checks.filter((c) => c[1]).length
+        const out = document.getElementById('score-out')
+        out.textContent = `Score: ${passed} / ${checks.length}`
+        out.className = passed === checks.length ? 'pass' : 'fail'
+
+        const box = document.getElementById('gradeList')
+        box.style.display = 'block'
+        box.innerHTML =
+          '<strong>Field-by-field engineering results:</strong><ul>' +
+          checks
+            .map(
+              ([name, ok, got]) =>
+                `<li class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} <strong>${name}</strong> — <code>${String(got).replace(/</g, '&lt;')}</code></li>`
+            )
+            .join('') +
+          '</ul>'
+      })
+
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        document.querySelectorAll('input[type="text"], textarea').forEach((el) => (el.value = ''))
+        document.querySelectorAll('select').forEach((el) => (el.selectedIndex = 0))
+        document.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach((el) => (el.checked = false))
+        document.getElementById('p8c_box').style.display = 'none'
+        document.getElementById('score-out').textContent = ''
+        document.getElementById('gradeList').style.display = 'none'
+      })
+    </script>
+  </body>
+</html>

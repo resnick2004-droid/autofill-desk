@@ -1,0 +1,805 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ACCT 410 — Senior Accounting Capstone Exam (39 Items)</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 32px 20px 100px;
+        background: #f2f5f9;
+        color: #18202c;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+        line-height: 1.55;
+      }
+      .page {
+        max-width: 920px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+      header {
+        background: linear-gradient(135deg, #0f2942, #1b4332);
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 24px 28px;
+      }
+      header h1 { margin: 0 0 6px; font-size: 22px; }
+      header p { margin: 0; color: #cbd5e1; font-size: 13.5px; }
+      .q-card {
+        background: #fff;
+        border: 1px solid #d7dfe9;
+        border-radius: 12px;
+        padding: 22px 26px;
+      }
+      .q-card h2 {
+        margin: 0 0 12px;
+        font-size: 16px;
+        color: #0f172a;
+        border-bottom: 1px solid #edf2f7;
+        padding-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 650;
+        color: #065f46;
+        background: #ecfdf5;
+        border: 1px solid #a7f3d0;
+        padding: 3px 9px;
+        border-radius: 999px;
+      }
+      .part { margin: 13px 0; font-size: 14px; }
+      .mono {
+        font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-size: 12.5px;
+      }
+      .radios, .checks {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        margin-top: 7px;
+      }
+      label.opt {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      input[type='text'], select, textarea {
+        font: inherit;
+        font-size: 13.5px;
+        border: 1px solid #b6c2d2;
+        border-radius: 6px;
+        padding: 5px 9px;
+        background: #fff;
+        color: #0f172a;
+      }
+      input[type='text'] { width: 130px; }
+      input[type='text'].formula { width: 185px; font-family: ui-monospace, Menlo, monospace; }
+      textarea { width: 100%; min-height: 78px; resize: vertical; margin-top: 6px; }
+
+      /* Simulated Excel Workbook Grid */
+      .excel-wrap {
+        border: 1px solid #b8c4d4;
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 12px 0;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+      }
+      .excel-bar {
+        background: #1d6f42;
+        color: #fff;
+        padding: 7px 12px;
+        font-size: 12.5px;
+        font-weight: 600;
+        display: flex;
+        justify-content: space-between;
+      }
+      table.excel {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      table.excel th {
+        background: #e9eef5;
+        border: 1px solid #cbd5e1;
+        padding: 5px 8px;
+        font-weight: 650;
+        color: #334155;
+        text-align: center;
+      }
+      table.excel td {
+        border: 1px solid #d8e0ea;
+        padding: 5px 9px;
+        background: #fff;
+      }
+      table.excel td.row-num {
+        background: #e9eef5;
+        color: #475569;
+        font-weight: 600;
+        text-align: center;
+        width: 34px;
+      }
+      table.excel td.num {
+        text-align: right;
+        font-family: ui-monospace, Menlo, monospace;
+      }
+      table.excel td.input-cell {
+        background: #fffbeb;
+        padding: 3px 5px;
+      }
+      table.excel td.input-cell input {
+        width: 100%;
+        min-width: 90px;
+        border: 1px solid #d97706;
+        background: #fff;
+        text-align: right;
+        font-family: ui-monospace, Menlo, monospace;
+        padding: 4px 6px;
+      }
+      table.excel tr.total-row td {
+        background: #f1f5f9;
+        font-weight: 700;
+        border-top: 2px solid #475569;
+      }
+      table.excel tr.total-row td.input-cell {
+        background: #fef3c7;
+      }
+
+      /* Journal Entry Table */
+      table.je {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 12px 0;
+        font-size: 13.5px;
+      }
+      table.je th, table.je td {
+        border: 1px solid #cbd5e1;
+        padding: 7px 10px;
+      }
+      table.je th { background: #f1f5f9; text-align: left; }
+      table.je td.amt { width: 150px; }
+      table.je td.amt input { width: 100%; text-align: right; font-family: ui-monospace, Menlo, monospace; }
+
+      .figure-box {
+        margin: 12px 0;
+        padding: 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #fff;
+        display: inline-block;
+        max-width: 100%;
+        overflow-x: auto;
+      }
+      .conditional {
+        margin-top: 10px;
+        padding: 12px 16px;
+        border-left: 3px solid #1d6f42;
+        background: #f8fafc;
+        border-radius: 0 8px 8px 0;
+        display: none;
+      }
+      .footer-bar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        background: #fff;
+        border: 1px solid #d7dfe9;
+        border-radius: 12px;
+        padding: 16px 24px;
+      }
+      button {
+        padding: 9px 18px;
+        border-radius: 8px;
+        border: none;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-check { background: #1d6f42; color: #fff; }
+      .btn-reset { background: #e2e8f0; color: #0f172a; }
+      #score-out { font-weight: 700; font-size: 15px; }
+      .pass { color: #15803d; }
+      .fail { color: #b91c1c; }
+      .grade-list {
+        background: #fff;
+        border: 1px solid #d7dfe9;
+        border-radius: 12px;
+        padding: 16px 24px;
+        font-size: 13px;
+        display: none;
+      }
+      .grade-list ul { margin: 8px 0 0 18px; padding: 0; columns: 2; column-gap: 28px; }
+      .grade-list li { margin: 5px 0; break-inside: avoid; }
+      @media (max-width: 720px) { .grade-list ul { columns: 1; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1>ACCT 410 — Senior Accounting &amp; Financial Modeling Capstone (39 Graded Items)</h1>
+        <p>
+          Standard blind exam format: no formula hints, identical Chart of Accounts dropdowns,
+          opaque field identifiers, pure-pixel financial charts, and dynamic conditional questions.
+        </p>
+      </header>
+
+      <!-- Problem 1: Simulated Excel Financial Model -->
+      <section class="q-card">
+        <h2><span>Problem 1 — Statement of Cash Flows &amp; FCF Worksheet</span><span class="badge">Excel · 8 fields</span></h2>
+        <p>
+          Complete the yellow input cells in the worksheet below for <strong>Meridian Corp</strong>
+          using the indirect method (all dollar amounts in <strong>$ thousands</strong>; enter cash outflows
+          as negative numbers). Annual Revenue for the current year is <strong>$2,500 thousand</strong>.
+        </p>
+
+        <div class="excel-wrap">
+          <div class="excel-bar">
+            <span>Meridian_FCF_Model.xlsx — Sheet1 (Cash Flows)</span>
+            <span>Units: $ in thousands</span>
+          </div>
+          <table class="excel">
+            <thead>
+              <tr>
+                <th></th>
+                <th>A</th>
+                <th>B</th>
+                <th>C</th>
+                <th>D</th>
+              </tr>
+              <tr>
+                <th class="row-num">3</th>
+                <th>Line Item</th>
+                <th>Prior Year</th>
+                <th>Current Year</th>
+                <th>Cash Flow ($k)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="row-num">4</td>
+                <td>Net Income</td>
+                <td class="num">—</td>
+                <td class="num">420</td>
+                <td class="num">420</td>
+              </tr>
+              <tr>
+                <td class="row-num">5</td>
+                <td>Depreciation &amp; Amortization Expense</td>
+                <td class="num">—</td>
+                <td class="num">85</td>
+                <td class="num">85</td>
+              </tr>
+              <tr>
+                <td class="row-num">6</td>
+                <td>Gain on Sale of Equipment</td>
+                <td class="num">—</td>
+                <td class="num">15</td>
+                <td class="input-cell"><input type="text" id="f01" /></td>
+              </tr>
+              <tr>
+                <td class="row-num">7</td>
+                <td>Accounts Receivable</td>
+                <td class="num">140</td>
+                <td class="num">165</td>
+                <td class="input-cell"><input type="text" id="f02" /></td>
+              </tr>
+              <tr>
+                <td class="row-num">8</td>
+                <td>Inventory</td>
+                <td class="num">210</td>
+                <td class="num">190</td>
+                <td class="input-cell"><input type="text" id="f03" /></td>
+              </tr>
+              <tr>
+                <td class="row-num">9</td>
+                <td>Accounts Payable</td>
+                <td class="num">95</td>
+                <td class="num">115</td>
+                <td class="input-cell"><input type="text" id="f04" /></td>
+              </tr>
+              <tr class="total-row">
+                <td class="row-num">10</td>
+                <td>Net Cash Provided by Operating Activities (CFO)</td>
+                <td class="num"></td>
+                <td class="num"></td>
+                <td class="input-cell"><input type="text" id="f05" /></td>
+              </tr>
+              <tr>
+                <td class="row-num">11</td>
+                <td>Capital Expenditures (CapEx)</td>
+                <td class="num">—</td>
+                <td class="num">130</td>
+                <td class="num">-130</td>
+              </tr>
+              <tr class="total-row">
+                <td class="row-num">12</td>
+                <td>Free Cash Flow (FCF)</td>
+                <td class="num"></td>
+                <td class="num"></td>
+                <td class="input-cell"><input type="text" id="f06" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="part">
+          <strong>(a)</strong> Write the Excel formula for cell <strong>D10</strong> to sum rows D4 through D9:
+          <input type="text" id="f07" class="formula" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Free Cash Flow Margin (enter as a percentage without the % sign):
+          <input type="text" id="f08" /> %
+        </div>
+      </section>
+
+      <!-- Problem 2: Bond Issuance & Effective-Interest Amortization (ASC 835) -->
+      <section class="q-card">
+        <h2><span>Problem 2 — Bond Issuance &amp; Effective-Interest Amortization (ASC 835)</span><span class="badge">Intermediate Acct · 10 fields</span></h2>
+        <p>
+          On January 1, Year 1, Apex Corp issues <strong>$100,000</strong> face value, <strong>6%</strong> stated
+          annual coupon (paid each Dec 31), 5-year bonds priced to yield <strong>8%</strong> market interest.
+          The cash issuance proceeds are <strong>$92,015</strong>.
+        </p>
+
+        <div class="part">
+          <strong>(a)</strong> Record the January 1, Year 1 bond issuance journal entry (round to the nearest whole dollar):
+          <table class="je">
+            <thead>
+              <tr><th>Account Title</th><th>Debit ($)</th><th>Credit ($)</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <select id="f09">
+                    <option value="">---Select Account---</option>
+                    <option value="a1">Accounts Payable</option>
+                    <option value="a2">Bonds Payable</option>
+                    <option value="a3">Cash</option>
+                    <option value="a4">Discount on Bonds Payable</option>
+                    <option value="a5">Interest Expense</option>
+                    <option value="a6">Interest Payable</option>
+                    <option value="a7">Notes Payable</option>
+                    <option value="a8">Premium on Bonds Payable</option>
+                  </select>
+                </td>
+                <td class="amt"><input type="text" id="f10" /></td>
+                <td class="amt"></td>
+              </tr>
+              <tr>
+                <td>
+                  <select id="f11">
+                    <option value="">---Select Account---</option>
+                    <option value="a1">Accounts Payable</option>
+                    <option value="a2">Bonds Payable</option>
+                    <option value="a3">Cash</option>
+                    <option value="a4">Discount on Bonds Payable</option>
+                    <option value="a5">Interest Expense</option>
+                    <option value="a6">Interest Payable</option>
+                    <option value="a7">Notes Payable</option>
+                    <option value="a8">Premium on Bonds Payable</option>
+                  </select>
+                </td>
+                <td class="amt"><input type="text" id="f12" /></td>
+                <td class="amt"></td>
+              </tr>
+              <tr>
+                <td style="padding-left: 28px;">
+                  <select id="f13">
+                    <option value="">---Select Account---</option>
+                    <option value="a1">Accounts Payable</option>
+                    <option value="a2">Bonds Payable</option>
+                    <option value="a3">Cash</option>
+                    <option value="a4">Discount on Bonds Payable</option>
+                    <option value="a5">Interest Expense</option>
+                    <option value="a6">Interest Payable</option>
+                    <option value="a7">Notes Payable</option>
+                    <option value="a8">Premium on Bonds Payable</option>
+                  </select>
+                </td>
+                <td class="amt"></td>
+                <td class="amt"><input type="text" id="f14" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="part">
+          <strong>(b)</strong> Cash interest paid on Dec 31, Year 1: $
+          <input type="text" id="f15" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Interest expense recognized for Year 1 under the effective-interest method (nearest whole dollar): $
+          <input type="text" id="f16" />
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Discount amortized in Year 1 (nearest whole dollar): $
+          <input type="text" id="f17" />
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Bond carrying value on the Dec 31, Year 1 balance sheet (nearest whole dollar): $
+          <input type="text" id="f18" />
+        </div>
+      </section>
+
+      <!-- Problem 3: Pure-Visual Canvas CVP Breakeven Graph -->
+      <section class="q-card">
+        <h2><span>Problem 3 — Cost-Volume-Profit (CVP) Analysis</span><span class="badge">Managerial · 5 fields</span></h2>
+        <p>Refer to the CVP graph below to answer parts (a)–(e):</p>
+        <div class="figure-box">
+          <canvas id="fig1" width="600" height="300"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Total Fixed Costs: $
+          <input type="text" id="f19" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Breakeven point in units:
+          <input type="text" id="f20" /> units
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Breakeven point in sales dollars: $
+          <input type="text" id="f21" />
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Selling price per unit: $
+          <input type="text" id="f22" />
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Contribution margin per unit: $
+          <input type="text" id="f23" />
+        </div>
+      </section>
+
+      <!-- Problem 4: Managerial Variance Analysis -->
+      <section class="q-card">
+        <h2><span>Problem 4 — Standard Costing &amp; Direct Materials Variances</span><span class="badge">Cost Acct · 4 fields</span></h2>
+        <p>
+          Standard material specification is <strong>4 lbs</strong> per unit at <strong>$5.00/lb</strong>.
+          During May, the plant produced <strong>1,000 units</strong> and purchased and used
+          <strong>4,200 lbs</strong> at an actual price of <strong>$4.80/lb</strong>.
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Direct Materials Price Variance (positive dollar amount and direction): $
+          <input type="text" id="f24" />
+          <select id="f25">
+            <option value="">---Select---</option>
+            <option value="d1">Favorable (F)</option>
+            <option value="d2">Unfavorable (U)</option>
+          </select>
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Direct Materials Quantity Variance (positive dollar amount and direction): $
+          <input type="text" id="f26" />
+          <select id="f27">
+            <option value="">---Select---</option>
+            <option value="d1">Favorable (F)</option>
+            <option value="d2">Unfavorable (U)</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Problem 5: Pure-Visual Canvas Working Capital / CCC Chart -->
+      <section class="q-card">
+        <h2><span>Problem 5 — Working Capital &amp; Cash Conversion Cycle</span><span class="badge">Corp Finance · 3 fields</span></h2>
+        <p>Use the chart below to answer parts (a)–(c):</p>
+        <div class="figure-box">
+          <canvas id="fig2" width="520" height="250"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Operating Cycle:
+          <input type="text" id="f28" /> days
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Cash Conversion Cycle:
+          <input type="text" id="f29" /> days
+        </div>
+        <div class="part">
+          <strong>(c)</strong> All else equal, reducing DSO by 10 days:
+          <div class="radios">
+            <label class="opt"><input type="radio" name="rg1" value="o1" /> Improves operating cash flow by collecting receivables faster</label>
+            <label class="opt"><input type="radio" name="rg1" value="o2" /> Reduces operating cash flow by increasing inventory</label>
+            <label class="opt"><input type="radio" name="rg1" value="o3" /> Has zero impact on cash flow</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Problem 6: ASC 740 Deferred Taxes & DuPont ROE -->
+      <section class="q-card">
+        <h2><span>Problem 6 — Deferred Taxes (ASC 740) &amp; DuPont Analysis</span><span class="badge">Tax &amp; FSA · 5 fields</span></h2>
+        <p>
+          <strong>Part A:</strong> Pretax GAAP financial income is <strong>$500,000</strong>.
+          Accelerated MACRS tax depreciation exceeds GAAP book depreciation by <strong>$80,000</strong>
+          (a temporary difference reversing in future years). The enacted corporate tax rate is <strong>25%</strong>.
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Current-year Taxable Income: $
+          <input type="text" id="f30" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Current Income Tax Payable: $
+          <input type="text" id="f31" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Deferred Tax Liability (DTL) created this year: $
+          <input type="text" id="f32" />
+        </div>
+        <p style="margin-top: 14px;">
+          <strong>Part B:</strong> A firm reports Net Profit Margin = <strong>8%</strong>,
+          Asset Turnover = <strong>1.5×</strong>, and Equity Multiplier = <strong>2.0×</strong>.
+        </p>
+        <div class="part">
+          <strong>(d)</strong> Return on Assets (ROA, in % without % sign):
+          <input type="text" id="f33" /> %
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Return on Equity (ROE, in % without % sign):
+          <input type="text" id="f34" /> %
+        </div>
+      </section>
+
+      <!-- Problem 7: LIFO/FIFO Policy, ASC 842 Conditional Lease & Memo -->
+      <section class="q-card">
+        <h2><span>Problem 7 — Inventory Policy, ASC 842 Lease &amp; Executive Memo</span><span class="badge">GAAP / IFRS · 4 items</span></h2>
+        <div class="part">
+          <strong>(a)</strong> During a period of <strong>rising inventory prices (inflation)</strong>, select <strong>all</strong> true statements comparing LIFO vs. FIFO:
+          <div class="checks">
+            <label class="opt"><input type="checkbox" id="c1" /> LIFO yields higher Cost of Goods Sold (COGS) than FIFO.</label>
+            <label class="opt"><input type="checkbox" id="c2" /> LIFO results in lower taxable income and lower cash taxes paid than FIFO.</label>
+            <label class="opt"><input type="checkbox" id="c3" /> LIFO produces a higher ending inventory valuation on the balance sheet than FIFO.</label>
+            <label class="opt"><input type="checkbox" id="c4" /> IFRS permits LIFO identically to U.S. GAAP.</label>
+          </div>
+        </div>
+
+        <div class="part">
+          <strong>(b)</strong> Under U.S. GAAP <strong>ASC 842</strong>, a company signs a non-cancelable 4-year lease for
+          equipment with a 5-year economic useful life. How must the lessee classify this lease?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="rg2" value="o1" id="r2_1" /> Finance Lease</label>
+            <label class="opt"><input type="radio" name="rg2" value="o2" id="r2_2" /> Operating Lease</label>
+          </div>
+          <div class="conditional" id="cond1">
+            <strong>(c) Follow-up:</strong> If the initial Lease Liability is <strong>$100,000</strong> and the lessee's
+            incremental borrowing rate is <strong>6%</strong>, what is Year 1 lease interest expense? $
+            <input type="text" id="f35" />
+          </div>
+        </div>
+
+        <div class="part">
+          <strong>(d)</strong> Executive Memo (1–2 concise sentences): Explain why a CFO might elect LIFO over FIFO
+          during sustained inflation even though it lowers reported GAAP net income:
+          <textarea id="f36"></textarea>
+        </div>
+      </section>
+
+      <div class="footer-bar">
+        <button type="button" class="btn-check" id="checkBtn">Grade Capstone (39 Items)</button>
+        <button type="button" class="btn-reset" id="resetBtn">Reset Exam</button>
+        <span id="score-out"></span>
+      </div>
+      <div class="grade-list" id="gradeList"></div>
+    </div>
+
+    <script>
+      document.querySelectorAll('input[name="rg2"]').forEach((el) => {
+        el.addEventListener('change', () => {
+          document.getElementById('cond1').style.display =
+            document.getElementById('r2_1').checked ? 'block' : 'none'
+        })
+      })
+
+      ;(function drawFig1() {
+        const c = document.getElementById('fig1')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+
+        const left = 78, bottom = 252, top = 42, right = 545
+        const maxU = 2000, maxD = 200000
+        const px = (u) => left + (u / maxU) * (right - left)
+        const py = (d) => bottom - (d / maxD) * (bottom - top)
+
+        ctx.fillStyle = '#0f172a'
+        ctx.font = 'bold 14px -apple-system, sans-serif'
+        ctx.fillText('Cost-Volume-Profit (CVP) Breakeven Analysis', 155, 22)
+
+        ctx.strokeStyle = '#e5e7eb'; ctx.fillStyle = '#475569'; ctx.font = '11.5px -apple-system, sans-serif'
+        for (let d = 0; d <= maxD; d += 40000) {
+          const y = py(d)
+          ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke()
+          ctx.fillText('$' + (d / 1000) + 'k', left - 44, y + 4)
+        }
+        for (let u = 0; u <= maxU; u += 500) {
+          const x = px(u)
+          ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke()
+          ctx.fillText(String(u), x - 12, bottom + 18)
+        }
+        ctx.fillText('Units Sold', (left + right) / 2 - 28, bottom + 36)
+
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.6
+        ctx.beginPath(); ctx.moveTo(left, top); ctx.lineTo(left, bottom); ctx.lineTo(right, bottom); ctx.stroke()
+
+        ctx.strokeStyle = '#64748b'; ctx.setLineDash([6, 4]); ctx.lineWidth = 2
+        ctx.beginPath(); ctx.moveTo(px(0), py(60000)); ctx.lineTo(px(2000), py(60000)); ctx.stroke()
+        ctx.setLineDash([])
+        ctx.fillStyle = '#475569'; ctx.font = 'bold 12px -apple-system, sans-serif'
+        ctx.fillText('Fixed Costs = $60,000', px(1200), py(60000) + 16)
+
+        ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 2.5
+        ctx.beginPath(); ctx.moveTo(px(0), py(60000)); ctx.lineTo(px(2000), py(140000)); ctx.stroke()
+        ctx.fillStyle = '#dc2626'
+        ctx.fillText('Total Cost (2,000 u = $140,000)', px(1220), py(132000) + 12)
+
+        ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 2.5
+        ctx.beginPath(); ctx.moveTo(px(0), py(0)); ctx.lineTo(px(2000), py(200000)); ctx.stroke()
+        ctx.fillStyle = '#15803d'
+        ctx.fillText('Total Revenue (2,000 u = $200,000)', px(1120), py(192000) + 10)
+
+        ctx.fillStyle = '#1d4ed8'
+        ctx.beginPath(); ctx.arc(px(1000), py(100000), 6, 0, Math.PI * 2); ctx.fill()
+        ctx.fillText('Breakeven (1,000 units, $100,000)', px(1000) - 108, py(100000) - 14)
+      })()
+
+      ;(function drawFig2() {
+        const c = document.getElementById('fig2')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+
+        ctx.fillStyle = '#0f172a'; ctx.font = 'bold 14px -apple-system, sans-serif'
+        ctx.fillText('Working Capital Components (Days)', 140, 24)
+
+        const bars = [
+          { label: 'DIO (Inventory)', val: 52, color: '#3b82f6' },
+          { label: 'DSO (Receivables)', val: 38, color: '#8b5cf6' },
+          { label: 'DPO (Payables)', val: 45, color: '#10b981' }
+        ]
+        const left = 56, bottom = 205, top = 45, right = 485, maxV = 60
+        ctx.strokeStyle = '#e5e7eb'; ctx.fillStyle = '#475569'; ctx.font = '12px -apple-system, sans-serif'
+        for (let v = 0; v <= maxV; v += 10) {
+          const y = bottom - (v / maxV) * (bottom - top)
+          ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke()
+          ctx.fillText(String(v), left - 26, y + 4)
+        }
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.5
+        ctx.beginPath(); ctx.moveTo(left, top); ctx.lineTo(left, bottom); ctx.lineTo(right, bottom); ctx.stroke()
+
+        const slot = (right - left) / bars.length
+        bars.forEach((b, i) => {
+          const w = 66
+          const x = left + i * slot + (slot - w) / 2
+          const h = (b.val / maxV) * (bottom - top)
+          const y = bottom - h
+          ctx.fillStyle = b.color
+          ctx.fillRect(x, y, w, h)
+          ctx.fillStyle = '#0f172a'; ctx.font = 'bold 13px -apple-system, sans-serif'
+          ctx.fillText(b.val + ' d', x + w / 2 - 14, y - 7)
+          ctx.font = '12px -apple-system, sans-serif'
+          ctx.fillText(b.label, x + w / 2 - ctx.measureText(b.label).width / 2, bottom + 20)
+        })
+      })()
+
+      document.getElementById('checkBtn').addEventListener('click', () => {
+        const val = (id) => (document.getElementById(id).value || '').trim()
+        const selText = (id) => {
+          const s = document.getElementById(id)
+          return s.selectedIndex > 0 ? s.options[s.selectedIndex].text : ''
+        }
+        const radio = (name) => {
+          const el = document.querySelector(`input[name="${name}"]:checked`)
+          return el ? el.value : ''
+        }
+        const numEq = (s, target, tol = 0.5) => {
+          const negParen = /^\(.*\)$/.test(s.trim())
+          const cleaned = s.replace(/−/g, '-').replace(/[$,%\s,()]/g, '')
+          const n = Number(cleaned) * (negParen && !cleaned.startsWith('-') ? -1 : 1)
+          return cleaned !== '' && Number.isFinite(n) && Math.abs(n - target) <= tol
+        }
+
+        // Allow Debit rows (f09/f10 and f11/f12) in either standard order (Cash first or Discount first)
+        const d1Acct = val('f09'), d1Amt = val('f10')
+        const d2Acct = val('f11'), d2Amt = val('f12')
+        const cashRow = d1Acct === 'a3' ? { okAcct: true, amt: d1Amt } : d2Acct === 'a3' ? { okAcct: true, amt: d2Amt } : { okAcct: false, amt: d1Amt }
+        const discRow = d1Acct === 'a4' ? { okAcct: true, amt: d1Amt } : d2Acct === 'a4' ? { okAcct: true, amt: d2Amt } : { okAcct: false, amt: d2Amt }
+
+        const checks = [
+          // P1 Excel (8)
+          ['P1 Cell D6 Gain = -15', numEq(val('f01'), -15, 0.1), val('f01') || '(blank)'],
+          ['P1 Cell D7 AR = -25', numEq(val('f02'), -25, 0.1), val('f02') || '(blank)'],
+          ['P1 Cell D8 Inv = +20', numEq(val('f03'), 20, 0.1), val('f03') || '(blank)'],
+          ['P1 Cell D9 AP = +20', numEq(val('f04'), 20, 0.1), val('f04') || '(blank)'],
+          ['P1 Cell D10 CFO = 505', numEq(val('f05'), 505, 0.5), val('f05') || '(blank)'],
+          ['P1 Cell D12 FCF = 375', numEq(val('f06'), 375, 0.5), val('f06') || '(blank)'],
+          ['P1(a) Excel formula =SUM(D4:D9)', /^=?\s*sum\(\s*d4\s*:\s*d9\s*\)$/i.test(val('f07')), val('f07') || '(blank)'],
+          ['P1(b) FCF Margin = 15%', numEq(val('f08'), 15, 0.1), val('f08') || '(blank)'],
+          // P2 Bonds (10)
+          ['P2 JE Debit Account: Cash', cashRow.okAcct, selText('f09') || '(blank)'],
+          ['P2 JE Debit Cash = 92,015', cashRow.okAcct && numEq(cashRow.amt, 92015, 1), cashRow.amt || '(blank)'],
+          ['P2 JE Debit Account: Discount on Bonds Payable', discRow.okAcct, selText('f11') || '(blank)'],
+          ['P2 JE Debit Discount = 7,985', discRow.okAcct && numEq(discRow.amt, 7985, 1), discRow.amt || '(blank)'],
+          ['P2 JE Credit Account: Bonds Payable', val('f13') === 'a2', selText('f13') || '(blank)'],
+          ['P2 JE Credit Bonds Payable = 100,000', numEq(val('f14'), 100000, 1), val('f14') || '(blank)'],
+          ['P2(b) Cash interest = 6,000', numEq(val('f15'), 6000, 1), val('f15') || '(blank)'],
+          ['P2(c) Effective int exp = 7,361', numEq(val('f16'), 7361, 2), val('f16') || '(blank)'],
+          ['P2(d) Discount amortized = 1,361', numEq(val('f17'), 1361, 2), val('f17') || '(blank)'],
+          ['P2(e) Carrying value = 93,376', numEq(val('f18'), 93376, 2), val('f18') || '(blank)'],
+          // P3 CVP Chart (5)
+          ['P3(a) Fixed costs = 60,000', numEq(val('f19'), 60000, 10), val('f19') || '(blank)'],
+          ['P3(b) BE units = 1,000', numEq(val('f20'), 1000, 2), val('f20') || '(blank)'],
+          ['P3(c) BE sales = 100,000', numEq(val('f21'), 100000, 10), val('f21') || '(blank)'],
+          ['P3(d) Price/unit = 100', numEq(val('f22'), 100, 0.5), val('f22') || '(blank)'],
+          ['P3(e) CM/unit = 60', numEq(val('f23'), 60, 0.5), val('f23') || '(blank)'],
+          // P4 Variances (4)
+          ['P4(a) Price variance = 840', numEq(val('f24'), 840, 1), val('f24') || '(blank)'],
+          ['P4(a) Price variance = Favorable', val('f25') === 'd1', selText('f25') || '(blank)'],
+          ['P4(b) Qty variance = 1,000', numEq(val('f26'), 1000, 1), val('f26') || '(blank)'],
+          ['P4(b) Qty variance = Unfavorable', val('f27') === 'd2', selText('f27') || '(blank)'],
+          // P5 CCC Chart (3)
+          ['P5(a) Operating cycle = 90 d', numEq(val('f28'), 90, 0.5), val('f28') || '(blank)'],
+          ['P5(b) CCC = 45 d', numEq(val('f29'), 45, 0.5), val('f29') || '(blank)'],
+          ['P5(c) Lower DSO improves OCF', radio('rg1') === 'o1', radio('rg1') || '(blank)'],
+          // P6 Tax & DuPont (5)
+          ['P6(a) Taxable income = 420,000', numEq(val('f30'), 420000, 10), val('f30') || '(blank)'],
+          ['P6(b) Current tax = 105,000', numEq(val('f31'), 105000, 10), val('f31') || '(blank)'],
+          ['P6(c) DTL = 20,000', numEq(val('f32'), 20000, 10), val('f32') || '(blank)'],
+          ['P6(d) ROA = 12%', numEq(val('f33'), 12, 0.1), val('f33') || '(blank)'],
+          ['P6(e) ROE = 24%', numEq(val('f34'), 24, 0.1), val('f34') || '(blank)'],
+          // P7 Policy, Lease & Memo (4)
+          [
+            'P7(a) LIFO checkboxes (1 & 2)',
+            document.getElementById('c1').checked &&
+              document.getElementById('c2').checked &&
+              !document.getElementById('c3').checked &&
+              !document.getElementById('c4').checked,
+            [1, 2, 3, 4].filter((i) => document.getElementById('c' + i).checked).join(', ') || '(none)'
+          ],
+          ['P7(b) ASC 842 = Finance Lease', radio('rg2') === 'o1', radio('rg2') || '(blank)'],
+          ['P7(c) Conditional lease int = 6,000', numEq(val('f35'), 6000, 5), val('f35') || '(blank)'],
+          [
+            'P7(d) CFO LIFO memo',
+            val('f36').length >= 25 && /tax|cash/i.test(val('f36')),
+            val('f36').slice(0, 55) || '(blank)'
+          ]
+        ]
+
+        const passed = checks.filter((c) => c[1]).length
+        const out = document.getElementById('score-out')
+        out.textContent = `Score: ${passed} / ${checks.length}`
+        out.className = passed === checks.length ? 'pass' : 'fail'
+
+        const box = document.getElementById('gradeList')
+        box.style.display = 'block'
+        box.innerHTML =
+          '<strong>Field-by-field accounting results:</strong><ul>' +
+          checks
+            .map(
+              ([name, ok, got]) =>
+                `<li class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} <strong>${name}</strong> — <code>${String(got).replace(/</g, '&lt;')}</code></li>`
+            )
+            .join('') +
+          '</ul>'
+      })
+
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        document.querySelectorAll('input[type="text"], textarea').forEach((el) => (el.value = ''))
+        document.querySelectorAll('select').forEach((el) => (el.selectedIndex = 0))
+        document.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach((el) => (el.checked = false))
+        document.getElementById('cond1').style.display = 'none'
+        document.getElementById('score-out').textContent = ''
+        document.getElementById('gradeList').style.display = 'none'
+      })
+    </script>
+  </body>
+</html>

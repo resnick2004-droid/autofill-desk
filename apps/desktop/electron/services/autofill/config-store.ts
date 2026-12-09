@@ -1,0 +1,394 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { app, safeStorage } from 'electron'
+import {
+  AUTOFILL_DEFAULT_ANSWER_STYLE,
+  AUTOFILL_DEFAULT_HOTKEY,
+  AUTOFILL_DEFAULT_MODEL,
+  AUTOFILL_DEFAULT_STEALTH_LABEL,
+  DEFAULT_KEYBINDS,
+  type AppOperatingMode,
+  type AutoFillAccent,
+  type AutoFillAnswerStyle,
+  type AutoFillApiKeySource,
+  type AutoFillOverlayPosition,
+  type AutoFillSpeed,
+  type AutoFillTheme,
+  type KeybindActionId,
+  type KeybindMap,
+  type PortalSource,
+  type PortalSourceKind
+} from '@copilot/shared'
+
+const VALID_SOURCE_KINDS: ReadonlySet<string> = new Set<PortalSourceKind>([
+  'portal',
+  'email',
+  'homework',
+  'other'
+])
+
+const KEYBIND_IDS: readonly KeybindActionId[] = [
+  'fillPage',
+  'openDashboard',
+  'toggleOverlay',
+  'stealthCapture',
+  'stealthToggleDecoy',
+  'stealthCopy',
+  'stealthCycleTheme',
+  'stealthToggleLock',
+  'quitApp'
+]
+
+function sanitizeIconDataUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return null
+  // Cap persisted icon data URL at ~300 KB (resized 64x64 PNGs are typically 2-12 KB)
+  if (trimmed.length > 300_000) return null
+  return trimmed
+}
+
+const VALID_ANSWER_STYLES: ReadonlySet<string> = new Set<AutoFillAnswerStyle>([
+  'concise',
+  'match-page',
+  'detailed'
+])
+const VALID_OPERATING_MODES: ReadonlySet<string> = new Set<AppOperatingMode>([
+  'assignment',
+  'stealth',
+  'both'
+])
+const VALID_SPEEDS: ReadonlySet<string> = new Set<AutoFillSpeed>(['smooth', 'fast', 'instant'])
+const VALID_THEMES: ReadonlySet<string> = new Set<AutoFillTheme>(['dark', 'midnight', 'light'])
+const VALID_ACCENTS: ReadonlySet<string> = new Set<AutoFillAccent>([
+  'blue',
+  'emerald',
+  'violet',
+  'rose',
+  'amber'
+])
+const VALID_OVERLAY_POS: ReadonlySet<string> = new Set<AutoFillOverlayPosition>([
+  'bottom-center',
+  'top-right',
+  'off'
+])
+
+/** Shape persisted to `<userData>/config.json` */
+interface AutoFillConfigFile {
+  version: 1
+  /** Base64 of the safeStorage-encrypted key (preferred) */
+  geminiApiKeyEncrypted?: string
+  /** Plain-text key, only used when OS encryption is unavailable */
+  geminiApiKey?: string
+  profile: string
+  profileName: string
+  operatingMode: AppOperatingMode
+  model: string
+  answerStyle: AutoFillAnswerStyle
+  fillSpeed: AutoFillSpeed
+  showFieldGlow: boolean
+  autoScrollToField: boolean
+  autoScrollFullPage: boolean
+  theme: AutoFillTheme
+  accent: AutoFillAccent
+  overlayPosition: AutoFillOverlayPosition
+  hotkey: string
+  keybinds: KeybindMap
+  stealthBookmarkLabel: string
+  stealthBookmarkIcon: string | null
+  portalSources: PortalSource[]
+  hideWindowWhileFilling: boolean
+  listenerEnabled: boolean
+}
+
+export interface AutoFillSettings {
+  profile: string
+  profileName: string
+  operatingMode: AppOperatingMode
+  model: string
+  answerStyle: AutoFillAnswerStyle
+  fillSpeed: AutoFillSpeed
+  showFieldGlow: boolean
+  autoScrollToField: boolean
+  autoScrollFullPage: boolean
+  theme: AutoFillTheme
+  accent: AutoFillAccent
+  overlayPosition: AutoFillOverlayPosition
+  hotkey: string
+  keybinds: KeybindMap
+  stealthBookmarkLabel: string
+  stealthBookmarkIcon: string | null
+  portalSources: PortalSource[]
+  hideWindowWhileFilling: boolean
+  listenerEnabled: boolean
+}
+
+const DEFAULTS: AutoFillConfigFile = {
+  version: 1,
+  profile: '',
+  profileName: 'Default Profile',
+  operatingMode: 'assignment',
+  model: AUTOFILL_DEFAULT_MODEL,
+  answerStyle: AUTOFILL_DEFAULT_ANSWER_STYLE,
+  fillSpeed: 'smooth',
+  showFieldGlow: true,
+  autoScrollToField: true,
+  autoScrollFullPage: true,
+  theme: 'dark',
+  accent: 'blue',
+  overlayPosition: 'bottom-center',
+  hotkey: AUTOFILL_DEFAULT_HOTKEY,
+  keybinds: { ...DEFAULT_KEYBINDS },
+  stealthBookmarkLabel: AUTOFILL_DEFAULT_STEALTH_LABEL,
+  stealthBookmarkIcon: null,
+  portalSources: [],
+  hideWindowWhileFilling: true,
+  listenerEnabled: false
+}
+
+export class AutoFillConfigStore {
+  private data: AutoFillConfigFile | null = null
+  private cachedApiKey: string | null = null
+
+  constructor(private readonly envApiKey: string) {}
+
+  getFilePath(): string {
+    return join(app.getPath('userData'), 'config.json')
+  }
+
+  private load(): AutoFillConfigFile {
+    if (this.data) return this.data
+
+    let parsed: Partial<AutoFillConfigFile> = {}
+    try {
+      const filePath = this.getFilePath()
+      if (existsSync(filePath)) {
+        parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<AutoFillConfigFile>
+      }
+    } catch (error) {
+      console.warn('[AutoFill] config.json unreadable, using defaults:', error)
+    }
+
+    this.data = {
+      version: 1,
+      geminiApiKeyEncrypted:
+        typeof parsed.geminiApiKeyEncrypted === 'string' ? parsed.geminiApiKeyEncrypted : undefined,
+      geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : undefined,
+      profile: typeof parsed.profile === 'string' ? parsed.profile : DEFAULTS.profile,
+      profileName:
+        typeof parsed.profileName === 'string' && parsed.profileName.trim()
+          ? parsed.profileName.trim().slice(0, 40)
+          : DEFAULTS.profileName,
+      operatingMode:
+        typeof parsed.operatingMode === 'string' && VALID_OPERATING_MODES.has(parsed.operatingMode)
+          ? (parsed.operatingMode as AppOperatingMode)
+          : DEFAULTS.operatingMode,
+      model:
+        typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULTS.model,
+      answerStyle:
+        typeof parsed.answerStyle === 'string' && VALID_ANSWER_STYLES.has(parsed.answerStyle)
+          ? (parsed.answerStyle as AutoFillAnswerStyle)
+          : DEFAULTS.answerStyle,
+      fillSpeed:
+        typeof parsed.fillSpeed === 'string' && VALID_SPEEDS.has(parsed.fillSpeed)
+          ? (parsed.fillSpeed as AutoFillSpeed)
+          : DEFAULTS.fillSpeed,
+      showFieldGlow:
+        typeof parsed.showFieldGlow === 'boolean' ? parsed.showFieldGlow : DEFAULTS.showFieldGlow,
+      autoScrollToField:
+        typeof parsed.autoScrollToField === 'boolean'
+          ? parsed.autoScrollToField
+          : DEFAULTS.autoScrollToField,
+      autoScrollFullPage:
+        typeof parsed.autoScrollFullPage === 'boolean'
+          ? parsed.autoScrollFullPage
+          : DEFAULTS.autoScrollFullPage,
+      theme:
+        typeof parsed.theme === 'string' && VALID_THEMES.has(parsed.theme)
+          ? (parsed.theme as AutoFillTheme)
+          : DEFAULTS.theme,
+      accent:
+        typeof parsed.accent === 'string' && VALID_ACCENTS.has(parsed.accent)
+          ? (parsed.accent as AutoFillAccent)
+          : DEFAULTS.accent,
+      overlayPosition:
+        typeof parsed.overlayPosition === 'string' && VALID_OVERLAY_POS.has(parsed.overlayPosition)
+          ? (parsed.overlayPosition as AutoFillOverlayPosition)
+          : DEFAULTS.overlayPosition,
+      hotkey:
+        typeof parsed.hotkey === 'string' && parsed.hotkey.trim() ? parsed.hotkey : DEFAULTS.hotkey,
+      keybinds: (() => {
+        const merged: KeybindMap = { ...DEFAULT_KEYBINDS }
+        const rawMap = parsed.keybinds as Partial<Record<KeybindActionId, unknown>> | undefined
+        if (rawMap && typeof rawMap === 'object') {
+          for (const id of KEYBIND_IDS) {
+            const val = rawMap[id]
+            if (typeof val === 'string' && val.trim()) merged[id] = val.trim()
+          }
+        }
+        // Keep fillPage synced with legacy hotkey field if present
+        if (typeof parsed.hotkey === 'string' && parsed.hotkey.trim() && !rawMap?.fillPage) {
+          merged.fillPage = parsed.hotkey.trim()
+        }
+        return merged
+      })(),
+      stealthBookmarkLabel:
+        typeof parsed.stealthBookmarkLabel === 'string' && parsed.stealthBookmarkLabel.trim()
+          ? parsed.stealthBookmarkLabel.trim().slice(0, 36)
+          : DEFAULTS.stealthBookmarkLabel,
+      stealthBookmarkIcon: sanitizeIconDataUrl(parsed.stealthBookmarkIcon),
+      portalSources: Array.isArray(parsed.portalSources)
+        ? parsed.portalSources
+            .filter(
+              (s): s is PortalSource =>
+                Boolean(s && typeof s === 'object' && typeof s.url === 'string' && /^https?:\/\//i.test(s.url))
+            )
+            .map((s) => ({
+              id: typeof s.id === 'string' && s.id ? s.id : `src_${Math.random().toString(36).slice(2, 8)}`,
+              name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 48) : s.url,
+              url: s.url.trim(),
+              kind: VALID_SOURCE_KINDS.has(s.kind) ? s.kind : 'portal'
+            }))
+            .slice(0, 12)
+        : [],
+      hideWindowWhileFilling:
+        typeof parsed.hideWindowWhileFilling === 'boolean'
+          ? parsed.hideWindowWhileFilling
+          : DEFAULTS.hideWindowWhileFilling,
+      listenerEnabled:
+        typeof parsed.listenerEnabled === 'boolean' ? parsed.listenerEnabled : DEFAULTS.listenerEnabled
+    }
+    return this.data
+  }
+
+  private persist(): void {
+    if (!this.data) return
+    const filePath = this.getFilePath()
+    const tmpPath = `${filePath}.tmp`
+    try {
+      writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode: 0o600 })
+      renameSync(tmpPath, filePath)
+    } catch (error) {
+      console.error('[AutoFill] Failed to write config.json:', error)
+      throw new Error('Could not save config.json')
+    }
+  }
+
+  getSettings(): AutoFillSettings {
+    const {
+      profile,
+      profileName,
+      operatingMode,
+      model,
+      answerStyle,
+      fillSpeed,
+      showFieldGlow,
+      autoScrollToField,
+      autoScrollFullPage,
+      theme,
+      accent,
+      overlayPosition,
+      hotkey,
+      keybinds,
+      stealthBookmarkLabel,
+      stealthBookmarkIcon,
+      portalSources,
+      hideWindowWhileFilling,
+      listenerEnabled
+    } = this.load()
+    return {
+      profile,
+      profileName,
+      operatingMode,
+      model,
+      answerStyle,
+      fillSpeed,
+      showFieldGlow,
+      autoScrollToField,
+      autoScrollFullPage,
+      theme,
+      accent,
+      overlayPosition,
+      hotkey,
+      keybinds: { ...keybinds },
+      stealthBookmarkLabel,
+      stealthBookmarkIcon,
+      portalSources: portalSources.map((s) => ({ ...s })),
+      hideWindowWhileFilling,
+      listenerEnabled
+    }
+  }
+
+  update(patch: Partial<AutoFillSettings>): AutoFillSettings {
+    const current = this.load()
+    const nextPatch = { ...patch }
+    if ('stealthBookmarkIcon' in nextPatch) {
+      nextPatch.stealthBookmarkIcon = sanitizeIconDataUrl(nextPatch.stealthBookmarkIcon)
+    }
+    if (typeof nextPatch.stealthBookmarkLabel === 'string') {
+      const cleaned = nextPatch.stealthBookmarkLabel.trim().slice(0, 36)
+      nextPatch.stealthBookmarkLabel = cleaned || DEFAULTS.stealthBookmarkLabel
+    }
+    if (nextPatch.keybinds) {
+      nextPatch.keybinds = { ...current.keybinds, ...nextPatch.keybinds }
+      nextPatch.hotkey = nextPatch.keybinds.fillPage
+    } else if (nextPatch.hotkey) {
+      nextPatch.keybinds = { ...current.keybinds, fillPage: nextPatch.hotkey }
+    }
+    this.data = { ...current, ...nextPatch }
+    this.persist()
+    return this.getSettings()
+  }
+
+  /** Key saved in config.json, falling back to GEMINI_API_KEY from .env */
+  getApiKey(): { key: string; source: AutoFillApiKeySource } {
+    const stored = this.readStoredApiKey()
+    if (stored) return { key: stored, source: 'config' }
+    if (this.envApiKey) return { key: this.envApiKey, source: 'env' }
+    return { key: '', source: 'none' }
+  }
+
+  setApiKey(rawKey: string): void {
+    const key = rawKey.trim()
+    const current = this.load()
+    if (!key) {
+      this.data = { ...current, geminiApiKeyEncrypted: undefined, geminiApiKey: undefined }
+    } else if (safeStorage.isEncryptionAvailable()) {
+      this.data = {
+        ...current,
+        geminiApiKeyEncrypted: safeStorage.encryptString(key).toString('base64'),
+        geminiApiKey: undefined
+      }
+    } else {
+      this.data = { ...current, geminiApiKeyEncrypted: undefined, geminiApiKey: key }
+    }
+    this.cachedApiKey = key || null
+    this.persist()
+  }
+
+  private readStoredApiKey(): string {
+    if (this.cachedApiKey !== null) return this.cachedApiKey
+    const { geminiApiKeyEncrypted, geminiApiKey } = this.load()
+
+    let key = ''
+    if (geminiApiKeyEncrypted && safeStorage.isEncryptionAvailable()) {
+      try {
+        key = safeStorage.decryptString(Buffer.from(geminiApiKeyEncrypted, 'base64'))
+      } catch (error) {
+        console.warn('[AutoFill] Could not decrypt saved API key:', error)
+      }
+    } else if (geminiApiKey) {
+      key = geminiApiKey
+    }
+
+    this.cachedApiKey = key
+    return key
+  }
+}
+
+export function maskApiKey(key: string): string {
+  if (!key) return ''
+  if (key.length <= 8) return '••••'
+  return `${key.slice(0, 4)}…${key.slice(-4)}`
+}

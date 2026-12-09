@@ -1,0 +1,8 @@
+{
+  "name": "@copilot/db",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Supabase PostgreSQL schema and migrations for Stealth HUD Copilot"
+}
+

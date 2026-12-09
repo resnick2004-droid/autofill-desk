@@ -1,0 +1,24 @@
+{
+  "name": "hud-copilot-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Commercial monorepo for Stealth HUD Copilot (Electron desktop, Hono AI proxy API, Web storefront, Shared & DB packages)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@copilot/desktop",
+    "dev:desktop": "npm run dev --workspace=@copilot/desktop",
+    "dev:api": "npm run dev --workspace=@copilot/api",
+    "dev:web": "npm run dev --workspace=@copilot/web",
+    "build": "npm run build:shared && npm run build:desktop && npm run build:api && npm run build:web",
+    "build:shared": "npm run build --workspace=@copilot/shared",
+    "build:desktop": "npm run build --workspace=@copilot/desktop",
+    "build:api": "npm run build --workspace=@copilot/api",
+    "build:web": "npm run build --workspace=@copilot/web",
+    "typecheck": "npm run typecheck --workspace=@copilot/shared && npm run typecheck --workspace=@copilot/desktop && npm run typecheck --workspace=@copilot/api && npm run typecheck --workspace=@copilot/web",
+    "package:mac": "npm run build:shared && npm run package:mac --workspace=@copilot/desktop",
+    "package:win": "npm run build:shared && npm run package:win --workspace=@copilot/desktop"
+  }
+}

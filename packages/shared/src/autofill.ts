@@ -1,0 +1,538 @@
+/**
+ * AutoFill Desk IPC contract.
+ *
+ * Kept in its own module (no runtime imports from ./ipc) so the AutoFill preload
+ * bundles into a single self-contained file, as sandboxed preloads require.
+ */
+
+export const AUTOFILL_CHANNELS = {
+  GET_STATE: 'autofill:get-state',
+  SAVE_API_KEY: 'autofill:save-api-key',
+  CLEAR_API_KEY: 'autofill:clear-api-key',
+  SAVE_PROFILE: 'autofill:save-profile',
+  SAVE_OPTIONS: 'autofill:save-options',
+  SET_HOTKEY: 'autofill:set-hotkey',
+  SET_KEYBIND: 'autofill:set-keybind',
+  RESET_KEYBINDS: 'autofill:reset-keybinds',
+  SET_HOTKEY_RECORDING: 'autofill:set-hotkey-recording',
+  SET_LISTENING: 'autofill:set-listening',
+  CLEAR_LOG: 'autofill:clear-log',
+  CLEAR_HISTORY: 'autofill:clear-history',
+  OPEN_PERMISSION_SETTINGS: 'autofill:open-permission-settings',
+  FILL_PAGE: 'autofill:fill-page',
+  STOP_RUN: 'autofill:stop-run',
+  TOGGLE_OVERLAY: 'autofill:toggle-overlay',
+  VOICE_SAVE_SAMPLE: 'autofill:voice-save-sample',
+  VOICE_DELETE_SAMPLE: 'autofill:voice-delete-sample',
+  VOICE_UPDATE_SETTINGS: 'autofill:voice-update-settings',
+  VOICE_ANALYZE: 'autofill:voice-analyze',
+  VOICE_TEST: 'autofill:voice-test',
+  PORTAL_SCAN: 'autofill:portal-scan',
+  PORTAL_SCAN_MERGE: 'autofill:portal-scan-merge',
+  PORTAL_SCAN_ALL_SOURCES: 'autofill:portal-scan-all-sources',
+  PORTAL_ADD_SOURCE: 'autofill:portal-add-source',
+  PORTAL_REMOVE_SOURCE: 'autofill:portal-remove-source',
+  PORTAL_CLEAR_MEMORY: 'autofill:portal-clear-memory',
+  PORTAL_DISCOVER_CLASSES: 'autofill:portal-discover-classes',
+  PORTAL_MAP_CLASSES: 'autofill:portal-map-classes',
+  PORTAL_INSPECT_COURSE: 'autofill:portal-inspect-course',
+  PORTAL_DAILY_SWEEP: 'autofill:portal-daily-sweep',
+  PORTAL_ADD_COURSE: 'autofill:portal-add-course',
+  PORTAL_UPDATE_COURSE: 'autofill:portal-update-course',
+  PORTAL_REMOVE_COURSE: 'autofill:portal-remove-course',
+  PORTAL_CLEAR_COURSE_MAP: 'autofill:portal-clear-course-map',
+  PORTAL_RUN_MISSION: 'autofill:portal-run-mission',
+  PORTAL_UPDATE_ITEM: 'autofill:portal-update-item',
+  PORTAL_BULK_UPDATE_ITEMS: 'autofill:portal-bulk-update-items',
+  PORTAL_REMOVE_ITEMS: 'autofill:portal-remove-items',
+  PORTAL_SET_PACING: 'autofill:portal-set-pacing',
+  PORTAL_PAUSE_RESUME: 'autofill:portal-pause-resume',
+  PORTAL_SKIP_CURRENT: 'autofill:portal-skip-current',
+  PORTAL_CLEAR_MISSION: 'autofill:portal-clear-mission',
+  PORTAL_EXPORT_ICS: 'autofill:portal-export-ics',
+  PORTAL_OPEN_URL: 'autofill:portal-open-url',
+  PORTAL_MISSION: 'autofill:portal-mission',
+  STATUS: 'autofill:status',
+  LOG: 'autofill:log',
+  HISTORY: 'autofill:history',
+  PERMISSIONS: 'autofill:permissions'
+} as const
+
+export const AUTOFILL_OVERLAY_CHANNELS = {
+  GET_STATE: 'af-overlay:get-state',
+  START: 'af-overlay:start',
+  SCAN_PORTAL: 'af-overlay:scan-portal',
+  STOP: 'af-overlay:stop',
+  OPEN_DASHBOARD: 'af-overlay:open-dashboard',
+  DISMISS: 'af-overlay:dismiss',
+  STATE: 'af-overlay:state'
+} as const
+
+export const AUTOFILL_DEFAULT_HOTKEY = 'CommandOrControl+Shift+A'
+export const AUTOFILL_DEFAULT_MODEL = 'gemini-3.5-flash-lite'
+export const AUTOFILL_DEFAULT_ANSWER_STYLE = 'concise' as const
+export const AUTOFILL_SETTINGS_SHORTCUT = 'CommandOrControl+Shift+,'
+export const AUTOFILL_DEFAULT_STEALTH_LABEL = 'ESPN - Live Scores'
+
+export type KeybindActionId =
+  | 'fillPage'
+  | 'openDashboard'
+  | 'toggleOverlay'
+  | 'stealthCapture'
+  | 'stealthToggleDecoy'
+  | 'stealthCopy'
+  | 'stealthCycleTheme'
+  | 'stealthToggleLock'
+  | 'quitApp'
+
+export type KeybindMap = Record<KeybindActionId, string>
+
+export const DEFAULT_KEYBINDS: KeybindMap = {
+  fillPage: 'CommandOrControl+Shift+A',
+  openDashboard: 'CommandOrControl+Shift+,',
+  toggleOverlay: 'CommandOrControl+Shift+O',
+  stealthCapture: 'CommandOrControl+Shift+Space',
+  stealthToggleDecoy: 'CommandOrControl+Shift+X',
+  stealthCopy: 'CommandOrControl+Shift+C',
+  stealthCycleTheme: 'CommandOrControl+Shift+D',
+  stealthToggleLock: 'CommandOrControl+Shift+M',
+  quitApp: 'CommandOrControl+Shift+Q'
+}
+
+export type AppOperatingMode = 'assignment' | 'stealth' | 'both'
+export type AutoFillAnswerStyle = 'concise' | 'match-page' | 'detailed'
+export type AutoFillSpeed = 'smooth' | 'fast' | 'instant'
+export type AutoFillTheme = 'dark' | 'midnight' | 'light'
+export type AutoFillAccent = 'blue' | 'emerald' | 'violet' | 'rose' | 'amber'
+export type AutoFillOverlayPosition = 'bottom-center' | 'top-right' | 'off'
+export type AutoFillStatus = 'idle' | 'listening' | 'capturing' | 'thinking' | 'typing' | 'scrolling' | 'error'
+export type AutoFillLogLevel = 'info' | 'success' | 'warn' | 'error'
+export type AutoFillApiKeySource = 'config' | 'env' | 'none'
+export type AutoFillPermissionKind = 'screen' | 'accessibility'
+export type WritingVoiceRegister = 'casual' | 'discussion' | 'academic' | 'analytical' | 'formal'
+export type WritingVoiceStrength = 'off' | 'subtle' | 'match'
+
+export interface WritingVoiceSample {
+  id: string
+  promptId?: string
+  promptText: string
+  register: WritingVoiceRegister
+  response: string
+  wordCount: number
+  updatedAt: number
+}
+
+export interface WritingVoiceMetrics {
+  sampleCount: number
+  totalWords: number
+  avgSentenceLength: number
+  sentenceLengthVariance: number
+  contractionRate: number
+  avgWordLength: number
+  usesSemicolons: boolean
+  usesEmDashes: boolean
+  exclamationRate: number
+  readingTone: string
+  commonStarters: string[]
+}
+
+export interface WritingVoiceProfile {
+  strength: WritingVoiceStrength
+  samples: WritingVoiceSample[]
+  metrics: WritingVoiceMetrics
+  aiSummary: string
+  avoidWords: string[]
+  customNotes: string
+  analyzedAt: number | null
+}
+
+export interface WritingVoiceSampleInput {
+  id?: string
+  promptId?: string
+  promptText: string
+  register: WritingVoiceRegister
+  response: string
+}
+
+export interface WritingVoiceSettingsPatch {
+  strength?: WritingVoiceStrength
+  aiSummary?: string
+  avoidWords?: string[]
+  customNotes?: string
+}
+
+export interface WritingVoiceTestResult {
+  ok: boolean
+  answer?: string
+  detectedRegister?: WritingVoiceRegister
+  usedSampleIds?: string[]
+  usedSampleLabels?: string[]
+  error?: string
+}
+
+export type PortalItemImportance = 'critical' | 'high' | 'standard' | 'fyi'
+export type PortalItemBucket = 'task' | 'upcoming' | 'action_needed' | 'note'
+export type PortalCompletionMode = 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
+export type PortalPacingMode = 'human' | 'balanced' | 'express'
+export type PortalItemStatus =
+  | 'pending'
+  | 'running'
+  | 'ready-review'
+  | 'completed'
+  | 'skipped'
+  | 'flagged'
+  | 'error'
+
+export interface PortalSuggestedAction {
+  kind: 'email' | 'calendar' | 'manual'
+  label: string
+  recipient?: string
+  subject?: string
+  body?: string
+  eventTitle?: string
+  eventDate?: string
+  eventTime?: string
+  eventLocation?: string
+  eventNotes?: string
+}
+
+export type PortalSourceKind = 'portal' | 'email' | 'homework' | 'other'
+
+export interface PortalSource {
+  id: string
+  name: string
+  url: string
+  kind: PortalSourceKind
+}
+
+export interface CampusMemorySummary {
+  domains: number
+  routes: number
+}
+
+export type CourseWorkLocation =
+  | 'dashboard'
+  | 'course-page'
+  | 'external'
+  | 'email'
+  | 'in-person'
+  | 'unknown'
+
+export interface CourseMapEntry {
+  id: string
+  name: string
+  portalDomain: string
+  courseUrl: string
+  location: CourseWorkLocation
+  workUrl: string
+  workLabel: string
+  enabled: boolean
+  notes?: string
+  lastCheckedAt?: number
+  lastFoundCount?: number
+}
+
+export interface CourseMapPatch {
+  name?: string
+  courseUrl?: string
+  location?: CourseWorkLocation
+  workUrl?: string
+  workLabel?: string
+  enabled?: boolean
+  notes?: string
+  attachActiveTab?: boolean
+}
+
+export interface SilentCourseHint {
+  name: string
+  courseUrl: string
+  portalDomain: string
+}
+
+export interface DiscoveredClassCandidate {
+  name: string
+  courseUrl: string
+  elementId?: string
+  termLabel?: string
+  termStatus: 'active' | 'past' | 'future'
+  selected: boolean
+}
+
+export interface PortalMissionItem {
+  id: string
+  title: string
+  course: string
+  sourceName?: string
+  importance: PortalItemImportance
+  importanceReason: string
+  bucket: PortalItemBucket
+  itemType: string
+  dueLabel: string
+  /** Optional ISO local datetime (e.g. "2026-12-09T23:59") for exact chronological sorting */
+  dueAt?: string
+  summary: string
+  url: string
+  selected: boolean
+  completionMode: PortalCompletionMode
+  status: PortalItemStatus
+  filledCount: number
+  totalFields: number
+  note?: string
+  suggestedAction?: PortalSuggestedAction
+}
+
+export interface PortalMissionPlan {
+  id: number
+  portalTitle: string
+  portalUrl: string
+  scannedAt: number
+  pacingMode: PortalPacingMode
+  status: 'scanning' | 'awaiting-approval' | 'running' | 'paused' | 'completed' | 'stopped' | 'error'
+  summary: string
+  currentItemId: string | null
+  error?: string
+  items: PortalMissionItem[]
+  /** Enrolled courses spotted on the portal that had 0 assignments and aren't mapped yet */
+  silentCourses?: SilentCourseHint[]
+}
+
+export interface PortalItemPatch {
+  selected?: boolean
+  completionMode?: PortalCompletionMode
+  status?: PortalItemStatus
+}
+
+export interface AutoFillRunItem {
+  label: string
+  value: string
+  outcome: 'verified' | 'unverified' | 'skipped'
+  reason?: string
+}
+
+export interface AutoFillRunRecord {
+  id: number
+  timestamp: number
+  title: string
+  url: string
+  mode: 'html' | 'screenshot'
+  totalFields: number
+  filledCount: number
+  failedCount: number
+  skippedCount: number
+  durationMs: number
+  status: 'completed' | 'stopped' | 'error'
+  error?: string
+  items: AutoFillRunItem[]
+}
+
+export interface AutoFillOverlayState {
+  visible: boolean
+  stage: 'idle' | 'reading' | 'solving' | 'filling' | 'scrolling' | 'retrying' | 'done' | 'stopped' | 'error'
+  title: string
+  detail: string
+  completed: number
+  total: number
+  accent: AutoFillAccent
+  theme: AutoFillTheme
+  running: boolean
+}
+
+export interface AutoFillLogEntry {
+  id: number
+  timestamp: number
+  level: AutoFillLogLevel
+  message: string
+}
+
+export interface AutoFillStatusPayload {
+  status: AutoFillStatus
+  running: boolean
+}
+
+export interface AutoFillPermissions {
+  /** Electron media access status for screen capture ('granted' | 'denied' | 'not-determined' | ...) */
+  screen: string
+  accessibility: boolean
+}
+
+export interface AutoFillState {
+  platform: string
+  apiKey: {
+    source: AutoFillApiKeySource
+    /** Masked preview such as "AIza…9xQk", never the full key */
+    hint: string
+  }
+  profile: string
+  profileName: string
+  operatingMode: AppOperatingMode
+  model: string
+  answerStyle: AutoFillAnswerStyle
+  fillSpeed: AutoFillSpeed
+  showFieldGlow: boolean
+  autoScrollToField: boolean
+  autoScrollFullPage: boolean
+  theme: AutoFillTheme
+  accent: AutoFillAccent
+  overlayPosition: AutoFillOverlayPosition
+  overlayVisible: boolean
+  hotkey: string
+  defaultHotkey: string
+  keybinds: KeybindMap
+  defaultKeybinds: KeybindMap
+  stealthBookmarkLabel: string
+  stealthBookmarkIcon: string | null
+  writingVoice: WritingVoiceProfile
+  portalSources: PortalSource[]
+  campusMemory: CampusMemorySummary
+  courseMap: CourseMapEntry[]
+  mission: PortalMissionPlan | null
+  hideWindowWhileFilling: boolean
+  listening: boolean
+  status: AutoFillStatus
+  running: boolean
+  logs: AutoFillLogEntry[]
+  history: AutoFillRunRecord[]
+  /** null on platforms without a permission model (Windows) */
+  permissions: AutoFillPermissions | null
+}
+
+export interface AutoFillOptionsPatch {
+  profileName?: string
+  operatingMode?: AppOperatingMode
+  model?: string
+  answerStyle?: AutoFillAnswerStyle
+  fillSpeed?: AutoFillSpeed
+  showFieldGlow?: boolean
+  autoScrollToField?: boolean
+  autoScrollFullPage?: boolean
+  theme?: AutoFillTheme
+  accent?: AutoFillAccent
+  overlayPosition?: AutoFillOverlayPosition
+  stealthBookmarkLabel?: string
+  stealthBookmarkIcon?: string | null
+  hideWindowWhileFilling?: boolean
+}
+
+export interface AutoFillResult {
+  ok: boolean
+  error?: string
+}
+
+export type AutoFillUnsubscribe = () => void
+
+export interface AutoFillBridgeApi {
+  readonly platform: string
+  getState: () => Promise<AutoFillState>
+  saveApiKey: (apiKey: string) => Promise<AutoFillState>
+  clearApiKey: () => Promise<AutoFillState>
+  saveProfile: (profile: string) => Promise<AutoFillResult>
+  saveOptions: (patch: AutoFillOptionsPatch) => Promise<AutoFillState>
+  setHotkey: (accelerator: string) => Promise<AutoFillResult & { hotkey: string }>
+  setKeybind: (
+    action: KeybindActionId,
+    accelerator: string
+  ) => Promise<AutoFillResult & { keybinds: KeybindMap; hotkey: string }>
+  resetKeybinds: () => Promise<AutoFillState>
+  setHotkeyRecording: (recording: boolean) => Promise<void>
+  setListening: (listening: boolean) => Promise<AutoFillResult & { listening: boolean }>
+  clearLog: () => Promise<void>
+  clearHistory: () => Promise<void>
+  openPermissionSettings: (kind: AutoFillPermissionKind) => Promise<void>
+  fillPage: () => Promise<void>
+  stopRun: () => Promise<void>
+  toggleOverlay: () => Promise<AutoFillState>
+  saveVoiceSample: (input: WritingVoiceSampleInput) => Promise<AutoFillState>
+  deleteVoiceSample: (sampleId: string) => Promise<AutoFillState>
+  updateVoiceSettings: (patch: WritingVoiceSettingsPatch) => Promise<AutoFillState>
+  analyzeVoice: () => Promise<{ ok: boolean; state: AutoFillState; error?: string }>
+  testVoice: (prompt: string) => Promise<WritingVoiceTestResult>
+  scanPortal: (opts?: { deepCourses?: boolean }) => Promise<{
+    ok: boolean
+    mission: PortalMissionPlan | null
+    error?: string
+  }>
+  scanAndMergePortal: (opts?: { deepCourses?: boolean }) => Promise<{
+    ok: boolean
+    mission: PortalMissionPlan | null
+    error?: string
+  }>
+  scanAllPortalSources: (opts?: { deepCourses?: boolean }) => Promise<{
+    ok: boolean
+    mission: PortalMissionPlan | null
+    error?: string
+  }>
+  addPortalSource: (input?: {
+    name?: string
+    url?: string
+    kind?: PortalSourceKind
+  }) => Promise<{ ok: boolean; state: AutoFillState; error?: string }>
+  removePortalSource: (sourceId: string) => Promise<AutoFillState>
+  clearCampusMemory: () => Promise<AutoFillState>
+  discoverClasses: () => Promise<{
+    ok: boolean
+    portalTitle?: string
+    portalUrl?: string
+    candidates: DiscoveredClassCandidate[]
+    error?: string
+  }>
+  mapClasses: (selectedCandidates?: DiscoveredClassCandidate[]) => Promise<{
+    ok: boolean
+    state: AutoFillState
+    mission: PortalMissionPlan | null
+    error?: string
+  }>
+  inspectCourse: (input: {
+    courseId?: string
+    name: string
+    courseUrl?: string
+  }) => Promise<{
+    ok: boolean
+    state: AutoFillState
+    mission: PortalMissionPlan | null
+    error?: string
+  }>
+  runDailySweep: () => Promise<{
+    ok: boolean
+    mission: PortalMissionPlan | null
+    error?: string
+  }>
+  addCourseMapEntry: (input: {
+    name: string
+    courseUrl?: string
+    location?: CourseWorkLocation
+    workUrl?: string
+    workLabel?: string
+    attachActiveTab?: boolean
+  }) => Promise<{ ok: boolean; state: AutoFillState; error?: string }>
+  updateCourseMapEntry: (courseId: string, patch: CourseMapPatch) => Promise<AutoFillState>
+  removeCourseMapEntry: (courseId: string) => Promise<AutoFillState>
+  clearCourseMap: () => Promise<AutoFillState>
+  runMission: () => Promise<void>
+  updateMissionItem: (itemId: string, patch: PortalItemPatch) => Promise<PortalMissionPlan | null>
+  bulkUpdateMissionItems: (
+    itemIds: string[],
+    patch: PortalItemPatch
+  ) => Promise<PortalMissionPlan | null>
+  removeMissionItems: (itemIds: string[]) => Promise<PortalMissionPlan | null>
+  setMissionPacing: (pacing: PortalPacingMode) => Promise<PortalMissionPlan | null>
+  togglePauseMission: () => Promise<PortalMissionPlan | null>
+  skipCurrentMissionItem: () => Promise<void>
+  clearMission: () => Promise<void>
+  exportCalendarInvite: (itemId: string) => Promise<{ ok: boolean; error?: string }>
+  openPortalUrl: (url: string) => Promise<void>
+  onStatus: (callback: (payload: AutoFillStatusPayload) => void) => AutoFillUnsubscribe
+  onLog: (callback: (entry: AutoFillLogEntry) => void) => AutoFillUnsubscribe
+  onHistory: (callback: (history: AutoFillRunRecord[]) => void) => AutoFillUnsubscribe
+  onPermissions: (callback: (permissions: AutoFillPermissions | null) => void) => AutoFillUnsubscribe
+  onMission: (callback: (mission: PortalMissionPlan | null) => void) => AutoFillUnsubscribe
+}
+
+export interface AutoFillOverlayBridgeApi {
+  getState: () => Promise<AutoFillOverlayState>
+  start: () => Promise<void>
+  scanPortal: () => Promise<void>
+  stop: () => Promise<void>
+  openDashboard: () => Promise<void>
+  dismiss: () => Promise<void>
+  onState: (callback: (state: AutoFillOverlayState) => void) => AutoFillUnsubscribe
+}

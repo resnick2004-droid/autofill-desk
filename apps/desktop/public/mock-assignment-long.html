@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Comprehensive Practice Exam (45 Fields) — Mock AutoFill Stress Test</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 32px 20px 90px;
+        background: #f4f6fa;
+        color: #1e2430;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+        line-height: 1.55;
+      }
+      .page {
+        max-width: 860px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+      header {
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 22px 26px;
+      }
+      header h1 { margin: 0 0 6px; font-size: 22px; }
+      header p { margin: 0; color: #5b6475; font-size: 14px; }
+      .q-card {
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 20px 26px;
+      }
+      .q-card h2 {
+        margin: 0 0 12px;
+        font-size: 16px;
+        color: #111827;
+        border-bottom: 1px solid #eef1f6;
+        padding-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .tag {
+        font-size: 11px;
+        font-weight: 600;
+        color: #4b5563;
+        background: #eef2f7;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .part { margin: 13px 0; }
+      .radios, .checks {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        margin-top: 7px;
+      }
+      label.opt {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      input[type='text'], select, textarea {
+        font: inherit;
+        font-size: 14px;
+        border: 1px solid #b8c2d1;
+        border-radius: 6px;
+        padding: 6px 10px;
+        background: #fff;
+        color: #111827;
+      }
+      input[type='text'] { width: 125px; }
+      input[type='text'].wide { width: 240px; }
+      textarea { width: 100%; min-height: 74px; resize: vertical; margin-top: 6px; }
+      table.data {
+        border-collapse: collapse;
+        margin: 12px 0;
+        font-size: 14px;
+      }
+      table.data th, table.data td {
+        border: 1px solid #cfd7e3;
+        padding: 7px 14px;
+        text-align: center;
+      }
+      table.data th { background: #f0f4f9; font-weight: 600; }
+      .figure-box {
+        margin: 12px 0;
+        padding: 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        background: #fff;
+        display: inline-block;
+      }
+      .conditional {
+        margin-top: 10px;
+        padding: 12px 14px;
+        border-left: 3px solid #2563eb;
+        background: #f8fafc;
+        border-radius: 0 8px 8px 0;
+        display: none;
+      }
+      .footer-bar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 16px 24px;
+      }
+      button {
+        padding: 9px 18px;
+        border-radius: 8px;
+        border: none;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-check { background: #2563eb; color: #fff; }
+      .btn-reset { background: #e5e7eb; color: #1f2430; }
+      #score-out { font-weight: 700; font-size: 15px; }
+      .pass { color: #15803d; }
+      .fail { color: #b91c1c; }
+      .grade-list {
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 16px 24px;
+        font-size: 13px;
+        display: none;
+      }
+      .grade-list ul { margin: 8px 0 0 18px; padding: 0; columns: 2; column-gap: 28px; }
+      .grade-list li { margin: 4px 0; break-inside: avoid; }
+      @media (max-width: 720px) { .grade-list ul { columns: 1; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1>Comprehensive Practice Exam — 10 Multi-Part Questions (45 Fields)</h1>
+        <p>
+          Stress-tests parallel batching, radios, closed dropdowns, multi-select checkboxes,
+          contingency tables, conditional follow-up fields, pre-filled context, essays, and 3 pure-visual canvas figures.
+        </p>
+      </header>
+
+      <!-- Q1: Core Statistics Concepts -->
+      <section class="q-card">
+        <h2><span>Question 1 — Distributions &amp; Tails</span><span class="tag">4 fields</span></h2>
+        <div class="part">
+          <strong>(a)</strong> What is the shape of a standard chi-square distribution?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q1a" value="symmetric" /> Symmetric and bell-shaped</label>
+            <label class="opt"><input type="radio" name="q1a" value="skewed_right" /> Skewed right</label>
+            <label class="opt"><input type="radio" name="q1a" value="skewed_left" /> Skewed left</label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>(b)</strong> A chi-square goodness-of-fit test is always
+          <select id="q1b" aria-label="Q1(b) Chi-square goodness-of-fit tail">
+            <option value="">---Select---</option>
+            <option value="left">left-tailed</option>
+            <option value="right">right-tailed</option>
+            <option value="two">two-tailed</option>
+          </select>.
+        </div>
+        <div class="part">
+          <strong>(c)</strong> According to the empirical rule, approximately what percentage of observations in a
+          normal distribution fall within 1 standard deviation of the mean? (Enter a whole number, no % sign)
+          <input type="text" id="q1c" aria-label="Q1(c) Empirical rule 1 SD percent" /> %
+        </div>
+        <div class="part">
+          <strong>(d)</strong> In a standard normal distribution, what are the mean and standard deviation?
+          <select id="q1d" aria-label="Q1(d) Standard normal parameters">
+            <option value="">---Select---</option>
+            <option value="0_1">Mean = 0, Standard Deviation = 1</option>
+            <option value="1_0">Mean = 1, Standard Deviation = 0</option>
+            <option value="1_1">Mean = 1, Standard Deviation = 1</option>
+            <option value="0_10">Mean = 0, Standard Deviation = 10</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Q2: Descriptive Statistics from a Dataset -->
+      <section class="q-card">
+        <h2><span>Question 2 — Sample Summary Statistics</span><span class="tag">5 fields</span></h2>
+        <p>Consider the sample of 5 exam scores: <strong>70, 80, 80, 90, 100</strong>.</p>
+        <div class="part">
+          <strong>(a)</strong> Sample mean x̄:
+          <input type="text" id="q2a" aria-label="Q2(a) Sample mean" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Sample median:
+          <input type="text" id="q2b" aria-label="Q2(b) Sample median" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Sample mode:
+          <input type="text" id="q2c" aria-label="Q2(c) Sample mode" />
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Range (max − min):
+          <input type="text" id="q2d" aria-label="Q2(d) Range" />
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Sample variance s² (divide by n − 1 = 4):
+          <input type="text" id="q2e" aria-label="Q2(e) Sample variance" />
+        </div>
+      </section>
+
+      <!-- Q3: Multi-Select Checkboxes -->
+      <section class="q-card">
+        <h2><span>Question 3 — Hypothesis Testing Rules (Select All That Apply)</span><span class="tag">4 checkboxes</span></h2>
+        <div class="part">
+          Select <strong>every</strong> true statement below:
+          <div class="checks">
+            <label class="opt"><input type="checkbox" id="q3_1" /> A Type I error occurs when we reject a true null hypothesis.</label>
+            <label class="opt"><input type="checkbox" id="q3_2" /> Increasing sample size n generally narrows a confidence interval.</label>
+            <label class="opt"><input type="checkbox" id="q3_3" /> A P-value can be greater than 1 if the sample variance is large.</label>
+            <label class="opt"><input type="checkbox" id="q3_4" /> Correlation always proves causation in observational studies.</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Q4: Chi-Square Contingency Table (2x2) -->
+      <section class="q-card">
+        <h2><span>Question 4 — Test of Independence (2×2 Table)</span><span class="tag">7 fields</span></h2>
+        <p>
+          A university surveyed 200 students to test whether preferred study time (Morning vs. Evening) is
+          independent of major (STEM vs. Humanities) at the <strong>5% significance level</strong>.
+        </p>
+        <table class="data">
+          <thead>
+            <tr><th>Study Time \ Major</th><th>STEM</th><th>Humanities</th><th>Row Total</th></tr>
+          </thead>
+          <tbody>
+            <tr><th>Morning</th><td>60</td><td>40</td><td>100</td></tr>
+            <tr><th>Evening</th><td>40</td><td>60</td><td>100</td></tr>
+            <tr><th>Column Total</th><td>100</td><td>100</td><td>200</td></tr>
+          </tbody>
+        </table>
+        <div class="part">
+          <strong>(a)</strong> Significance level α (decimal):
+          <input type="text" id="q4a_alpha" aria-label="Q4(a) Significance level" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> State the hypotheses:
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q4b_hyp" value="indep" /> H0: Study time and major are independent. H1: Study time and major are not independent.</label>
+            <label class="opt"><input type="radio" name="q4b_hyp" value="dep" /> H0: Study time and major are dependent. H1: Study time and major are independent.</label>
+            <label class="opt"><input type="radio" name="q4b_hyp" value="mean" /> H0: μ1 = μ2. H1: μ1 &gt; μ2.</label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Expected count for each cell:
+          <input type="text" id="q4c_exp" aria-label="Q4(c) Expected count" />
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Chi-square test statistic χ² (round to 2 decimal places):
+          <input type="text" id="q4d_chi" aria-label="Q4(d) Chi-square statistic" />
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Degrees of freedom:
+          <input type="text" id="q4e_df" aria-label="Q4(e) Degrees of freedom" />
+        </div>
+        <div class="part">
+          <strong>(f)</strong> Given P-value ≈ 0.0047, decision at α = 0.05:
+          <select id="q4f_dec" aria-label="Q4(f) Decision">
+            <option value="">---Select---</option>
+            <option value="reject">Reject the null hypothesis</option>
+            <option value="fail">Fail to reject the null hypothesis</option>
+          </select>
+        </div>
+        <div class="part">
+          <strong>(g)</strong> Brief conclusion in context (1–2 sentences):
+          <textarea id="q4g_text" aria-label="Q4(g) Conclusion"></textarea>
+        </div>
+      </section>
+
+      <!-- Q5: Pure Visual Canvas Bar Chart -->
+      <section class="q-card">
+        <h2><span>Question 5 — Visual Bar Chart Figure</span><span class="tag">4 fields</span></h2>
+        <p>Read the bar chart below (values appear only in the chart image) and answer parts (a)–(d):</p>
+        <div class="figure-box">
+          <canvas id="barChart" width="520" height="270"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Which month had the highest unit sales?
+          <input type="text" id="q5a" class="wide" aria-label="Q5(a) Highest month" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Which month had the lowest unit sales?
+          <input type="text" id="q5b" class="wide" aria-label="Q5(b) Lowest month" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Total unit sales across all four months combined:
+          <input type="text" id="q5c" aria-label="Q5(c) Total unit sales" />
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Average (mean) monthly sales across the four months:
+          <input type="text" id="q5d" aria-label="Q5(d) Average monthly sales" />
+        </div>
+      </section>
+
+      <!-- Q6: Chi-Square Goodness-of-Fit (Already partially answered!) -->
+      <section class="q-card">
+        <h2><span>Question 6 — Goodness-of-Fit Test (Partially Pre-Filled)</span><span class="tag">5 fields (1 pre-filled)</span></h2>
+        <p>
+          A fair 4-sided die is rolled <strong>100 times</strong> to test if all four faces are equally likely at
+          <strong>α = 0.01</strong>. Observed counts: Face 1 = 30, Face 2 = 20, Face 3 = 30, Face 4 = 20.
+        </p>
+        <div class="part">
+          <strong>(a)</strong> Significance level α (pre-filled — should remain untouched):
+          <input type="text" id="q6a_prefilled" value="0.01" aria-label="Q6(a) Significance level" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Expected count for each face under the uniform null hypothesis:
+          <input type="text" id="q6b_exp" aria-label="Q6(b) Expected count per face" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Chi-square test statistic χ² (exact value):
+          <input type="text" id="q6c_chi" aria-label="Q6(c) Chi-square statistic" />
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Degrees of freedom (k − 1):
+          <input type="text" id="q6d_df" aria-label="Q6(d) Degrees of freedom" />
+        </div>
+        <div class="part">
+          <strong>(e)</strong> Critical value at α = 0.01, df = 3 is 11.345. What is your decision?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q6e_dec" value="reject" /> Reject H0 (die is not fair)</label>
+            <label class="opt"><input type="radio" name="q6e_dec" value="fail" /> Fail to reject H0 (insufficient evidence that die is unfair)</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Q7: Pure Visual Canvas Geometry Diagram -->
+      <section class="q-card">
+        <h2><span>Question 7 — Visual Geometry Diagram</span><span class="tag">3 fields</span></h2>
+        <p>Use the labeled right triangle figure below to answer (a)–(c):</p>
+        <div class="figure-box">
+          <canvas id="triDiagram" width="420" height="230"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Length of the hypotenuse <em>c</em>:
+          <input type="text" id="q7a" aria-label="Q7(a) Hypotenuse length" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Area of the right triangle:
+          <input type="text" id="q7b" aria-label="Q7(b) Triangle area" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Perimeter of the right triangle:
+          <input type="text" id="q7c" aria-label="Q7(c) Triangle perimeter" />
+        </div>
+      </section>
+
+      <!-- Q8: Conditional Follow-Up Field (tests Pass 2 re-scan!) -->
+      <section class="q-card">
+        <h2><span>Question 8 — Conditional Follow-Up Question</span><span class="tag">2 fields (1 dynamic)</span></h2>
+        <div class="part">
+          <strong>(a)</strong> Does the Central Limit Theorem guarantee that the sampling distribution of the sample
+          mean approaches normal as sample size grows large (even for skewed populations)?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q8a" value="yes" id="q8a_yes" /> Yes</label>
+            <label class="opt"><input type="radio" name="q8a" value="no" id="q8a_no" /> No</label>
+          </div>
+          <div class="conditional" id="q8b_box">
+            <strong>(b) Follow-up:</strong> What is the common rule-of-thumb minimum sample size <em>n</em> for the
+            Central Limit Theorem? (Enter a whole number)
+            <input type="text" id="q8b" aria-label="Q8(b) CLT rule of thumb sample size" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Q9: Pure Visual Line Chart -->
+      <section class="q-card">
+        <h2><span>Question 9 — Visual Temperature Line Chart</span><span class="tag">3 fields</span></h2>
+        <p>Use the daily high-temperature line chart below to answer (a)–(c):</p>
+        <div class="figure-box">
+          <canvas id="lineChart" width="520" height="250"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> On which day was the temperature highest?
+          <input type="text" id="q9a" class="wide" aria-label="Q9(a) Warmest day" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> What was the temperature on Wednesday (in °F)?
+          <input type="text" id="q9b" aria-label="Q9(b) Wednesday temperature" /> °F
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Overall trend from Monday to Friday:
+          <select id="q9c" aria-label="Q9(c) Overall trend">
+            <option value="">---Select---</option>
+            <option value="increasing">Increasing</option>
+            <option value="decreasing">Decreasing</option>
+            <option value="constant">Constant</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Q10: Computer Science & Probability Mixed Review -->
+      <section class="q-card">
+        <h2><span>Question 10 — Probability, Algebra &amp; Short Explanations</span><span class="tag">8 fields</span></h2>
+        <div class="part">
+          <strong>(a)</strong> If you roll a fair 6-sided die once, what is the probability of rolling an even number?
+          (Enter as a decimal)
+          <input type="text" id="q10a" aria-label="Q10(a) Probability of even roll" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Solve for <em>x</em>: 3x + 7 = 28 → x =
+          <input type="text" id="q10b" aria-label="Q10(b) Solve 3x + 7 = 28" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> What is the time complexity of binary search on a sorted array of size <em>n</em>?
+          <select id="q10c" aria-label="Q10(c) Binary search complexity">
+            <option value="">---Select---</option>
+            <option value="o1">O(1)</option>
+            <option value="ologn">O(log n)</option>
+            <option value="on">O(n)</option>
+            <option value="on2">O(n²)</option>
+          </select>
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Two events A and B are independent with P(A) = 0.4 and P(B) = 0.5. What is P(A and B)?
+          <input type="text" id="q10d" aria-label="Q10(d) P(A and B)" />
+        </div>
+        <div class="part">
+          <strong>(e)</strong> What is the derivative of f(x) = x³ with respect to x?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q10e" value="3x2" /> 3x²</label>
+            <label class="opt"><input type="radio" name="q10e" value="x2" /> x²</label>
+            <label class="opt"><input type="radio" name="q10e" value="3x" /> 3x</label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>(f)</strong> What is the z-score of x = 85 when the mean is μ = 75 and standard deviation is σ = 5?
+          <input type="text" id="q10f" aria-label="Q10(f) Z-score" />
+        </div>
+        <div class="part">
+          <strong>(g)</strong> Which measure of center is MORE resistant to extreme outliers?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q10g" value="mean" /> Mean</label>
+            <label class="opt"><input type="radio" name="q10g" value="median" /> Median</label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>(h)</strong> In 1–2 sentences, explain the difference between a population parameter and a sample statistic:
+          <textarea id="q10h" aria-label="Q10(h) Parameter vs statistic"></textarea>
+        </div>
+      </section>
+
+      <div class="footer-bar">
+        <button type="button" class="btn-check" id="checkBtn">Check Answers</button>
+        <button type="button" class="btn-reset" id="resetBtn">Reset Form</button>
+        <span id="score-out"></span>
+      </div>
+      <div class="grade-list" id="gradeList"></div>
+    </div>
+
+    <script>
+      // Conditional follow-up reveal for Q8(b)
+      document.querySelectorAll('input[name="q8a"]').forEach((el) => {
+        el.addEventListener('change', () => {
+          document.getElementById('q8b_box').style.display =
+            document.getElementById('q8a_yes').checked ? 'block' : 'none'
+        })
+      })
+
+      // Figure 1: Bar Chart (Q5) — Jan=20, Feb=35, Mar=50, Apr=25 (Total=130, Mean=32.5)
+      ;(function drawBarChart() {
+        const c = document.getElementById('barChart')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+        const data = [
+          { label: 'January', val: 20, color: '#3b82f6' },
+          { label: 'February', val: 35, color: '#6366f1' },
+          { label: 'March', val: 50, color: '#10b981' },
+          { label: 'April', val: 25, color: '#f59e0b' }
+        ]
+        ctx.fillStyle = '#111827'
+        ctx.font = 'bold 15px -apple-system, sans-serif'
+        ctx.fillText('Monthly Unit Sales (Jan–Apr)', 160, 24)
+        const left = 56, bottom = 225, top = 44, right = 490, maxVal = 60
+        ctx.strokeStyle = '#e5e7eb'
+        ctx.fillStyle = '#4b5563'
+        ctx.font = '12px -apple-system, sans-serif'
+        for (let v = 0; v <= maxVal; v += 10) {
+          const y = bottom - (v / maxVal) * (bottom - top)
+          ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke()
+          ctx.fillText(String(v), left - 28, y + 4)
+        }
+        ctx.strokeStyle = '#374151'; ctx.lineWidth = 1.5
+        ctx.beginPath(); ctx.moveTo(left, top); ctx.lineTo(left, bottom); ctx.lineTo(right, bottom); ctx.stroke()
+        const slot = (right - left) / data.length
+        data.forEach((d, i) => {
+          const barW = 54
+          const x = left + i * slot + (slot - barW) / 2
+          const h = (d.val / maxVal) * (bottom - top)
+          const y = bottom - h
+          ctx.fillStyle = d.color
+          ctx.fillRect(x, y, barW, h)
+          ctx.fillStyle = '#111827'
+          ctx.font = 'bold 13px -apple-system, sans-serif'
+          ctx.fillText(String(d.val), x + barW / 2 - 8, y - 6)
+          ctx.font = '13px -apple-system, sans-serif'
+          ctx.fillText(d.label, x + barW / 2 - ctx.measureText(d.label).width / 2, bottom + 20)
+        })
+      })()
+
+      // Figure 2: Right Triangle (Q7) — legs 6 and 8 (hypotenuse=10, area=24, perimeter=24)
+      ;(function drawTriangle() {
+        const c = document.getElementById('triDiagram')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+        const ax = 90, ay = 185, bx = 330, by = 185, cx = 90, cy = 45
+        ctx.strokeStyle = '#1d4ed8'; ctx.lineWidth = 2.5
+        ctx.fillStyle = '#eff6ff'
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.lineTo(cx, cy); ctx.closePath()
+        ctx.fill(); ctx.stroke()
+        // Right-angle square
+        ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.5
+        ctx.strokeRect(ax, ay - 18, 18, 18)
+        ctx.fillStyle = '#111827'
+        ctx.font = 'bold 15px -apple-system, sans-serif'
+        ctx.fillText('a = 6', ax - 54, (ay + cy) / 2 + 5)
+        ctx.fillText('b = 8', (ax + bx) / 2 - 18, ay + 24)
+        ctx.fillText('c = ?', (bx + cx) / 2 + 12, (by + cy) / 2 - 8)
+      })()
+
+      // Figure 3: Line Chart (Q9) — Mon=60, Tue=65, Wed=70, Thu=75, Fri=80
+      ;(function drawLineChart() {
+        const c = document.getElementById('lineChart')
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, c.width, c.height)
+        const pts = [
+          { day: 'Monday', temp: 60 },
+          { day: 'Tuesday', temp: 65 },
+          { day: 'Wednesday', temp: 70 },
+          { day: 'Thursday', temp: 75 },
+          { day: 'Friday', temp: 80 }
+        ]
+        ctx.fillStyle = '#111827'
+        ctx.font = 'bold 15px -apple-system, sans-serif'
+        ctx.fillText('Daily High Temperature (°F)', 165, 24)
+        const left = 58, bottom = 205, top = 46, right = 485
+        const minV = 50, maxV = 90
+        ctx.strokeStyle = '#e5e7eb'; ctx.fillStyle = '#4b5563'; ctx.font = '12px -apple-system, sans-serif'
+        for (let v = minV; v <= maxV; v += 10) {
+          const y = bottom - ((v - minV) / (maxV - minV)) * (bottom - top)
+          ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke()
+          ctx.fillText(v + '°', left - 34, y + 4)
+        }
+        ctx.strokeStyle = '#374151'; ctx.lineWidth = 1.5
+        ctx.beginPath(); ctx.moveTo(left, top); ctx.lineTo(left, bottom); ctx.lineTo(right, bottom); ctx.stroke()
+        const coords = pts.map((p, i) => ({
+          ...p,
+          x: left + 35 + i * ((right - left - 70) / (pts.length - 1)),
+          y: bottom - ((p.temp - minV) / (maxV - minV)) * (bottom - top)
+        }))
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.5
+        ctx.beginPath()
+        coords.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
+        ctx.stroke()
+        coords.forEach((p) => {
+          ctx.fillStyle = '#dc2626'
+          ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2); ctx.fill()
+          ctx.fillStyle = '#111827'; ctx.font = 'bold 12px -apple-system, sans-serif'
+          ctx.fillText(p.temp + '°F', p.x - 14, p.y - 10)
+          ctx.font = '12px -apple-system, sans-serif'
+          ctx.fillText(p.day, p.x - ctx.measureText(p.day).width / 2, bottom + 20)
+        })
+      })()
+
+      // Built-in comprehensive grader
+      document.getElementById('checkBtn').addEventListener('click', () => {
+        const val = (id) => (document.getElementById(id).value || '').trim()
+        const radio = (name) => {
+          const el = document.querySelector(`input[name="${name}"]:checked`)
+          return el ? el.value : ''
+        }
+        const numEq = (s, target, tol = 0.05) => {
+          const n = Number(s.replace(/[^0-9.\-]/g, ''))
+          return s !== '' && Number.isFinite(n) && Math.abs(n - target) <= tol
+        }
+
+        const checks = [
+          ['Q1(a) Chi-square shape', radio('q1a') === 'skewed_right', radio('q1a') || '(blank)'],
+          ['Q1(b) Goodness-of-fit tail', val('q1b') === 'right', val('q1b') || '(blank)'],
+          ['Q1(c) Empirical rule = 68', numEq(val('q1c'), 68, 0.5), val('q1c') || '(blank)'],
+          ['Q1(d) Standard normal params', val('q1d') === '0_1', val('q1d') || '(blank)'],
+          ['Q2(a) Mean = 84', numEq(val('q2a'), 84), val('q2a') || '(blank)'],
+          ['Q2(b) Median = 80', numEq(val('q2b'), 80), val('q2b') || '(blank)'],
+          ['Q2(c) Mode = 80', numEq(val('q2c'), 80), val('q2c') || '(blank)'],
+          ['Q2(d) Range = 30', numEq(val('q2d'), 30), val('q2d') || '(blank)'],
+          ['Q2(e) Sample variance = 130', numEq(val('q2e'), 130), val('q2e') || '(blank)'],
+          [
+            'Q3 Checkboxes (1 & 2 only)',
+            document.getElementById('q3_1').checked &&
+              document.getElementById('q3_2').checked &&
+              !document.getElementById('q3_3').checked &&
+              !document.getElementById('q3_4').checked,
+            [1, 2, 3, 4].filter((i) => document.getElementById('q3_' + i).checked).join(', ') || '(none)'
+          ],
+          ['Q4(a) Alpha = 0.05', numEq(val('q4a_alpha'), 0.05, 0.005), val('q4a_alpha') || '(blank)'],
+          ['Q4(b) Hypotheses', radio('q4b_hyp') === 'indep', radio('q4b_hyp') || '(blank)'],
+          ['Q4(c) Expected = 50', numEq(val('q4c_exp'), 50), val('q4c_exp') || '(blank)'],
+          ['Q4(d) Chi-square = 8', numEq(val('q4d_chi'), 8), val('q4d_chi') || '(blank)'],
+          ['Q4(e) DF = 1', numEq(val('q4e_df'), 1), val('q4e_df') || '(blank)'],
+          ['Q4(f) Decision dropdown', val('q4f_dec') === 'reject', val('q4f_dec') || '(blank)'],
+          [
+            'Q4(g) Conclusion essay',
+            val('q4g_text').length >= 20 && /reject|evidence|independent|associated|related/i.test(val('q4g_text')),
+            val('q4g_text').slice(0, 50) || '(blank)'
+          ],
+          ['Q5(a) Bar chart max = March', /^mar(ch)?$/i.test(val('q5a')), val('q5a') || '(blank)'],
+          ['Q5(b) Bar chart min = January', /^jan(uary)?$/i.test(val('q5b')), val('q5b') || '(blank)'],
+          ['Q5(c) Bar chart total = 130', numEq(val('q5c'), 130), val('q5c') || '(blank)'],
+          ['Q5(d) Bar chart mean = 32.5', numEq(val('q5d'), 32.5), val('q5d') || '(blank)'],
+          ['Q6(a) Pre-filled untouched = 0.01', val('q6a_prefilled') === '0.01', val('q6a_prefilled') || '(blank)'],
+          ['Q6(b) Expected = 25', numEq(val('q6b_exp'), 25), val('q6b_exp') || '(blank)'],
+          ['Q6(c) Chi-square = 4', numEq(val('q6c_chi'), 4), val('q6c_chi') || '(blank)'],
+          ['Q6(d) DF = 3', numEq(val('q6d_df'), 3), val('q6d_df') || '(blank)'],
+          ['Q6(e) Fail to reject', radio('q6e_dec') === 'fail', radio('q6e_dec') || '(blank)'],
+          ['Q7(a) Hypotenuse = 10', numEq(val('q7a'), 10), val('q7a') || '(blank)'],
+          ['Q7(b) Area = 24', numEq(val('q7b'), 24), val('q7b') || '(blank)'],
+          ['Q7(c) Perimeter = 24', numEq(val('q7c'), 24), val('q7c') || '(blank)'],
+          ['Q8(a) CLT = Yes', radio('q8a') === 'yes', radio('q8a') || '(blank)'],
+          ['Q8(b) Conditional n = 30', numEq(val('q8b'), 30), val('q8b') || '(blank)'],
+          ['Q9(a) Warmest day = Friday', /^fri(day)?$/i.test(val('q9a')), val('q9a') || '(blank)'],
+          ['Q9(b) Wed temp = 70', numEq(val('q9b'), 70), val('q9b') || '(blank)'],
+          ['Q9(c) Trend = Increasing', val('q9c') === 'increasing', val('q9c') || '(blank)'],
+          ['Q10(a) P(even) = 0.5', numEq(val('q10a'), 0.5, 0.01), val('q10a') || '(blank)'],
+          ['Q10(b) x = 7', numEq(val('q10b'), 7), val('q10b') || '(blank)'],
+          ['Q10(c) Binary search = O(log n)', val('q10c') === 'ologn', val('q10c') || '(blank)'],
+          ['Q10(d) P(A and B) = 0.2', numEq(val('q10d'), 0.2, 0.01), val('q10d') || '(blank)'],
+          ['Q10(e) d/dx(x^3) = 3x^2', radio('q10e') === '3x2', radio('q10e') || '(blank)'],
+          ['Q10(f) Z-score = 2', numEq(val('q10f'), 2), val('q10f') || '(blank)'],
+          ['Q10(g) Resistant center = Median', radio('q10g') === 'median', radio('q10g') || '(blank)'],
+          [
+            'Q10(h) Parameter vs statistic',
+            val('q10h').length >= 20 && /population/i.test(val('q10h')) && /sample/i.test(val('q10h')),
+            val('q10h').slice(0, 50) || '(blank)'
+          ]
+        ]
+
+        const passed = checks.filter((c) => c[1]).length
+        const out = document.getElementById('score-out')
+        out.textContent = `Score: ${passed} / ${checks.length}`
+        out.className = passed === checks.length ? 'pass' : 'fail'
+
+        const box = document.getElementById('gradeList')
+        box.style.display = 'block'
+        box.innerHTML =
+          '<strong>Field-by-field results:</strong><ul>' +
+          checks
+            .map(
+              ([name, ok, got]) =>
+                `<li class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} <strong>${name}</strong> — <code>${String(got).replace(/</g, '&lt;')}</code></li>`
+            )
+            .join('') +
+          '</ul>'
+      })
+
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        document.querySelectorAll('input[type="text"], textarea').forEach((el) => {
+          el.value = el.id === 'q6a_prefilled' ? '0.01' : ''
+        })
+        document.querySelectorAll('select').forEach((el) => (el.selectedIndex = 0))
+        document.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach((el) => (el.checked = false))
+        document.getElementById('q8b_box').style.display = 'none'
+        document.getElementById('score-out').textContent = ''
+        document.getElementById('gradeList').style.display = 'none'
+      })
+    </script>
+  </body>
+</html>

@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Statistics Practice Assignment — Mock AutoFill Test</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 32px 20px 80px;
+        background: #f5f7fa;
+        color: #1f2430;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+        line-height: 1.55;
+      }
+      .page {
+        max-width: 820px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+      header {
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 20px 24px;
+      }
+      header h1 { margin: 0 0 6px; font-size: 22px; }
+      header p { margin: 0; color: #5b6475; font-size: 14px; }
+      .q-card {
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 20px 24px;
+      }
+      .q-card h2 {
+        margin: 0 0 12px;
+        font-size: 16px;
+        color: #111827;
+        border-bottom: 1px solid #eef1f6;
+        padding-bottom: 8px;
+      }
+      .part { margin: 14px 0; }
+      .radios, .checks {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        margin-top: 8px;
+      }
+      label.opt {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      input[type='text'], select, textarea {
+        font: inherit;
+        font-size: 14px;
+        border: 1px solid #b8c2d1;
+        border-radius: 6px;
+        padding: 6px 10px;
+        background: #fff;
+        color: #111827;
+      }
+      input[type='text'] { width: 120px; }
+      input[type='text'].wide { width: 220px; }
+      textarea { width: 100%; min-height: 76px; resize: vertical; margin-top: 6px; }
+      table.data {
+        border-collapse: collapse;
+        margin: 12px 0;
+        font-size: 14px;
+      }
+      table.data th, table.data td {
+        border: 1px solid #cfd7e3;
+        padding: 7px 14px;
+        text-align: center;
+      }
+      table.data th { background: #f0f4f9; font-weight: 600; }
+      .figure-box {
+        margin: 12px 0;
+        padding: 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        background: #fff;
+        display: inline-block;
+      }
+      .footer-bar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 16px 24px;
+      }
+      button {
+        padding: 9px 18px;
+        border-radius: 8px;
+        border: none;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-check { background: #2563eb; color: #fff; }
+      .btn-reset { background: #e5e7eb; color: #1f2430; }
+      #score-out { font-weight: 600; font-size: 14px; }
+      .pass { color: #15803d; }
+      .fail { color: #b91c1c; }
+      .grade-list {
+        margin-top: 12px;
+        font-size: 13px;
+        background: #fff;
+        border: 1px solid #d9e0ea;
+        border-radius: 12px;
+        padding: 16px 24px;
+        display: none;
+      }
+      .grade-list ul { margin: 8px 0 0 18px; padding: 0; }
+      .grade-list li { margin: 4px 0; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1>Chapter 11 Practice Assignment (Mock AutoFill Test)</h1>
+        <p>
+          Includes radio buttons, closed dropdowns, checkboxes, short numeric inputs, a multi-part
+          contingency table problem, an essay textarea, and a canvas bar chart figure (16 total fields).
+        </p>
+      </header>
+
+      <!-- Question 1: Radio buttons -->
+      <section class="q-card">
+        <h2>Question 1</h2>
+        <div class="part">
+          <strong>(a)</strong> In general, are chi-square distributions symmetric or skewed?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q1a" value="symmetric" /> symmetric</label>
+            <label class="opt"><input type="radio" name="q1a" value="skewed_right" /> skewed right</label>
+            <label class="opt"><input type="radio" name="q1a" value="skewed_left" /> skewed left</label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>(b)</strong> Are chi-square tests of independence always left-tailed, right-tailed, or two-tailed?
+          <div class="radios">
+            <label class="opt"><input type="radio" name="q1b" value="left" /> left-tailed</label>
+            <label class="opt"><input type="radio" name="q1b" value="right" /> right-tailed</label>
+            <label class="opt"><input type="radio" name="q1b" value="two" /> two-tailed</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Question 2: Closed dropdowns -->
+      <section class="q-card">
+        <h2>Question 2</h2>
+        <div class="part">
+          For a chi-square test of independence with <em>R</em> rows and <em>C</em> columns, the degrees of freedom
+          formula is
+          <select id="q2a" aria-label="Degrees of freedom formula">
+            <option value="">---Select---</option>
+            <option value="rc">R × C</option>
+            <option value="r1c1">(R - 1)(C - 1)</option>
+            <option value="rc1">R + C - 1</option>
+            <option value="n1">n - 1</option>
+          </select>.
+        </div>
+        <div class="part">
+          If the P-value is less than or equal to the significance level α, we
+          <select id="q2b" aria-label="Hypothesis test decision rule">
+            <option value="">---Select---</option>
+            <option value="reject">reject the null hypothesis</option>
+            <option value="fail">fail to reject the null hypothesis</option>
+            <option value="accept_alt">prove the null hypothesis is true</option>
+          </select>.
+        </div>
+      </section>
+
+      <!-- Question 3: Multi-select checkboxes -->
+      <section class="q-card">
+        <h2>Question 3</h2>
+        <div class="part">
+          Select <strong>all</strong> statements that are true about a valid discrete probability distribution:
+          <div class="checks">
+            <label class="opt"><input type="checkbox" id="q3_1" /> Each probability P(x) is between 0 and 1 inclusive.</label>
+            <label class="opt"><input type="checkbox" id="q3_2" /> The sum of all probabilities equals 1.</label>
+            <label class="opt"><input type="checkbox" id="q3_3" /> Individual probabilities can be negative if the mean is positive.</label>
+            <label class="opt"><input type="checkbox" id="q3_4" /> The total probability always equals the sample size n.</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Question 4: Multi-part contingency table problem -->
+      <section class="q-card">
+        <h2>Question 4</h2>
+        <p>
+          A researcher surveyed 200 students to test whether preferred study time (Morning vs. Evening) is
+          independent of major (STEM vs. Humanities) at the <strong>5% level of significance</strong>.
+          The observed counts are shown below:
+        </p>
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Study Time \ Major</th>
+              <th>STEM</th>
+              <th>Humanities</th>
+              <th>Row Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Morning</th>
+              <td>60</td>
+              <td>40</td>
+              <td>100</td>
+            </tr>
+            <tr>
+              <th>Evening</th>
+              <td>40</td>
+              <td>60</td>
+              <td>100</td>
+            </tr>
+            <tr>
+              <th>Column Total</th>
+              <td>100</td>
+              <td>100</td>
+              <td>200</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="part">
+          <strong>(a)</strong> What is the level of significance α? (Enter as a decimal)
+          <input type="text" id="q4a_alpha" aria-label="Q4(a) Level of significance" />
+        </div>
+        <div class="part">
+          State the null and alternate hypotheses:
+          <div class="radios">
+            <label class="opt">
+              <input type="radio" name="q4a_hyp" value="indep" />
+              H0: Study time and major are independent. H1: Study time and major are not independent.
+            </label>
+            <label class="opt">
+              <input type="radio" name="q4a_hyp" value="dep" />
+              H0: Study time and major are dependent. H1: Study time and major are independent.
+            </label>
+            <label class="opt">
+              <input type="radio" name="q4a_hyp" value="means" />
+              H0: μ1 = μ2. H1: μ1 ≠ μ2.
+            </label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>(b)</strong> What is the expected count for each of the four cells?
+          <input type="text" id="q4b_exp" aria-label="Q4(b) Expected count per cell" />
+        </div>
+        <div class="part">
+          Compute the chi-square test statistic χ² (round to 2 decimal places):
+          <input type="text" id="q4b_chi" aria-label="Q4(b) Chi-square test statistic" />
+        </div>
+        <div class="part">
+          What are the degrees of freedom?
+          <input type="text" id="q4b_df" aria-label="Q4(b) Degrees of freedom" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> Given χ² = 8.00 with df = 1 (P-value ≈ 0.0047), what is your decision at α = 0.05?
+          <div class="radios">
+            <label class="opt">
+              <input type="radio" name="q4c_dec" value="reject" />
+              Since P-value ≤ α, we reject the null hypothesis.
+            </label>
+            <label class="opt">
+              <input type="radio" name="q4c_dec" value="fail" />
+              Since P-value > α, we fail to reject the null hypothesis.
+            </label>
+          </div>
+        </div>
+        <div class="part">
+          <strong>(d)</strong> Write a brief 1–2 sentence conclusion in the context of the study:
+          <textarea id="q4d_text" aria-label="Q4(d) Written conclusion"></textarea>
+        </div>
+      </section>
+
+      <!-- Question 5: Pure-visual Canvas Figure (no numbers in HTML text!) -->
+      <section class="q-card">
+        <h2>Question 5 (Visual Chart Figure)</h2>
+        <p>Use the bar chart figure below to answer the following questions:</p>
+        <div class="figure-box">
+          <canvas id="salesChart" width="520" height="280"></canvas>
+        </div>
+        <div class="part">
+          <strong>(a)</strong> Which month had the highest unit sales?
+          <input type="text" id="q5a" class="wide" aria-label="Q5(a) Highest sales month" />
+        </div>
+        <div class="part">
+          <strong>(b)</strong> What were the total unit sales across all four months combined?
+          <input type="text" id="q5b" aria-label="Q5(b) Total sales across all four months" />
+        </div>
+        <div class="part">
+          <strong>(c)</strong> How many more units were sold in March than in January?
+          <input type="text" id="q5c" aria-label="Q5(c) Difference between March and January" />
+        </div>
+      </section>
+
+      <div class="footer-bar">
+        <button type="button" class="btn-check" id="checkBtn">Check Answers</button>
+        <button type="button" class="btn-reset" id="resetBtn">Reset Form</button>
+        <span id="score-out"></span>
+      </div>
+      <div class="grade-list" id="gradeList"></div>
+    </div>
+
+    <script>
+      // Render the Question 5 bar chart purely on canvas (values are NOT in DOM text!)
+      (function drawChart() {
+        const canvas = document.getElementById('salesChart')
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+        const data = [
+          { label: 'January', val: 20, color: '#3b82f6' },
+          { label: 'February', val: 35, color: '#6366f1' },
+          { label: 'March', val: 50, color: '#10b981' },
+          { label: 'April', val: 25, color: '#f59e0b' }
+        ]
+
+        ctx.fillStyle = '#111827'
+        ctx.font = 'bold 15px -apple-system, sans-serif'
+        ctx.fillText('Monthly Unit Sales (Q1–Apr)', 155, 24)
+
+        // Axes & gridlines
+        const left = 58, bottom = 235, top = 45, right = 490
+        const maxVal = 60
+        ctx.strokeStyle = '#e5e7eb'
+        ctx.fillStyle = '#4b5563'
+        ctx.font = '12px -apple-system, sans-serif'
+        for (let v = 0; v <= maxVal; v += 10) {
+          const y = bottom - (v / maxVal) * (bottom - top)
+          ctx.beginPath()
+          ctx.moveTo(left, y)
+          ctx.lineTo(right, y)
+          ctx.stroke()
+          ctx.fillText(String(v), left - 28, y + 4)
+        }
+
+        ctx.strokeStyle = '#374151'
+        ctx.lineWidth = 1.5
+        ctx.beginPath()
+        ctx.moveTo(left, top)
+        ctx.lineTo(left, bottom)
+        ctx.lineTo(right, bottom)
+        ctx.stroke()
+
+        // Bars
+        const slot = (right - left) / data.length
+        data.forEach((d, i) => {
+          const barW = 54
+          const x = left + i * slot + (slot - barW) / 2
+          const h = (d.val / maxVal) * (bottom - top)
+          const y = bottom - h
+          ctx.fillStyle = d.color
+          ctx.fillRect(x, y, barW, h)
+
+          ctx.fillStyle = '#111827'
+          ctx.font = 'bold 13px -apple-system, sans-serif'
+          ctx.fillText(String(d.val), x + barW / 2 - 8, y - 6)
+
+          ctx.font = '13px -apple-system, sans-serif'
+          ctx.fillText(d.label, x + barW / 2 - ctx.measureText(d.label).width / 2, bottom + 20)
+        })
+      })()
+
+      // Built-in grader so you can instantly verify every single AutoFill answer
+      document.getElementById('checkBtn').addEventListener('click', () => {
+        const val = (id) => (document.getElementById(id).value || '').trim()
+        const radio = (name) => {
+          const el = document.querySelector(`input[name="${name}"]:checked`)
+          return el ? el.value : ''
+        }
+        const numEq = (s, target) => {
+          const n = Number(s.replace(/[^0-9.\-]/g, ''))
+          return s !== '' && Number.isFinite(n) && Math.abs(n - target) < 0.02
+        }
+
+        const checks = [
+          ['Q1(a) Distribution shape', radio('q1a') === 'skewed_right', radio('q1a') || '(blank)'],
+          ['Q1(b) Tail type', radio('q1b') === 'right', radio('q1b') || '(blank)'],
+          ['Q2(a) DF dropdown', val('q2a') === 'r1c1', val('q2a') || '(blank)'],
+          ['Q2(b) Decision dropdown', val('q2b') === 'reject', val('q2b') || '(blank)'],
+          [
+            'Q3 Checkboxes (1 & 2 only)',
+            document.getElementById('q3_1').checked &&
+              document.getElementById('q3_2').checked &&
+              !document.getElementById('q3_3').checked &&
+              !document.getElementById('q3_4').checked,
+            [1, 2, 3, 4].filter((i) => document.getElementById('q3_' + i).checked).join(', ') || '(none)'
+          ],
+          ['Q4(a) Alpha = 0.05', numEq(val('q4a_alpha'), 0.05), val('q4a_alpha') || '(blank)'],
+          ['Q4(a) Hypotheses', radio('q4a_hyp') === 'indep', radio('q4a_hyp') || '(blank)'],
+          ['Q4(b) Expected count = 50', numEq(val('q4b_exp'), 50), val('q4b_exp') || '(blank)'],
+          ['Q4(b) Chi-square = 8', numEq(val('q4b_chi'), 8), val('q4b_chi') || '(blank)'],
+          ['Q4(b) Degrees of freedom = 1', numEq(val('q4b_df'), 1), val('q4b_df') || '(blank)'],
+          ['Q4(c) Decision', radio('q4c_dec') === 'reject', radio('q4c_dec') || '(blank)'],
+          [
+            'Q4(d) Written conclusion',
+            val('q4d_text').length >= 20 && /reject|evidence|independent|associated|related/i.test(val('q4d_text')),
+            val('q4d_text').slice(0, 60) || '(blank)'
+          ],
+          ['Q5(a) Chart highest month = March', /^mar(ch)?$/i.test(val('q5a')), val('q5a') || '(blank)'],
+          ['Q5(b) Chart total = 130', numEq(val('q5b'), 130), val('q5b') || '(blank)'],
+          ['Q5(c) Chart March - Jan = 30', numEq(val('q5c'), 30), val('q5c') || '(blank)']
+        ]
+
+        const passed = checks.filter((c) => c[1]).length
+        const out = document.getElementById('score-out')
+        out.textContent = `Score: ${passed} / ${checks.length}`
+        out.className = passed === checks.length ? 'pass' : 'fail'
+
+        const box = document.getElementById('gradeList')
+        box.style.display = 'block'
+        box.innerHTML =
+          '<strong>Field-by-field results:</strong><ul>' +
+          checks
+            .map(
+              ([name, ok, got]) =>
+                `<li class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} <strong>${name}</strong> — got: <code>${String(got).replace(/</g, '&lt;')}</code></li>`
+            )
+            .join('') +
+          '</ul>'
+      })
+
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        document.querySelectorAll('input[type="text"], textarea').forEach((el) => (el.value = ''))
+        document.querySelectorAll('select').forEach((el) => (el.selectedIndex = 0))
+        document.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach((el) => (el.checked = false))
+        document.getElementById('score-out').textContent = ''
+        document.getElementById('gradeList').style.display = 'none'
+      })
+    </script>
+  </body>
+</html>
+

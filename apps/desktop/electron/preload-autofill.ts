@@ -1,0 +1,89 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+// Import only from the standalone autofill module so this preload bundles into one file
+import {
+  AUTOFILL_CHANNELS,
+  type AutoFillBridgeApi,
+  type AutoFillLogEntry,
+  type AutoFillPermissions,
+  type AutoFillRunRecord,
+  type AutoFillStatusPayload,
+  type PortalMissionPlan
+} from '@copilot/shared/autofill'
+
+function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
+  const listener = (_event: IpcRendererEvent, payload: T): void => callback(payload)
+  ipcRenderer.on(channel, listener)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+  }
+}
+
+const autofillApi: AutoFillBridgeApi = {
+  platform: process.platform,
+  getState: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.GET_STATE),
+  saveApiKey: (apiKey) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SAVE_API_KEY, apiKey),
+  clearApiKey: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.CLEAR_API_KEY),
+  saveProfile: (profile) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SAVE_PROFILE, profile),
+  saveOptions: (patch) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SAVE_OPTIONS, patch),
+  setHotkey: (accelerator) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SET_HOTKEY, accelerator),
+  setKeybind: (action, accelerator) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.SET_KEYBIND, action, accelerator),
+  resetKeybinds: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.RESET_KEYBINDS),
+  setHotkeyRecording: (recording) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.SET_HOTKEY_RECORDING, recording),
+  setListening: (listening) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SET_LISTENING, listening),
+  clearLog: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.CLEAR_LOG),
+  clearHistory: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.CLEAR_HISTORY),
+  openPermissionSettings: (kind) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.OPEN_PERMISSION_SETTINGS, kind),
+  fillPage: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.FILL_PAGE),
+  stopRun: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.STOP_RUN),
+  toggleOverlay: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.TOGGLE_OVERLAY),
+  saveVoiceSample: (input) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_SAVE_SAMPLE, input),
+  deleteVoiceSample: (sampleId) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_DELETE_SAMPLE, sampleId),
+  updateVoiceSettings: (patch) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_UPDATE_SETTINGS, patch),
+  analyzeVoice: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_ANALYZE),
+  testVoice: (prompt) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_TEST, prompt),
+  scanPortal: (opts) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_SCAN, opts),
+  scanAndMergePortal: (opts) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_SCAN_MERGE, opts),
+  scanAllPortalSources: (opts) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_SCAN_ALL_SOURCES, opts),
+  addPortalSource: (input) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_ADD_SOURCE, input),
+  removePortalSource: (sourceId) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REMOVE_SOURCE, sourceId),
+  clearCampusMemory: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_CLEAR_MEMORY),
+  discoverClasses: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_DISCOVER_CLASSES),
+  mapClasses: (selectedCandidates) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_MAP_CLASSES, selectedCandidates),
+  inspectCourse: (input) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_INSPECT_COURSE, input),
+  runDailySweep: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_DAILY_SWEEP),
+  addCourseMapEntry: (input) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_ADD_COURSE, input),
+  updateCourseMapEntry: (courseId, patch) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UPDATE_COURSE, courseId, patch),
+  removeCourseMapEntry: (courseId) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REMOVE_COURSE, courseId),
+  clearCourseMap: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_CLEAR_COURSE_MAP),
+  runMission: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION),
+  updateMissionItem: (itemId, patch) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UPDATE_ITEM, itemId, patch),
+  bulkUpdateMissionItems: (itemIds, patch) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_BULK_UPDATE_ITEMS, itemIds, patch),
+  removeMissionItems: (itemIds) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REMOVE_ITEMS, itemIds),
+  setMissionPacing: (pacing) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_SET_PACING, pacing),
+  togglePauseMission: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_PAUSE_RESUME),
+  skipCurrentMissionItem: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_SKIP_CURRENT),
+  clearMission: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_CLEAR_MISSION),
+  exportCalendarInvite: (itemId) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_EXPORT_ICS, itemId),
+  openPortalUrl: (url) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_URL, url),
+  onStatus: (callback) => subscribe<AutoFillStatusPayload>(AUTOFILL_CHANNELS.STATUS, callback),
+  onLog: (callback) => subscribe<AutoFillLogEntry>(AUTOFILL_CHANNELS.LOG, callback),
+  onHistory: (callback) => subscribe<AutoFillRunRecord[]>(AUTOFILL_CHANNELS.HISTORY, callback),
+  onPermissions: (callback) =>
+    subscribe<AutoFillPermissions | null>(AUTOFILL_CHANNELS.PERMISSIONS, callback),
+  onMission: (callback) => subscribe<PortalMissionPlan | null>(AUTOFILL_CHANNELS.PORTAL_MISSION, callback)
+}
+
+contextBridge.exposeInMainWorld('autofillApi', autofillApi)

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Campus Portal — Home (Test Lab)</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; background: #f3f5f8; color: #1b2430; }
+      header { background: #0f4c3a; color: #fff; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; }
+      header nav { display: flex; gap: 18px; font-size: 14px; }
+      header a { color: #e2f5ee; text-decoration: none; font-weight: 500; }
+      main { max-width: 1120px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: 2fr 1fr; gap: 22px; }
+      .panel { background: #fff; border: 1px solid #d9e1ea; border-radius: 10px; padding: 18px; }
+      h2 { margin: 0 0 14px; font-size: 17px; }
+      .ann { padding: 10px 0; border-bottom: 1px solid #edf1f6; font-size: 13.5px; }
+      .ann:last-child { border-bottom: none; }
+      .ann strong { display: block; margin-bottom: 3px; }
+      .muted { color: #5b6878; font-size: 12.5px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>University Portal — Test Lab</strong>
+      <nav>
+        <a href="index.html">Home</a>
+        <a href="worktodo.html">Work To Do</a>
+        <a href="#calendar">Calendar</a>
+        <a href="#help">Help</a>
+      </nav>
+    </header>
+    <main>
+      <section class="panel">
+        <h2>My Courses</h2>
+        <!-- Real Open Shadow DOM web component mimicking Brightspace/Lamaku d2l-my-courses -->
+        <campus-courses-widget></campus-courses-widget>
+      </section>
+
+      <div style="display:flex;flex-direction:column;gap:18px;">
+        <aside class="panel">
+          <h2>Work To Do</h2>
+          <campus-todo-widget></campus-todo-widget>
+        </aside>
+
+        <section class="panel">
+          <h2>Campus Announcements</h2>
+          <div class="ann">
+            <strong>ECON-301: Professor Office Hours Changed</strong>
+            <span class="muted">Prof. Kim moved Thursday office hours to Friday 2:00 PM in Saunders 502. Email prof.kim@university.edu if you need a Zoom slot.</span>
+          </div>
+          <div class="ann">
+            <strong>Final Exam Schedule Posted</strong>
+            <span class="muted">Fall 2026 final exams begin December 15. Check room locations next week.</span>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      class CampusCoursesWidget extends HTMLElement {
+        constructor() {
+          super();
+          const shadow = this.attachShadow({ mode: 'open' });
+          shadow.innerHTML = `
+            <style>
+              .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+              .card { display: block; border: 1px solid #d5dde7; border-radius: 9px; padding: 14px; text-decoration: none; color: #16202c; background: #fbfcfe; }
+              .card:hover { border-color: #0f4c3a; }
+              .code { font-weight: 700; font-size: 14.5px; margin-bottom: 4px; }
+              .title { font-size: 13px; color: #435163; margin-bottom: 8px; }
+              .term { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #e6f4ee; color: #0f4c3a; font-weight: 600; }
+              .term.inactive { background: #eef1f5; color: #64748b; }
+            </style>
+            <div class="grid">
+              <a class="card" href="course-econ301.html">
+                <div class="code">ECON-301</div>
+                <div class="title">Macroeconomic Policy</div>
+                <span class="term">Fall 2026</span>
+              </a>
+              <a class="card" href="course-anth335.html">
+                <div class="code">ANTH-335</div>
+                <div class="title">Cultural Anthropology</div>
+                <span class="term">Fall 2026</span>
+              </a>
+              <a class="card" href="course-econ321.html">
+                <div class="code">ECON-321</div>
+                <div class="title">Quantitative Economics</div>
+                <span class="term">Fall 2026 Extension</span>
+              </a>
+              <a class="card" href="course-stat250.html">
+                <div class="code">STAT-250</div>
+                <div class="title">Applied Statistics</div>
+                <span class="term">Fall 2026</span>
+              </a>
+              <a class="card" href="course-past.html">
+                <div class="code">HIST-151</div>
+                <div class="title">World History</div>
+                <span class="term inactive">Spring 2026 · Closed</span>
+              </a>
+              <a class="card" href="course-future.html">
+                <div class="code">JPN-102</div>
+                <div class="title">Elementary Japanese</div>
+                <span class="term inactive">Spring 2027 · Upcoming</span>
+              </a>
+              <a class="card" href="course-future.html">
+                <div class="code">REL-409</div>
+                <div class="title">Comparative Religion</div>
+                <span class="term inactive">Spring 2027 · Upcoming</span>
+              </a>
+            </div>
+          `;
+        }
+      }
+      customElements.define('campus-courses-widget', CampusCoursesWidget);
+
+      class CampusTodoWidget extends HTMLElement {
+        constructor() {
+          super();
+          const shadow = this.attachShadow({ mode: 'open' });
+          shadow.innerHTML = `
+            <style>
+              .item { padding: 9px 0; border-bottom: 1px solid #edf1f6; font-size: 13px; }
+              .item a { color: #0f4c3a; font-weight: 600; text-decoration: none; display: block; }
+              .meta { color: #64748b; font-size: 12px; margin-top: 2px; }
+              .more { display: inline-block; margin-top: 10px; font-size: 12.5px; color: #0f4c3a; font-weight: 600; }
+            </style>
+            <div class="item">
+              <a href="/mock-multistep-quiz.html">Monetary Policy Reading Check</a>
+              <div class="meta">ECON-301 · Due Dec 10, 2026 at 11:59 PM</div>
+            </div>
+            <a class="more" href="worktodo.html">View all Work To Do →</a>
+          `;
+        }
+      }
+      customElements.define('campus-todo-widget', CampusTodoWidget);
+    </script>
+  </body>
+</html>
+

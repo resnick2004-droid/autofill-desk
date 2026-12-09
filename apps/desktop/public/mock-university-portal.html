@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Meridian University — Student Dashboard</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        background: #f3f5f9;
+        color: #18202c;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+        line-height: 1.5;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 74px 1fr 330px;
+        min-height: 100vh;
+      }
+      .rail {
+        background: #142238;
+        color: #cbd5e1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 18px 0;
+        gap: 18px;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .rail-logo {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background: #2563eb;
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-weight: 800;
+        font-size: 16px;
+      }
+      main {
+        padding: 28px 34px 70px;
+      }
+      h1 {
+        font-size: 24px;
+        margin-bottom: 4px;
+      }
+      .subtitle {
+        color: #64748b;
+        font-size: 13.5px;
+        margin-bottom: 22px;
+      }
+      .section-title {
+        font-size: 14px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #475569;
+        margin: 22px 0 12px;
+      }
+      .courses {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .course-card {
+        background: #fff;
+        border: 1px solid #d9e1ec;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      }
+      .course-banner {
+        height: 64px;
+        padding: 14px 16px;
+        color: #fff;
+        font-weight: 700;
+        font-size: 13px;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+      }
+      .course-body {
+        padding: 14px 16px;
+      }
+      .course-body h3 { font-size: 15px; margin-bottom: 3px; }
+      .course-body p { font-size: 12.5px; color: #64748b; margin-bottom: 10px; }
+      .course-links { display: flex; flex-wrap: wrap; gap: 8px; }
+      .course-links a {
+        font-size: 12px;
+        font-weight: 600;
+        color: #1d4ed8;
+        text-decoration: none;
+        padding: 4px 10px;
+        border-radius: 6px;
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+      }
+      .course-links a:hover { background: #dbeafe; }
+
+      .ann-list {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .ann-card {
+        background: #fff;
+        border: 1px solid #d9e1ec;
+        border-left: 4px solid #3b82f6;
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .ann-card.urgent { border-left-color: #d97706; }
+      .ann-card.critical { border-left-color: #dc2626; }
+      .ann-meta {
+        font-size: 11.5px;
+        color: #64748b;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .ann-card h4 { font-size: 14.5px; margin-bottom: 4px; }
+      .ann-card p { font-size: 13px; color: #334155; }
+
+      aside.sidebar {
+        background: #fff;
+        border-left: 1px solid #d9e1ec;
+        padding: 24px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .side-box h2 {
+        font-size: 14px;
+        font-weight: 700;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #e2e8f0;
+        margin-bottom: 10px;
+      }
+      .todo-list {
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .todo-item {
+        padding: 10px 12px;
+        border-radius: 9px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+      }
+      .todo-item a {
+        font-weight: 700;
+        font-size: 13px;
+        color: #0f172a;
+        text-decoration: none;
+        display: block;
+        margin-bottom: 2px;
+      }
+      .todo-item a:hover { color: #1d4ed8; text-decoration: underline; }
+      .todo-course { font-size: 11.5px; color: #475569; font-weight: 600; }
+      .todo-due { font-size: 11.5px; color: #b45309; font-weight: 600; margin-top: 2px; }
+      .todo-due.red { color: #dc2626; }
+      .todo-tag {
+        display: inline-block;
+        margin-top: 4px;
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        color: #334155;
+      }
+      .todo-tag.crit { background: #fee2e2; color: #b91c1c; }
+      .todo-tag.multi { background: #dbeafe; color: #1d4ed8; }
+      @media (max-width: 980px) {
+        .shell { grid-template-columns: 1fr; }
+        .rail { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="rail">
+        <div class="rail-logo">MU</div>
+        <span>Dashboard</span>
+        <span>Courses</span>
+        <span>Calendar</span>
+        <span>Inbox (2)</span>
+      </div>
+
+      <main>
+        <h1>Student Dashboard</h1>
+        <p class="subtitle">Meridian University · Fall Semester · 4 Active Courses</p>
+
+        <div class="section-title">My Courses</div>
+        <div class="courses">
+          <article class="course-card">
+            <div class="course-banner" style="background: linear-gradient(135deg, #1d4ed8, #1e3a8a)">
+              <span>STAT 305</span><span>Sec 02</span>
+            </div>
+            <div class="course-body">
+              <h3>Applied Statistics &amp; Data Analysis</h3>
+              <p>Prof. Linda Reyes · Mon/Wed 10:00 AM</p>
+              <div class="course-links">
+                <a href="/mock-assignment.html">Open Weekly Quiz #6</a>
+              </div>
+            </div>
+          </article>
+
+          <article class="course-card">
+            <div class="course-banner" style="background: linear-gradient(135deg, #7c3aed, #4c1d95)">
+              <span>ENGL 202</span><span>Sec 04</span>
+            </div>
+            <div class="course-body">
+              <h3>Modern American Literature</h3>
+              <p>Prof. David Callahan · Tue/Thu 1:30 PM</p>
+              <div class="course-links">
+                <a href="/mock-multistep-quiz.html">Open Week 8 Multi-Step Check</a>
+              </div>
+            </div>
+          </article>
+
+          <article class="course-card">
+            <div class="course-banner" style="background: linear-gradient(135deg, #15803d, #14532d)">
+              <span>ACCT 410</span><span>Sec 01</span>
+            </div>
+            <div class="course-body">
+              <h3>Senior Accounting &amp; Financial Modeling</h3>
+              <p>Prof. Elena Morales · Tue/Thu 10:30 AM</p>
+              <div class="course-links">
+                <a href="/mock-accounting-senior.html">Open Capstone Worksheet</a>
+              </div>
+            </div>
+          </article>
+
+          <article class="course-card">
+            <div class="course-banner" style="background: linear-gradient(135deg, #b91c1c, #7f1d1d)">
+              <span>ENGR 310</span><span>Sec 01</span>
+            </div>
+            <div class="course-body">
+              <h3>Engineering Mechanics &amp; Thermodynamics</h3>
+              <p>Prof. Marcus Chen · Mon/Wed/Fri 2:00 PM</p>
+              <div class="course-links">
+                <a href="/mock-engineering-advanced.html">Open Final Exam Portal (Proctored)</a>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="section-title">Recent Announcements &amp; Inbox Messages</div>
+        <div class="ann-list">
+          <article class="ann-card urgent">
+            <div class="ann-meta">ENGL 202 · Message from Prof. David Callahan (d.callahan@meridian.edu) · 2 hours ago</div>
+            <h4>Schedule 15-Minute Paper Check-In Meeting</h4>
+            <p>
+              Hi class — please email me at d.callahan@meridian.edu by Friday to confirm your thesis topic,
+              and add our group advising Zoom check-in on 2026-12-15 at 2:00 PM (Zoom Room: https://meridian.zoom.us/j/84291044)
+              to your calendar.
+            </p>
+          </article>
+
+          <article class="ann-card urgent">
+            <div class="ann-meta">ACCT 410 · Course Announcement · Today at 8:15 AM</div>
+            <h4>Thursday Lecture Moved to Business Hall Room 304</h4>
+            <p>
+              Heads up: due to projector maintenance in Hall 110, this Thursday's ACCT 410 class will meet
+              in Business Hall Room 304 instead. No change to the assignment schedule.
+            </p>
+          </article>
+
+          <article class="ann-card critical">
+            <div class="ann-meta">ENGL 202 · Upcoming Major Grade (15% of Final Grade)</div>
+            <h4>Final Group Presentation Slides — Due in 9 Days (Dec 17)</h4>
+            <p>
+              Reminder: your 8-minute group presentation deck on Modernist Symbolism is due Dec 17 at 5:00 PM
+              and counts for 15% of your semester grade. Coordinate with your partner early next week.
+            </p>
+          </article>
+
+          <article class="ann-card">
+            <div class="ann-meta">STAT 305 · Course Announcement · Yesterday</div>
+            <h4>Midterm Review Packet &amp; Extra Credit Formula Sheet Posted</h4>
+            <p>
+              A practice formula sheet has been added to Modules. Attending Friday's review session adds
+              +2 bonus points to Quiz #6.
+            </p>
+          </article>
+        </div>
+      </main>
+
+      <aside class="sidebar">
+        <div class="side-box">
+          <h2>To Do (Due Soon)</h2>
+          <ul class="todo-list">
+            <li class="todo-item">
+              <div class="todo-course">STAT 305 · Homework Quiz</div>
+              <a href="/mock-assignment.html">Weekly Quiz #6 — Charts &amp; Hypothesis Tests</a>
+              <div class="todo-due">Due Tonight at 11:59 PM · 15 pts</div>
+              <span class="todo-tag">Standard Homework</span>
+            </li>
+
+            <li class="todo-item">
+              <div class="todo-course">ENGL 202 · Multi-Step Online Activity</div>
+              <a href="/mock-multistep-quiz.html">Week 8 Multi-Step Reading Check &amp; Discussion</a>
+              <div class="todo-due">Due Tomorrow at 11:59 PM · 20 pts</div>
+              <span class="todo-tag multi">Multi-Step (Submit Each Part)</span>
+            </li>
+
+            <li class="todo-item">
+              <div class="todo-course">ACCT 410 · Online Worksheet</div>
+              <a href="/mock-accounting-senior.html">Senior Accounting &amp; Excel Cash Flow Worksheet</a>
+              <div class="todo-due">Due Friday at 11:59 PM · 40 pts</div>
+              <span class="todo-tag">Worksheet</span>
+            </li>
+
+            <li class="todo-item">
+              <div class="todo-course">ENGR 310 · Proctored Final Exam (30% of Grade)</div>
+              <a href="/mock-engineering-advanced.html">ENGR 310 Comprehensive Final Exam (Timed / Proctored)</a>
+              <div class="todo-due red">Due Next Monday · 30% of Course Grade</div>
+              <span class="todo-tag crit">CRITICAL · Final Exam</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="side-box">
+          <h2>Coming Up Later</h2>
+          <ul class="todo-list">
+            <li class="todo-item">
+              <div class="todo-course">ENGL 202 · Presentation (15% of Grade)</div>
+              <strong>Group Presentation Slide Deck</strong>
+              <div class="todo-due">Due Dec 17 at 5:00 PM</div>
+            </li>
+            <li class="todo-item">
+              <div class="todo-course">ACCT 410 · Reading</div>
+              <strong>Read ASC 842 Lease Case Study</strong>
+              <div class="todo-due">Due Dec 19 (Not graded)</div>
+            </li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </body>
+</html>
+

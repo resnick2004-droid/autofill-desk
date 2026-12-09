@@ -1,0 +1,215 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { app } from 'electron'
+import type { CourseMapEntry, CourseMapPatch, CourseWorkLocation } from '@copilot/shared'
+
+interface CourseMapFile {
+  version: 1
+  courses: CourseMapEntry[]
+}
+
+const VALID_LOCATIONS = new Set<CourseWorkLocation>([
+  'dashboard',
+  'course-page',
+  'external',
+  'email',
+  'in-person',
+  'unknown'
+])
+
+function normalizeKey(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function normalizeUrl(url: string): string {
+  return url.trim().split('#')[0].replace(/\/+$/, '')
+}
+
+function courseMatches(a: CourseMapEntry, name: string, courseUrl?: string): boolean {
+  const cleanUrl = courseUrl ? normalizeUrl(courseUrl) : ''
+  if (cleanUrl && a.courseUrl && normalizeUrl(a.courseUrl) === cleanUrl) return true
+  const na = normalizeKey(a.name)
+  const nb = normalizeKey(name)
+  if (!na || !nb) return false
+  if (na === nb) return true
+  // Match short course codes (e.g. "econ 202") against full names ("econ 202 macroeconomics")
+  if (na.length >= 5 && nb.startsWith(`${na} `)) return true
+  if (nb.length >= 5 && na.startsWith(`${nb} `)) return true
+  return false
+}
+
+/**
+ * Local persistent Course Map (`course-map.json`).
+ * Stores each student's personal semester layout learned during the one-time "Map My Classes"
+ * discovery loop (or customized manually) so everyday Daily Sweeps jump directly to where
+ * each class's work actually lives (Portal Home, Course Tab, Cengage/WebAssign/etc., Email, or In-Person).
+ */
+export class CourseMapStore {
+  private data: CourseMapFile | null = null
+
+  private getFilePath(): string {
+    return join(app.getPath('userData'), 'course-map.json')
+  }
+
+  private load(): CourseMapFile {
+    if (this.data) return this.data
+    try {
+      const filePath = this.getFilePath()
+      if (existsSync(filePath)) {
+        const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<CourseMapFile>
+        if (parsed && Array.isArray(parsed.courses)) {
+          this.data = {
+            version: 1,
+            courses: parsed.courses.filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string')
+          }
+          return this.data
+        }
+      }
+    } catch (error) {
+      console.warn('[CourseMap] Unreadable course-map.json, starting fresh:', error)
+    }
+    this.data = { version: 1, courses: [] }
+    return this.data
+  }
+
+  private persist(): void {
+    if (!this.data) return
+    const filePath = this.getFilePath()
+    const tmpPath = `${filePath}.tmp`
+    try {
+      writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), 'utf8')
+      renameSync(tmpPath, filePath)
+    } catch (error) {
+      console.warn('[CourseMap] Failed to save course-map.json:', error)
+    }
+  }
+
+  list(): CourseMapEntry[] {
+    return this.load().courses.map((c) => ({ ...c }))
+  }
+
+  find(name: string, courseUrl?: string): CourseMapEntry | undefined {
+    return this.load().courses.find((c) => courseMatches(c, name, courseUrl))
+  }
+
+  findById(id: string): CourseMapEntry | undefined {
+    return this.load().courses.find((c) => c.id === id)
+  }
+
+  upsert(input: {
+    name: string
+    portalDomain: string
+    courseUrl?: string
+    location: CourseWorkLocation
+    workUrl?: string
+    workLabel?: string
+    enabled?: boolean
+    notes?: string
+    lastCheckedAt?: number
+    lastFoundCount?: number
+  }): CourseMapEntry {
+    const file = this.load()
+    const existing = file.courses.find((c) => courseMatches(c, input.name, input.courseUrl))
+    const location: CourseWorkLocation = VALID_LOCATIONS.has(input.location)
+      ? input.location
+      : 'unknown'
+
+    if (existing) {
+      if (input.name.trim()) existing.name = input.name.trim().slice(0, 48)
+      if (input.portalDomain) existing.portalDomain = input.portalDomain
+      if (input.courseUrl) existing.courseUrl = input.courseUrl.trim()
+      existing.location = location
+      if (input.workUrl !== undefined) existing.workUrl = input.workUrl.trim()
+      if (input.workLabel !== undefined) existing.workLabel = input.workLabel.trim()
+      if (typeof input.enabled === 'boolean') existing.enabled = input.enabled
+      if (input.notes !== undefined) existing.notes = input.notes.trim() || undefined
+      if (typeof input.lastCheckedAt === 'number') existing.lastCheckedAt = input.lastCheckedAt
+      if (typeof input.lastFoundCount === 'number') existing.lastFoundCount = input.lastFoundCount
+      this.persist()
+      return { ...existing }
+    }
+
+    const created: CourseMapEntry = {
+      id: `crs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: input.name.trim().slice(0, 48),
+      portalDomain: input.portalDomain,
+      courseUrl: (input.courseUrl || '').trim(),
+      location,
+      workUrl: (input.workUrl || '').trim(),
+      workLabel:
+        (input.workLabel || '').trim() ||
+        (location === 'dashboard'
+          ? 'Portal Home'
+          : location === 'in-person'
+            ? 'In-Person Only'
+            : location === 'external'
+              ? 'External Platform'
+              : location === 'email'
+                ? 'School Email'
+                : 'Course Page'),
+      enabled: typeof input.enabled === 'boolean' ? input.enabled : location !== 'in-person',
+      notes: input.notes?.trim() || undefined,
+      lastCheckedAt: input.lastCheckedAt,
+      lastFoundCount: input.lastFoundCount
+    }
+
+    file.courses.push(created)
+    if (file.courses.length > 24) {
+      file.courses = file.courses.slice(-24)
+    }
+    this.persist()
+    return { ...created }
+  }
+
+  update(courseId: string, patch: CourseMapPatch): CourseMapEntry | null {
+    const file = this.load()
+    const item = file.courses.find((c) => c.id === courseId)
+    if (!item) return null
+
+    if (typeof patch.name === 'string' && patch.name.trim()) {
+      item.name = patch.name.trim().slice(0, 48)
+    }
+    if (typeof patch.courseUrl === 'string') {
+      item.courseUrl = patch.courseUrl.trim()
+    }
+    if (patch.location && VALID_LOCATIONS.has(patch.location)) {
+      item.location = patch.location
+      if (patch.location === 'in-person' && patch.enabled === undefined) {
+        item.enabled = false
+      } else if (patch.location !== 'in-person' && patch.enabled === undefined) {
+        item.enabled = true
+      }
+    }
+    if (typeof patch.workUrl === 'string') {
+      item.workUrl = patch.workUrl.trim()
+    }
+    if (typeof patch.workLabel === 'string') {
+      item.workLabel = patch.workLabel.trim()
+    }
+    if (typeof patch.enabled === 'boolean') {
+      item.enabled = patch.enabled
+    }
+    if (typeof patch.notes === 'string') {
+      item.notes = patch.notes.trim() || undefined
+    }
+
+    this.persist()
+    return { ...item }
+  }
+
+  remove(courseId: string): void {
+    const file = this.load()
+    file.courses = file.courses.filter((c) => c.id !== courseId)
+    this.persist()
+  }
+
+  clear(): void {
+    this.data = { version: 1, courses: [] }
+    this.persist()
+  }
+}
+

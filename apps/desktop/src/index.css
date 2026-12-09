@@ -1,0 +1,177 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Text', system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.hud-stage {
+  --line-height: 16px;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 2px 3px;
+}
+
+.bookmark-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 146px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 12px;
+  border: none;
+  box-shadow: none;
+  overflow: hidden;
+  cursor: grab;
+  transition: background-color 140ms ease;
+}
+
+.bookmark-tab--dragging {
+  cursor: grabbing;
+}
+
+.bookmark-tab--locked {
+  cursor: default;
+  pointer-events: none;
+}
+
+/* Colorway 1 (default): Exact Chrome Dark bookmarks bar (#3c3c3c) */
+.bookmark-tab--chrome-black {
+  background: #3c3c3c;
+  --bm-text: #d8d8d8;
+  --bm-ok: #81c995;
+  --bm-warn: #fdd663;
+  --bm-error: #f28b82;
+  --bm-shadow: none;
+}
+
+/* Colorway 2: Exact Warm Dark Chrome bookmarks bar (#513431) */
+.bookmark-tab--chrome-warm {
+  background: #513431;
+  --bm-text: #e6dbd9;
+  --bm-ok: #81c995;
+  --bm-warn: #fdd663;
+  --bm-error: #f28b82;
+  --bm-shadow: none;
+}
+
+/* Colorway 3: Light Mode Chrome bookmarks bar (#f1f3f4) */
+.bookmark-tab--chrome-light {
+  background: #f1f3f4;
+  --bm-text: #3c4043;
+  --bm-ok: #137333;
+  --bm-warn: #b06000;
+  --bm-error: #d93025;
+  --bm-shadow: none;
+}
+
+/* Colorway 4: Pure Transparent (blends seamlessly over any Chrome theme) */
+.bookmark-tab--transparent {
+  background: transparent;
+  --bm-text: #d8d8d8;
+  --bm-ok: #81c995;
+  --bm-warn: #fdd663;
+  --bm-error: #f28b82;
+  --bm-shadow: none;
+}
+
+.bookmark-logo {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.bookmark-logo--img {
+  border-radius: 3px;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.bookmark-viewport {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--line-height);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+}
+
+.bookmark-decoy,
+.bookmark-activity {
+  display: block;
+  width: 100%;
+  font-size: 11.5px;
+  line-height: var(--line-height);
+  font-weight: 400;
+  color: var(--bm-text);
+  text-shadow: var(--bm-shadow);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bookmark-activity--working {
+  animation: bm-pulse 1.3s ease-in-out infinite;
+}
+
+.bookmark-activity--success {
+  color: var(--bm-ok);
+}
+
+.bookmark-activity--warn {
+  color: var(--bm-warn);
+}
+
+.bookmark-activity--error {
+  color: var(--bm-error);
+}
+
+@keyframes bm-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.bookmark-answer {
+  width: 248px;
+  min-width: 248px;
+  font-size: 11.5px;
+  line-height: var(--line-height);
+  font-weight: 400;
+  color: var(--bm-text);
+  text-shadow: var(--bm-shadow);
+  white-space: normal;
+  word-break: break-word;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.bookmark-answer--error {
+  color: var(--bm-error);
+}
+
