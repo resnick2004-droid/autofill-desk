@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import { app, BrowserWindow } from 'electron'
 import { buildExtractorScript, buildSingleFieldAsyncScript } from '../electron/services/autofill/browser-dom'
 import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from '../electron/services/autofill/calc-engine'
 import { redactUrlForTrace } from '../electron/services/autofill/flight-recorder'
+import {
+  detectProviderFromKey,
+  generateStructuredJson,
+  providerDisplayName
+} from '../electron/services/autofill/llm-router'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 
@@ -123,6 +129,57 @@ function runUnitTests(): void {
   })
   assert.equal(merged.items.length, 3, 'Announcement+Assignment should merge while CH10 & CH11 stay separate')
   console.log('✓ Unit tests passed (calc-engine, JSON repair, URL redaction, semantic dedup)')
+}
+
+async function runLlmRouterTests(): Promise<void> {
+  assert.equal(detectProviderFromKey('AIzaSyFakeGeminiKey12345'), 'gemini')
+  assert.equal(detectProviderFromKey('sk-or-v1-fake-openrouter'), 'openrouter')
+  assert.equal(detectProviderFromKey('sk-ant-api03-fake-claude'), 'anthropic')
+  assert.equal(detectProviderFromKey('sk-proj-fake-openai'), 'openai')
+  assert.equal(providerDisplayName('openrouter'), 'OpenRouter')
+
+  // Local mock server: OpenAI endpoint returns HTTP 429; OpenRouter backup returns HTTP 200 JSON!
+  const mockLlm = http.createServer((req, res) => {
+    if (req.url === '/primary') {
+      res.writeHead(429, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'Rate limit exceeded (429)' } }))
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ answers: [{ id: 'af_1', value: '42' }] }) }, finish_reason: 'stop' }]
+      })
+    )
+  })
+  await new Promise<void>((r) => mockLlm.listen(0, '127.0.0.1', () => r()))
+  const addr = mockLlm.address()
+  const port = typeof addr === 'object' && addr ? addr.port : 0
+  try {
+    let failoverFired = false
+    const res = await generateStructuredJson({
+      apiKey: 'sk-proj-primary-rate-limited',
+      backupApiKey: 'sk-or-v1-backup-healthy',
+      tier: 'turbo',
+      systemInstruction: 'Return JSON.',
+      promptText: 'Solve af_1',
+      signal: AbortSignal.timeout(5000),
+      endpointOverride: {
+        openai: `http://127.0.0.1:${port}/primary`,
+        openrouter: `http://127.0.0.1:${port}/backup`
+      },
+      onFailover: (from, to) => {
+        if (from === 'openai' && to === 'openrouter') failoverFired = true
+      }
+    })
+    assert.equal(failoverFired, true, 'Expected instant failover callback from openai -> openrouter')
+    assert.equal(res.usedBackup, true)
+    assert.equal(res.provider, 'openrouter')
+    assert.ok(res.text.includes('"42"'))
+    console.log('✓ LLM Router tests passed (4-provider key detection + instant HTTP 429 failover)')
+  } finally {
+    await new Promise<void>((r) => mockLlm.close(() => r()))
+  }
 }
 
 const WEBASSIGN_FIXTURE_HTML = `<!doctype html><html><body>
@@ -361,6 +418,7 @@ async function runMockPortalE2ETests(): Promise<void> {
 app.whenReady().then(async () => {
   try {
     runUnitTests()
+    await runLlmRouterTests()
     await runDomTests()
     await runMockPortalE2ETests()
     console.log('\nALL AUTOFILL TESTS PASSED!')

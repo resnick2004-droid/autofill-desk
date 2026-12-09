@@ -9,6 +9,8 @@ export const AUTOFILL_CHANNELS = {
   GET_STATE: 'autofill:get-state',
   SAVE_API_KEY: 'autofill:save-api-key',
   CLEAR_API_KEY: 'autofill:clear-api-key',
+  SAVE_BACKUP_API_KEY: 'autofill:save-backup-api-key',
+  CLEAR_BACKUP_API_KEY: 'autofill:clear-backup-api-key',
   SAVE_PROFILE: 'autofill:save-profile',
   SAVE_OPTIONS: 'autofill:save-options',
   SET_HOTKEY: 'autofill:set-hotkey',
@@ -361,6 +363,13 @@ export interface AutoFillState {
     source: AutoFillApiKeySource
     /** Masked preview such as "AIza…9xQk", never the full key */
     hint: string
+    /** Auto-detected provider label (Gemini, OpenRouter, OpenAI, Claude) */
+    provider?: string
+  }
+  backupApiKey?: {
+    source: AutoFillApiKeySource
+    hint: string
+    provider?: string
   }
   profile: string
   profileName: string
@@ -425,6 +434,8 @@ export interface AutoFillBridgeApi {
   getState: () => Promise<AutoFillState>
   saveApiKey: (apiKey: string) => Promise<AutoFillState>
   clearApiKey: () => Promise<AutoFillState>
+  saveBackupApiKey: (apiKey: string) => Promise<AutoFillState>
+  clearBackupApiKey: () => Promise<AutoFillState>
   saveProfile: (profile: string) => Promise<AutoFillResult>
   saveOptions: (patch: AutoFillOptionsPatch) => Promise<AutoFillState>
   setHotkey: (accelerator: string) => Promise<AutoFillResult & { hotkey: string }>

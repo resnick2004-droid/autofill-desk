@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type React from 'react'
 import type {
   AppOperatingMode,
@@ -93,6 +94,31 @@ export function SettingsTab({
   stickToBottom
 }: SettingsTabProps): React.JSX.Element {
   const api = window.autofillApi!
+  const [backupDraft, setBackupDraft] = useState('')
+  const [backupBusy, setBackupBusy] = useState(false)
+
+  const saveBackupKey = async (): Promise<void> => {
+    const trimmed = backupDraft.trim()
+    if (!trimmed) return
+    setBackupBusy(true)
+    try {
+      const next = await api.saveBackupApiKey(trimmed)
+      applyState(next)
+      setBackupDraft('')
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  const removeBackupKey = async (): Promise<void> => {
+    setBackupBusy(true)
+    try {
+      const next = await api.clearBackupApiKey()
+      applyState(next)
+    } finally {
+      setBackupBusy(false)
+    }
+  }
 
   return (
     <div className="dash-page">
@@ -128,7 +154,10 @@ export function SettingsTab({
             <div className="af-card-head">
               <h2>Solving Engine</h2>
               {state.apiKey.source !== 'none' && (
-                <span className="af-tag af-tag--ok">Connected · {state.apiKey.hint}</span>
+                <span className="af-tag af-tag--ok">
+                  Connected · {state.apiKey.provider ? `${state.apiKey.provider} · ` : ''}
+                  {state.apiKey.hint}
+                </span>
               )}
             </div>
 
@@ -194,7 +223,8 @@ export function SettingsTab({
             </form>
             {state.apiKey.source === 'config' && (
               <p className="af-hint">
-                Stored securely in your system keychain.{' '}
+                Supports Gemini, OpenRouter, OpenAI, or Claude keys (auto-detected) — stored in
+                your system keychain.{' '}
                 <button
                   className="af-link"
                   onClick={() => void removeApiKey()}
@@ -204,6 +234,55 @@ export function SettingsTab({
                 </button>
               </p>
             )}
+
+            <details className="af-details" style={{ marginTop: 12 }}>
+              <summary className="af-summary">
+                <span>Backup Failover Key (Optional — prevents rate-limit pauses)</span>
+                <span className="af-muted">
+                  {state.backupApiKey && state.backupApiKey.source !== 'none'
+                    ? `${state.backupApiKey.provider || 'Active'} · ${state.backupApiKey.hint}`
+                    : 'Not set'}
+                </span>
+              </summary>
+              <form
+                className="af-inline"
+                style={{ marginTop: 8 }}
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void saveBackupKey()
+                }}
+              >
+                <input
+                  className="af-input"
+                  type={showKey ? 'text' : 'password'}
+                  placeholder="Optional backup key (OpenRouter, OpenAI, Claude, or 2nd Gemini)"
+                  value={backupDraft}
+                  onChange={(e) => setBackupDraft(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="submit"
+                  className="af-btn af-btn--secondary"
+                  disabled={backupBusy || !backupDraft.trim()}
+                >
+                  Save Backup
+                </button>
+              </form>
+              {state.backupApiKey?.source === 'config' && (
+                <p className="af-hint">
+                  If your primary key hits a rate limit, tasks fail over here automatically.{' '}
+                  <button
+                    type="button"
+                    className="af-link"
+                    onClick={() => void removeBackupKey()}
+                    disabled={backupBusy}
+                  >
+                    Remove backup key
+                  </button>
+                </p>
+              )}
+            </details>
           </section>
 
           <section className="af-card">

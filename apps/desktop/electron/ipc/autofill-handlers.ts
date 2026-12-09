@@ -29,6 +29,12 @@ export function registerAutoFillIpcHandlers(
 
   ipcMain.handle(AUTOFILL_CHANNELS.CLEAR_API_KEY, () => controller.saveApiKey(''))
 
+  ipcMain.handle(AUTOFILL_CHANNELS.SAVE_BACKUP_API_KEY, (_event, apiKey: unknown) =>
+    controller.saveBackupApiKey(typeof apiKey === 'string' ? apiKey : '')
+  )
+
+  ipcMain.handle(AUTOFILL_CHANNELS.CLEAR_BACKUP_API_KEY, () => controller.saveBackupApiKey(''))
+
   ipcMain.handle(AUTOFILL_CHANNELS.SAVE_PROFILE, (_event, profile: unknown) =>
     controller.saveProfile(typeof profile === 'string' ? profile : '')
   )

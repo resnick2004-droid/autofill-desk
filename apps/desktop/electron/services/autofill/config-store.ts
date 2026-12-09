@@ -81,6 +81,9 @@ interface AutoFillConfigFile {
   geminiApiKeyEncrypted?: string
   /** Plain-text key, only used when OS encryption is unavailable */
   geminiApiKey?: string
+  /** Optional backup key (OpenRouter / OpenAI / Anthropic / 2nd Gemini) for instant 429 failover */
+  backupApiKeyEncrypted?: string
+  backupApiKey?: string
   profile: string
   profileName: string
   operatingMode: AppOperatingMode
@@ -150,6 +153,7 @@ const DEFAULTS: AutoFillConfigFile = {
 export class AutoFillConfigStore {
   private data: AutoFillConfigFile | null = null
   private cachedApiKey: string | null = null
+  private cachedBackupApiKey: string | null = null
 
   constructor(private readonly envApiKey: string) {}
 
@@ -175,6 +179,9 @@ export class AutoFillConfigStore {
       geminiApiKeyEncrypted:
         typeof parsed.geminiApiKeyEncrypted === 'string' ? parsed.geminiApiKeyEncrypted : undefined,
       geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : undefined,
+      backupApiKeyEncrypted:
+        typeof parsed.backupApiKeyEncrypted === 'string' ? parsed.backupApiKeyEncrypted : undefined,
+      backupApiKey: typeof parsed.backupApiKey === 'string' ? parsed.backupApiKey : undefined,
       profile: typeof parsed.profile === 'string' ? parsed.profile : DEFAULTS.profile,
       profileName:
         typeof parsed.profileName === 'string' && parsed.profileName.trim()
@@ -383,6 +390,51 @@ export class AutoFillConfigStore {
     }
 
     this.cachedApiKey = key
+    return key
+  }
+
+  getBackupApiKey(): { key: string; source: AutoFillApiKeySource } {
+    const stored = this.readStoredBackupApiKey()
+    if (stored) return { key: stored, source: 'config' }
+    const envBackup = (process.env.BACKUP_API_KEY || process.env.OPENROUTER_API_KEY || '').trim()
+    if (envBackup) return { key: envBackup, source: 'env' }
+    return { key: '', source: 'none' }
+  }
+
+  setBackupApiKey(rawKey: string): void {
+    const key = rawKey.trim()
+    const current = this.load()
+    if (!key) {
+      this.data = { ...current, backupApiKeyEncrypted: undefined, backupApiKey: undefined }
+    } else if (safeStorage.isEncryptionAvailable()) {
+      this.data = {
+        ...current,
+        backupApiKeyEncrypted: safeStorage.encryptString(key).toString('base64'),
+        backupApiKey: undefined
+      }
+    } else {
+      this.data = { ...current, backupApiKeyEncrypted: undefined, backupApiKey: key }
+    }
+    this.cachedBackupApiKey = key || null
+    this.persist()
+  }
+
+  private readStoredBackupApiKey(): string {
+    if (this.cachedBackupApiKey !== null) return this.cachedBackupApiKey
+    const { backupApiKeyEncrypted, backupApiKey } = this.load()
+
+    let key = ''
+    if (backupApiKeyEncrypted && safeStorage.isEncryptionAvailable()) {
+      try {
+        key = safeStorage.decryptString(Buffer.from(backupApiKeyEncrypted, 'base64'))
+      } catch (error) {
+        console.warn('[AutoFill] Could not decrypt saved backup API key:', error)
+      }
+    } else if (backupApiKey) {
+      key = backupApiKey
+    }
+
+    this.cachedBackupApiKey = key
     return key
   }
 }

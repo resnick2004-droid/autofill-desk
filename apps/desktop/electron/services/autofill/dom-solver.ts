@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai'
+import { Type, type Schema } from '@google/genai'
 import type { AutoFillAnswerStyle, WritingVoiceProfile } from '@copilot/shared'
 import type {
   DomAnswerAction,
@@ -8,6 +8,11 @@ import type {
 } from './browser-dom'
 import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from './calc-engine'
 import { fetchExternalFigureAsBase64 } from './figure-loader'
+import {
+  detectProviderFromKey,
+  generateStructuredJson,
+  type LlmInlineImage
+} from './llm-router'
 import { buildWritingVoiceBlock } from './voice-engine'
 import {
   computeRateLimitWaitMs,
@@ -25,6 +30,7 @@ export interface SolveDomChunkProgress {
 
 export interface SolveDomParams {
   apiKey: string
+  backupApiKey?: string
   model: string
   context: string
   answerStyle: AutoFillAnswerStyle
@@ -388,6 +394,7 @@ function normalizeAnswers(
 
 export async function solveDomSnapshot({
   apiKey,
+  backupApiKey,
   model,
   context,
   answerStyle,
@@ -400,14 +407,15 @@ export async function solveDomSnapshot({
   onChunkSolved,
   onTrace
 }: SolveDomParams): Promise<SolvedDomAnswer[]> {
-  const client = new GoogleGenAI({ apiKey })
   const chunks = splitIntoChunks(snapshot)
   if (chunks.length === 0) return []
 
+  const primaryProvider = detectProviderFromKey(apiKey)
   // Build deduplicated model cascade so transient 503 spikes recover automatically
-  const modelCascade = [model, ...MODEL_FALLBACK_ORDER].filter(
-    (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
-  )
+  const modelCascade =
+    primaryProvider === 'gemini'
+      ? [model, ...MODEL_FALLBACK_ORDER].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx)
+      : [model || 'default']
   const figuresById = new Map<string, DomFigureDescriptor>(
     (snapshot.figures ?? [])
       .filter((f) => Boolean(f.dataBase64 || f.srcUrl))
@@ -476,9 +484,7 @@ export async function solveDomSnapshot({
 
     // Attach ANY PNG/JPEG/GIF/chart figures referenced inside this batch's text or option labels
     // (including cross-origin CDN images fetched cleanly from main process with zero CORS limits!)
-    const contentParts: Array<
-      { text: string } | { inlineData: { mimeType: string; data: string } }
-    > = []
+    const attachedImages: LlmInlineImage[] = []
     if (figuresById.size > 0) {
       const combined = `${targetList}\n${chunk.sliceText}`
       const neededFigs: DomFigureDescriptor[] = []
@@ -515,10 +521,11 @@ export async function solveDomSnapshot({
           if (!item) continue
           attachedCount += 1
           if (!item.fig.dataBase64 && item.fig.srcUrl) fetchedCdnCount += 1
-          contentParts.push(
-            { text: `FIGURE ${item.fig.id}${item.fig.alt ? ` (${item.fig.alt})` : ''}:` },
-            { inlineData: { mimeType: item.mimeType, data: item.dataBase64 } }
-          )
+          attachedImages.push({
+            mimeType: item.mimeType,
+            dataBase64: item.dataBase64,
+            caption: `FIGURE ${item.fig.id}${item.fig.alt ? ` (${item.fig.alt})` : ''}:`
+          })
         }
         if (attachedCount > 0) {
           console.log(
@@ -527,7 +534,6 @@ export async function solveDomSnapshot({
         }
       }
     }
-    contentParts.push({ text: promptText })
 
     let raw = ''
     let finishReason = ''
@@ -553,11 +559,16 @@ export async function solveDomSnapshot({
           chunk.sliceText
         )
       const hasRetryFields = chunk.fields.some((f) => Boolean(f.previousWrongValue))
-      const hasAttachedFigures = !droppedImagesFallback && contentParts.length > 1
+      const hasAttachedFigures = !droppedImagesFallback && attachedImages.length > 0
       const needsMathThinking = isQuantitativeChunk || hasRetryFields || hasAttachedFigures
       // Route visual graph/chart chunks to Deep Engine first (unless cooled down on 429);
       // route text/formula chunks to Fast Engine first (1.8s + calcExpr exact arithmetic!)
-      const preferredFirst = hasAttachedFigures ? DEEP_REASONING_MODEL : FAST_MATH_MODEL
+      const preferredFirst =
+        primaryProvider === 'gemini'
+          ? hasAttachedFigures
+            ? DEEP_REASONING_MODEL
+            : FAST_MATH_MODEL
+          : modelCascade[0]
       const fullCascade = [preferredFirst, ...modelCascade].filter(
         (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
       )
@@ -567,46 +578,49 @@ export async function solveDomSnapshot({
 
       const modelIdx = (overloadAttempt + rateLimitedModels) % chunkCascade.length
       const activeModel = chunkCascade[modelIdx]
-      const activeParts = droppedImagesFallback ? [{ text: promptText }] : contentParts
+      const activeImages = droppedImagesFallback ? [] : attachedImages
       const timeoutSignal = AbortSignal.timeout(CHUNK_TIMEOUT_MS)
       try {
         const requestSignal = AbortSignal.any([signal, timeoutSignal])
-        const desiredThinking = parseRetryUsed
-          ? ThinkingLevel.LOW
+        const desiredThinking: 'LOW' | 'MEDIUM' = parseRetryUsed
+          ? 'LOW'
           : needsMathThinking
-            ? ThinkingLevel.MEDIUM
-            : ThinkingLevel.LOW
+            ? 'MEDIUM'
+            : 'LOW'
+        const tier =
+          hasAttachedFigures || (model && !model.toLowerCase().includes('lite')) ? 'deep' : 'turbo'
 
         const callStarted = Date.now()
-        const response = await client.models.generateContent({
-          model: activeModel,
-          contents: [{ role: 'user', parts: activeParts }],
-          config: {
-            systemInstruction: DOM_SYSTEM_INSTRUCTION,
-            temperature: 0,
-            maxOutputTokens: 16384,
-            responseMimeType: 'application/json',
-            responseSchema: DOM_RESPONSE_SCHEMA,
-            ...(/gemini-(?:[3-9]|\d{2,})/.test(activeModel) || /-latest$/.test(activeModel)
-              ? { thinkingConfig: { thinkingLevel: desiredThinking } }
-              : {}),
-            abortSignal: requestSignal
+        const response = await generateStructuredJson({
+          apiKey,
+          backupApiKey,
+          tier,
+          geminiModelOverride: primaryProvider === 'gemini' ? activeModel : undefined,
+          systemInstruction: DOM_SYSTEM_INSTRUCTION,
+          promptText,
+          images: activeImages,
+          geminiSchema: DOM_RESPONSE_SCHEMA,
+          thinkingLevel: desiredThinking,
+          maxOutputTokens: 16384,
+          signal: requestSignal,
+          onFailover: (from, to, reason) => {
+            onTrace?.('llm_failover', { chunkIndex: chunkIdx + 1, from, to, reason })
+            console.log(`[AutoFill] Primary ${from} hit limit — instant failover to ${to}!`)
           }
         })
         raw = response.text || ''
-        finishReason = String(response.candidates?.[0]?.finishReason || '')
-        if (!raw) {
-          throw new Error(`Solver returned no response${finishReason ? ` (${finishReason})` : ''}`)
-        }
+        finishReason = String(response.finishReason || '')
 
         const { parsed, repaired } = parseSolverJsonWithRepair(raw)
         onTrace?.('solver_chunk_response', {
           chunkIndex: chunkIdx + 1,
           totalChunks: chunks.length,
-          model: activeModel,
+          provider: response.provider,
+          model: response.model,
+          usedBackup: response.usedBackup,
           thinking: desiredThinking,
           fields: chunk.fields.length,
-          figuresAttached: Math.max(0, (activeParts.length - 1) / 2),
+          figuresAttached: activeImages.length,
           droppedImagesFallback,
           finishReason,
           rawLen: raw.length,
@@ -696,7 +710,7 @@ export async function solveDomSnapshot({
         // after an RPM-safe pause instead of failing the entire chunk!
         if (
           !droppedImagesFallback &&
-          contentParts.length > 1 &&
+          attachedImages.length > 0 &&
           isTransientOverload(effectiveError) &&
           overloadAttempt >= 1
         ) {

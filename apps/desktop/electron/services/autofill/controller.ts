@@ -1,5 +1,6 @@
 import { globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
+import { detectProviderFromKey, providerDisplayName } from './llm-router'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_DEFAULT_HOTKEY,
@@ -253,9 +254,21 @@ export class AutoFillController {
   getState(): AutoFillState {
     const settings = this.store.getSettings()
     const apiKey = this.store.getApiKey()
+    const backupKey = this.store.getBackupApiKey()
     return {
       platform: process.platform,
-      apiKey: { source: apiKey.source, hint: maskApiKey(apiKey.key) },
+      apiKey: {
+        source: apiKey.source,
+        hint: maskApiKey(apiKey.key),
+        provider: apiKey.key ? providerDisplayName(detectProviderFromKey(apiKey.key)) : undefined
+      },
+      backupApiKey: {
+        source: backupKey.source,
+        hint: maskApiKey(backupKey.key),
+        provider: backupKey.key
+          ? providerDisplayName(detectProviderFromKey(backupKey.key))
+          : undefined
+      },
       profile: settings.profile,
       profileName: settings.profileName,
       operatingMode: settings.operatingMode,
@@ -335,7 +348,15 @@ export class AutoFillController {
 
   saveApiKey(apiKey: string): AutoFillState {
     this.store.setApiKey(apiKey)
-    this.log('success', apiKey.trim() ? 'Gemini API key saved.' : 'Saved API key removed.')
+    const provider = apiKey.trim() ? providerDisplayName(detectProviderFromKey(apiKey)) : ''
+    this.log('success', provider ? `${provider} API key saved.` : 'Saved API key removed.')
+    return this.getState()
+  }
+
+  saveBackupApiKey(apiKey: string): AutoFillState {
+    this.store.setBackupApiKey(apiKey)
+    const provider = apiKey.trim() ? providerDisplayName(detectProviderFromKey(apiKey)) : ''
+    this.log('success', provider ? `Backup ${provider} failover key saved.` : 'Backup failover key removed.')
     return this.getState()
   }
 
@@ -3537,6 +3558,7 @@ export class AutoFillController {
                 let hitRateLimit = false
                 const batchSolved = await solveDomSnapshot({
                   apiKey,
+                  backupApiKey: this.store.getBackupApiKey().key || undefined,
                   model: settings.model,
                   context: [
                     settings.profile,
@@ -4611,6 +4633,7 @@ export class AutoFillController {
         const voiceProfile = this.voiceStore.getProfile()
         await solveDomSnapshot({
           apiKey,
+          backupApiKey: this.store.getBackupApiKey().key || undefined,
           model: settings.model,
           context: settings.profile,
           answerStyle: settings.answerStyle,
