@@ -315,3 +315,4 @@ export function processPngFile(file: File): Promise<string> {
     reader.readAsDataURL(file)
   })
 }
+

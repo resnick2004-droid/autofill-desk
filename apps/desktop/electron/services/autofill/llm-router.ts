@@ -3,6 +3,7 @@ import { isRateLimitError, isTransientOverload } from './rate-limit'
 
 export type LlmProvider = 'gemini' | 'openrouter' | 'openai' | 'anthropic'
 export type EngineTier = 'turbo' | 'deep'
+export type LlmTaskRole = 'scan' | 'vision' | 'solve-turbo' | 'solve-deep' | 'deliverable'
 
 export interface LlmInlineImage {
   mimeType: string
@@ -10,12 +11,21 @@ export interface LlmInlineImage {
   caption?: string
 }
 
+export interface LlmUsageStats {
+  promptTokens: number
+  completionTokens: number
+}
+
 export interface LlmJsonRequest {
   apiKey: string
   backupApiKey?: string
   tier: EngineTier
+  /** Task-aware routing role so cheap fast models scan portals while frontier models solve STEM/vision */
+  taskRole?: LlmTaskRole
   /** Explicit Gemini model override when provider === 'gemini' */
   geminiModelOverride?: string
+  /** Explicit provider model ID override (used by A/B replay benchmarks) */
+  explicitModelOverride?: string
   systemInstruction: string
   promptText: string
   images?: LlmInlineImage[]
@@ -34,6 +44,7 @@ export interface LlmJsonResponse {
   model: string
   finishReason?: string
   usedBackup: boolean
+  usage?: LlmUsageStats
 }
 
 /**
@@ -61,21 +72,67 @@ export function providerDisplayName(provider: LlmProvider): string {
   }
 }
 
+/**
+ * Late-2026 Pareto-optimal model map by provider + task role:
+ * - scan:        ultra-fast cheap link/DOM triage (~$0.10/$0.50 per 1M)
+ * - vision:      UI/screen/form visual specialist ($1/$5)
+ * - solve-turbo: fast high-accuracy homework solver ($1/$5 to $2/$10)
+ * - solve-deep:  frontier STEM + dense chart reasoning ($3/$15 to $4/$20)
+ * - deliverable: natural prose, slide decks, teleprompter scripts ($2/$10)
+ */
 export function resolveModelForProvider(
   provider: LlmProvider,
   tier: EngineTier,
-  geminiOverride?: string
+  geminiOverride?: string,
+  taskRole?: LlmTaskRole,
+  explicitOverride?: string
 ): string {
+  if (explicitOverride && explicitOverride.trim()) return explicitOverride.trim()
+  const role: LlmTaskRole = taskRole ?? (tier === 'deep' ? 'solve-deep' : 'solve-turbo')
+
   switch (provider) {
     case 'gemini':
       if (geminiOverride && geminiOverride.trim()) return geminiOverride.trim()
-      return tier === 'deep' ? 'gemini-3.5-flash' : 'gemini-3.5-flash-lite'
+      if (role === 'scan') return 'gemini-3.5-flash-lite'
+      if (role === 'solve-turbo') return 'gemini-4-hydrogen'
+      return 'gemini-4-neon'
     case 'openrouter':
-      return tier === 'deep' ? 'google/gemini-2.5-flash' : 'openai/gpt-4.1-mini'
+      switch (role) {
+        case 'scan':
+          return 'anthropic/claude-haiku-5.5'
+        case 'vision':
+        case 'solve-turbo':
+          return 'openai/gpt-6.1-terra'
+        case 'deliverable':
+          return 'anthropic/claude-sonnet-5.5'
+        case 'solve-deep':
+          return 'google/gemini-4-neon'
+      }
+      return 'openai/gpt-6.2-sol'
     case 'openai':
-      return tier === 'deep' ? 'gpt-4.1' : 'gpt-4.1-mini'
+      switch (role) {
+        case 'scan':
+          return 'gpt-6-luna'
+        case 'vision':
+        case 'solve-turbo':
+          return 'gpt-6.1-terra'
+        case 'deliverable':
+        case 'solve-deep':
+          return 'gpt-6.2-sol'
+      }
+      return 'gpt-6.2-sol'
     case 'anthropic':
-      return tier === 'deep' ? 'claude-sonnet-4-20250514' : 'claude-3-5-haiku-latest'
+      switch (role) {
+        case 'scan':
+          return 'claude-haiku-5.5'
+        case 'vision':
+        case 'solve-turbo':
+        case 'deliverable':
+          return 'claude-sonnet-5.5'
+        case 'solve-deep':
+          return 'claude-opus-5.5'
+      }
+      return 'claude-sonnet-5.5'
   }
 }
 
@@ -110,7 +167,14 @@ async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): P
   if (!text) {
     throw new Error(`Solver returned no response${finishReason ? ` (${finishReason})` : ''}`)
   }
-  return { text, provider: 'gemini', model, finishReason, usedBackup: false }
+  const meta = response.usageMetadata
+  const usage: LlmUsageStats | undefined = meta
+    ? {
+        promptTokens: Number(meta.promptTokenCount || 0),
+        completionTokens: Number(meta.candidatesTokenCount || 0) + Number(meta.thoughtsTokenCount || 0)
+      }
+    : undefined
+  return { text, provider: 'gemini', model, finishReason, usedBackup: false, usage }
 }
 
 async function callOpenAiCompatible(
@@ -168,17 +232,25 @@ async function callOpenAiCompatible(
   }
   const json = JSON.parse(rawText) as {
     choices?: Array<{ message?: { content?: string }; finish_reason?: string }>
+    usage?: { prompt_tokens?: number; completion_tokens?: number }
   }
   const content = json.choices?.[0]?.message?.content || ''
   if (!content) {
     throw new Error(`${providerDisplayName(provider)} returned an empty response`)
   }
+  const usage: LlmUsageStats | undefined = json.usage
+    ? {
+        promptTokens: Number(json.usage.prompt_tokens || 0),
+        completionTokens: Number(json.usage.completion_tokens || 0)
+      }
+    : undefined
   return {
     text: content,
     provider,
     model,
     finishReason: json.choices?.[0]?.finish_reason,
-    usedBackup: false
+    usedBackup: false,
+    usage
   }
 }
 
@@ -225,6 +297,7 @@ async function callAnthropic(
   const json = JSON.parse(rawText) as {
     content?: Array<{ type?: string; text?: string }>
     stop_reason?: string
+    usage?: { input_tokens?: number; output_tokens?: number }
   }
   const text = (json.content ?? [])
     .filter((b) => b.type === 'text' && typeof b.text === 'string')
@@ -233,25 +306,34 @@ async function callAnthropic(
   if (!text) {
     throw new Error('Claude returned an empty response')
   }
+  const usage: LlmUsageStats | undefined = json.usage
+    ? {
+        promptTokens: Number(json.usage.input_tokens || 0),
+        completionTokens: Number(json.usage.output_tokens || 0)
+      }
+    : undefined
   return {
     text,
     provider: 'anthropic',
     model,
     finishReason: json.stop_reason,
-    usedBackup: false
+    usedBackup: false,
+    usage
   }
 }
 
 async function dispatchSingleProvider(
   req: LlmJsonRequest,
   apiKey: string,
-  useGeminiOverride: boolean
+  useOverrides: boolean
 ): Promise<LlmJsonResponse> {
   const provider = detectProviderFromKey(apiKey)
   const model = resolveModelForProvider(
     provider,
     req.tier,
-    useGeminiOverride ? req.geminiModelOverride : undefined
+    useOverrides ? req.geminiModelOverride : undefined,
+    req.taskRole,
+    useOverrides ? req.explicitModelOverride : undefined
   )
   if (provider === 'gemini') return callGemini(req, apiKey, model)
   if (provider === 'anthropic') return callAnthropic(req, apiKey, model)

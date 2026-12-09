@@ -6,11 +6,15 @@ import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { buildExtractorScript, buildSingleFieldAsyncScript } from '../electron/services/autofill/browser-dom'
 import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from '../electron/services/autofill/calc-engine'
-import { redactUrlForTrace } from '../electron/services/autofill/flight-recorder'
+import {
+  classifyFailureBucket,
+  redactUrlForTrace
+} from '../electron/services/autofill/flight-recorder'
 import {
   detectProviderFromKey,
   generateStructuredJson,
-  providerDisplayName
+  providerDisplayName,
+  resolveModelForProvider
 } from '../electron/services/autofill/llm-router'
 import {
   detectDeliverablePage,
@@ -144,6 +148,61 @@ async function runLlmRouterTests(): Promise<void> {
   assert.equal(detectProviderFromKey('sk-ant-api03-fake-claude'), 'anthropic')
   assert.equal(detectProviderFromKey('sk-proj-fake-openai'), 'openai')
   assert.equal(providerDisplayName('openrouter'), 'OpenRouter')
+
+  // Verify 5-Role late-2026 Pareto model routing
+  assert.equal(resolveModelForProvider('openrouter', 'turbo', undefined, 'scan'), 'anthropic/claude-haiku-5.5')
+  assert.equal(resolveModelForProvider('openrouter', 'turbo', undefined, 'solve-turbo'), 'openai/gpt-6.1-terra')
+  assert.equal(resolveModelForProvider('openrouter', 'deep', undefined, 'solve-deep'), 'google/gemini-4-neon')
+  assert.equal(resolveModelForProvider('openrouter', 'deep', undefined, 'deliverable'), 'anthropic/claude-sonnet-5.5')
+  assert.equal(resolveModelForProvider('anthropic', 'deep', undefined, 'solve-deep'), 'claude-opus-5.5')
+
+  // Verify deterministic Bucket A / B / C / D root-cause classifier
+  assert.equal(
+    classifyFailureBucket({
+      payloadHadField: false,
+      expectedFigureAttached: true,
+      solverValue: '',
+      submittedValue: '',
+      expectedValue: '5.967',
+      solverMatchesExpected: false
+    }).bucket,
+    'A-wrapper'
+  )
+  assert.equal(
+    classifyFailureBucket({
+      payloadHadField: true,
+      expectedFigureAttached: true,
+      solverValue: '5.967',
+      submittedValue: '3.376',
+      expectedValue: '5.967',
+      solverMatchesExpected: true
+    }).bucket,
+    'D-dom-submit'
+  )
+  assert.equal(
+    classifyFailureBucket({
+      payloadHadField: true,
+      expectedFigureAttached: true,
+      solverValue: '18.324',
+      submittedValue: '18.324',
+      expectedValue: '15.188',
+      solverMatchesExpected: false,
+      calcExprProvided: false
+    }).bucket,
+    'C-math-format'
+  )
+  assert.equal(
+    classifyFailureBucket({
+      payloadHadField: true,
+      expectedFigureAttached: true,
+      solverValue: '0',
+      submittedValue: '0',
+      expectedValue: '3',
+      solverMatchesExpected: false,
+      calcExprProvided: true
+    }).bucket,
+    'B-model'
+  )
 
   // Local mock server: OpenAI endpoint returns HTTP 429; OpenRouter backup returns HTTP 200 JSON!
   const mockLlm = http.createServer((req, res) => {

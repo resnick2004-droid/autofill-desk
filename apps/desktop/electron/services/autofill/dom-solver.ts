@@ -32,6 +32,8 @@ export interface SolveDomParams {
   apiKey: string
   backupApiKey?: string
   model: string
+  /** Optional explicit model ID override for A/B replay benchmarks */
+  explicitModelOverride?: string
   context: string
   answerStyle: AutoFillAnswerStyle
   writingVoice?: WritingVoiceProfile
@@ -396,6 +398,7 @@ export async function solveDomSnapshot({
   apiKey,
   backupApiKey,
   model,
+  explicitModelOverride,
   context,
   answerStyle,
   writingVoice,
@@ -591,11 +594,34 @@ export async function solveDomSnapshot({
           hasAttachedFigures || (model && !model.toLowerCase().includes('lite')) ? 'deep' : 'turbo'
 
         const callStarted = Date.now()
+        onTrace?.('solver_chunk_payload', {
+          chunkIndex: chunkIdx + 1,
+          totalChunks: chunks.length,
+          fields: chunk.fields.map((f) => ({
+            id: f.id,
+            kind: f.kind,
+            label: f.label.slice(0, 60),
+            prevWrong: f.previousWrongValue || null
+          })),
+          figuresAttached: activeImages.length,
+          figureCaptions: activeImages.map((img) => (img.caption || '').slice(0, 90)),
+          sliceChars: chunk.sliceText.length,
+          slicePreview: chunk.sliceText.slice(0, 320)
+        })
+
+        const taskRole =
+          tier === 'deep'
+            ? 'solve-deep'
+            : hasAttachedFigures
+              ? 'vision'
+              : 'solve-turbo'
         const response = await generateStructuredJson({
           apiKey,
           backupApiKey,
           tier,
+          taskRole,
           geminiModelOverride: primaryProvider === 'gemini' ? activeModel : undefined,
+          explicitModelOverride,
           systemInstruction: DOM_SYSTEM_INSTRUCTION,
           promptText,
           images: activeImages,
@@ -626,6 +652,7 @@ export async function solveDomSnapshot({
           rawLen: raw.length,
           repaired,
           parsedCount: Array.isArray(parsed?.answers) ? parsed.answers.length : 0,
+          usage: response.usage ?? null,
           durationMs: Date.now() - callStarted
         })
 

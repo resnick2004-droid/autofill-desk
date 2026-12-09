@@ -49,6 +49,17 @@ npm run test:autofill && npm run typecheck && npm run build:desktop
   4. `/portal/project-dropbox` — Non-form presentation/paper file-upload portal + Dropbox `"Comments"` trap guard.
 - **Layer 3 (Workspace Build & Typecheck):** `tsc --noEmit` across `@copilot/shared`, `@copilot/desktop`, `@copilot/api`, `@copilot/web` + `electron-vite build`.
 
+### Product Design Testing vs. Output Quality Control (Bucket A / B / C / D)
+Always separate **product/wrapper mechanics** (Buckets A, C, D — tested at \$0 locally!) from **LLM reasoning strength** (Bucket B — tuned via 1-line model routing):
+- **Bucket A (`A-wrapper`):** Missing figure/table/context or clipped DOM payload → fix `dom-extractor.ts` / `figure-loader.ts`.
+- **Bucket B (`B-model`):** Clean context + figure delivered & submitted properly, yet model reasoned wrong → replay same payload on stronger model in `llm-router.ts`.
+- **Bucket C (`C-math-format`):** Right formula/logic, wrong mental math or rounding → enforce `calcExpr` in `calc-engine.ts`.
+- **Bucket D (`D-dom-submit`):** Model returned right answer, but browser fill/dirty-tracker/submit dropped it → fix `dom-writer.ts` / `step-submit.ts`.
+
+**Commands:**
+- Zero-cost Bucket A Wrapper Audit (0 API calls): `npm run bench:models`
+- Live Same-Payload Attempt-1 A/B Model Comparison: `BENCH_API_KEY="sk-or-v1-..." npm run bench:models -- --models openai/gpt-6.1-terra,google/gemini-4-neon,anthropic/claude-sonnet-5.5`
+
 ---
 
 ## 5. Before-Audit vs. After-Audit Structure

@@ -558,6 +558,7 @@ export async function generateDeliverableFromPage(params: {
     apiKey,
     backupApiKey,
     tier: 'deep',
+    taskRole: 'deliverable',
     systemInstruction,
     promptText,
     geminiSchema: DELIVERABLE_SCHEMA,
@@ -589,3 +590,4 @@ export async function generateDeliverableFromPage(params: {
 
   return writeDeliverableFiles(blueprint, course, baseDir)
 }
+

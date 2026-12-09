@@ -20,6 +20,7 @@
     "typecheck": "npm run typecheck --workspace=@copilot/shared && npm run typecheck --workspace=@copilot/desktop && npm run typecheck --workspace=@copilot/api && npm run typecheck --workspace=@copilot/web",
     "test:autofill": "npx esbuild apps/desktop/scripts/test-autofill.ts --bundle --platform=node --external:electron --outfile=apps/desktop/out/test-autofill.cjs && env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron apps/desktop/out/test-autofill.cjs",
     "mock:portals": "npx esbuild apps/desktop/scripts/mock-portal-server.ts --bundle --platform=node --outfile=apps/desktop/out/mock-portal-server.cjs && node apps/desktop/out/mock-portal-server.cjs",
+    "bench:models": "npx esbuild apps/desktop/scripts/bench-models.ts --bundle --platform=node --external:electron --outfile=apps/desktop/out/bench-models.cjs && env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron apps/desktop/out/bench-models.cjs",
     "package:mac": "npm run build:shared && npm run package:mac --workspace=@copilot/desktop",
     "package:win": "npm run build:shared && npm run package:win --workspace=@copilot/desktop"
   }
