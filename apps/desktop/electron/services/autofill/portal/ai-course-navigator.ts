@@ -82,6 +82,12 @@ function siteKey(rawUrl: string): string {
   }
 }
 
+/** True for a label that could change state (submit/post/mark done/start attempt/log out…). */
+export function isUnsafeNavLabel(label: string, href = ''): boolean {
+  if (!label || UNSAFE_LABEL_REGEX.test(label)) return true
+  return classifyControl({ label, href }).effect === 'persist'
+}
+
 /** Read-only safety gate applied BEFORE the model sees any element. */
 export function isSafeNavigationItem(item: NavItem, courseUrl: string): boolean {
   if (item.submit) return false

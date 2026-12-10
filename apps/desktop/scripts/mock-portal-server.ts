@@ -4309,6 +4309,9 @@ export async function startMockPortalServer(port = 17930): Promise<RunningMockPo
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()))
+        // close() waits for every open connection; a browser window still showing a mock page keeps
+        // its keep-alive socket open, which hung test runs intermittently. Drop them.
+        server.closeAllConnections?.()
       })
   }
 }

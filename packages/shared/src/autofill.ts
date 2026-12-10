@@ -133,6 +133,31 @@ export interface WritingVoiceSample {
   response: string
   wordCount: number
   updatedAt: number
+  /** 'portal' = learned (read-only) from the student's own past posts; absent/'manual' = Voice tab */
+  source?: 'manual' | 'portal'
+  /** portal samples: the course the post was written in */
+  course?: string
+  /** portal samples: date shown next to the post, as written on the page */
+  postedAt?: string
+  /** portal samples: a reply to a classmate rather than an initial post */
+  isReply?: boolean
+}
+
+export type WritingVoiceLearnStatus = 'learned' | 'none-found' | 'no-identity' | 'no-discussions' | 'failed'
+
+/** Per course: when the app last looked for the student's past posts and what it found */
+export interface WritingVoiceLearnedCourse {
+  course: string
+  count: number
+  checkedAt: number
+  status: WritingVoiceLearnStatus
+}
+
+/** Zero-setup voice: samples learned from the student's own past posts on the portal */
+export interface WritingVoiceLearning {
+  enabled: boolean
+  samples: WritingVoiceSample[]
+  courses: WritingVoiceLearnedCourse[]
 }
 
 export interface WritingVoiceMetrics {
@@ -157,6 +182,8 @@ export interface WritingVoiceProfile {
   avoidWords: string[]
   customNotes: string
   analyzedAt: number | null
+  /** Learned from the student's past posts (kept apart from the Voice-tab samples above) */
+  learning?: WritingVoiceLearning
 }
 
 export interface WritingVoiceSampleInput {
@@ -172,6 +199,8 @@ export interface WritingVoiceSettingsPatch {
   aiSummary?: string
   avoidWords?: string[]
   customNotes?: string
+  /** Learn the voice from the student's own past posts on the portal (default on) */
+  learnFromPortal?: boolean
 }
 
 export interface WritingVoiceTestResult {

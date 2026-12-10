@@ -10,10 +10,18 @@ import { suite as specCoverageSuite } from './spec-coverage.test'
 import { suite as embeddedToolsSuite } from './embedded-tools.test'
 import { suite as scorecardSuite } from './scorecard.test'
 import { suite as textWritingSuite } from './text-writing.test'
+import { suite as writingQualitySuite } from './writing-quality.test'
+import { suite as voiceLearningSuite } from './voice-learning.test'
+import { suite as courseSpanSuite } from './course-span.test'
+import { suite as pageDialogSuite } from './page-dialog.test'
+import { suite as relevanceSuite } from './relevance.test'
+import { suite as autosaveGuardSuite } from './autosave-guard.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
   newWindow: () => BrowserWindow
+  /** Names the step about to run; a hung suite's failure message reports the last one. */
+  step?: (name: string) => void
 }
 
 export interface TestSuite {
@@ -27,4 +35,10 @@ export const SUITES: TestSuite[] = [
   embeddedToolsSuite,
   scorecardSuite,
   textWritingSuite,
+  writingQualitySuite,
+  voiceLearningSuite,
+  courseSpanSuite,
+  pageDialogSuite,
+  relevanceSuite,
+  autosaveGuardSuite,
 ]

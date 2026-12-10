@@ -151,6 +151,8 @@ export function selectSpecSources(params: {
   snippets: SpecSourceCandidate[]
   /** Titles grounding pulled for THIS assignment (stronger evidence than the course cache). */
   groundedTitles?: string[]
+  /** Shortest page text that counts as a spec (default 200; a short writing prompt may be less). */
+  minPageChars?: number
 }): SpecSelection | null {
   const { assignmentTitle, pageText, snippets } = params
   const grounded = new Set((params.groundedTitles || []).map((t) => t.trim().toLowerCase()))
@@ -200,7 +202,7 @@ export function selectSpecSources(params: {
   const docs = scored.sort((a, b) => b.score - a.score).slice(0, MAX_SPEC_DOCS)
   const sources: SpecSource[] = [...docs]
   const page = (pageText || '').trim()
-  if (page.length >= MIN_PAGE_SPEC_CHARS) {
+  if (page.length >= (params.minPageChars ?? MIN_PAGE_SPEC_CHARS)) {
     sources.push({ title: 'Assignment page', sourceKind: 'assignment-page', text: page.slice(0, SPEC_PAGE_CHARS), score: 0 })
   }
   if (sources.length === 0) return null
@@ -390,11 +392,12 @@ export async function prepareSpecPlan(
     groundedTitles?: string[]
     /** Directory for the requirement cache (the app's userData folder). */
     cacheDir: string
+    minPageChars?: number
   }
 ): Promise<SpecPlan | null> {
-  const { assignmentTitle, pageText, snippets, groundedTitles, cacheDir, signal, onLog } = params
+  const { assignmentTitle, pageText, snippets, groundedTitles, cacheDir, signal, onLog, minPageChars } = params
   try {
-    const selection = selectSpecSources({ assignmentTitle, pageText, snippets, groundedTitles })
+    const selection = selectSpecSources({ assignmentTitle, pageText, snippets, groundedTitles, minPageChars })
     if (!selection) {
       onLog?.('info', '[Coverage] No assignment instructions found to check against — skipping the requirement check')
       return null
@@ -468,7 +471,7 @@ const STOPWORDS = new Set(
     'presentations slide slides deck paper essay project final student students assignment course class clearly ' +
     'please submit submission due points grade graded rubric section sections part parts briefly detail details ' +
     'detailed specific specifically example examples least based relevant appropriate address addresses following ' +
-    'create write written give given show shows'
+    'create write written give given show shows answer answers question questions respond'
   ).split(/\s+/)
 )
 
@@ -571,6 +574,13 @@ function wordCount(text: string): number {
   return (text.match(/\S+/g) || []).length
 }
 
+/** Sentences in a paragraph: terminal punctuation followed by space/end (abbreviations rarely matter here). */
+function sentenceCount(text: string): number {
+  const t = text.trim()
+  if (!t) return 0
+  return Math.max(1, (t.match(/[.!?]+(?=\s|$)/g) || []).length)
+}
+
 /** Deterministic count checks for format requirements (slides, words, minutes, sources). */
 function checkCountRequirement(
   req: SpecRequirement,
@@ -600,6 +610,22 @@ function checkCountRequirement(
     const n = bp.sections.reduce((acc, s) => acc + wordCount(s.paragraphs.join(' ')), 0)
     const ok = n >= words.min * 0.9 && n <= words.max * 1.1
     return { status: ok ? 'covered' : 'partial', where: `paper is ~${n} words` }
+  }
+  // Prose structure (papers and text-box writing): paragraphs and sentences
+  if (bp.sections.length > 0 && bp.slides.length === 0) {
+    const paragraphs = bp.sections.flatMap((s) => s.paragraphs).filter((p) => p.trim())
+    const paras = parseCountRequirement(req.text, 'paragraphs?')
+    if (paras) {
+      const n = paragraphs.length
+      return { status: n >= paras.min && n <= paras.max ? 'covered' : 'partial', where: `${n} paragraph(s)` }
+    }
+    const sentences = parseCountRequirement(req.text, 'sentences?')
+    if (sentences) {
+      const n = paragraphs.reduce((acc, p) => acc + sentenceCount(p), 0)
+      // "Answer in 3 sentences" tolerates one either way
+      const slack = sentences.exact ? 1 : 0
+      return { status: n >= sentences.min - slack && n <= sentences.max + slack ? 'covered' : 'partial', where: `${n} sentence(s)` }
+    }
   }
   const minutes = parseCountRequirement(req.text, 'minutes?')
   if (minutes && bp.slides.length > 0) {

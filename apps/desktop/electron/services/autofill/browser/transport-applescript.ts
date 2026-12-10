@@ -8,6 +8,18 @@ import {
 } from '../portal/page-scripts'
 import type { PortalScoutSnapshot, UniversalActionMap } from '../portal/types'
 import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
+import {
+  buildUnsavedAppWorkScript,
+  classifyFrozenTab,
+  clearFrozenTab,
+  frozenTabTitle,
+  isScriptTimeout,
+  markTabFrozen,
+  notifyUnsavedWorkProtected,
+  PageDialogBlockedError,
+  tabKey,
+  UnsavedAppWorkError
+} from './page-dialog'
 
 const execFileAsync = promisify(execFile)
 
@@ -147,7 +159,71 @@ tell application "${safeApp}"
   return do JavaScript jsCode in targetTab
 end tell`
 
-  return runAppleScript(script, 15_000)
+  const key = tabKey(target)
+  const frozen = frozenTabTitle(key)
+  if (frozen !== null) throw new PageDialogBlockedError(frozen || target.title)
+  try {
+    const out = await runAppleScript(script, 15_000)
+    clearFrozenTab(key)
+    return out
+  } catch (err) {
+    if (!isScriptTimeout(err)) throw err
+    // A timeout: is the page frozen by a pop-up ("Leave site?", alert/confirm)? (browser/page-dialog.ts)
+    const probe = await probeFrozenTab(target)
+    if (classifyFrozenTab(probe) === 'dialog') {
+      markTabFrozen(key, probe.title || target.title)
+      throw new PageDialogBlockedError(probe.title || target.title)
+    }
+    throw err
+  }
+}
+
+/** Two quick probes after a script timeout: a plain property query, then a one-line script. */
+async function probeFrozenTab(
+  target: BrowserTabTarget
+): Promise<{ propertyAnswered: boolean; scriptAnswered: boolean; title: string }> {
+  const safeApp = escapeAppleScriptString(target.appName)
+  const tabRef =
+    target.engine === 'chromium'
+      ? `first tab of (first window whose id is ${target.windowId}) whose id is ${target.tabId}`
+      : `tab ${target.tabId} of (first window whose id is ${target.windowId})`
+  let title = ''
+  let propertyAnswered = false
+  try {
+    title = await runAppleScript(
+      `tell application "${safeApp}" to get ${target.engine === 'chromium' ? 'title' : 'name'} of ${tabRef}`,
+      3000
+    )
+    propertyAnswered = true
+  } catch {
+    propertyAnswered = false
+  }
+  if (!propertyAnswered) return { propertyAnswered, scriptAnswered: false, title }
+  let scriptAnswered = false
+  try {
+    await runAppleScript(
+      target.engine === 'chromium'
+        ? `tell application "${safeApp}" to execute ${tabRef} javascript "1"`
+        : `tell application "${safeApp}" to do JavaScript "1" in ${tabRef}`,
+      4000
+    )
+    scriptAnswered = true
+  } catch {
+    scriptAnswered = false
+  }
+  return { propertyAnswered, scriptAnswered, title }
+}
+
+/** Boxes the app filled that still hold unsaved text in this tab (0 when unknown). */
+export async function countUnsavedAppWork(target: BrowserTabTarget): Promise<number> {
+  try {
+    const raw = await executeInLockedTab(target, buildUnsavedAppWorkScript())
+    const n = Number(raw)
+    return Number.isFinite(n) ? n : 0
+  } catch (err) {
+    if (err instanceof PageDialogBlockedError) throw err
+    return 0
+  }
 }
 
 export function classifyAppleScriptError(
@@ -212,12 +288,31 @@ export async function navigateBrowserTabAndWait(
   target: BrowserTabTarget,
   url: string,
   signal: AbortSignal,
-  timeoutMs = 18_000
+  timeoutMs = 18_000,
+  /**
+   * When the tab holds text AutoFill filled and the student hasn't sent: open the destination in a
+   * new tab (default, the filled page stays as it is) or skip the navigation ('skip' → null).
+   */
+  onUnsavedWork: 'new-tab' | 'skip' = 'new-tab'
 ): Promise<BrowserTabTarget | null> {
   if (isMockBrowserEnabled()) return mockBrowser.navigate(url, signal, timeoutMs)
   if (process.platform !== 'darwin' || signal.aborted) return null
   const safeApp = escapeAppleScriptString(target.appName)
   const safeUrl = escapeAppleScriptString(url)
+
+  // Never navigate away from text the app filled and the student hasn't sent yet: the page would
+  // discard it or freeze on a "Leave site?" pop-up (browser/page-dialog.ts)
+  const unsaved = await countUnsavedAppWork(target)
+  if (unsaved > 0) {
+    if (onUnsavedWork === 'skip') {
+      notifyUnsavedWorkProtected({ tabTitle: target.title, writtenCount: unsaved, action: 'skipped' })
+      return null
+    }
+    const fresh = await openNewBrowserTab(target, url, signal, timeoutMs)
+    if (!fresh) throw new UnsavedAppWorkError(target.title, unsaved)
+    notifyUnsavedWorkProtected({ tabTitle: target.title, writtenCount: unsaved, action: 'new-tab' })
+    return fresh
+  }
 
   // Snapshot the tab's ACTUAL current URL right before navigating so we never return the stale old page
   let prevUrl = target.url
@@ -320,7 +415,9 @@ end tell`
 
       await new Promise((r) => setTimeout(r, 450))
       return { ...target, url: curUrl, title: parsed.title || target.title }
-    } catch {
+    } catch (err) {
+      // A pop-up froze the page (e.g. the site's own "Leave site?"): stop, don't poll until the deadline
+      if (err instanceof PageDialogBlockedError) throw err
       // Tab mid-navigation — keep polling until ready
       sawLoading = true
     }

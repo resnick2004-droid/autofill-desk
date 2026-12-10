@@ -60,7 +60,8 @@ import {
   fetchPublicDocument,
   isPrivateOrLocalHost,
   toDirectDocumentUrl,
-  looksLikeDocumentBytes
+  looksLikeDocumentBytes,
+  looksLikePlainTextDocument
 } from '../electron/services/autofill/portal/document-extractor'
 import {
   assessAssignmentContextNeed,
@@ -406,6 +407,14 @@ async function runUnitTests(): Promise<void> {
     assert.ok(looksLikeDocumentBytes(Buffer.from('%PDF-1.7\n%âãÏÓ')))
     assert.ok(looksLikeDocumentBytes(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0])))
     assert.ok(!looksLikeDocumentBytes(Buffer.from('<!DOCTYPE html><html><body>Sign in</body></html>')))
+    // Google Slides text export (live 2026-12-10: decks' .pptx export was > 12 MB, text export is KBs):
+    // accepted as a document and read as text; a sign-in page served as text/plain is still refused
+    const deckText = Buffer.from('BIOL 210: Coral Reefs\nBleaching Thresholds\n\nDegree Heating Weeks measure accumulated heat stress\n')
+    assert.ok(looksLikePlainTextDocument(deckText, 'text/plain'))
+    assert.ok(!looksLikePlainTextDocument(deckText, 'text/html'), 'only declared plain text')
+    assert.ok(!looksLikePlainTextDocument(Buffer.from('<!DOCTYPE html><html><body>Sign in to continue to Google</body></html>'), 'text/plain'))
+    assert.ok(!looksLikePlainTextDocument(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 'text/plain'), 'binary bytes refused')
+    assert.match(extractTextFromBuffer(deckText, 'text/plain'), /Degree Heating Weeks/)
     assert.equal((await fetchPublicDocument('http://example.edu/syllabus.pdf')).error, 'not https')
     assert.equal((await fetchPublicDocument('https://127.0.0.1/syllabus.pdf')).error, 'private or local host')
     assert.equal((await fetchPublicDocument('not a url')).ok, false)
@@ -497,7 +506,7 @@ async function runUnitTests(): Promise<void> {
   // linked from the lesson page (inside its content iframe) and from the assignment page. Share
   // links resolve to the provider's file download; instruction-labelled links are read first.
   assert.equal(toDirectDocumentUrl('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/edit?usp=sharing'), 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/export?format=docx')
-  assert.equal(toDirectDocumentUrl('https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/edit#slide=id.p'), 'https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/export/pptx')
+  assert.equal(toDirectDocumentUrl('https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/edit#slide=id.p'), 'https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/export/txt')
   assert.equal(toDirectDocumentUrl('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=drive_link'), 'https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOp')
   assert.equal(toDirectDocumentUrl('https://www.dropbox.com/s/abc123/rubric.pdf?dl=0'), 'https://www.dropbox.com/s/abc123/rubric.pdf?dl=1')
   assert.equal(toDirectDocumentUrl('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/edit'), null)
@@ -1449,6 +1458,8 @@ async function runCourseNavigatorTests(): Promise<void> {
 // destroys the next suite's window ("Object has been destroyed" / ERR_FAILED). We exit explicitly.
 app.on('window-all-closed', () => {})
 
+const SUITE_TIMEOUT_MS = 180_000
+
 app.whenReady().then(async () => {
   try {
     await runUnitTests()
@@ -1458,15 +1469,32 @@ app.whenReady().then(async () => {
     await runMockPortalE2ETests()
     for (const suite of SUITES) {
       const windows: BrowserWindow[] = []
+      // Watchdog: a suite that does not finish in time fails with its name and last step instead of
+      // hanging the whole gate (a stuck page load / server close never resolves on its own).
+      let lastStep = 'start'
+      let timer: NodeJS.Timeout | undefined
+      const watchdog = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`suite "${suite.name}" did not finish within ${SUITE_TIMEOUT_MS / 1000}s (last step: ${lastStep})`)),
+          SUITE_TIMEOUT_MS
+        )
+      })
       try {
-        await suite.run({
-          newWindow: () => {
-            const w = new BrowserWindow({ show: false, width: 1100, height: 850 })
-            windows.push(w)
-            return w
-          }
-        })
+        await Promise.race([
+          suite.run({
+            newWindow: () => {
+              const w = new BrowserWindow({ show: false, width: 1100, height: 850 })
+              windows.push(w)
+              return w
+            },
+            step: (name) => {
+              lastStep = name
+            }
+          }),
+          watchdog
+        ])
       } finally {
+        clearTimeout(timer)
         for (const w of windows) if (!w.isDestroyed()) w.destroy()
       }
       console.log(`✓ ${suite.name}`)

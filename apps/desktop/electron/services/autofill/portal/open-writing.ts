@@ -147,9 +147,11 @@ export function buildWritingSolverContext(task: OpenWritingTask, promptText?: st
     `This task is open writing: a ${noun}. Write the complete ${noun} the prompt asks for, as the student, in first person.`,
     'Answer every part of the question; meet any stated length, word count or number of points; use specific examples and the course material in the reference context where it is relevant (name the reading/lecture you draw on).',
     'Plain text only: paragraphs separated by a blank line, no markdown, no headings unless the prompt asks. Never write placeholders or notes to the student.',
-    'A subject/title box gets a short, specific title (at most 10 words). Leave options, ratings and checkboxes alone.'
+    'A subject/title box gets a short, specific title (at most 10 words). Leave options, ratings and checkboxes alone.',
+    'The page may also show classmates\' posts. Never copy, paraphrase or borrow their wording, examples or ideas — the post is the student\'s own work (a reply may respond to the one post it answers).'
   ]
-  const prompt = String(promptText || '').replace(/\[\[[A-Z]+ id="[^"]*"[^\]]*\]\]/g, ' ').replace(/\s+\n/g, '\n').trim()
+  // Field markers may hold placeholders containing "]" (seen on a real template page): match up to "]]".
+  const prompt = String(promptText || '').replace(/\[\[(?:INPUT|TEXTAREA|SELECT|CHECKBOX|RADIO|FIGURE)\b[\s\S]*?\]\]/g, ' ').replace(/\s+\n/g, '\n').trim()
   if (prompt) lines.push(`Writing prompt as shown on the topic page:\n${prompt.slice(0, 6000)}`)
   return lines.join('\n')
 }
@@ -174,7 +176,7 @@ export function buildDraftOnlySnapshot<T extends DomPageSnapshot>(snap: T, task:
   }
 }
 
-function safeName(name: string): string {
+export function safeName(name: string): string {
   const c = String(name || '')
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')

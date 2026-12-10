@@ -13,6 +13,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
+import { classifyAutosaveSignals } from '../../electron/services/autofill/browser/autosave-guard'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
 import { stripNonAnswerControls } from '../../electron/services/autofill/portal/non-answer-controls'
@@ -26,6 +27,7 @@ import { buildPortalScoutScript, buildUniversalActionMapScript } from '../../ele
 import type { PortalScoutSnapshot, UniversalActionMap } from '../../electron/services/autofill/portal/types'
 import { classifyControl, type ControlEffect } from '../../electron/services/autofill/portal/persist-gate'
 import { detectOpenWritingTask, findRevealControl } from '../../electron/services/autofill/portal/open-writing'
+import { extractStudentStepsFromPrompt, extractWritingPrompt, writingLengthTarget } from '../../electron/services/autofill/portal/writing-coverage'
 
 function missionItemsById(): Map<string, { itemType?: string }> {
   try {
@@ -136,8 +138,20 @@ async function main(): Promise<void> {
       if (writing.isWriting) {
         const reveal = snap.fields.length === 0 ? findRevealControl(map.elements) : null
         console.log(`  writing task (${writing.kind}): ${snap.fields.length ? `${snap.fields.length} answer field(s) visible` : reveal ? `editor behind "${reveal.label}"` : 'no editor and no reveal control'}`)
+        // Requirement-extraction input (portal/writing-coverage.ts): the prompt only, never the thread list
+        const prompt = extractWritingPrompt(snap.documentText)
+        const steps = extractStudentStepsFromPrompt(prompt)
+        const length = writingLengthTarget(writing, [prompt])
+        console.log(`  writing prompt: ${prompt.length} of ${snap.documentText.length} chars, ${prompt.split('\n').length} line(s) — starts "${prompt.slice(0, 50).replace(/\s+/g, ' ')}…"`)
+        console.log(`  writing plan (rules): length ${length.label} (${length.explicit ? 'asked' : 'default'})${steps.length ? `, student steps: ${steps.join('; ')}` : ''}`)
       }
       console.log(`  intent: ${deliv.isDeliverablePage ? `DELIVERABLE (${deliv.kind})` : 'form/other'} — ${deliv.reason}`)
+      // Pages that save answers while typing (browser/autosave-guard.ts): judged from the captured page's
+      // own inline scripts (stripped from the replay load), its text and autosave-labelled elements
+      const inlineScripts = [...page.html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1])
+      const autosaveEls = [...page.html.matchAll(/\b(?:id|class)="([^"]*auto-?save[^"]*)"/gi)].map((m) => m[1])
+      const autosave = classifyAutosaveSignals({ scripts: inlineScripts, text: snap.documentText, elements: autosaveEls })
+      console.log(`  autosave: ${autosave.autosave ? `YES — ${autosave.signals.join('; ')} → answers prepared in a file, nothing typed` : 'no'}`)
 
       // Embedded tools: what the task run and the sweep would decide on this page
       const frames = raw.embeddedFrames

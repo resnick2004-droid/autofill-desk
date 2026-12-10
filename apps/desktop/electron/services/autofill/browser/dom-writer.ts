@@ -40,6 +40,8 @@ export function buildFillerScript(answers: DomAnswerAction[]): string {
   }
 
   function setNativeValue(el, value) {
+    // Marks text the app wrote: a tab holding it unsaved is never navigated away (page-dialog guard)
+    try { el.setAttribute('data-af-written', '1'); } catch (e) {}
     var win = el.ownerDocument && el.ownerDocument.defaultView || window;
     var proto = el.tagName === 'TEXTAREA'
       ? win.HTMLTextAreaElement.prototype
@@ -96,6 +98,7 @@ export function buildFillerScript(answers: DomAnswerAction[]): string {
     }
   }
   function writeTextControl(el, value, isFinal) {
+    try { el.setAttribute('data-af-written', '1'); } catch (e) {}
     el.focus && el.focus();
     if (isFinal) {
       try { el.click && el.click(); } catch (e) {}
@@ -186,6 +189,7 @@ export function buildFillerScript(answers: DomAnswerAction[]): string {
 
       if (el.isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox') {
         el.focus && el.focus();
+        try { el.setAttribute('data-af-written', '1'); } catch (e) {}
         el.textContent = item.value;
         fireEvents(el, ['input', 'change', 'blur']);
         if (norm(el.textContent).length > 0) {
@@ -240,6 +244,8 @@ function buildVisualHelpers(visual: DomVisualConfig = DEFAULT_VISUAL): string {
     return null;
   }
   function setNativeValue(el, value) {
+    // Marks text the app wrote: a tab holding it unsaved is never navigated away (page-dialog guard)
+    try { el.setAttribute('data-af-written', '1'); } catch (e) {}
     var win = el.ownerDocument && el.ownerDocument.defaultView || window;
     var proto = el.tagName === 'TEXTAREA'
       ? win.HTMLTextAreaElement.prototype
@@ -292,6 +298,7 @@ function buildVisualHelpers(visual: DomVisualConfig = DEFAULT_VISUAL): string {
     }
   }
   function writeTextControl(el, value, isFinal) {
+    try { el.setAttribute('data-af-written', '1'); } catch (e) {}
     el.focus && el.focus();
     if (isFinal) {
       try { el.click && el.click(); } catch (e) {}
@@ -314,6 +321,7 @@ function buildVisualHelpers(visual: DomVisualConfig = DEFAULT_VISUAL): string {
   // Final text for a rich-text (contenteditable) box: blank-line-separated paragraphs become <p>
   // elements so a multi-paragraph post doesn't collapse into one block; single-line text stays plain.
   function writeRichText(el, value) {
+    try { el.setAttribute('data-af-written', '1'); } catch (e) {}
     var text = String(value == null ? '' : value);
     if (!/\\n/.test(text)) { el.textContent = text; return; }
     var doc = el.ownerDocument || document;

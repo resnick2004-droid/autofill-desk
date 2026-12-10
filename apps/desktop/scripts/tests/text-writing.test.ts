@@ -360,17 +360,19 @@ async function editorMissingFlow(win: BrowserWindow): Promise<void> {
   assert.equal((await revealWritingEditor(opsFor(win), { polls: 1, pollMs: 10 })).outcome, 'no-reveal-control')
 }
 
-async function mockPortalRegression(win: BrowserWindow): Promise<void> {
+async function mockPortalRegression(win: BrowserWindow, step: (name: string) => void = () => undefined): Promise<void> {
   const srv = await startMockPortalServer(0)
   try {
     // Real answer slots on the mock archetypes are never mistaken for non-answer controls.
     for (const p of ['/portal/quant-hw', '/portal/single-page-quiz', '/portal/step-wizard', '/portal/external-hw', '/portal/project-dropbox']) {
+      step(`mockPortalRegression: load ${p}`)
       await win.loadURL(`${srv.url}${p}`)
       const raw = JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript())) as DomPageSnapshot
       const dropped = analyzeNonAnswerControls(raw).dropped
       assert.equal(dropped.length, 0, `${p}: dropped ${dropped.map((d) => `${d.label} (${d.reason})`).join(', ')}`)
     }
     // The mock discussion: composer hidden behind "Reply to Thread"; "Post Reply" persists.
+    step('mockPortalRegression: discussion reveal')
     await win.loadURL(`${srv.url}/portal/discussion`)
     const before = await snapshotOf(win)
     assert.equal(findWritingEditor(before.fields), null, 'no editor before the reveal')
@@ -382,6 +384,8 @@ async function mockPortalRegression(win: BrowserWindow): Promise<void> {
     assert.ok(post && classifyControl(post).effect === 'persist')
     assert.equal(srv.getScorecard().discussion.posted, false)
   } finally {
+    step('mockPortalRegression: server close')
+    await win.loadURL('about:blank').catch(() => undefined)
     await srv.close()
   }
 }
@@ -523,10 +527,16 @@ export const suite: TestSuite = {
     writingDetectionUnits()
     writingScorecardUnits()
     const win = ctx.newWindow()
+    const step = ctx.step ?? (() => undefined)
+    step('answeredNonAnswerControlsFlow')
     await answeredNonAnswerControlsFlow(win)
+    step('editorNeedsVisibleFlow')
     await editorNeedsVisibleFlow(win)
+    step('forumPageFlow')
     await forumPageFlow(win)
+    step('editorMissingFlow')
     await editorMissingFlow(win)
-    await mockPortalRegression(win)
+    step('mockPortalRegression')
+    await mockPortalRegression(win, step)
   }
 }

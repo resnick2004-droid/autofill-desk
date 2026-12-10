@@ -3052,7 +3052,7 @@ export async function generateDeliverableFromPage(params: {
       '- Produce 5-7 thorough, logically progressing academic sections (e.g., Introduction & Central Thesis, Course/Theoretical Framework, Deep Empirical/Textual Analysis, Case/Comparative Synthesis, Counterarguments & Limitations, Conclusion & Implications).',
       '- Write 2-3 substantive, well-developed paragraphs per section (~90-150 words per paragraph) — complete analytical prose, NEVER thin bullet stubs.',
       '- Actively integrate specific theories, readings, concepts, and evidence from <course_materials> whenever provided, plus substantive counterarguments and concrete in-text citations.',
-      '- Follow <writing_voice> stylometric targets cleanly (sentence burstiness, contraction rules, punctuation rules, banned-cliché list).',
+      '- Follow <writing_voice> stylometric targets cleanly (sentence-length variation, contraction rules, punctuation rules, banned-cliché list).',
       '- Return a full formatted "citations" array (APA/academic format).',
       'Return strict JSON matching the schema.'
     ].join('\n')

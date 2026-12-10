@@ -83,6 +83,13 @@ synthetic regression case so no other platform with that pattern can hit it agai
   cloud share links like Google Docs/Drive holding the instructions or rubric)
 - Document formats (text PDFs, scanned PDFs, PDFs with undecodable fonts, DOCX, PPTX, HTML, transcripts)
 - Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only)
+- Page pop-ups that freeze a tab ("Leave site?", alert/confirm such as "Start the quiz?"): while one
+  is open no script runs in that tab. Never navigate away from text the app filled and the student
+  hasn't sent (use a new tab); detect a frozen tab and tell the student what to click; never answer
+  the pop-up for them (`browser/page-dialog.ts`)
+- Pages that save answers while you type (autosave code in the page's scripts, "saved at 12:03" /
+  "saved automatically" status, autosave-labelled elements): during the test phase never type into
+  them — prepare the answers in a file and flag the task (`browser/autosave-guard.ts`)
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard

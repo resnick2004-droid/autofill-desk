@@ -3121,3 +3121,20 @@ kbd {
     padding-left: 26px;
   }
 }
+
+/* Voice tab: posts the voice was learned from (zero-setup voice) */
+.voice-learned-list {
+  margin-top: 10px;
+}
+.voice-learned-list > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.voice-learned-course {
+  margin-top: 10px;
+}
+.voice-learned-course .af-row-label {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}

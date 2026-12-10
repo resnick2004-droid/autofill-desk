@@ -43,6 +43,21 @@ export interface SpecCoverage {
   missing: string[]
 }
 
+export interface WritingCheckEvidence {
+  /** Names a grounded course source or a concrete detail of it. */
+  specific: boolean
+  /** False when no course source was read (nothing to reference). */
+  measurable: boolean
+  matched: string[]
+  sourcesAvailable: number
+  words?: number
+  /** Explicit length asked by the prompt and whether the post meets it. */
+  length?: string
+  explicitLength?: boolean
+  lengthOk?: boolean | null
+  studentSteps?: string[]
+}
+
 export interface SourceRef {
   title: string
   sourceKind: string
@@ -76,6 +91,8 @@ export interface StageEvidence {
   }
   write?: { produced: boolean; unverifiedCitations: number }
   specCoverage?: SpecCoverage
+  /** Open writing only: specificity + length of the written post (`writing_check` event). */
+  writingCheck?: WritingCheckEvidence
   render?: { files: number; integrity: IntegrityReport | null }
   status?: {
     status: string
@@ -168,8 +185,22 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
 
   const writingDraft = last('writing_draft_only')
   const writingReveal = last('writing_reveal')
+  const writingCheckEvent = last('writing_check')
   // A writing task saved as a draft file is still open writing, not a paper deliverable.
-  const openWriting = Boolean(writingDraft || writingReveal?.outcome === 'revealed')
+  const openWriting = Boolean(writingDraft || writingReveal?.outcome === 'revealed' || writingCheckEvent)
+  const writingCheck: WritingCheckEvidence | undefined = writingCheckEvent
+    ? {
+        specific: writingCheckEvent.specific === true,
+        measurable: writingCheckEvent.measurable !== false,
+        matched: Array.isArray(writingCheckEvent.matched) ? (writingCheckEvent.matched as unknown[]).map(String) : [],
+        sourcesAvailable: num(writingCheckEvent.sourcesAvailable),
+        words: num(writingCheckEvent.words),
+        length: str(writingCheckEvent.length) || undefined,
+        explicitLength: writingCheckEvent.explicitLength === true,
+        lengthOk: typeof writingCheckEvent.lengthOk === 'boolean' ? writingCheckEvent.lengthOk : null,
+        studentSteps: Array.isArray(writingCheckEvent.studentSteps) ? (writingCheckEvent.studentSteps as unknown[]).map(String) : []
+      }
+    : undefined
   const deliverable = run.deliverable ?? null
   const isDeliverable = !openWriting && Boolean(built || (deliverable && deliverable.files.length > 0))
   const kind = str(built?.kind) || deliverable?.kind || undefined
@@ -228,10 +259,11 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
     },
     ground: { attempted: isDeliverable || Boolean(groundingEvent), sources },
     write: {
-      produced: isDeliverable || writingDraft?.drafted === true,
+      produced: isDeliverable || writingDraft?.drafted === true || Boolean(writingCheckEvent),
       unverifiedCitations: deliverable ? countUnverifiedCitations(deliverable.humanSteps || []) : 0
     },
     specCoverage: coverage,
+    writingCheck,
     render: isDeliverable ? { files, integrity } : undefined,
     status: {
       status: run.finalStatus,
@@ -389,7 +421,37 @@ function scoreGround(e: StageEvidence, exp?: CaseExpectations['ground']): Scorec
   return { stage: 'ground', result: 'pass', reason: `${g.sources.length} course sources (${list})` }
 }
 
+/**
+ * Open writing (post/journal/short answer): requirement coverage of the prompt + specificity (does
+ * the post name a course source it read?) + the prompt's explicit length. Generic → WARN (B).
+ */
+function scoreOpenWrite(e: StageEvidence, wc: WritingCheckEvidence): ScorecardLine {
+  const cov = e.specCoverage && e.specCoverage.total > 0 ? e.specCoverage : undefined
+  const parts: string[] = []
+  const warns: string[] = []
+  if (cov) {
+    parts.push(
+      cov.covered >= cov.total
+        ? `covers ${cov.covered}/${cov.total} prompt requirements`
+        : `covers ${cov.covered}/${cov.total} — missing: ${cov.missing.slice(0, 3).map((m) => clip(m, 50)).join('; ')}${cov.missing.length > 3 ? '; …' : ''}`
+    )
+  }
+  if (!wc.measurable) parts.push('specificity not measurable (no course material read)')
+  else if (wc.specific) parts.push(`specific: ${clip(wc.matched.slice(0, 2).join(', '), 80)}`)
+  else warns.push(`generic — names no reading, lecture or detail from the ${plural(wc.sourcesAvailable, 'course source')} it read`)
+  if (wc.explicitLength && wc.lengthOk === false) warns.push(`${wc.words ?? 0} words vs asked ${wc.length || 'length'}`)
+  if (!cov) parts.push('requirement coverage not measured (no requirement list)')
+  if (cov && cov.covered < cov.total) {
+    return { stage: 'write', result: 'fail', bucket: 'B', reason: [parts[0], ...warns, ...parts.slice(1)].join('; ') }
+  }
+  if (warns.length) return { stage: 'write', result: 'warn', bucket: 'B', reason: [...warns, ...parts].join('; ') }
+  // A prompt always asks something: no requirement list means extraction was skipped or failed
+  if (!cov) return { stage: 'write', result: 'warn', bucket: 'A', reason: parts.join('; ') }
+  return { stage: 'write', result: 'pass', reason: parts.join('; ') }
+}
+
 function scoreWrite(e: StageEvidence, exp?: CaseExpectations['write']): ScorecardLine {
+  if (e.writingCheck && e.classify?.openWriting !== false) return scoreOpenWrite(e, e.writingCheck)
   const cov = e.specCoverage
   if (cov) {
     if (cov.total === 0) return { stage: 'write', result: 'warn', bucket: 'A', reason: 'no requirements could be extracted from the instructions' }

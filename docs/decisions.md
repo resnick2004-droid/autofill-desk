@@ -29,9 +29,89 @@ add an entry here whenever a durable requirement is stated.
   is brought forward before its editor is opened (it's where the student reviews the draft anyway);
   a metrics slide's callout was dropped by the renderer (caught by the scorecard's render line).
 - **Owner, restated:** during tests, submit nothing — no posts, no submissions, no saved drafts.
+- **Writing quality (owner: add "your voice" and writing-style templates):** a live discussion post was
+  on-topic but generic (bucket B). Writing tasks now get a requirement list from the prompt, must name
+  specific course items they read (checked), follow a per-type style template, and use the student's
+  voice learned with zero setup from their own past posts on the portal (read-only, local, removable).
+  Voice matching is personalization and quality only — nothing aimed at AI detectors (out of scope);
+  detector-flavored prompt labels ("burstiness", "AI tells") were reworded accordingly.
+- **Global vs. portal-specific (owner's concern):** a fix is global when it keys on signals every site
+  shares (ARIA labels, input types, browser behavior, file formats), never on one site's URLs, IDs or
+  wording. Bugs found on other students' portals are handled the same way: capture the page read-only,
+  replay offline, fix the pattern, re-run every saved portal page so no fix breaks another portal.
 
 ## 2026-12-10 — Course grounding & generality (Claude Code session)
 
+- **Whole-course prompts need the whole course (live run 8, bucket A).** "What was your biggest
+  takeaway from this course?" was grounded in the syllabus and two to-do lists (they were saved and
+  shared the prompt's words), so the post cited "the syllabus". Now a prompt about the course as a
+  whole (detected from its wording, any LMS) counts only lecture/slide/reading sources: with fewer
+  than 3 across 3 units it looks up lecture pages spread across the term (bounded: ≤4 pages, ≤4
+  table-of-contents clicks or ≤3 unit folders), and the post is told to draw on 2–3 different weeks.
+  The syllabus, to-do lists, announcements and instructions stay background; naming them never
+  passes the specificity check. Also: quoted button names in posting instructions ('click "Start New
+  Thread"') no longer become search cues.
+- **Page pop-ups are a universal automation hazard (owner: "that messes with something that could
+  mess with an automation task").** Reloading a tab holding an unposted draft froze it behind the
+  site's "Leave site?" prompt; every script in that tab timed out. Guard: text the app writes is
+  marked; a tab still holding it is never reloaded or navigated away (the destination opens in a new
+  tab); a frozen tab is detected (browser answers, page scripts don't) and the task is flagged with
+  plain steps for the student. The app never answers a pop-up — "Leave" can discard the student's
+  typing, "OK" can start or submit something.
+- **Live run 9 (ECON 320 Week 16 discussion, Review First, nothing posted):** grounding PASS — 6
+  sources led by Week 1/2/4 lectures instead of the syllabus; the post named the Week 2 and Week 4
+  lectures. Follow-up fixes, all generic: (A) lecture decks were Google Slides whose .pptx export
+  exceeded 12 MB — Slides are now read through their plain-text export (KBs); (A) the week picker
+  re-spread after every click and walked Weeks 4→5→6→7 — the spread is now planned once; (A) a
+  "Video Assignment" external-tool launch took a slot — assignments and LTI launches are not lecture
+  material; (A) five ~700-char lecture-page shells would have counted as "enough" — whole-course
+  coverage also needs ≥6,000 characters of material; (B) the post repeated page titles ("the Week 2
+  Lecture Video and Slides") — it is now told to refer to material by week and topic; (D, checker)
+  the title already in the editor wasn't counted and length was judged against the default instead
+  of the style target the model was given — both fixed.
+- **Relevance by meaning, not shared words (owner: "how does it decide what is a valuable
+  resource"; approved: "build the relevance step").** Rule scoring picked material by word overlap
+  and, for whole-course prompts, spread blindly across the term. Now one cheap ranking call decides
+  which unread pages / table-of-contents sections to open, and one decides which saved sources go to
+  the writer (`portal/relevance-ranker.ts`). The model sees the prompt, the syllabus's week-by-week
+  outline and objectives, and only candidates the rules already allowed (no admin/to-do pages, no
+  controls that save, nothing already read). No key, a timeout (20 s), a rate limit or an unusable
+  answer keeps the rule order — the step is optional and never holds up or cancels a task. A fixture
+  for it exposed a rule bug: any title containing "policy" counted as course administration, hiding
+  lectures like "Monetary Policy"; only course-policy titles ("late work policy") count now.
+- **Live run 10 (ECON 320 Week 16 discussion, Review First, nothing posted): every scorecard stage
+  PASS.** Weeks 3/7/8/12 were read (spread fix confirmed), the 145-word post fell inside the style
+  target (118–178) and its specifics all appear in the saved lecture. Open: the post drew on one
+  week where the prompt invites several (B), and decks still need a live read.
+- **Live run 11 (same discussion, Review First, nothing posted): scorecard all PASS, but two real
+  gaps.** (A) The nine saved weeks were all ~600–700-char lecture pages cached in earlier runs; they
+  counted as covered, so the decks they link were never read and the post added details (equilibrium,
+  traffic congestion) from general knowledge. Now a lecture page under 1,500 characters doesn't cover
+  its week, a whole-course lookup may open it again, and the one deck it links is saved under that
+  week ("Week 5 – Lecture Slides"). (B) Told to spread across the term, the ranking still chose Weeks
+  3–7. Now whole-course rankings order up to 10 candidates and the app takes the best-ranked item
+  from each third of the term (early/middle/late) before filling by rank. Also seen: an unposted
+  draft left in the editor is read as part of the page, so it steered both the ranking and the new
+  post — runs must start from a clean page.
+- **Live run 12 (same discussion, clean page, Review First, nothing posted): all stages PASS and the
+  output is grounded.** The app opened the editor itself, recognised the nine saved weeks as short
+  lecture pages, ranked the course's sections (Weeks 1, 7, 13 + 2 — spread across the term), and read
+  four Google Slides decks through their text export (~36,500 characters). The 127-word post cites
+  Weeks 1, 7 and 13, and every specific in it (open-access resources, waste capacity, GNP, free-market
+  efficiency) appears in those decks. Follow-ups fixed: a short lecture page could take a deck's
+  place in the writer's sources (now left out once 3+ real sources exist), and the specificity log
+  credited one source twice and hid the others (each source now credited once).
+- **Pages that save answers as you type: never typed into during the test phase (owner: "build the
+  WebAssign autosave guard").** A WebAssign homework page stores answers 10 s after any question is
+  touched (`new WA.Assignment.AutosaveManager(…, { delay: 10000 })`), so even Review First would
+  change the student's saved work. The guard (`browser/autosave-guard.ts`) checks the page before the
+  first answer is typed, using universal signals: autosave code in its own scripts, status text
+  ("saved automatically", "saved at 12:03"), autosave-labelled elements. On such a page the app still
+  works out the answers, saves them to "… - Prepared answers.txt" (or the post as a draft file), and
+  flags the task — nothing is typed, stepped through or submitted. Checked on 17 captured real pages
+  (only the WebAssign homework flagged) and live, read-only, on the WebAssign homework (flagged) and
+  the D2L discussion editor (not flagged). The policy is a named test-phase setting; letting Review
+  First fill such pages later is the owner's decision.
 - **Generality is the main bottleneck.** The product can't be tested per site — schools use countless
   LMSs and external tools. Fixes must target universal patterns (script-driven content trees, PDF
   viewers, scanned/garbled PDFs), proven with synthetic fixtures; runtime outcome checks and an

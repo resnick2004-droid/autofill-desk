@@ -5,6 +5,7 @@ import type {
   WritingVoiceStrength,
   WritingVoiceTestResult
 } from '@copilot/shared'
+import { ToggleSwitch } from '../components/UiPrimitives'
 import {
   CONTEXT_PLACEHOLDER,
   SUBJECT_PRESETS,
@@ -113,6 +114,8 @@ export function VoiceTab({
           ))}
         </div>
       </header>
+
+      <LearnedVoiceCard state={state} applyState={applyState} />
 
       <section className="af-card">
         <div className="af-card-head">
@@ -508,5 +511,94 @@ export function VoiceTab({
         />
       </section>
     </div>
+  )
+}
+
+/** "ECON-320-351: Introduction to…" → "ECON-320"; anything else → its first 28 characters. */
+function shortCourseLabel(course: string): string {
+  const m = String(course || '').match(/\b([A-Za-z]{2,6})[\s-]?(\d{3,4}[A-Za-z]?)\b/)
+  if (m) return `${m[1].toUpperCase()}-${m[2]}`
+  const c = String(course || '').trim()
+  return c.length > 28 ? `${c.slice(0, 27)}…` : c || 'a course'
+}
+
+/**
+ * Zero-setup voice: what the voice is learned from (the student's own past posts on the portal),
+ * with a way to remove learned posts or turn learning off. One card, one line of status.
+ */
+function LearnedVoiceCard({
+  state,
+  applyState
+}: {
+  state: AutoFillState
+  applyState: (next: AutoFillState) => void
+}): React.JSX.Element {
+  const api = window.autofillApi!
+  const learning = state.writingVoice.learning
+  const enabled = learning?.enabled !== false
+  const samples = learning?.samples ?? []
+  const byCourse = new Map<string, typeof samples>()
+  for (const s of samples) {
+    const k = shortCourseLabel(s.course || '')
+    byCourse.set(k, [...(byCourse.get(k) ?? []), s])
+  }
+  const parts = [...byCourse.entries()].map(([c, list], i) =>
+    i === 0 ? `${list.length} of your past post${list.length === 1 ? '' : 's'} in ${c}` : `${list.length} in ${c}`
+  )
+  const line = !enabled
+    ? 'Off: the app won’t read your past posts. Drafts use only the samples on this page.'
+    : samples.length
+      ? `Learned from ${parts.join(' · ')}.`
+      : 'Nothing to set up: the first time the app drafts a discussion post for a class, it reads your own past posts there (read only) so the draft sounds like you.'
+  const forget = async (ids: string[]): Promise<void> => {
+    let next: AutoFillState | null = null
+    for (const id of ids) next = await api.deleteVoiceSample(id)
+    if (next) applyState(next)
+  }
+
+  return (
+    <section className="af-card">
+      <div className="af-row">
+        <div className="af-row-label">
+          <span>Learn from my past posts</span>
+          <small>{line}</small>
+        </div>
+        <ToggleSwitch
+          checked={enabled}
+          onChange={(v) => void api.updateVoiceSettings({ learnFromPortal: v }).then(applyState)}
+        />
+      </div>
+      {enabled && samples.length > 0 && (
+        <details className="voice-learned-list">
+          <summary className="af-link">Show or remove learned posts</summary>
+          {[...byCourse.entries()].map(([course, list]) => (
+            <div key={course} className="voice-learned-course">
+              <div className="af-row-label">
+                <span>{course}</span>
+                <button
+                  type="button"
+                  className="af-btn af-btn--ghost af-btn--xs"
+                  onClick={() => void forget(list.map((s) => s.id))}
+                >
+                  Forget all {list.length}
+                </button>
+              </div>
+              <div className="avoid-chips">
+                {list.map((s) => (
+                  <span key={s.id} className="avoid-chip" title={`${s.wordCount} words${s.postedAt ? ` · ${s.postedAt}` : ''}`}>
+                    {s.promptText.length > 40 ? `${s.promptText.slice(0, 39)}…` : s.promptText}
+                    {s.isReply ? ' (reply)' : ''}
+                    <button type="button" aria-label={`Forget ${s.promptText}`} onClick={() => void forget([s.id])}>
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+          <p className="af-hint">Removed posts are never learned again. Learned posts are saved only on this computer and used as style examples when the app drafts for you.</p>
+        </details>
+      )}
+    </section>
   )
 }

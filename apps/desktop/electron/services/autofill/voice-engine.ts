@@ -257,7 +257,7 @@ export function buildWritingVoiceBlock(
   const m = profile.metrics
   const strengthRule =
     profile.strength === 'match'
-      ? 'Closely mirror this writer’s natural voice, sentence rhythm, burstiness, vocabulary level, and phrasing habits.'
+      ? 'Closely mirror this writer’s natural voice, sentence rhythm and length variation, vocabulary level, and phrasing habits.'
       : 'Gently align tone, cadence, and sentence rhythm with this writer while keeping the response polished.'
 
   const avoidList = (profile.avoidWords.length > 0 ? profile.avoidWords : DEFAULT_AVOID_WORDS).filter(
@@ -284,7 +284,7 @@ export function buildWritingVoiceBlock(
         : `- Vocabulary complexity (avg ${m.avgWordLength || 4.7} chars/word): Natural collegiate vocabulary — clear and specific, never pompous or overly ornate.`
 
   const cadenceLines = [
-    `- Sentence cadence & burstiness: Target ~${targetAvg} words/sentence on average with natural variation (SD ~${targetVariance} words) — deliberately alternate crisp ${shortBound}-word sentences with fuller ${longBound}-word sentences instead of uniform robotic lengths.`,
+    `- Sentence cadence & variation (this student’s own): Target ~${targetAvg} words/sentence on average with natural variation (SD ~${targetVariance} words) — deliberately alternate crisp ${shortBound}-word sentences with fuller ${longBound}-word sentences instead of uniform robotic lengths.`,
     contractionRule,
     vocabRule,
     m.usesEmDashes
@@ -328,7 +328,7 @@ export function buildWritingVoiceBlock(
   }
   if (avoidList.length > 0) {
     parts.push(
-      `BANNED CLICHÉS & AI TELLS: Never use these words/phrases unless directly required by the prompt: ${avoidList.join(', ')}. Also avoid formulaic openers like "In today’s world", "It is important to note", or "This essay will discuss".`
+      `BANNED CLICHÉS & FILLER (not how this student writes): Never use these words/phrases unless directly required by the prompt: ${avoidList.join(', ')}. Also avoid formulaic openers like "In today’s world", "It is important to note", or "This essay will discuss".`
     )
   }
 
@@ -566,7 +566,7 @@ export async function polishWithVoiceFidelity(params: {
     'STRICT INVARIANTS:',
     '1. Preserve 100% of factual claims, numbers, dates, author names, citations, technical/course terms, and logical arguments.',
     '2. Preserve exact document structure: keep every heading line (such as "## Heading") verbatim and keep the same number of paragraphs separated by blank lines.',
-    '3. Match the student’s sentence-length average, burstiness/variance, contraction rate, punctuation rules (especially em-dash and semicolon bans), and register.',
+    '3. Match the student’s sentence-length average and variation, contraction rate, punctuation rules (especially em-dash and semicolon bans), and register.',
     '4. Strip every banned cliché word/phrase listed in <writing_voice> and replace stiff formulaic transitions with natural human phrasing.',
     '5. Keep overall length close to the original draft (~85%–115%); NEVER summarize, delete sections, or omit arguments.',
     `FORMAT GUIDANCE (${kind}): ${kindGuidance[kind]}`,

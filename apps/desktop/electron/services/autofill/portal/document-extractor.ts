@@ -926,6 +926,19 @@ export function looksLikeDocumentBytes(buf: Buffer): boolean {
 }
 
 /**
+ * Plain-text exports (Google Slides `export/txt`) are documents too: declared text/plain, readable
+ * UTF-8 with no binary bytes, and not an HTML page (a sign-in or error page is never accepted). Pure.
+ */
+export function looksLikePlainTextDocument(buf: Buffer, mime: string): boolean {
+  if (!/^text\/plain$/i.test(mime) || buf.length < 40) return false
+  const head = buf.subarray(0, 4096)
+  if (head.includes(0)) return false
+  const text = head.toString('utf8').trimStart()
+  if (/^<(?:!doctype|html|head|body)\b/i.test(text)) return false
+  return true
+}
+
+/**
  * Fetches a course document hosted on ANOTHER site than the portal tab (cloud-storage / CDN signed
  * links). No cookies or session are sent. Only https, never private/LAN hosts, ≤12 MB, and the
  * result is accepted only if its bytes are a real document — an HTML login or error page is
@@ -950,7 +963,9 @@ export function toDirectDocumentUrl(url: string): string | null {
     const m = u.pathname.match(/^\/(document|presentation|spreadsheets)\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/)
     if (!m) return null
     if (m[1] === 'document') return `https://docs.google.com/document/d/${m[2]}/export?format=docx`
-    if (m[1] === 'presentation') return `https://docs.google.com/presentation/d/${m[2]}/export/pptx`
+    // Slides as plain text: a deck's .pptx export carries every image (often > 12 MB — live 2026-12-10,
+    // lecture decks were skipped); the text export holds all slide text at a few KB
+    if (m[1] === 'presentation') return `https://docs.google.com/presentation/d/${m[2]}/export/txt`
     return null // spreadsheets: no reader for them yet
   }
   if (host === 'drive.google.com') {
@@ -990,7 +1005,7 @@ export async function fetchPublicDocument(url: string, signal?: AbortSignal): Pr
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.length > MAX_BROWSER_FETCH_BYTES) return { ok: false, mime: '', error: `larger than the 12 MB cap` }
     const mime = (res.headers.get('content-type') || '').split(';')[0].trim()
-    if (!looksLikeDocumentBytes(buf)) {
+    if (!looksLikeDocumentBytes(buf) && !looksLikePlainTextDocument(buf, mime)) {
       return { ok: false, mime, error: /html/i.test(mime) ? 'returned a web page (likely needs sign-in)' : 'not a document file' }
     }
     return { ok: true, mime, base64: buf.toString('base64'), byteLength: buf.length, finalUrl: res.url || url }

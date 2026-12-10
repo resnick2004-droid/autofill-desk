@@ -19,6 +19,7 @@ import {
 import { gatherReactiveCourseContext } from './portal/reactive-grounding'
 import { createScannedDocumentReader } from './portal/scanned-document-reader'
 import { createAiCourseNavigator } from './portal/ai-course-navigator'
+import { createRelevanceRanker } from './portal/relevance-ranker'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
 import { gateControlClick } from './portal/persist-gate'
@@ -36,6 +37,14 @@ import {
   writingNoun,
   type OpenWritingTask
 } from './portal/open-writing'
+import {
+  buildWritingRequirementsContext,
+  checkWrittenPost,
+  existingSubjectFrom,
+  prepareWritingPlan,
+  splitWrittenPost,
+  type WritingPlan
+} from './portal/writing-coverage'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_DEFAULT_HOTKEY,
@@ -107,6 +116,16 @@ import {
   type DomPageSnapshot,
   type DomVisualConfig
 } from './browser-dom'
+import { onUnsavedWorkProtected, PageDialogBlockedError } from './browser/page-dialog'
+import {
+  AUTOSAVE_PAGE_POLICY,
+  autosaveHoldNote,
+  buildAutosaveProbeScript,
+  parseAutosaveVerdict,
+  savePreparedAnswers,
+  type AutosaveVerdict,
+  type PreparedAnswer
+} from './browser/autosave-guard'
 import { AutoFillConfigStore, maskApiKey } from './config-store'
 import { CampusMemoryStore } from './campus-memory'
 import { CourseMapStore } from './course-map-store'
@@ -151,6 +170,11 @@ import {
   testWritingVoice
 } from './voice-engine'
 import { WritingVoiceStore } from './voice-store'
+// Zero-setup voice + writing-style templates (see writingStyleFor below)
+import { executeInLockedTab } from './browser-dom'
+import { isMockBrowserEnabled } from './mock-browser'
+import { learnVoiceFromPortal, snippet as voiceSnippet } from './portal/voice-learning'
+import { buildWritingStyleBlock } from './portal/writing-style'
 import type { AutoFillWindowManager } from './window'
 
 const MAX_LOG_ENTRIES = 300
@@ -263,7 +287,18 @@ export class AutoFillController {
     private readonly onKeybindsChanged?: (keybinds: KeybindMap) => void,
     private readonly onRecordingChanged?: (recording: boolean) => void,
     private readonly onStealthBookmarkChanged?: (payload: HudBookmarkPayload) => void
-  ) {}
+  ) {
+    // A filled Review First page is never navigated away (browser/page-dialog.ts): say so in the log
+    onUnsavedWorkProtected(({ tabTitle, writtenCount, action }) => {
+      this.log(
+        'info',
+        `[Browser] Left the "${tabTitle.slice(0, 60)}" tab as it is — it holds ${writtenCount} box(es) AutoFill filled for your review${
+          action === 'new-tab' ? '; opened a new tab instead' : ''
+        }.`
+      )
+      this.flightRecorder.record('tab_protected', { writtenCount, action })
+    })
+  }
 
   // ---------------------------------------------------------------------------
   // Lifecycle
@@ -478,6 +513,28 @@ export class AutoFillController {
   }
 
   /**
+   * Whether this page saves answers while typing and the policy says not to type into it
+   * (browser/autosave-guard.ts). Returns the verdict to hold on, or null to fill normally.
+   */
+  private async detectAutosaveHold(tab: BrowserTabTarget, title: string): Promise<AutosaveVerdict | null> {
+    if (AUTOSAVE_PAGE_POLICY !== 'prepare-only') return null
+    let verdict: AutosaveVerdict | null = null
+    try {
+      verdict = parseAutosaveVerdict(await executeInLockedTab(tab, buildAutosaveProbeScript()))
+    } catch (err) {
+      this.log('warn', `[Safety] Couldn't check whether "${title}" saves answers as they're typed: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`)
+      return null
+    }
+    this.flightRecorder.record('autosave_check', { autosave: verdict?.autosave ?? null, signals: verdict?.signals ?? [] })
+    if (!verdict?.autosave) return null
+    this.log(
+      'warn',
+      `[Safety] "${title}" saves answers as soon as they're typed (${verdict.signals.join('; ')}) — preparing the answers in a file instead of entering them (nothing is saved on the page).`
+    )
+    return verdict
+  }
+
+  /**
    * Open-writing task whose editor couldn't be reached: draft the post anyway from the page's prompt
    * (+ course grounding), save it as a file, and flag the task with a plain note. Never "Filled N".
    */
@@ -496,6 +553,7 @@ export class AutoFillController {
     this.log('warn', `[Autopilot] Writing task: no editor found (${p.why}) — drafting the ${noun} for the student to paste.`)
     this.setStatus('thinking')
     let grounding = ''
+    let groundedTitles: string[] = []
     const course = this.courseMap
       .list()
       .find((c) => this.courseNameMatchesItem(c.name, item.course))
@@ -513,9 +571,11 @@ export class AutoFillController {
         signal,
         onLog: (lvl, msg) => this.log(lvl, msg),
         readScannedDocument: createScannedDocumentReader(p.apiKey, this.getBackupKey()),
-        aiNavigator: createAiCourseNavigator(p.apiKey, this.getBackupKey())
+        aiNavigator: createAiCourseNavigator(p.apiKey, this.getBackupKey()),
+        relevanceRanker: createRelevanceRanker(p.apiKey, this.getBackupKey())
       })
       grounding = g.block
+      groundedTitles = g.sources.map((src) => src.title)
       this.flightRecorder.record('grounding', {
         title: item.title,
         sources: g.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
@@ -523,6 +583,18 @@ export class AutoFillController {
     } catch (err) {
       this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — drafting from the page alone`)
     }
+    const plan = await this.prepareOpenWritingPlan(item, task, snapshot.documentText, grounding, groundedTitles, signal)
+    // ── Writing style + learned voice (writingStyleFor) ──
+    const writingStyleBlock = await this.writingStyleFor({
+      item,
+      task,
+      tab: snapshot.target,
+      pageUrl: snapshot.url,
+      promptText: snapshot.documentText,
+      groundingBlock: grounding,
+      signal,
+      plan
+    })
     let subject = ''
     let body = ''
     try {
@@ -530,7 +602,7 @@ export class AutoFillController {
         apiKey: p.apiKey,
         backupApiKey: this.getBackupKey(),
         model: p.model,
-        context: [p.profile, `Course: ${item.course} — ${item.title}`, buildWritingSolverContext(task), grounding]
+        context: [p.profile, `Course: ${item.course} — ${item.title}`, buildWritingSolverContext(task), buildWritingRequirementsContext(plan, task), grounding, writingStyleBlock]
           .filter(Boolean)
           .join('\n'),
         answerStyle: 'match-page',
@@ -553,8 +625,166 @@ export class AutoFillController {
     item.status = 'flagged'
     item.note = writingNoEditorNote(task, p.why, Boolean(body.trim()))
     this.flightRecorder.record('writing_draft_only', { why: p.why, drafted: Boolean(body.trim()), chars: body.length })
+    item.note += await this.checkOpenWritingOutput(item, task, plan, subject, body, signal)
     this.broadcastMission()
   }
+
+  /** Writing task's requirement list, length target and course sources to reference (portal/writing-coverage.ts). */
+  private async prepareOpenWritingPlan(
+    item: PortalMissionPlan['items'][number],
+    task: OpenWritingTask,
+    pageText: string,
+    groundingBlock: string,
+    groundedTitles: string[],
+    signal: AbortSignal
+  ): Promise<WritingPlan | null> {
+    if (!task.isWriting || signal.aborted) return null
+    return prepareWritingPlan({
+      ...this.specCoverageDeps(signal, 'Writing'),
+      task,
+      assignmentTitle: item.title,
+      pageText,
+      groundingBlock,
+      groundedTitles,
+      snippets: this.specSnippets(item.course)
+    }).catch(() => null)
+  }
+
+  /**
+   * Checks a written post (coverage + specificity + length), logs it, records `spec_coverage` /
+   * `writing_check` for the scorecard, adds steps to a saved draft, and returns the note suffix.
+   */
+  private async checkOpenWritingOutput(
+    item: PortalMissionPlan['items'][number],
+    task: OpenWritingTask,
+    plan: WritingPlan | null,
+    subject: string,
+    body: string,
+    signal: AbortSignal
+  ): Promise<string> {
+    if (!task.isWriting || !body.trim()) return ''
+    const res = await checkWrittenPost({
+      ...this.specCoverageDeps(signal, 'Writing'),
+      plan,
+      task,
+      subject,
+      body,
+      assignmentTitle: item.title,
+      course: item.course
+    }).catch(() => null)
+    if (!res) return ''
+    for (const l of res.log) this.log(l.level, l.text)
+    if (res.coverage) this.flightRecorder.record('spec_coverage', { title: item.title, ...res.coverage })
+    this.flightRecorder.record('writing_check', { title: item.title, ...res.event })
+    if (item.deliverable) item.deliverable.humanSteps = [...res.humanSteps, ...item.deliverable.humanSteps]
+    return res.notePhrase ? ` ${res.notePhrase}` : ''
+  }
+
+  // ── Zero-setup voice + writing style (portal/voice-learning.ts, portal/writing-style.ts) ──────────
+  /**
+   * Open-writing task: when this course has no fresh learned voice, read the student's own past
+   * posts in its discussions (read-only: links opened by address in a temporary tab, nothing clicked
+   * or posted; cached per course with a refresh interval), then build the writing-style block — the
+   * template for this kind of writing + the student's voice. Never throws; '' for other tasks.
+   */
+  private async writingStyleFor(p: {
+    item: PortalMissionPlan['items'][number]
+    task: OpenWritingTask
+    tab: BrowserTabTarget
+    pageUrl: string
+    promptText: string
+    groundingBlock: string
+    signal: AbortSignal
+    /** The task's writing plan: a length the prompt didn't state is set to the style's target */
+    plan?: WritingPlan | null
+  }): Promise<string> {
+    if (!p.task.isWriting) return ''
+    const course = p.item.course || ''
+    try {
+      const due = this.voiceStore.portalLearningDue(course)
+      if (due.due && !isMockBrowserEnabled() && !p.signal.aborted && /^https?:\/\//i.test(p.pageUrl)) {
+        this.log('info', `[Voice] Learning how you write from your own past posts in ${course} (${due.reason}) — reading only, nothing is clicked or posted.`)
+        this.emitHud('Learning your writing voice…', 'working')
+        const courseEntry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, course))
+        const res = await learnVoiceFromPortal({
+          currentUrl: p.pageUrl,
+          courseUrl: courseEntry?.courseUrl,
+          courseName: course,
+          signal: p.signal,
+          onLog: (lvl, msg) => this.log(lvl, msg),
+          ops: {
+            scanCurrentPage: (js) => executeInLockedTab(p.tab, js),
+            openTemp: (url) => openNewBrowserTab(p.tab, url, p.signal, 12_000),
+            navigateTemp: (t, url) => navigateBrowserTabAndWait(t as BrowserTabTarget, url, p.signal, 10_000),
+            scanTemp: (t, js) => executeInLockedTab(t as BrowserTabTarget, js),
+            closeTemp: (t) => closeBrowserTab(t as BrowserTabTarget)
+          }
+        })
+        if (!p.signal.aborted) {
+          this.voiceStore.savePortalLearning(
+            course,
+            res.status,
+            res.posts.map((x) => ({ title: x.title, dateText: x.dateText, isReply: x.isReply, text: x.text }))
+          )
+          // Counts and short titles only — never post text
+          this.log(
+            res.posts.length ? 'success' : 'info',
+            `[Voice] ${
+              res.posts.length
+                ? `Learned your voice from ${res.posts.length} of your past post(s) in ${course}: ${res.posts
+                    .slice(0, 4)
+                    .map((x) => `"${voiceSnippet(x.title, 40)}" (${x.words}w)`)
+                    .join(', ')}`
+                : `No past posts of yours to learn from yet (${res.reason})`
+            } — ${res.pagesRead} page(s) read, ${res.classmatePostsSeen} classmate post(s) left out.`
+          )
+          // The temporary tab is closed; put the task's own tab (with its editor) back on screen
+          if (res.pagesRead > 0) await bringBrowserTabToFront(p.tab).catch(() => 'unknown')
+          this.flightRecorder.record('voice_learning', {
+            status: res.status,
+            posts: res.posts.length,
+            pagesRead: res.pagesRead,
+            topicsVisited: res.topicsVisited,
+            classmatePostsSkipped: res.classmatePostsSeen,
+            identityFound: res.identityFound
+          })
+        }
+      }
+    } catch (err) {
+      this.log('warn', `[Voice] Looking up your past posts failed (${err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)}) — writing without them.`)
+    }
+    const style = buildWritingStyleBlock(p.task, this.voiceStore.getProfile(), {
+      course,
+      promptText: p.promptText,
+      title: p.item.title,
+      groundingBlock: p.groundingBlock
+    })
+    this.log('info', `[Writing] Style: ${style.summary}.`)
+    // One length target: the after-writing check measures against what the style block asked for
+    // (the student's past-post length), not a different default (live 2026-12-10: 120 words judged
+    // against 150–250 while the model was told 118–178).
+    if (p.plan && !p.plan.length.explicit) {
+      const { min, max, source } = style.length
+      p.plan.length = {
+        explicit: false,
+        label: `${min}–${max} words${source === 'past-posts' ? ' (like your past posts)' : ''}`,
+        words: { min, max }
+      }
+    }
+    this.flightRecorder.record('writing_style', {
+      kind: style.kind,
+      lengthSource: style.length.source,
+      minWords: style.length.min,
+      maxWords: style.length.max,
+      anchors: style.anchors.length,
+      voiceCourseLearned: style.voice.courseLearned,
+      voiceOtherLearned: style.voice.otherLearned,
+      voiceManual: style.voice.manual,
+      exemplars: style.voice.exemplars
+    })
+    return style.block
+  }
+  // ── end zero-setup voice + writing style ──────────────────────────────────────────────────────────
 
   private getBackupKey(): string | undefined {
     const k = this.store.getBackupApiKey().key.trim()
@@ -2769,7 +2999,7 @@ export class AutoFillController {
 
       // Return cleanly to the student's starting portal home page
       if (!run.signal.aborted && activeTab.url.split('#')[0] !== portalUrl.split('#')[0]) {
-        await navigateBrowserTabAndWait(activeTab, portalUrl, run.signal, 9000)
+        await navigateBrowserTabAndWait(activeTab, portalUrl, run.signal, 9000, 'skip')
       }
 
       const finalTasks = combined.items.filter((i) => i.bucket === 'task').length
@@ -3245,7 +3475,7 @@ export class AutoFillController {
       }
 
       if (!run.signal.aborted && destinations.length > 0 && activeTab.url.split('#')[0] !== startUrl.split('#')[0]) {
-        await navigateBrowserTabAndWait(activeTab, startUrl, run.signal, 9000)
+        await navigateBrowserTabAndWait(activeTab, startUrl, run.signal, 9000, 'skip')
       }
 
       // Exclude any items belonging to paused/disabled classes in the user's Course Map
@@ -3925,6 +4155,9 @@ export class AutoFillController {
         item.filledCount = 0
         item.totalFields = 0
         item.note = undefined
+        // Every run starts fresh: a file from an earlier run (e.g. a saved draft) must not make this
+        // run end as "deliverable ready" and skip its own checks (live 2026-12-10).
+        item.deliverable = undefined
         this.mission.currentItemId = item.id
         this.broadcastMission()
 
@@ -4066,6 +4299,10 @@ export class AutoFillController {
           // Open writing (discussion post, journal, short answer…): see portal/open-writing.ts
           let writingTask: OpenWritingTask = detectOpenWritingTask({ title: item.title, itemType: item.itemType })
           let writingPromptText = ''
+          let writingPlan: WritingPlan | null = null
+          const writingWritten: Array<{ label: string; value: string }> = []
+          // Subject already in the editor when the task started (kept, not rewritten)
+          let writingExistingSubject = ''
           let writingRevealTried = false
           let writingNoEditorWhy = 'no compose or reply button on the page'
 
@@ -4114,8 +4351,9 @@ export class AutoFillController {
               // a search box with text, a sort dropdown and a page number).
               this.log(
                 'info',
-                `[Autopilot] Page already shows questions (${initialSnap!.fields.length} field(s), ${initialSnap!.stepSubmitGroups?.length ?? 0} question block(s), ${initialSnap!.alreadyAnsweredCount} already answered) — nothing to open first.`
+                `[Autopilot] Ready to answer: ${initialSnap!.fields.length} field(s) to fill, ${initialSnap!.stepSubmitGroups?.length ?? 0} question block(s), ${initialSnap!.alreadyAnsweredCount} already answered.`
               )
+              writingExistingSubject = existingSubjectFrom(initialSnap!.answeredControls)
               break
             }
 
@@ -4252,6 +4490,10 @@ export class AutoFillController {
           let submittedStepsCount = 0
           let retriedIncorrectSteps = 0
           let pausedAtAnswerWall = false
+          // Pages that save answers while typing (browser/autosave-guard.ts): checked before the first
+          // write; while the policy is 'prepare-only' the answers go to a file instead of the page.
+          let autosaveHold: AutosaveVerdict | null | undefined
+          const preparedAnswers: PreparedAnswer[] = []
           let sawStepGroupsBefore = false
           const groupSubmitAttempts = new Map<string, number>()
           const groupRetryCounts = new Map<string, number>()
@@ -4386,7 +4628,8 @@ export class AutoFillController {
                   signal: taskSignal,
                   onLog: (lvl, msg) => this.log(lvl, msg),
                   readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
-                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey())
+                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
+                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey())
                 }).catch((err: unknown) => {
                   this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                   return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
@@ -4744,7 +4987,8 @@ export class AutoFillController {
                     signal: taskSignal,
                     onLog: (lvl, msg) => this.log(lvl, msg),
                     readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
-                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey())
+                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
+                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey())
                   }).catch((err: unknown) => {
                     this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                     return { block: '', sources: [], fetchedCount: 0, tabReloaded: false }
@@ -4759,7 +5003,22 @@ export class AutoFillController {
                     // Re-tag DOM fields after single-tab restore so data-af-id handles stay valid
                     await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
                   }
+                  writingPlan = await this.prepareOpenWritingPlan(item, writingTask, writingPromptText || snapshot.documentText, formGrounding.block, formGrounding.sources.map((s) => s.title), taskSignal)
                 }
+                // ── Writing style + learned voice (writingStyleFor; portal/writing-style.ts) ──
+                const writingStyleBlock = writingTask.isWriting
+                  ? await this.writingStyleFor({
+                      item,
+                      task: writingTask,
+                      tab: activeTab,
+                      pageUrl: snapshot.url,
+                      promptText: writingPromptText || snapshot.documentText,
+                      groundingBlock: reactiveFormContext,
+                      signal: taskSignal,
+                      plan: writingPlan
+                    })
+                  : ''
+                // ── end writing style ──
                 let hitRateLimit = false
                 const batchSolved = await solveDomSnapshot({
                   apiKey,
@@ -4772,7 +5031,9 @@ export class AutoFillController {
                       ? `Current question section: ${activeStepGroup.heading}`
                       : '',
                     buildWritingSolverContext(writingTask, writingPromptText),
-                    reactiveFormContext
+                    buildWritingRequirementsContext(writingPlan, writingTask),
+                    reactiveFormContext,
+                    writingStyleBlock
                   ]
                     .filter(Boolean)
                     .join('\n'),
@@ -4876,6 +5137,19 @@ export class AutoFillController {
                   })
                   continue
                 }
+                if (autosaveHold === undefined) {
+                  autosaveHold = await this.detectAutosaveHold(activeTab, item.title)
+                }
+                if (autosaveHold) {
+                  preparedAnswers.push({ label: ans.label, value: ans.value })
+                  taskItems.push({
+                    label: ans.label,
+                    value: ans.value,
+                    outcome: 'skipped',
+                    reason: 'Not entered — this page saves answers as they are typed'
+                  })
+                  continue
+                }
                 await waitHumanPause(taskSignal)
                 if (taskSignal.aborted) break
 
@@ -4902,6 +5176,7 @@ export class AutoFillController {
                   filledThisStep += 1
                   item.filledCount = taskFilled
                   taskItems.push({ label: ans.label, value: res.value, outcome: 'verified' })
+                  if (writingTask.isWriting) writingWritten.push({ label: ans.label, value: ans.value })
                 } else {
                   taskFailed += 1
                   taskItems.push({
@@ -4914,6 +5189,9 @@ export class AutoFillController {
               }
               this.broadcastMission()
             }
+
+            // An autosaving page is never typed into, stepped through or submitted while on hold
+            if (autosaveHold) break
 
             // If this page has per-question / per-part submit buttons (answer wall):
             if (stepGroups.length > 0) {
@@ -5126,7 +5404,24 @@ export class AutoFillController {
             continue
           }
 
-          if (item.deliverable && item.deliverable.files.length > 0 && item.status !== 'flagged') {
+          if (autosaveHold && item.status !== 'flagged') {
+            // Nothing typed: the prepared answers (or the drafted post) are in a file for the student
+            if (writingTask.isWriting) {
+              const post = splitWrittenPost(preparedAnswers)
+              if (!post.subject && writingExistingSubject) post.subject = writingExistingSubject
+              item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject: post.subject, body: post.body, task: writingTask })
+            } else if (preparedAnswers.length > 0) {
+              item.deliverable = savePreparedAnswers({
+                course: item.course,
+                title: item.title,
+                answers: preparedAnswers,
+                signals: autosaveHold.signals
+              })
+            }
+            item.status = 'flagged'
+            item.note = autosaveHoldNote(preparedAnswers.length, writingTask.isWriting)
+            this.emitHud('Answers prepared — page saves as you type', 'warn')
+          } else if (item.deliverable && item.deliverable.files.length > 0 && item.status !== 'flagged') {
             item.status = 'ready-review'
             completedTasks += 1
           } else if (item.status !== 'flagged') {
@@ -5181,6 +5476,9 @@ export class AutoFillController {
             } else if (writingTask.isWriting) {
               item.status = 'ready-review'
               item.note = writingFilledNote(writingTask, taskFilled, openedDedicatedTab)
+              const post = splitWrittenPost(writingWritten)
+              if (!post.subject && writingExistingSubject) post.subject = writingExistingSubject
+              item.note += await this.checkOpenWritingOutput(item, writingTask, writingPlan, post.subject, post.body, taskSignal)
               completedTasks += 1
             } else {
               item.status = 'ready-review'
@@ -5208,6 +5506,14 @@ export class AutoFillController {
           if (taskSignal.aborted) {
             item.status = this.skipCurrentTask ? 'skipped' : 'pending'
             this.flightRecorder.record('task_aborted', { title: item.title, skipped: this.skipCurrentTask })
+          } else if (err instanceof PageDialogBlockedError) {
+            // The page is frozen by its own pop-up ("Leave site?", "Start the quiz?"): never answered
+            // for the student — they choose, then re-run the task.
+            item.status = 'flagged'
+            item.note = err.message
+            this.log('warn', `[Autopilot] "${item.title}" paused: ${err.message}`)
+            this.emitHud('A page is waiting for you to answer a pop-up', 'warn')
+            this.flightRecorder.record('page_dialog_blocked', { title: item.title })
           } else {
             item.status = 'error'
             item.note = describeError(err, settings.model)
@@ -5816,7 +6122,8 @@ export class AutoFillController {
             signal: run.signal,
             onLog: (lvl, msg) => this.log(lvl, msg),
             readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
-                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey())
+                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
+                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey())
           }).catch((err: unknown) => {
             this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
             return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
@@ -5954,6 +6261,9 @@ export class AutoFillController {
       let totalFailed = 0
       let totalSkipped = 0
       const skippedLabels = new Set<string>()
+      // Pages that save answers while typing are never typed into (browser/autosave-guard.ts)
+      let autosaveHold: AutosaveVerdict | null | undefined
+      const preparedAnswers: PreparedAnswer[] = []
       const maxDomPasses = 2
 
       for (let domPass = 1; domPass <= maxDomPasses; domPass++) {
@@ -5987,6 +6297,15 @@ export class AutoFillController {
             }
 
             const lbl = labelById.get(item.id) ?? item.label
+            if (autosaveHold === undefined) {
+              autosaveHold = await this.detectAutosaveHold(activeSnapshot.target, snapshot.title || snapshot.url)
+            }
+            if (autosaveHold) {
+              totalSkipped += 1
+              preparedAnswers.push({ label: lbl, value: item.value })
+              runItems.push({ label: lbl, value: item.value, outcome: 'skipped', reason: 'Not entered — this page saves answers as they are typed' })
+              continue
+            }
             this.setStatus('typing')
             this.emitHud(`Filling ${totalFilled + 1}/${totalTarget}`, 'working')
             this.emitOverlay(
@@ -6158,6 +6477,17 @@ export class AutoFillController {
         status: 'completed',
         items: runItems
       })
+
+      if (autosaveHold && preparedAnswers.length > 0) {
+        const saved = savePreparedAnswers({
+          course: '',
+          title: snapshot.title || 'This page',
+          answers: preparedAnswers,
+          signals: autosaveHold.signals
+        })
+        this.log('warn', `[Safety] ${autosaveHoldNote(preparedAnswers.length, false)} Saved to "${saved.files[0]?.path ?? saved.folderPath}".`)
+        this.emitHud('Answers prepared — page saves as you type', 'warn', 6000)
+      }
 
       if (totalFilled > 0) {
         const extra = [

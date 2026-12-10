@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { app } from 'electron'
 import { extractTextFromFile } from './document-extractor'
+import { orderCourseSpanSnippets } from './course-span'
 
 export type CourseContextSourceKind =
   | 'rubric'
@@ -641,19 +642,51 @@ export class CourseContextStore {
       return { block: '', sources: [] }
     }
 
+    // Pick up to 4 highest-scoring snippets, allocating fair budget slices
+    return this.formatContextBlock(
+      courseName,
+      eligible.slice(0, 4).map((e) => e.snippet),
+      maxChars
+    )
+  }
+
+  /**
+   * Reference context for a prompt about the whole course: lecture/reading sources spread across the
+   * term first, then the syllabus; to-do lists and instructions left out (portal/course-span.ts).
+   */
+  retrieveCourseSpanContext(courseName: string, maxChars = 8500, maxSources = 6): RetrievedCourseContext {
+    const candidates = this.listForCourse(courseName).filter((s) => !isLowSubstanceSnippet(s))
+    // Even budget per source: a long slide deck must not crowd out the other weeks
+    return this.formatContextBlock(courseName, orderCourseSpanSnippets(candidates, maxSources), maxChars, true)
+  }
+
+  /** Formats sources chosen elsewhere (relevance-ranker.ts) in the given order. */
+  contextFromSnippets(
+    courseName: string,
+    selected: CourseContextSnippet[],
+    maxChars = 8500,
+    evenSplit = false
+  ): RetrievedCourseContext {
+    return this.formatContextBlock(courseName, selected, maxChars, evenSplit)
+  }
+
+  private formatContextBlock(
+    courseName: string,
+    selected: CourseContextSnippet[],
+    maxChars: number,
+    evenSplit = false
+  ): RetrievedCourseContext {
+    if (selected.length === 0) return { block: '', sources: [] }
     const header = `<course_materials course="${courseName.replace(/"/g, "'")}">\n`
     const footer = `\n</course_materials>`
     const availableChars = Math.max(400, maxChars - header.length - footer.length)
-
-    // Pick up to 4 highest-scoring snippets, allocating fair budget slices
-    const selected = eligible.slice(0, 4)
     const parts: string[] = []
     const sources: Array<{ title: string; sourceKind: string }> = []
     let remaining = availableChars
 
     for (let i = 0; i < selected.length; i++) {
       if (remaining < 180) break
-      const { snippet } = selected[i]
+      const snippet = selected[i]
       const cleanBody = sanitizePromptExcerpt(snippet.excerpt)
       if (!cleanBody) continue
 
@@ -664,7 +697,9 @@ export class CourseContextStore {
       const budgetForThis =
         slotsLeft === 1
           ? remaining - sectionHeader.length
-          : Math.min(remaining - sectionHeader.length - 200, Math.max(fairShare, Math.floor(availableChars * 0.45)))
+          : evenSplit
+            ? fairShare
+            : Math.min(remaining - sectionHeader.length - 200, Math.max(fairShare, Math.floor(availableChars * 0.45)))
 
       if (budgetForThis < 120) break
       const body = truncateCleanly(cleanBody, budgetForThis)

@@ -10,6 +10,7 @@ import {
   CourseContextStore,
   isLowSubstanceSnippet,
   looksLikeViewerChrome,
+  type CourseContextSnippet,
   type CourseContextSourceKind
 } from './course-context-store'
 import {
@@ -23,6 +24,31 @@ import {
 import { buildPortalScoutScript } from './page-scripts'
 import { looksLikeScannedPdfText, type ScannedDocumentReader } from './scanned-document-reader'
 import type { AiCourseNavigator } from './ai-course-navigator'
+import {
+  askRelevanceRanker,
+  courseOutlineFrom,
+  COURSE_WIDE_RANK_DEPTH,
+  MAX_RANKING_CALLS_PER_RUN,
+  mergeRanked,
+  spreadAcrossTerm,
+  navEntryCandidates,
+  orderChosenPackage,
+  packageCandidates,
+  packageCandidateView,
+  type RankingBudget,
+  type RelevanceRanker
+} from './relevance-ranker'
+import {
+  assessCourseSpanCoverage,
+  detectCourseWideScope,
+  MAX_COURSE_SPAN_TARGETS,
+  createCourseSpanNavPlanner,
+  isThinLectureShell,
+  rankCourseSpanNavEntries,
+  selectCourseSpanLinks,
+  type CourseSpanCoverage,
+  unitNumberOf
+} from './course-span'
 import type { PortalScoutLink, PortalScoutSnapshot } from './types'
 
 export type DirectAttachmentKind = 'rubric' | 'reading' | 'slides' | 'syllabus'
@@ -52,10 +78,14 @@ export interface ReactiveGroundingResult {
   fetchedCount: number
   /** True if Tier 2 had to reuse and restore `tabTarget` (single-tab browser), wiping prior data-af-id tags */
   tabReloaded?: boolean
+  /** The prompt asks about the whole course; `block` spreads lecture/reading material across the term */
+  courseWide?: boolean
 }
 
 export const MAX_TIER1_ATTACHMENTS = 2
 const MAX_TIER2_TARGETS = 2
+/** Rule-approved links shown to the relevance ranker for its pick (relevance-ranker.ts) */
+const MAX_RANKED_LINK_POOL = 12
 /** Deliverables (projects/papers/decks) need breadth: syllabus + readings, still strictly bounded. */
 export const MAX_TIER2_TARGETS_DELIVERABLE = 3
 
@@ -170,6 +200,9 @@ const LMS_UI_WORDS = new Set([
   'comment', 'text', 'editor', 'format', 'styles', 'normal', 'heading', 'emoji', 'equation', 'browse',
   'choose', 'drop', 'here', 'or', 'your', 'computer', 'cancel', 'save', 'ok', 'done', 'apply', 'reset',
   'clear', 'confirm', 'continue', 'retry',
+  // Discussion / forum widgets ("Subscribe to this thread", "Start a New Thread", "Mark as unread")
+  'subscribe', 'subscribed', 'unsubscribe', 'thread', 'threads', 'reply', 'replies', 'flag', 'flagged',
+  'unflag', 'mark', 'as', 'this', 'start', 'update', 'post', 'posts', 'topic', 'forum', 'forums',
   // To-do / checklist widgets ("To Do List", "Checklist")
   'do', 'todo', 'checklist', 'checklists', 'item', 'items',
   'jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april', 'may', 'jun', 'june', 'jul',
@@ -289,7 +322,7 @@ function classifyAttachmentKind(label: string, href: string, context = ''): Dire
   const hay = `${label} ${href} ${context}`.toLowerCase()
   if (/\b(rubric|grading\s*criteria|scoring\s*guide)\b/.test(hay)) return 'rubric'
   if (/\bsyllabus\b/.test(hay)) return 'syllabus'
-  if (/\.pptx(?:$|[?#])|\b(slides?|deck|powerpoint|lecture\s*slides?)\b/.test(hay)) return 'slides'
+  if (/\.pptx(?:$|[?#])|docs\.google\.com\/presentation\/|\b(slides?|deck|powerpoint|lecture\s*slides?)\b/.test(hay)) return 'slides'
   return 'reading'
 }
 
@@ -383,6 +416,9 @@ function extractSearchCues(title: string, pageText: string): string[] {
   let qm: RegExpExecArray | null
   while ((qm = quotedRegex.exec(combined)) !== null && cues.length < 5) {
     const phrase = qm[1].trim()
+    // A quoted button name in posting instructions ('click "Start New Thread"') is UI, not material
+    const before = combined.slice(Math.max(0, qm.index - 24), qm.index)
+    if (/\b(?:click|press|tap|select|choose|hit|use|open)(?:\s+(?:on|the))*\s*$/i.test(before)) continue
     if (!/^(submit|click|upload|select|choose|enter)\b/i.test(phrase)) {
       addCue(phrase)
     }
@@ -881,6 +917,20 @@ interface LinkedDocCandidate {
   href: string
   share: boolean
   labelled: boolean
+  /** Title of the page that links it ("Week 5: Lecture Video and Slides"): names the deck's week */
+  parentTitle?: string
+}
+
+/**
+ * Title for a document read from a course page: its own label, prefixed with the page's week/unit
+ * when the label doesn't name one ("Lecture Slides" on the Week 5 page → "Week 5 – Lecture Slides"),
+ * so the deck counts for its week. Pure.
+ */
+export function linkedDocTitle(label: string, parentTitle?: string): string {
+  const own = (label || 'Linked document').replace(/\s+/g, ' ').trim()
+  if (unitNumberOf(own) !== null || !parentTitle) return own.slice(0, 120)
+  const unit = parentTitle.match(/\b(?:week|wk|module|unit|lesson|chapter|session|topic|part)\s*#?\s*\d{1,2}\b/i)
+  return (unit ? `${unit[0]} – ${own}` : own).slice(0, 120)
 }
 
 /** Linked instruction documents read per grounding run (each is one fetch; never a crawl). */
@@ -1228,8 +1278,17 @@ async function expandInPageNavigation(params: {
   wantTargets: (revealed: PortalScoutLink[]) => boolean
   signal: AbortSignal
   onLog?: (level: 'info' | 'warn', msg: string) => void
+  /** Replaces the cue-based ranking (course-wide prompts expand entries spread across the term) */
+  rank?: (entries: InPageNavEntry[], alreadyClicked: Set<string>) => InPageNavEntry[]
+  maxClicks?: number
+  /**
+   * Asked once, on the first listing: the entries to expand first, by meaning (relevance-ranker.ts),
+   * as lower-cased labels. Null/empty = the rule ranking decides every click.
+   */
+  prefer?: (entries: InPageNavEntry[]) => Promise<string[] | null>
 }): Promise<PortalScoutLink[]> {
-  const { tab, baselineLinks, cues, assignmentTitle, wantTargets, signal, onLog } = params
+  const { tab, baselineLinks, cues, assignmentTitle, wantTargets, signal, onLog, rank, prefer } = params
+  const maxClicks = params.maxClicks ?? MAX_IN_PAGE_NAV_CLICKS
   const knownHrefs = new Set(baselineLinks.map((l) => l.href.split('#')[0]))
   const clicked = new Set<string>()
   // Content trees restore the last-viewed module on load, so material links may already be on the
@@ -1242,8 +1301,9 @@ async function expandInPageNavigation(params: {
   if (wantTargets(revealed)) return revealed
   let previousEntryTexts: Set<string> | null = null
   let childTexts: Set<string> | undefined
+  let preferred: string[] | null | undefined
 
-  for (let i = 0; i < MAX_IN_PAGE_NAV_CLICKS && !signal.aborted; i++) {
+  for (let i = 0; i < maxClicks && !signal.aborted; i++) {
     let entries: InPageNavEntry[] = []
     try {
       const raw = await executeInLockedTab(tab, buildInPageNavEntriesScript())
@@ -1257,7 +1317,17 @@ async function expandInPageNavigation(params: {
     }
     previousEntryTexts = new Set(entries.map((e) => e.text.toLowerCase()))
 
-    const ranked = rankInPageNavEntries(entries, cues, assignmentTitle, clicked, childTexts)
+    if (preferred === undefined && prefer && entries.length > 0) {
+      preferred = await prefer(entries).catch(() => null)
+    }
+    const preferredNext = (preferred || [])
+      .map((k) => entries.find((e) => e.text.replace(/\s+/g, ' ').trim().toLowerCase() === k))
+      .find((e): e is InPageNavEntry => Boolean(e) && !clicked.has((e as InPageNavEntry).text.toLowerCase()))
+    const ranked = preferredNext
+      ? [preferredNext]
+      : rank
+        ? rank(entries, clicked)
+        : rankInPageNavEntries(entries, cues, assignmentTitle, clicked, childTexts)
     if (ranked.length === 0) break
     const pick = ranked[0]
     clicked.add(pick.text.toLowerCase())
@@ -1357,6 +1427,8 @@ export async function gatherReactiveCourseContext(params: {
   readScannedDocument?: ScannedDocumentReader
   /** Fallback when rule-based lookup finds nothing readable: AI-guided, read-only course navigation */
   aiNavigator?: AiCourseNavigator
+  /** Chooses what to open and what to send by meaning (relevance-ranker.ts); omitted = rules only */
+  relevanceRanker?: RelevanceRanker
 }): Promise<ReactiveGroundingResult> {
   const {
     tabTarget,
@@ -1372,7 +1444,8 @@ export async function gatherReactiveCourseContext(params: {
     signal,
     onLog,
     readScannedDocument,
-    aiNavigator
+    aiNavigator,
+    relevanceRanker
   } = params
   // Syllabus + up to 2 readings may need page reading (scans / undecodable fonts) on the free key
   const ocrBudget = { remaining: isDeliverable ? 3 : 2 }
@@ -1380,6 +1453,10 @@ export async function gatherReactiveCourseContext(params: {
     readScannedDocument ? { reader: readScannedDocument, title, signal, budget: ocrBudget, onLog } : undefined
 
   const queryText = `${assignmentTitle} ${pageText.slice(0, 2000)}`.trim()
+  // At most one ranking call for what to open and one for what to send (relevance-ranker.ts)
+  const rankBudget: RankingBudget = { remaining: relevanceRanker ? MAX_RANKING_CALLS_PER_RUN : 0 }
+  const savedSources = (): CourseContextSnippet[] =>
+    store.listForCourse(courseName).filter((sn) => !isLowSubstanceSnippet(sn))
 
   if (signal.aborted) {
     return { block: '', sources: [], fetchedCount: 0 }
@@ -1394,6 +1471,14 @@ export async function gatherReactiveCourseContext(params: {
     links: pageLinks,
     isDeliverable
   })
+
+  // A prompt about the whole course ("biggest takeaway from this course") always needs course material,
+  // and needs it spread across the term — not whichever pages share its words.
+  const scope = detectCourseWideScope(`${assignmentTitle}\n${pageText.slice(0, 4000)}`)
+  if (scope.courseWide && !need.needed && !isSelfContainedPlatform(pageUrl)) {
+    need.needed = true
+    need.reason = 'Course grounding triggered by a whole-course prompt'
+  }
 
   // Drop calendar/event stubs and sub-floor fragments cached by older builds so they can never
   // satisfy grounding (and silently suppress the real Content/Modules lookup).
@@ -1415,6 +1500,7 @@ export async function gatherReactiveCourseContext(params: {
   }
 
   onLog?.('info', `[Grounding] ${need.reason} (cues: ${need.cues.slice(0, 4).join(', ') || 'none'})`)
+  const courseWide = scope.courseWide && need.needed
   let fetchedCount = 0
   let tabReloaded = false
 
@@ -1463,17 +1549,36 @@ export async function gatherReactiveCourseContext(params: {
       .map((sn) => sn.title)
   )
 
+  // Whole-course prompt: the syllabus and to-do lists are not enough — it needs lecture/reading
+  // content from several units of the term (portal/course-span.ts).
+  const span: CourseSpanCoverage | null = courseWide
+    ? assessCourseSpanCoverage(store.listForCourse(courseName).filter((sn) => !isLowSubstanceSnippet(sn)))
+    : null
+  const courseSpanShort = Boolean(span && !span.sufficient)
+  const hasCourseUrl = Boolean(courseUrl && /^https?:\/\//i.test(courseUrl))
+
   // A deliverable (project/paper/deck) needs real breadth: one cached video or page must not stand
   // in for the whole course, so require >= 2 substantive sources before skipping the course lookup.
   const needsTier2 =
     !signal.aborted &&
-    Boolean(courseUrl && /^https?:\/\//i.test(courseUrl)) &&
-    (need.cues.length > 0 || Boolean(isDeliverable)) &&
-    (isDeliverable
-      ? afterTier1.block.length < 1800 || afterTier1.sources.length < 2 || missingReferenced.length > 0
-      : afterTier1.block.length < 900 || (fetchedCount === 0 && afterTier1.sources.length === 0))
+    hasCourseUrl &&
+    (courseSpanShort ||
+      ((need.cues.length > 0 || Boolean(isDeliverable)) &&
+        (isDeliverable
+          ? afterTier1.block.length < 1800 || afterTier1.sources.length < 2 || missingReferenced.length > 0
+          : afterTier1.block.length < 900 || (fetchedCount === 0 && afterTier1.sources.length === 0))))
 
-  if (!needsTier2 && !signal.aborted) {
+  if (span) {
+    onLog?.(
+      'info',
+      `[Grounding] Prompt covers the whole course ("${scope.phrase}"): ${span.reason}${
+        courseSpanShort ? (hasCourseUrl ? ' — looking up lectures/readings across the term' : ' — no course link to look up more') : ''
+      }`
+    )
+  }
+  if (span && !courseSpanShort) {
+    // covered: the course-span context below spreads the saved material
+  } else if (!needsTier2 && !signal.aborted) {
     onLog?.(
       'info',
       `[Grounding] Using ${afterTier1.sources.length} saved course source(s) (${afterTier1.sources
@@ -1487,7 +1592,79 @@ export async function gatherReactiveCourseContext(params: {
 
   // Tier 2 (targeted 1-2 hop lookup in a temporary tab; assignment tab stays untouched)
   if (needsTier2 && courseUrl) {
-    const tier2Limit = isDeliverable ? MAX_TIER2_TARGETS_DELIVERABLE : MAX_TIER2_TARGETS
+    const tier2Limit = courseSpanShort
+      ? MAX_COURSE_SPAN_TARGETS
+      : isDeliverable
+        ? MAX_TIER2_TARGETS_DELIVERABLE
+        : MAX_TIER2_TARGETS
+    const coveredUnits = span?.units ?? []
+    // A thin lecture page saved earlier may be opened again in course-span mode: the deck or reading
+    // it links is the week's real material (course-span.ts THIN_LECTURE_CHARS)
+    const isCached = (href: string): boolean => {
+      const saved = store.findBySourceUrl(courseName, href)
+      return Boolean(saved) && !(courseSpanShort && saved && isThinLectureShell(saved))
+    }
+    // Course-wide prompts pick lecture/reading pages spread across uncovered units; others match cues
+    type Tier2Target = { link: PortalScoutLink; score: number; kind: CourseContextSourceKind }
+    const selectTargets = (links: PortalScoutLink[], fromUrl: string, selfUrls: string[], limit: number): Tier2Target[] =>
+      courseSpanShort
+        ? selectCourseSpanLinks({ links, pageUrl: fromUrl, coveredUnits, isCached, limit, selfUrls })
+        : selectCueMatchingLinks(links, need.cues, assignmentTitle, pageUrl, courseName, store, limit, selfUrls)
+    // Wider pool of rule-approved material links seen on the way, for the ranker's final pick: cue
+    // matches plus content links that share no words with the prompt (rules would never pick those).
+    const linkPool = new Map<string, Tier2Target>()
+    const addToPool = (targets: Tier2Target[]): void => {
+      for (const t of targets) {
+        const key = t.link.href.split('#')[0]
+        if (!linkPool.has(key)) linkPool.set(key, t)
+      }
+    }
+    const pickTargets = (links: PortalScoutLink[], fromUrl: string, selfUrls: string[] = []): Tier2Target[] => {
+      if (rankBudget.remaining > 0) {
+        addToPool(selectTargets(links, fromUrl, selfUrls, MAX_RANKED_LINK_POOL))
+        if (!courseSpanShort) {
+          addToPool(selectCourseSpanLinks({ links, pageUrl: fromUrl, coveredUnits: [], isCached, limit: MAX_RANKED_LINK_POOL, selfUrls }))
+        }
+      }
+      return selectTargets(links, fromUrl, selfUrls, tier2Limit)
+    }
+    // Ranker for a table of contents: which sections to expand, by meaning; once per run
+    let navRankingAsked = false
+    const preferNavEntries = async (entries: InPageNavEntry[]): Promise<string[] | null> => {
+      const candidates = navEntryCandidates(entries, courseWide)
+      if (candidates.length < 2) return null
+      navRankingAsked = true
+      const choice = await askRelevanceRanker(
+        relevanceRanker,
+        {
+          purpose: 'open',
+          assignmentTitle,
+          prompt: pageText,
+          courseWide,
+          courseOutline: courseOutlineFrom(savedSources()),
+          candidates,
+          want: courseWide ? Math.min(candidates.length, COURSE_WIDE_RANK_DEPTH) : tier2Limit,
+          signal
+        },
+        rankBudget,
+        onLog
+      )
+      if (!choice) return null
+      if (courseWide) {
+        const labelOf = (id: string): string => candidates.find((c) => c.id === id)?.label || id
+        choice.ids = spreadAcrossTerm(choice.ids, candidates.map((c) => c.id), (id) => unitNumberOf(labelOf(id)), tier2Limit)
+      }
+      const labels = choice.ids.map((id) => candidates.find((c) => c.id === id)?.label || id)
+      onLog?.(
+        'info',
+        `[Relevance] Sections to open: ${labels.map((l) => `"${l.slice(0, 50)}"`).join(', ')}${choice.reason ? ` — ${choice.reason}` : ''}`
+      )
+      return choice.ids
+    }
+    // Course-span lookups keep going past the home page unless it already offers a real spread
+    const wantMore = (n: number): boolean => (courseSpanShort ? n < 2 : n === 0)
+    // Course-span: each lecture page links its deck — read one per week picked
+    const linkedDocLimit = courseSpanShort ? MAX_COURSE_SPAN_TARGETS : MAX_LINKED_DOCS
     let tempTab: BrowserTabTarget | null = null
     const linkedDocQueue: LinkedDocCandidate[] = []
     const linkedDocSeen = new Set<string>()
@@ -1508,20 +1685,12 @@ export async function gatherReactiveCourseContext(params: {
         }
 
         if (scout && !scout.hasPasswordInput && !signal.aborted) {
-          let chosen = selectCueMatchingLinks(
-            scout.links,
-            need.cues,
-            assignmentTitle,
-            pageUrl,
-            courseName,
-            store,
-            tier2Limit,
-            [courseUrl, scout.url || '']
-          )
+          let chosen = pickTargets(scout.links, scout.url || courseUrl, [courseUrl, scout.url || ''])
 
           // If course home didn't list cue-matching materials directly, follow at most 1 index tab
           // (Modules/Content/Syllabus), then at most 1 further module/unit folder hop inside it.
-          if (chosen.length === 0 && !signal.aborted) {
+          if (wantMore(chosen.length) && !signal.aborted) {
+            const fromHome = chosen
             const indexLink = findCourseIndexLink(scout.links, scout.url || courseUrl)
             if (indexLink) {
               onLog?.(
@@ -1538,16 +1707,11 @@ export async function gatherReactiveCourseContext(params: {
                     const parsedIndex = JSON.parse(rawIndexScout) as PortalScoutSnapshot
                     if (!parsedIndex.hasPasswordInput) {
                       indexScout = parsedIndex
-                      chosen = selectCueMatchingLinks(
-                        indexScout.links,
-                        need.cues,
-                        assignmentTitle,
-                        pageUrl,
-                        courseName,
-                        store,
-                        tier2Limit,
-                        [tempTab?.url || '', indexLink.href, parsedIndex.url || '']
-                      )
+                      chosen = pickTargets(indexScout.links, parsedIndex.url || indexLink.href, [
+                        tempTab?.url || '',
+                        indexLink.href,
+                        parsedIndex.url || ''
+                      ])
                     }
                   }
                 } catch {
@@ -1558,7 +1722,26 @@ export async function gatherReactiveCourseContext(params: {
                 // entries are javascript:/onclick anchors with no href, so click the most relevant
                 // ones (syllabus, readings, cue-matching modules; max 4 clicks) and collect the
                 // topic links each reveals.
-                if (chosen.length === 0 && indexScout && !signal.aborted && tempTab) {
+                if (wantMore(chosen.length) && indexScout && !signal.aborted && tempTab && courseSpanShort) {
+                  // Whole-course prompt on a script-driven table of contents: expand unit folders
+                  // spread across the term (bounded clicks) and take the lecture/reading in each.
+                  const tocUrl = tempTab.url || indexLink.href
+                  const revealed = await expandInPageNavigation({
+                    tab: tempTab,
+                    baselineLinks: indexScout.links,
+                    cues: need.cues,
+                    assignmentTitle,
+                    // Enough when the picks cover enough distinct weeks (unnumbered filler doesn't count)
+                    wantTargets: (r) => pickTargets(r, tocUrl).filter((t) => unitNumberOf(t.link.text) !== null).length >= tier2Limit,
+                    signal,
+                    onLog,
+                    rank: createCourseSpanNavPlanner<InPageNavEntry>(coveredUnits, tier2Limit),
+                    prefer: relevanceRanker ? preferNavEntries : undefined,
+                    // A planned week may hold no lecture: allow a couple of extra clicks to fill it
+                    maxClicks: MAX_IN_PAGE_NAV_CLICKS + 2
+                  })
+                  if (revealed.length > 0) chosen = pickTargets(revealed, tocUrl)
+                } else if (chosen.length === 0 && indexScout && !signal.aborted && tempTab) {
                   const revealed = await expandInPageNavigation({
                     tab: tempTab,
                     baselineLinks: indexScout.links,
@@ -1568,7 +1751,8 @@ export async function gatherReactiveCourseContext(params: {
                       selectRevealedTopicLinks(r, tempTab?.url || indexLink.href, courseName, store, tier2Limit)
                         .length >= tier2Limit,
                     signal,
-                    onLog
+                    onLog,
+                    prefer: relevanceRanker ? preferNavEntries : undefined
                   })
                   if (revealed.length > 0) {
                     const cueMatched = selectCueMatchingLinks(revealed, need.cues, assignmentTitle, pageUrl, courseName, store, tier2Limit)
@@ -1594,11 +1778,52 @@ export async function gatherReactiveCourseContext(params: {
                   }
                 }
 
+                // Whole-course prompt on an index of unit FOLDERS with real links ("Week 3",
+                // "Module 5"): open up to 3 folders spread across the term and take the best
+                // lecture/reading inside each (one navigation per folder, never a crawl).
+                if (courseSpanShort && chosen.length < tier2Limit && indexScout && !signal.aborted && tempTab) {
+                  const folderEntries = indexScout.links
+                    .filter((l) => /^https?:\/\//i.test(l.href || '') && !isCached(l.href))
+                    .map((l) => ({ ...l, text: (l.text || '').trim() }))
+                  const haveUnits = new Set<number>([...coveredUnits])
+                  for (const c of chosen) {
+                    const u = unitNumberOf(c.link.text)
+                    if (u !== null) haveUnits.add(u)
+                  }
+                  const folders = rankCourseSpanNavEntries(folderEntries, haveUnits, new Set(), Math.min(3, tier2Limit - chosen.length))
+                  const fromFolders: typeof chosen = []
+                  for (const folder of folders) {
+                    if (signal.aborted || !tempTab) break
+                    onLog?.('info', `[Grounding] Tier 2 opening unit folder "${folder.text}" (${redactUrlForTrace(folder.href)})`)
+                    const folderTab = await navigateBrowserTabAndWait(tempTab, folder.href, signal, 10_000)
+                    if (!folderTab || signal.aborted) continue
+                    tempTab = folderTab
+                    try {
+                      const rawFolderScout = await executeInLockedTab(tempTab, buildPortalScoutScript())
+                      if (!rawFolderScout) continue
+                      const folderScout = JSON.parse(rawFolderScout) as PortalScoutSnapshot
+                      if (folderScout.hasPasswordInput) continue
+                      const inFolder = selectCourseSpanLinks({
+                        links: folderScout.links,
+                        pageUrl: folderScout.url || folder.href,
+                        coveredUnits: [],
+                        isCached,
+                        limit: 1,
+                        selfUrls: [folder.href]
+                      })
+                      fromFolders.push(...inFolder)
+                    } catch {
+                      // Ignore scout parse errors on a unit folder
+                    }
+                  }
+                  chosen = [...chosen, ...fromFolders]
+                }
+
                 // Second hop: the Content/Modules index often lists module/unit FOLDERS (e.g.
                 // "Final Project", "Module 4", "Syllabus & Info"), not direct readings. Open the
                 // single best-matching folder (max 1 extra hop) and re-scout for the real lesson
                 // pages / PDFs / PPTX / DOCX inside it.
-                if (chosen.length === 0 && indexScout && !signal.aborted && tempTab) {
+                if (chosen.length === 0 && !courseSpanShort && indexScout && !signal.aborted && tempTab) {
                   const folderLink = findBestModuleFolderLink(
                     indexScout.links,
                     need.cues,
@@ -1638,6 +1863,16 @@ export async function gatherReactiveCourseContext(params: {
                   }
                 }
               }
+            }
+            // Course-span: keep what the home page offered alongside what the index added
+            if (courseSpanShort && fromHome.length > 0) {
+              const seenHref = new Set<string>()
+              chosen = [...fromHome, ...chosen].filter((c) => {
+                const key = c.link.href.split('#')[0]
+                if (seenHref.has(key)) return false
+                seenHref.add(key)
+                return true
+              })
             }
           }
 
@@ -1688,6 +1923,9 @@ export async function gatherReactiveCourseContext(params: {
               if (pageData.hasPassword) return
               linkedDocQueue.push(
                 ...pickLinkedInstructionDocs(pageData.docLinks || [], target.link.href, pageData.documentUrl)
+                  // Course-span: one document per lecture page, so every picked week gets its deck
+                  .slice(0, courseSpanShort ? 1 : MAX_LINKED_DOCS)
+                  .map((d) => ({ ...d, parentTitle: target.link.text }))
               )
 
               let finalKind: CourseContextSourceKind = target.kind
@@ -1787,20 +2025,59 @@ export async function gatherReactiveCourseContext(params: {
           // Read the documents the visited pages link to for the work's details (instructions doc,
           // rubric, assignment sheet) — at most MAX_LINKED_DOCS per run, never a crawl.
           const readLinkedDocs = async (): Promise<void> => {
-            while (linkedDocQueue.length > 0 && linkedDocsTried < MAX_LINKED_DOCS && !signal.aborted && tempTab) {
+            while (linkedDocQueue.length > 0 && linkedDocsTried < linkedDocLimit && !signal.aborted && tempTab) {
               const doc = linkedDocQueue.shift()!
               if (linkedDocSeen.has(doc.href) || store.findBySourceUrl(courseName, doc.href)) continue
               linkedDocSeen.add(doc.href)
               linkedDocsTried++
-              const label = doc.text || 'Linked document'
+              const label = linkedDocTitle(doc.text, doc.parentTitle)
               const got = await fetchAttachmentInTab(tempTab, doc.href, ocrFor(label))
               if (got && got.text.length >= 100) {
                 const kind = classifyAttachmentKind(label, doc.href, '')
-                store.upsertSnippet({ courseName, title: label.slice(0, 120), sourceKind: kind, sourceUrl: doc.href, excerpt: got.text })
+                store.upsertSnippet({ courseName, title: label, sourceKind: kind, sourceUrl: doc.href, excerpt: got.text })
                 fetchedCount++
                 onLog?.('info', `[Grounding] Read linked ${kind} "${label.slice(0, 60)}" (${got.text.length} chars) from ${redactUrlForTrace(doc.href)}`)
               } else {
                 onLog?.('warn', `[Grounding] Couldn't read linked document "${label.slice(0, 60)}" (${redactUrlForTrace(doc.href)}): ${lastAttachmentFetchFailure || 'too little text'}`)
+              }
+            }
+          }
+
+          // Ranker's final pick among everything the rules allowed, when it hasn't already chosen
+          // the sections (one "what to open" call per run)
+          if (!navRankingAsked && relevanceRanker && !signal.aborted) {
+            addToPool(chosen)
+            const poolList = [...linkPool.values()]
+            if (poolList.length > Math.min(chosen.length, tier2Limit) || (poolList.length >= 2 && chosen.length === 0)) {
+              const choice = await askRelevanceRanker(
+                relevanceRanker,
+                {
+                  purpose: 'open',
+                  assignmentTitle,
+                  prompt: pageText,
+                  courseWide,
+                  courseOutline: courseOutlineFrom(savedSources()),
+                  candidates: poolList.map((t) => ({
+                    id: t.link.href.split('#')[0],
+                    label: t.link.text,
+                    detail: t.link.context
+                  })),
+                  want: courseWide ? Math.min(poolList.length, COURSE_WIDE_RANK_DEPTH) : tier2Limit,
+                  signal
+                },
+                rankBudget,
+                onLog
+              )
+              if (choice) {
+                const byId = new Map(poolList.map((t) => [t.link.href.split('#')[0], t] as const))
+                const ids = courseWide
+                  ? spreadAcrossTerm(choice.ids, [...byId.keys()], (id) => unitNumberOf(byId.get(id)?.link.text || ''), tier2Limit)
+                  : choice.ids
+                chosen = mergeRanked(chosen, byId, ids, tier2Limit, true)
+                onLog?.(
+                  'info',
+                  `[Relevance] Pages to read: ${chosen.map((c) => `"${c.link.text.slice(0, 50)}"`).join(', ')}${choice.reason ? ` — ${choice.reason}` : ''}`
+                )
               }
             }
           }
@@ -1897,10 +2174,79 @@ export async function gatherReactiveCourseContext(params: {
     }
   }
 
-  const finalContext = store.retrieveRelevantContext(courseName, queryText, 8500)
+  const finalContext =
+    (await choosePackageByMeaning({
+      ranker: relevanceRanker,
+      budget: rankBudget,
+      saved: savedSources(),
+      courseWide,
+      courseName,
+      assignmentTitle,
+      pageText,
+      store,
+      signal,
+      onLog
+    })) ??
+    (courseWide
+      ? store.retrieveCourseSpanContext(courseName, 8500)
+      : store.retrieveRelevantContext(courseName, queryText, 8500))
   return {
     ...finalContext,
     fetchedCount,
-    tabReloaded
+    tabReloaded,
+    courseWide
   }
+}
+
+/**
+ * Which saved sources reach the writer, chosen by meaning (relevance-ranker.ts). Null = keep the rule
+ * selection (no ranker, nothing to choose between, or the call failed).
+ */
+async function choosePackageByMeaning(p: {
+  ranker?: RelevanceRanker
+  budget: RankingBudget
+  saved: CourseContextSnippet[]
+  courseWide: boolean
+  courseName: string
+  assignmentTitle: string
+  pageText: string
+  store: CourseContextStore
+  signal: AbortSignal
+  onLog?: (level: 'info' | 'warn', msg: string) => void
+}): Promise<{ block: string; sources: Array<{ title: string; sourceKind: string }> } | null> {
+  if (!p.ranker || p.budget.remaining <= 0 || p.signal.aborted) return null
+  const pool = packageCandidates(p.saved, p.courseWide)
+  if (pool.length < 2) return null
+  const want = p.courseWide ? 5 : 4
+  const choice = await askRelevanceRanker(
+    p.ranker,
+    {
+      purpose: 'package',
+      assignmentTitle: p.assignmentTitle,
+      prompt: p.pageText,
+      courseWide: p.courseWide,
+      courseOutline: courseOutlineFrom(p.saved),
+      candidates: pool.map(packageCandidateView),
+      want: p.courseWide ? Math.min(pool.length, COURSE_WIDE_RANK_DEPTH) : want,
+      signal: p.signal
+    },
+    p.budget,
+    p.onLog
+  )
+  if (!choice) return null
+  const byId = new Map(pool.map((s) => [s.id, s] as const))
+  const ranked = mergeRanked<CourseContextSnippet>([], byId, choice.ids, pool.length, false)
+  // Whole-course: best from each part of the term first, then the model's order
+  const chosen = p.courseWide
+    ? spreadAcrossTerm(ranked, pool, (s) => unitNumberOf(s.title), want, (s) => s.excerpt.length)
+    : ranked.slice(0, want)
+  if (chosen.length === 0) return null
+  const ordered = orderChosenPackage(chosen, p.saved, p.courseWide)
+  p.onLog?.(
+    'info',
+    `[Relevance] Sources for the writer (${chosen.length} of ${pool.length} saved): ${chosen
+      .map((s) => `"${s.title.slice(0, 50)}"`)
+      .join(', ')}${choice.reason ? ` — ${choice.reason}` : ''}`
+  )
+  return p.store.contextFromSnippets(p.courseName, ordered, 8500, p.courseWide)
 }
