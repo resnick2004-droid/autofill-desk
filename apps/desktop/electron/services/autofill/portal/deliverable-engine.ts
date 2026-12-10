@@ -1,7 +1,8 @@
-import { mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { deflateRawSync } from 'zlib'
+import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
 import { Type, type Schema } from '@google/genai'
 import type {
   PortalDeliverableKind,
@@ -11,10 +12,13 @@ import type {
 } from '@copilot/shared'
 import type { DomPageSnapshot } from '../browser/types'
 import { parseSolverJsonWithRepair } from '../calc-engine'
-import { detectProviderFromKey, generateStructuredJson } from '../llm-router'
+import { detectOpenWritingTask } from './open-writing'
+import { detectProviderFromKey, generateStructuredJson, type LlmJsonRequest } from '../llm-router'
 import { isMockSolverEnabled } from '../mock-solver'
 import {
   computeRateLimitWaitMs,
+  transientRetryDelayMs,
+  MAX_TRANSIENT_RETRIES,
   isRateLimitError,
   isTransientOverload,
   waitWithCountdown
@@ -38,7 +42,24 @@ export interface WorkLaneClassification {
   studentPartHint: string
 }
 
-export type DeliverableSlideLayout = 'bullets' | 'two-column' | 'callout' | 'table'
+export type DeliverableSlideLayout =
+  | 'bullets'
+  | 'two-column'
+  | 'callout'
+  | 'table'
+  | 'metrics'
+  | 'process'
+
+export interface DeliverableMetricCard {
+  value: string
+  label: string
+  detail?: string
+}
+
+export interface DeliverableProcessStep {
+  stepTitle: string
+  detail: string
+}
 
 export interface DeliverableSlideSpec {
   heading: string
@@ -49,6 +70,16 @@ export interface DeliverableSlideSpec {
   callout?: string
   rightColumn?: string[]
   tableRows?: string[][]
+  /** Dynamic, slide-specific heading for the left column (never a hardcoded template label). */
+  leftHeading?: string
+  /** Dynamic, slide-specific heading for the right column (never a hardcoded template label). */
+  rightHeading?: string
+  /** Dynamic, slide-specific heading for the hero callout banner (never a hardcoded template label). */
+  calloutHeading?: string
+  /** 2-3 concrete KPI / big-stat cards for `layout: 'metrics'`. */
+  metrics?: DeliverableMetricCard[]
+  /** 3-4 numbered horizontal flow steps for `layout: 'process'`. */
+  steps?: DeliverableProcessStep[]
 }
 
 export interface DeliverableSectionSpec {
@@ -206,6 +237,50 @@ export function detectDeliverablePage(
     kind = 'paper'
   }
 
+  // A to-do list page (its progress checkboxes were already removed and are never ticked) whose
+  // task or entries describe a deck / paper / recording: build that deliverable from the task, the
+  // list's own entries and the course's materials instead of treating the page as a form.
+  if (
+    snapshot.selfTracking?.todoChecklist &&
+    actionableFields.length === 0 &&
+    !hasPerQuestionQuiz &&
+    (wantsSlides || wantsPaper || requiresRecording)
+  ) {
+    return {
+      isDeliverablePage: true,
+      kind,
+      hasFileUpload: hasFileInputInText,
+      hasOnlyCommentInputs: true,
+      requiresRecording,
+      isProctoredExam: false,
+      requiresProctoring: false,
+      reason: `Detected a to-do list for a ${kind} deliverable — its progress checkboxes are left untouched; building the deliverable instead.`
+    }
+  }
+
+  // An open-writing task named by the checklist item itself (discussion post, journal entry…) is not
+  // a recording/deck/paper deliverable just because the page chrome mentions one (e.g. a course
+  // menu's "Video Assignment" tool) — unless the item's own title/type asks for that deliverable.
+  const metaText = `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''}`
+  if (
+    !hasPerQuestionQuiz &&
+    detectOpenWritingTask({ title: meta?.titleHint || '', itemType: meta?.itemTypeHint }).isWriting &&
+    !RECORDING_RE.test(metaText) &&
+    !PRESENTATION_RE.test(metaText) &&
+    !PAPER_RE.test(metaText)
+  ) {
+    return {
+      isDeliverablePage: false,
+      kind,
+      hasFileUpload: hasFileInputInText,
+      hasOnlyCommentInputs,
+      requiresRecording: false,
+      isProctoredExam: false,
+      requiresProctoring: false,
+      reason: 'Open-writing task (written in a text box on the page, not a file deliverable).'
+    }
+  }
+
   const isVideoRecordingDeliverable =
     !hasPerQuestionQuiz && hasOnlyCommentInputs && kind === 'video-script' && requiresRecording
 
@@ -343,6 +418,11 @@ interface RenderedSlideSpec {
   callout?: string
   rightColumn?: string[]
   tableRows?: string[][]
+  leftHeading?: string
+  rightHeading?: string
+  calloutHeading?: string
+  metrics?: DeliverableMetricCard[]
+  steps?: DeliverableProcessStep[]
   isCover?: boolean
   isReferences?: boolean
 }
@@ -517,6 +597,126 @@ function pickBulletFontSize(items: string[], compact = false): number {
   return 1750
 }
 
+// ── Text fitting: shrink to fit the box instead of chopping the model's words ──────────────────
+
+const EMU_PER_PT = 12700
+
+interface TextFitOptions {
+  bold?: boolean
+  /** ALL-CAPS text renders ~20% wider. */
+  caps?: boolean
+  /** Line spacing in 1/1000 % (OOXML spcPct), e.g. 118000 = 118%. */
+  linePct?: number
+  /** Space before each paragraph after the first, in points. */
+  spcBefPts?: number
+  /** Left indent eaten by bullet markers, in EMU. */
+  indentEmu?: number
+}
+
+function wrappedLineCount(text: string, perLine: number): number {
+  const words = text.split(/\s+/).filter(Boolean)
+  if (words.length === 0) return 1
+  let lines = 1
+  let cur = 0
+  for (const w of words) {
+    let len = w.length
+    if (cur > 0 && cur + 1 + len <= perLine) {
+      cur += 1 + len
+      continue
+    }
+    if (cur > 0) lines++
+    while (len > perLine) {
+      lines++
+      len -= perLine
+    }
+    cur = len
+  }
+  return lines
+}
+
+/**
+ * Estimated height (pt) of paragraphs wrapped in a box. Calibri averages ~0.5em per character;
+ * the factors below are deliberately a little wide so estimates err toward fitting.
+ */
+function estimateTextHeightPt(paragraphs: string[], boxCx: number, sz: number, opts: TextFitOptions): number {
+  const pt = sz / 100
+  const charW = pt * (opts.caps ? 0.64 : opts.bold ? 0.55 : 0.51)
+  const usableW = Math.max(1, (boxCx - (opts.indentEmu ?? 0)) / EMU_PER_PT)
+  const perLine = Math.max(4, Math.floor(usableW / charW))
+  const lineH = pt * 1.2 * ((opts.linePct ?? 100000) / 100000)
+  const lines = paragraphs.reduce((n, p) => n + wrappedLineCount(p, perLine), 0)
+  return lines * lineH + Math.max(0, paragraphs.length - 1) * (opts.spcBefPts ?? 0)
+}
+
+/** Largest font size (hundredths of a pt, stepping down from baseSz to minSz) that fits the box. */
+export function fitFontSizeToBox(
+  paragraphs: string[],
+  boxCx: number,
+  boxCy: number,
+  baseSz: number,
+  minSz: number,
+  opts: TextFitOptions = {}
+): number {
+  const boxH = boxCy / EMU_PER_PT
+  for (let sz = baseSz; sz > minSz; sz -= 50) {
+    if (estimateTextHeightPt(paragraphs, boxCx, sz, opts) <= boxH) return sz
+  }
+  return minSz
+}
+
+/**
+ * Fits one piece of model text into a fixed box: shrink the font first; only if it still can't
+ * fit at minSz, end at a word boundary with "…" (never mid-word, never mid-citation silently —
+ * the output-integrity check reports any such cut).
+ */
+export function fitTextToBox(
+  text: string,
+  boxCx: number,
+  boxCy: number,
+  baseSz: number,
+  minSz: number,
+  opts: TextFitOptions = {}
+): { text: string; sz: number; cut: boolean } {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  const sz = fitFontSizeToBox([clean], boxCx, boxCy, baseSz, minSz, opts)
+  const boxH = boxCy / EMU_PER_PT
+  if (estimateTextHeightPt([clean], boxCx, sz, opts) <= boxH) return { text: clean, sz, cut: false }
+  const words = clean.split(' ')
+  let lo = 1
+  let hi = words.length - 1
+  let best = 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (estimateTextHeightPt([`${words.slice(0, mid).join(' ')}…`], boxCx, minSz, opts) <= boxH) {
+      best = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return { text: `${words.slice(0, best).join(' ').replace(/[\s,;:(–—-]+$/, '')}…`, sz: minSz, cut: true }
+}
+
+/** Shortens a single-line label (file names, footers) at a word boundary, never mid-word. */
+export function shortenAtWordBoundary(text: string, maxChars: number): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxChars) return clean
+  const cut = clean.slice(0, maxChars - 1)
+  const lastSpace = cut.lastIndexOf(' ')
+  return `${(lastSpace > maxChars * 0.5 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:(–—-]+$/, '')}…`
+}
+
+/** Bullet-list font size: the usual density-based size, reduced further if the list would overflow its box. */
+function fitBulletFontSize(items: string[], boxCx: number, boxCy: number, compact: boolean, spcBef: number): number {
+  const clean = items.map((b) => String(b || '').trim()).filter(Boolean)
+  const preferred = pickBulletFontSize(clean, compact)
+  return fitFontSizeToBox(clean.map((b) => `▸  ${b}`), boxCx, boxCy, preferred, 1000, {
+    linePct: 122000,
+    spcBefPts: spcBef / 100,
+    indentEmu: 240000
+  })
+}
+
 function buildTableGraphicFrameXml(
   id: number,
   x: number,
@@ -610,7 +810,12 @@ function buildCalloutBannerXml(
   const stripeBg = isNavy ? '38BDF8' : '2563EB'
   const labelHex = isNavy ? '38BDF8' : '1D4ED8'
   const bodyHex = isNavy ? 'F8FAFC' : '0F172A'
-  const bodySz = isNavy ? (text.length > 170 ? 1650 : 1850) : text.length > 170 ? 1300 : 1450
+  const preferredSz = isNavy ? (text.length > 170 ? 1650 : 1850) : text.length > 170 ? 1300 : 1450
+  // The label line takes ~15pt of the box; the body gets the rest and shrinks to fit it.
+  const bodySz = fitFontSizeToBox([text], cx - 310000, cy - 140000 - 190500, preferredSz, isNavy ? 1200 : 1000, {
+    bold: isNavy,
+    linePct: 118000
+  })
 
   return (
     buildRectShapeXml(nextId(), 'Callout Card', x, y, cx, cy, cardBg, {
@@ -626,7 +831,7 @@ function buildCalloutBannerXml(
       y + 70000,
       cx - 310000,
       cy - 140000,
-      buildPlainParaXml(label.toUpperCase(), {
+      buildPlainParaXml(shortenAtWordBoundary(label.toUpperCase(), 90), {
         sz: 1000,
         colorHex: labelHex,
         bold: true,
@@ -641,6 +846,316 @@ function buildCalloutBannerXml(
       { anchor: 'ctr', lIns: 45720, rIns: 45720, tIns: 22860, bIns: 22860 }
     )
   )
+}
+
+/**
+ * KPI / Big-Stat Highlight layout: 2-3 elevated white stat cards across the top half
+ * (each with a #0284C7 top accent strip, huge bold value, bold label, muted source caption),
+ * then a full-width analytical-takeaways card tying the numbers back to the thesis.
+ */
+function buildMetricsLayoutXml(
+  nextId: () => number,
+  metrics: DeliverableMetricCard[],
+  takeaways: string[],
+  leadText = ''
+): string {
+  const cards = metrics.slice(0, 3)
+  const n = Math.max(1, cards.length)
+  const zoneX = 685800
+  const zoneW = 10820400
+  const gap = 260000
+  const cardW = Math.round((zoneW - gap * (n - 1)) / n)
+  const rowY = 1560000
+  const cardH = 1980000
+  const shapes: string[] = []
+
+  cards.forEach((card, idx) => {
+    const x = zoneX + idx * (cardW + gap)
+    const textW = cardW - 240000
+    const value = fitTextToBox(String(card.value || ''), textW, 820000, 3400, 2000, { bold: true })
+    const label = fitTextToBox(String(card.label || ''), textW, 360000, 1300, 1000, { bold: true, linePct: 108000 })
+    const detail = card.detail?.trim() ? fitTextToBox(card.detail, textW, 420000, 1050, 800, { linePct: 106000 }) : null
+    shapes.push(
+      buildRectShapeXml(nextId(), `KPI Card ${idx + 1}`, x, rowY, cardW, cardH, 'FFFFFF', {
+        borderHex: 'CBD5E1',
+        borderW: 12700,
+        round: true
+      })
+    )
+    shapes.push(buildRectShapeXml(nextId(), `KPI Accent ${idx + 1}`, x, rowY, cardW, 66000, '0284C7'))
+    shapes.push(
+      buildTextBoxXml(
+        nextId(),
+        `KPI Value ${idx + 1}`,
+        x + 120000,
+        rowY + 300000,
+        cardW - 240000,
+        820000,
+        buildPlainParaXml(value.text, {
+          sz: value.sz,
+          colorHex: '0F172A',
+          bold: true,
+          algn: 'ctr'
+        }),
+        { anchor: 'ctr', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+      )
+    )
+    shapes.push(
+      buildTextBoxXml(
+        nextId(),
+        `KPI Label ${idx + 1}`,
+        x + 120000,
+        rowY + 1130000,
+        cardW - 240000,
+        360000,
+        buildPlainParaXml(label.text, {
+          sz: label.sz,
+          colorHex: '1E293B',
+          bold: true,
+          algn: 'ctr',
+          linePct: 108000
+        }),
+        { anchor: 'ctr', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+      )
+    )
+    if (detail) {
+      shapes.push(
+        buildTextBoxXml(
+          nextId(),
+          `KPI Detail ${idx + 1}`,
+          x + 120000,
+          rowY + 1500000,
+          cardW - 240000,
+          420000,
+          buildPlainParaXml(detail.text, {
+            sz: detail.sz,
+            colorHex: '64748B',
+            algn: 'ctr',
+            linePct: 106000
+          }),
+          { anchor: 't', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+        )
+      )
+    }
+  })
+
+  // Full-width analytical takeaways card tying the data back to the thesis
+  const takeawayY = 3760000
+  const takeawayH = 2360000
+  shapes.push(
+    buildRectShapeXml(nextId(), 'Takeaways Card', zoneX, takeawayY, zoneW, takeawayH, 'F1F5F9', {
+      borderHex: 'E2E8F0',
+      borderW: 12700,
+      round: true
+    })
+  )
+  shapes.push(buildRectShapeXml(nextId(), 'Takeaways Accent', zoneX, takeawayY, 95000, takeawayH, '1E293B'))
+  const takeawayItems = takeaways.map((t) => t.trim()).filter(Boolean)
+  const lead = leadText.trim()
+  // A callout on a metrics slide leads the takeaways card ("Heading: callout") — it used to be
+  // silently dropped (caught live by the output-integrity check, 2026-12-10).
+  const bodyCx = zoneW - 560000
+  const bodyCy = takeawayH - 460000
+  const takeawaySz = lead
+    ? fitFontSizeToBox([lead, ...takeawayItems.map((b) => `▸  ${b}`)], bodyCx, bodyCy, 1300, 950, {
+        linePct: 112000,
+        spcBefPts: 6,
+        indentEmu: 240000
+      })
+    : fitBulletFontSize(takeawayItems, bodyCx, bodyCy, true, 1100)
+  shapes.push(
+    buildTextBoxXml(
+      nextId(),
+      'Takeaways Body',
+      zoneX + 300000,
+      takeawayY + 230000,
+      bodyCx,
+      bodyCy,
+      (lead ? buildPlainParaXml(lead, { sz: takeawaySz, colorHex: '0F172A', bold: true, linePct: 112000 }) : '') +
+        (takeawayItems.length > 0 || !lead
+          ? buildBulletListXml(takeawayItems.length > 0 ? takeawayItems : [''], {
+              sz: takeawaySz,
+              colorHex: '1E293B',
+              markerHex: '0284C7',
+              spcBef: lead ? 600 : 1100
+            })
+          : ''),
+      { anchor: 'ctr', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+    )
+  )
+  return shapes.join('')
+}
+
+/**
+ * Numbered horizontal step/flow layout: 3-4 step cards side-by-side with bold number badges,
+ * sky top stripes, chevron connectors between cards, and an optional synthesis strip at the bottom.
+ */
+/**
+ * A light strip holding a slide's lead sentence (callout) and its bullet points, fitted to the box.
+ * Layouts whose main area is a table or step cards use it so the model's bullets are never dropped.
+ */
+/** A points strip's bold lead line: "Heading: callout" so neither is lost. */
+function leadWithHeading(callout?: string, heading?: string): string {
+  const c = (callout || '').trim()
+  const h = (heading || '').trim()
+  return c ? (h ? `${h}: ${c}` : c) : ''
+}
+
+function buildPointsStripXml(
+  nextId: () => number,
+  x: number,
+  y: number,
+  cx: number,
+  cy: number,
+  leadText: string,
+  bullets: string[]
+): string {
+  const boxCx = cx - 420000
+  const boxCy = cy - 160000
+  const sz = fitFontSizeToBox(
+    [...(leadText ? [leadText] : []), ...bullets.map((b) => `▸  ${b}`)],
+    boxCx,
+    boxCy,
+    1300,
+    950,
+    { linePct: 112000, spcBefPts: 3, indentEmu: 240000 }
+  )
+  return (
+    buildRectShapeXml(nextId(), 'Points Card', x, y, cx, cy, 'EFF6FF', { borderHex: 'BFDBFE', borderW: 12700, round: true }) +
+    buildRectShapeXml(nextId(), 'Points Stripe', x, y, 95000, cy, '2563EB') +
+    buildTextBoxXml(
+      nextId(),
+      'Points',
+      x + 300000,
+      y + 80000,
+      boxCx,
+      boxCy,
+      (leadText ? buildPlainParaXml(leadText, { sz, colorHex: '0F172A', bold: true, linePct: 112000 }) : '') +
+        (bullets.length > 0
+          ? buildBulletListXml(bullets, { sz, colorHex: '1E293B', markerHex: '2563EB', spcBef: 300, linePct: 112000 })
+          : ''),
+      { anchor: 'ctr', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+    )
+  )
+}
+
+function buildProcessLayoutXml(
+  nextId: () => number,
+  steps: DeliverableProcessStep[],
+  synthesis?: string,
+  bullets: string[] = [],
+  synthesisHeading?: string
+): string {
+  const cards = steps.slice(0, 4)
+  const n = Math.max(1, cards.length)
+  const zoneX = 685800
+  const zoneW = 10820400
+  const gap = 300000
+  const cardW = Math.round((zoneW - gap * (n - 1)) / n)
+  const points = bullets.map((b) => b.trim()).filter(Boolean)
+  const hasSynthesis = Boolean(synthesis?.trim()) || points.length > 0
+  const cardsY = 1620000
+  const cardsH = hasSynthesis ? 3340000 : 4420000
+  const shapes: string[] = []
+
+  cards.forEach((step, idx) => {
+    const x = zoneX + idx * (cardW + gap)
+    const stepTitle = fitTextToBox(String(step.stepTitle || ''), cardW - 240000, 640000, 1400, 1050, { bold: true, linePct: 108000 })
+    const stepDetail = fitTextToBox(String(step.detail || ''), cardW - 300000, cardsH - 1760000, 1150, 850, { linePct: 118000 })
+    shapes.push(
+      buildRectShapeXml(nextId(), `Step Card ${idx + 1}`, x, cardsY, cardW, cardsH, 'FFFFFF', {
+        borderHex: 'E2E8F0',
+        borderW: 12700,
+        round: true
+      })
+    )
+    shapes.push(buildRectShapeXml(nextId(), `Step Stripe ${idx + 1}`, x, cardsY, cardW, 60000, '38BDF8'))
+    const badgeW = 560000
+    const badgeX = x + Math.round((cardW - badgeW) / 2)
+    const badgeY = cardsY + 230000
+    shapes.push(
+      buildRectShapeXml(nextId(), `Step Badge ${idx + 1}`, badgeX, badgeY, badgeW, badgeW, '0F172A', {
+        round: true
+      })
+    )
+    shapes.push(
+      buildTextBoxXml(
+        nextId(),
+        `Step Number ${idx + 1}`,
+        badgeX,
+        badgeY,
+        badgeW,
+        badgeW,
+        buildPlainParaXml(String(idx + 1).padStart(2, '0'), {
+          sz: 1800,
+          colorHex: 'FFFFFF',
+          bold: true,
+          algn: 'ctr'
+        }),
+        { anchor: 'ctr', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+      )
+    )
+    shapes.push(
+      buildTextBoxXml(
+        nextId(),
+        `Step Title ${idx + 1}`,
+        x + 120000,
+        cardsY + 920000,
+        cardW - 240000,
+        640000,
+        buildPlainParaXml(stepTitle.text, {
+          sz: stepTitle.sz,
+          colorHex: '0F172A',
+          bold: true,
+          algn: 'ctr',
+          linePct: 108000
+        }),
+        { anchor: 'ctr', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+      )
+    )
+    shapes.push(
+      buildTextBoxXml(
+        nextId(),
+        `Step Detail ${idx + 1}`,
+        x + 150000,
+        cardsY + 1600000,
+        cardW - 300000,
+        cardsH - 1760000,
+        buildPlainParaXml(stepDetail.text, {
+          sz: stepDetail.sz,
+          colorHex: '475569',
+          algn: 'ctr',
+          linePct: 118000
+        }),
+        { anchor: 't', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+      )
+    )
+    if (idx < n - 1) {
+      shapes.push(
+        buildTextBoxXml(
+          nextId(),
+          `Step Chevron ${idx + 1}`,
+          x + cardW,
+          cardsY + Math.round(cardsH / 2) - 320000,
+          gap,
+          640000,
+          buildPlainParaXml('›', { sz: 2800, colorHex: '94A3B8', bold: true, algn: 'ctr' }),
+          { anchor: 'ctr', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+        )
+      )
+    }
+  })
+
+  if (points.length > 0) {
+    // The model's bullets for a process slide sit with the synthesis (previously dropped —
+    // caught by the output-integrity check on a live run)
+    shapes.push(buildPointsStripXml(nextId, zoneX, 5160000, zoneW, 1000000, leadWithHeading(synthesis, synthesisHeading), points))
+  } else if (hasSynthesis && synthesis) {
+    shapes.push(
+      buildCalloutBannerXml(nextId, zoneX, 5160000, zoneW, 940000, synthesisHeading?.trim() || 'Synthesis', synthesis.trim(), 'light')
+    )
+  }
+  return shapes.join('')
 }
 
 function buildNotesSlideXml(notesText: string): string {
@@ -706,13 +1221,20 @@ function buildContentSlideXml(
       235000,
       10820400,
       280000,
-      buildPlainParaXml(kickerLabel, { sz: 1050, colorHex: '2563EB', bold: true }),
+      buildPlainParaXml(fitTextToBox(kickerLabel, 10820400, 280000, 1050, 800, { caps: true }).text, {
+        sz: fitTextToBox(kickerLabel, 10820400, 280000, 1050, 800, { caps: true }).sz,
+        colorHex: '2563EB',
+        bold: true
+      }),
       { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
     )
   )
 
   // Bold dark slate slide title
-  const titleSz = s.title.length > 56 ? 2300 : 2650
+  const titleSz = fitFontSizeToBox([s.title], 10820400, 740000, s.title.length > 56 ? 2300 : 2650, 1700, {
+    bold: true,
+    linePct: 110000
+  })
   shapes.push(
     buildTextBoxXml(
       nextId(),
@@ -734,8 +1256,16 @@ function buildContentSlideXml(
     Array.isArray(s.tableRows) &&
     s.tableRows.length >= 2 &&
     s.tableRows.some((r) => Array.isArray(r) && r.filter(Boolean).length >= 2)
-  const effectiveLayout: DeliverableSlideLayout =
-    s.layout === 'table' && !hasValidTable ? 'bullets' : s.layout
+  const hasValidMetrics =
+    Array.isArray(s.metrics) &&
+    s.metrics.some((m) => m && String(m.value || '').trim() && String(m.label || '').trim())
+  const hasValidSteps =
+    Array.isArray(s.steps) &&
+    s.steps.filter((st) => st && String(st.stepTitle || '').trim()).length >= 2
+  let effectiveLayout: DeliverableSlideLayout = s.layout
+  if (effectiveLayout === 'table' && !hasValidTable) effectiveLayout = 'bullets'
+  if (effectiveLayout === 'metrics' && !hasValidMetrics) effectiveLayout = 'bullets'
+  if (effectiveLayout === 'process' && !hasValidSteps) effectiveLayout = 'bullets'
 
   if (s.isReferences) {
     shapes.push(
@@ -745,7 +1275,10 @@ function buildContentSlideXml(
         round: true
       })
     )
-    const refSz = s.bullets.length >= 7 ? 1200 : 1350
+    const refSz = fitFontSizeToBox(s.bullets, 10420000, 4300000, s.bullets.length >= 7 ? 1200 : 1350, 900, {
+      linePct: 118000,
+      spcBefPts: 8
+    })
     const refParas = s.bullets
       .map((cite, idx) =>
         buildPlainParaXml(cite, {
@@ -761,21 +1294,34 @@ function buildContentSlideXml(
     )
   } else if (effectiveLayout === 'table' && s.tableRows) {
     const hasCallout = Boolean(s.callout?.trim())
-    const tableCy = hasCallout ? 3440000 : 4580000
-    shapes.push(buildTableGraphicFrameXml(nextId(), 685800, 1540000, 10820400, tableCy, s.tableRows))
-    if (hasCallout && s.callout) {
+    const tableBullets = s.bullets.map((b) => b.trim()).filter(Boolean)
+    if (tableBullets.length > 0) {
+      // The model's summary points for the table get a fitted strip under it (previously they
+      // were silently left off table slides — caught by the output-integrity check).
+      const stripCy = 1380000
+      const stripY = 6180000 - stripCy
+      const tableCy = stripY - 160000 - 1540000
+      shapes.push(buildTableGraphicFrameXml(nextId(), 685800, 1540000, 10820400, tableCy, s.tableRows))
       shapes.push(
-        buildCalloutBannerXml(
-          nextId,
-          685800,
-          5140000,
-          10820400,
-          1020000,
-          'Key Takeaway',
-          s.callout.trim(),
-          'light'
-        )
+        buildPointsStripXml(nextId, 685800, stripY, 10820400, stripCy, hasCallout ? leadWithHeading(s.callout, s.calloutHeading) : '', tableBullets)
       )
+    } else {
+      const tableCy = hasCallout ? 3440000 : 4580000
+      shapes.push(buildTableGraphicFrameXml(nextId(), 685800, 1540000, 10820400, tableCy, s.tableRows))
+      if (hasCallout && s.callout) {
+        shapes.push(
+          buildCalloutBannerXml(
+            nextId,
+            685800,
+            5140000,
+            10820400,
+            1020000,
+            s.calloutHeading?.trim() || 'Key Takeaway',
+            s.callout.trim(),
+            'light'
+          )
+        )
+      }
     }
   } else if (effectiveLayout === 'two-column') {
     const explicitRight = (s.rightColumn || []).map((x) => x.trim()).filter(Boolean)
@@ -788,36 +1334,56 @@ function buildContentSlideXml(
         ? explicitRight
         : s.bullets.slice(Math.ceil(s.bullets.length / 2))
 
+    // Dynamic, slide-specific column headings (NEVER hardcoded template labels).
+    // When omitted, render no boilerplate header and give the bullets the full card height.
+    const leftLabel = s.leftHeading?.trim()
+    const rightLabel = s.rightHeading?.trim()
+    // A callout (e.g. a required mission statement) gets its own banner under the columns when the
+    // right column already holds the model's own points — previously it was silently dropped.
+    const twoColCallout = explicitRight.length > 0 && s.callout?.trim() ? s.callout.trim() : ''
+    const bannerSpace = twoColCallout ? 1160000 : 0
+    const cardCy = 4640000 - bannerSpace
+    const leftBulletsY = leftLabel ? 2030000 : 1760000
+    const leftBulletsCy = (leftLabel ? 3960000 : 4230000) - bannerSpace
+    const rightBulletsY = rightLabel ? 2030000 : 1760000
+    const rightBulletsCy = (rightLabel ? 3960000 : 4230000) - bannerSpace
+
     // Left white card
     shapes.push(
-      buildRectShapeXml(nextId(), 'Left Column Card', 685800, 1520000, 5240000, 4640000, 'FFFFFF', {
+      buildRectShapeXml(nextId(), 'Left Column Card', 685800, 1520000, 5240000, cardCy, 'FFFFFF', {
         borderHex: 'E2E8F0',
         borderW: 12700,
         round: true
       })
     )
-    shapes.push(
-      buildTextBoxXml(
-        nextId(),
-        'Left Column Header',
-        880000,
-        1690000,
-        4850000,
-        300000,
-        buildPlainParaXml('CORE ANALYSIS', { sz: 1050, colorHex: '475569', bold: true }),
-        { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+    if (leftLabel) {
+      shapes.push(
+        buildTextBoxXml(
+          nextId(),
+          'Left Column Header',
+          880000,
+          1690000,
+          4850000,
+          300000,
+          buildPlainParaXml(fitTextToBox(leftLabel.toUpperCase(), 4850000, 300000, 1050, 800, { caps: true }).text, {
+            sz: fitTextToBox(leftLabel.toUpperCase(), 4850000, 300000, 1050, 800, { caps: true }).sz,
+            colorHex: '475569',
+            bold: true
+          }),
+          { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+        )
       )
-    )
+    }
     shapes.push(
       buildTextBoxXml(
         nextId(),
         'Left Column Bullets',
         880000,
-        2030000,
+        leftBulletsY,
         4850000,
-        3960000,
+        leftBulletsCy,
         buildBulletListXml(leftItems, {
-          sz: pickBulletFontSize(leftItems, true),
+          sz: fitBulletFontSize(leftItems, 4850000, leftBulletsCy, true, 1100),
           colorHex: '1E293B',
           markerHex: '2563EB',
           spcBef: 1100
@@ -828,36 +1394,42 @@ function buildContentSlideXml(
 
     // Right accented card (#EFF6FF with #3B82F6 left stripe)
     shapes.push(
-      buildRectShapeXml(nextId(), 'Right Column Card', 6266000, 1520000, 5240200, 4640000, 'EFF6FF', {
+      buildRectShapeXml(nextId(), 'Right Column Card', 6266000, 1520000, 5240200, cardCy, 'EFF6FF', {
         borderHex: 'BFDBFE',
         borderW: 12700,
         round: true
       })
     )
-    shapes.push(buildRectShapeXml(nextId(), 'Right Accent Stripe', 6266000, 1520000, 92000, 4640000, '3B82F6'))
-    shapes.push(
-      buildTextBoxXml(
-        nextId(),
-        'Right Column Header',
-        6520000,
-        1690000,
-        4780000,
-        300000,
-        buildPlainParaXml('EVIDENCE & IMPLICATIONS', { sz: 1050, colorHex: '1D4ED8', bold: true }),
-        { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+    shapes.push(buildRectShapeXml(nextId(), 'Right Accent Stripe', 6266000, 1520000, 92000, cardCy, '3B82F6'))
+    if (rightLabel) {
+      shapes.push(
+        buildTextBoxXml(
+          nextId(),
+          'Right Column Header',
+          6520000,
+          1690000,
+          4780000,
+          300000,
+          buildPlainParaXml(fitTextToBox(rightLabel.toUpperCase(), 4780000, 300000, 1050, 800, { caps: true }).text, {
+            sz: fitTextToBox(rightLabel.toUpperCase(), 4780000, 300000, 1050, 800, { caps: true }).sz,
+            colorHex: '1D4ED8',
+            bold: true
+          }),
+          { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
+        )
       )
-    )
+    }
     const rightBodyItems = rightItems.length > 0 ? rightItems : s.callout ? [s.callout] : []
     shapes.push(
       buildTextBoxXml(
         nextId(),
         'Right Column Bullets',
         6520000,
-        2030000,
+        rightBulletsY,
         4780000,
-        3960000,
+        rightBulletsCy,
         buildBulletListXml(rightBodyItems, {
-          sz: pickBulletFontSize(rightBodyItems, true),
+          sz: fitBulletFontSize(rightBodyItems, 4780000, rightBulletsCy, true, 1100),
           colorHex: '1E293B',
           markerHex: '1D4ED8',
           marker: '▪  ',
@@ -866,9 +1438,28 @@ function buildContentSlideXml(
         { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
       )
     )
+    if (twoColCallout) {
+      shapes.push(
+        buildCalloutBannerXml(
+          nextId,
+          685800,
+          1520000 + cardCy + 140000,
+          10820400,
+          1020000,
+          s.calloutHeading?.trim() || 'Key Takeaway',
+          twoColCallout,
+          'light'
+        )
+      )
+    }
+  } else if (effectiveLayout === 'metrics') {
+    shapes.push(buildMetricsLayoutXml(nextId, s.metrics || [], s.bullets, leadWithHeading(s.callout, s.calloutHeading)))
+  } else if (effectiveLayout === 'process') {
+    shapes.push(buildProcessLayoutXml(nextId, s.steps || [], s.callout, s.bullets, s.calloutHeading))
   } else if (effectiveLayout === 'callout') {
     const heroText = (s.callout || s.bullets[0] || s.title).trim()
     const supportingBullets = s.callout ? s.bullets : s.bullets.slice(1)
+    const calloutLabel = s.calloutHeading?.trim() || s.kicker?.trim() || 'Key Argument'
     shapes.push(
       buildCalloutBannerXml(
         nextId,
@@ -876,7 +1467,7 @@ function buildContentSlideXml(
         1520000,
         10820400,
         1620000,
-        'Core Thesis / Framework',
+        calloutLabel,
         heroText,
         'navy'
       )
@@ -897,7 +1488,7 @@ function buildContentSlideXml(
         10390000,
         2500000,
         buildBulletListXml(supportingBullets.length > 0 ? supportingBullets : s.bullets, {
-          sz: pickBulletFontSize(supportingBullets.length > 0 ? supportingBullets : s.bullets, true),
+          sz: fitBulletFontSize(supportingBullets.length > 0 ? supportingBullets : s.bullets, 10390000, 2500000, true, 900),
           colorHex: '1E293B',
           markerHex: '2563EB',
           spcBef: 900
@@ -925,7 +1516,7 @@ function buildContentSlideXml(
         10390000,
         cardCy - 360000,
         buildBulletListXml(s.bullets, {
-          sz: pickBulletFontSize(s.bullets, hasCallout),
+          sz: fitBulletFontSize(s.bullets, 10390000, cardCy - 360000, hasCallout, hasCallout ? 900 : 1200),
           colorHex: '1E293B',
           markerHex: '2563EB',
           spcBef: hasCallout ? 900 : 1200
@@ -941,7 +1532,7 @@ function buildContentSlideXml(
           5140000,
           10820400,
           1020000,
-          'Key Takeaway',
+          s.calloutHeading?.trim() || 'Key Takeaway',
           s.callout.trim(),
           'light'
         )
@@ -958,7 +1549,7 @@ function buildContentSlideXml(
       6350000,
       9100000,
       320000,
-      buildPlainParaXml(deckTitle.slice(0, 88), { sz: 950, colorHex: '64748B' }),
+      buildPlainParaXml(shortenAtWordBoundary(deckTitle, 110), { sz: 950, colorHex: '64748B' }),
       { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
     )
   )
@@ -997,8 +1588,14 @@ function buildContentSlideXml(
 
 function buildCoverSlideXml(bp: DeliverableBlueprint, totalSlides: number): string {
   const dateLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-  const titleSz = bp.title.length > 52 ? 3300 : 3900
-  const metaText = `${bp.subtitle || 'Academic Presentation'}  ·  ${totalSlides} Slides  ·  ${dateLabel}`
+  // Auto-scale the title across four tiers so even long titles never overflow the canvas.
+  const titleLen = bp.title.length
+  const tierSz = titleLen > 96 ? 2500 : titleLen > 64 ? 3000 : titleLen > 44 ? 3500 : 3900
+  const titleSz = fitFontSizeToBox([bp.title], 7900000, 1980000, tierSz, 2000, { bold: true, linePct: 110000 })
+  const subtitleText = bp.subtitle || 'Prepared Assignment Presentation'
+  const subtitleSz = fitFontSizeToBox([subtitleText], 7700000, 1180000, 1950, 1200, { linePct: 125000 })
+  // The subtitle already has its own line above; the footer carries only length and date.
+  const metaText = `${totalSlides} Slides  ·  ${dateLabel}`
 
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -1008,44 +1605,46 @@ function buildCoverSlideXml(bp: DeliverableBlueprint, totalSlides: number): stri
     `<p:spTree>` +
     `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
     `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
-    // Left teal/sky vertical accent bar (#38BDF8)
-    buildRectShapeXml(2, 'Left Accent Bar', 0, 0, 240000, 6858000, '38BDF8') +
+    // Right decorative tonal panel (#1E293B) layered behind the content
+    buildRectShapeXml(2, 'Right Panel', 9120000, 0, 3072000, 6858000, '1E293B') +
     // Subtle dark footer strip
-    buildRectShapeXml(3, 'Footer Strip', 240000, 5860000, 11952000, 998000, '1E293B') +
-    // Short horizontal accent rule above title
-    buildRectShapeXml(4, 'Accent Rule', 880000, 1540000, 1280000, 58000, '38BDF8') +
+    buildRectShapeXml(3, 'Footer Strip', 0, 5860000, 12192000, 998000, '1E293B') +
+    // Left teal/sky vertical accent bar (#38BDF8)
+    buildRectShapeXml(4, 'Left Accent Bar', 0, 0, 240000, 6858000, '38BDF8') +
+    // Short horizontal accent rule above title (#0EA5E9)
+    buildRectShapeXml(5, 'Accent Rule', 880000, 1560000, 1280000, 52000, '0EA5E9') +
     // Uppercase cover kicker
     buildTextBoxXml(
-      5,
+      6,
       'Cover Kicker',
       880000,
       1150000,
-      10400000,
+      7900000,
       320000,
       buildPlainParaXml('ACADEMIC PRESENTATION', { sz: 1200, colorHex: '38BDF8', bold: true }),
       { lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
     ) +
     // Large bold white title
     buildTextBoxXml(
-      6,
+      7,
       'Cover Title',
       880000,
-      1780000,
-      10400000,
-      1880000,
-      buildPlainParaXml(bp.title, { sz: titleSz, colorHex: 'F8FAFC', bold: true, linePct: 112000 }),
+      1800000,
+      7900000,
+      1980000,
+      buildPlainParaXml(bp.title, { sz: titleSz, colorHex: 'F8FAFC', bold: true, linePct: 110000 }),
       { anchor: 't', lIns: 0, rIns: 0, tIns: 0, bIns: 0 }
     ) +
     // Subtitle
     buildTextBoxXml(
-      7,
+      8,
       'Cover Subtitle',
       880000,
-      3820000,
-      10000000,
+      3900000,
+      7700000,
       1180000,
-      buildPlainParaXml(bp.subtitle || 'Prepared Assignment Presentation', {
-        sz: 1950,
+      buildPlainParaXml(subtitleText, {
+        sz: subtitleSz,
         colorHex: 'CBD5E1',
         linePct: 125000
       }),
@@ -1053,7 +1652,7 @@ function buildCoverSlideXml(bp: DeliverableBlueprint, totalSlides: number): stri
     ) +
     // Course / date metadata footer
     buildTextBoxXml(
-      8,
+      9,
       'Cover Metadata',
       880000,
       6120000,
@@ -1085,7 +1684,12 @@ export function buildPptxBuffer(bp: DeliverableBlueprint): Buffer {
       layout: s.layout || 'bullets',
       callout: s.callout,
       rightColumn: s.rightColumn,
-      tableRows: s.tableRows
+      tableRows: s.tableRows,
+      leftHeading: s.leftHeading,
+      rightHeading: s.rightHeading,
+      calloutHeading: s.calloutHeading,
+      metrics: s.metrics,
+      steps: s.steps
     }))
   ]
   if (bp.citations.length > 0) {
@@ -1498,14 +2102,22 @@ export function buildSpeakerScriptMarkdown(bp: DeliverableBlueprint): string {
   return lines.join('\n')
 }
 
-function sanitizeFileName(name: string): string {
+function cleanFileNameChars(name: string): string {
   return (
     name
       .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 72) || 'Assignment Deliverable'
   )
+}
+
+function sanitizeFileName(name: string): string {
+  const clean = cleanFileNameChars(name)
+  if (clean.length <= 72) return clean || 'Assignment Deliverable'
+  // End at a word boundary so names never stop mid-word ("…for Informal Wor - Slides.pptx")
+  const head = clean.slice(0, 72)
+  const lastSpace = head.lastIndexOf(' ')
+  return (lastSpace >= 36 ? head.slice(0, lastSpace) : head).replace(/[\s,;:(–—-]+$/, '') || 'Assignment Deliverable'
 }
 
 /**
@@ -1515,11 +2127,15 @@ function sanitizeFileName(name: string): string {
 export function writeDeliverableFiles(
   bp: DeliverableBlueprint,
   courseName: string,
-  baseDir?: string
+  baseDir?: string,
+  opts?: { exactFolderPath?: string; contextFindings?: IntegrityFinding[] }
 ): PortalDeliverableSummary {
-  const root = baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables')
-  const folderName = sanitizeFileName(`${courseName ? `${courseName} - ` : ''}${bp.title}`)
-  const folderPath = join(root, folderName)
+  const folderPath =
+    opts?.exactFolderPath ||
+    join(
+      baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables'),
+      sanitizeFileName(`${courseName ? `${courseName} - ` : ''}${bp.title}`)
+    )
   mkdirSync(folderPath, { recursive: true })
 
   const safeTitle = sanitizeFileName(bp.title)
@@ -1563,11 +2179,76 @@ export function writeDeliverableFiles(
     }
   }
 
+  // Persist a hidden blueprint so a finished deliverable can be refined in-app later with a
+  // one-line tweak (no re-run, no copy-paste). Intentionally NOT added to `files` so that
+  // summary.files stays strictly the .pptx/.docx/.md deliverables that tests & UI expect.
+  try {
+    writeFileSync(
+      join(folderPath, DELIVERABLE_BLUEPRINT_FILE),
+      JSON.stringify({ blueprint: bp, courseName, updatedAt: Date.now() }, null, 2),
+      'utf8'
+    )
+  } catch {
+    // Best-effort only; in-app refinement will gracefully fall back if this is unavailable.
+  }
+
+  // Output-integrity check: read the files back and confirm everything the model wrote reached
+  // them (bucket D), plus any context the model was denied (bucket A). Saved beside the files.
+  let humanSteps = bp.humanStepsRemaining
+  try {
+    const report = auditDeliverableFiles(bp, files, opts?.contextFindings ?? [])
+    writeFileSync(join(folderPath, DELIVERABLE_INTEGRITY_FILE), JSON.stringify(report, null, 2), 'utf8')
+    // Tell the student plainly where something had to be shortened or is missing, so they check it
+    const outputIssues = report.findings.filter((f) => f.bucket === 'D')
+    if (outputIssues.length > 0) {
+      const places = [...new Set(outputIssues.map((f) => f.where.split(' · ').slice(0, 2).join(' ').replace(/ "[^"]*"?$/, '')))]
+      humanSteps = [
+        `Check ${places.slice(0, 4).join(', ')}${places.length > 4 ? ' and more' : ''}: some text had to be shortened to fit — read it over before you submit or present.`,
+        ...humanSteps
+      ]
+    }
+  } catch {
+    // Diagnostic only — never block delivering the files.
+  }
+
   return {
     kind: bp.kind,
     folderPath,
     files,
-    humanSteps: bp.humanStepsRemaining
+    humanSteps
+  }
+}
+
+const DELIVERABLE_BLUEPRINT_FILE = '.blueprint.json'
+const DELIVERABLE_INTEGRITY_FILE = '.integrity.json'
+
+/** The output-integrity report written beside a deliverable (null if missing). */
+export function readDeliverableIntegrityReport(folderPath: string): IntegrityReport | null {
+  try {
+    const raw = join(folderPath, DELIVERABLE_INTEGRITY_FILE)
+    if (!existsSync(raw)) return null
+    return JSON.parse(readFileSync(raw, 'utf8')) as IntegrityReport
+  } catch {
+    return null
+  }
+}
+
+interface StoredBlueprint {
+  blueprint: DeliverableBlueprint
+  courseName?: string
+  updatedAt?: number
+}
+
+/** Loads a persisted `.blueprint.json` from a deliverable folder (null if missing/invalid). */
+export function loadStoredBlueprint(folderPath: string): StoredBlueprint | null {
+  try {
+    const raw = join(folderPath, DELIVERABLE_BLUEPRINT_FILE)
+    if (!existsSync(raw)) return null
+    const parsed = JSON.parse(readFileSync(raw, 'utf8')) as StoredBlueprint
+    if (!parsed || typeof parsed !== 'object' || !parsed.blueprint) return null
+    return parsed
+  } catch {
+    return null
   }
 }
 
@@ -1579,10 +2260,36 @@ const SLIDE_ITEM_SCHEMA: Schema = {
     layout: { type: Type.STRING },
     bullets: { type: Type.ARRAY, items: { type: Type.STRING } },
     callout: { type: Type.STRING },
+    leftHeading: { type: Type.STRING },
+    rightHeading: { type: Type.STRING },
+    calloutHeading: { type: Type.STRING },
     rightColumn: { type: Type.ARRAY, items: { type: Type.STRING } },
     tableRows: {
       type: Type.ARRAY,
       items: { type: Type.ARRAY, items: { type: Type.STRING } }
+    },
+    metrics: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          value: { type: Type.STRING },
+          label: { type: Type.STRING },
+          detail: { type: Type.STRING }
+        },
+        required: ['value', 'label']
+      }
+    },
+    steps: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          stepTitle: { type: Type.STRING },
+          detail: { type: Type.STRING }
+        },
+        required: ['stepTitle', 'detail']
+      }
     },
     speakerNotes: { type: Type.STRING }
   },
@@ -1636,8 +2343,49 @@ const PAPER_STAGE_SCHEMA: Schema = {
 
 function normalizeSlideLayout(raw: unknown): DeliverableSlideLayout {
   const val = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
-  if (val === 'two-column' || val === 'callout' || val === 'table') return val
+  if (
+    val === 'two-column' ||
+    val === 'callout' ||
+    val === 'table' ||
+    val === 'metrics' ||
+    val === 'process'
+  ) {
+    return val
+  }
   return 'bullets'
+}
+
+function normalizeMetricCards(raw: unknown): DeliverableMetricCard[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const cards = raw
+    .map((m) => {
+      if (!m || typeof m !== 'object') return null
+      const r = m as Record<string, unknown>
+      const value = typeof r.value === 'string' ? r.value.trim() : String(r.value ?? '').trim()
+      const label = typeof r.label === 'string' ? r.label.trim() : ''
+      if (!value || !label) return null
+      const detail = typeof r.detail === 'string' && r.detail.trim() ? r.detail.trim() : undefined
+      return { value, label, ...(detail ? { detail } : {}) } as DeliverableMetricCard
+    })
+    .filter((m): m is DeliverableMetricCard => Boolean(m))
+    .slice(0, 3)
+  return cards.length > 0 ? cards : undefined
+}
+
+function normalizeProcessSteps(raw: unknown): DeliverableProcessStep[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const steps = raw
+    .map((st) => {
+      if (!st || typeof st !== 'object') return null
+      const r = st as Record<string, unknown>
+      const stepTitle = typeof r.stepTitle === 'string' ? r.stepTitle.trim() : ''
+      const detail = typeof r.detail === 'string' ? r.detail.trim() : ''
+      if (!stepTitle) return null
+      return { stepTitle, detail } as DeliverableProcessStep
+    })
+    .filter((s): s is DeliverableProcessStep => Boolean(s))
+    .slice(0, 4)
+  return steps.length >= 2 ? steps : undefined
 }
 
 function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
@@ -1649,8 +2397,18 @@ function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
     ? r.bullets.map((b) => String(b ?? '').trim()).filter(Boolean)
     : []
   const speakerNotes = typeof r.speakerNotes === 'string' ? r.speakerNotes.trim() : ''
-  const kicker = typeof r.kicker === 'string' && r.kicker.trim() ? r.kicker.trim().slice(0, 48) : undefined
+  const kicker = typeof r.kicker === 'string' && r.kicker.trim() ? r.kicker.trim() : undefined
   const callout = typeof r.callout === 'string' && r.callout.trim() ? r.callout.trim() : undefined
+  const leftHeading =
+    typeof r.leftHeading === 'string' && r.leftHeading.trim() ? r.leftHeading.trim() : undefined
+  const rightHeading =
+    typeof r.rightHeading === 'string' && r.rightHeading.trim()
+      ? r.rightHeading.trim()
+      : undefined
+  const calloutHeading =
+    typeof r.calloutHeading === 'string' && r.calloutHeading.trim()
+      ? r.calloutHeading.trim()
+      : undefined
   const rightColumn = Array.isArray(r.rightColumn)
     ? r.rightColumn.map((c) => String(c ?? '').trim()).filter(Boolean)
     : undefined
@@ -1661,6 +2419,8 @@ function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
         )
         .filter((row) => row.some(Boolean))
     : undefined
+  const metrics = normalizeMetricCards(r.metrics)
+  const steps = normalizeProcessSteps(r.steps)
   const layout = normalizeSlideLayout(r.layout)
 
   return {
@@ -1670,8 +2430,13 @@ function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
     ...(kicker ? { kicker } : {}),
     layout,
     ...(callout ? { callout } : {}),
+    ...(leftHeading ? { leftHeading } : {}),
+    ...(rightHeading ? { rightHeading } : {}),
+    ...(calloutHeading ? { calloutHeading } : {}),
     ...(rightColumn && rightColumn.length > 0 ? { rightColumn } : {}),
-    ...(tableRows && tableRows.length >= 2 ? { tableRows } : {})
+    ...(tableRows && tableRows.length >= 2 ? { tableRows } : {}),
+    ...(metrics ? { metrics } : {}),
+    ...(steps ? { steps } : {})
   }
 }
 
@@ -1686,20 +2451,236 @@ function normalizeSectionSpec(raw: unknown): DeliverableSectionSpec | null {
   return { heading, paragraphs }
 }
 
-function mergeUniqueStrings(lists: string[][]): string[] {
+/** Generic, fabricated placeholder "citations" that models invent when they lack real sources. */
+const FABRICATED_CITATION_RE =
+  /\b(course\s+readings?|lecture\s+notes?|class\s+(?:lecture\s+)?notes?|course\s+materials?|lecture\s+slides?|course\s+lecture|assigned\s+readings?|readings?\s+and\s+lecture|course\s+pack|class\s+handouts?|course\s+slides?)\b/i
+
+/**
+ * Builds a normalized dedup key from a citation using author-surname + year when both are present
+ * (so "Sen, A. (1999)" and "Sen 1999. Development as Freedom." collapse to one), else a title prefix.
+ */
+function citationSurname(raw: string): string {
+  const head = raw.toLowerCase().split(/[,(]/)[0] || ''
+  return (head.match(/[a-z][a-z'’-]{2,}/g) || [])[0] || ''
+}
+
+function normalizeCitationKey(raw: string): string {
+  const text = raw.toLowerCase()
+  const yearMatch = text.match(/\b(?:19|20)\d{2}[a-z]?\b/)
+  const year = yearMatch ? yearMatch[0].replace(/[a-z]$/, '') : ''
+  const surnameToken = citationSurname(raw)
+  const titlePrefix = text.replace(/[^a-z0-9]+/g, ' ').trim().split(' ').slice(0, 6).join(' ')
+  if (surnameToken && year) return `${surnameToken}|${year}`
+  return titlePrefix
+}
+
+const CITATION_TITLE_STOPWORDS = new Set([
+  'the', 'of', 'and', 'an', 'on', 'in', 'for', 'to', 'with', 'from', 'by', 'at', 'as'
+])
+
+/** Best-effort title words (APA "Author. (Year). Title." / MLA "Author. 'Title.'" / "Author. Title."). */
+function citationTitleTokens(raw: string): Set<string> {
+  let title = ''
+  const apa = raw.match(/\((?:19|20)\d{2}[a-z]?\)\.?\s*(.+)/)
+  if (apa) {
+    title = apa[1].split(/\.\s|\s\[/)[0]
+  } else {
+    const quoted = raw.match(/[“"‘]([^“”"’]{4,})[”"’]|\s'([^']{4,})'/)
+    title = quoted ? quoted[1] || quoted[2] || '' : raw.split(/\.\s/).slice(1, 2).join(' ')
+  }
+  return new Set(
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .split(' ')
+      .filter((w) => w.length >= 3 && !CITATION_TITLE_STOPWORDS.has(w))
+  )
+}
+
+/**
+ * Same author + near-identical title = same work, even when the model gives two different years or
+ * styles ("Hernandez (2021) Ecofeminism Explained" vs "Hernandez (2020) Ecofeminism Explained").
+ * Overlap coefficient >= 0.85 keeps genuinely different works by one author apart
+ * (e.g. Nussbaum 2000 vs Nussbaum 2011 share 4/5 title words = 0.8).
+ */
+function isSameWork(
+  a: { surname: string; tokens: Set<string> },
+  b: { surname: string; tokens: Set<string> }
+): boolean {
+  if (!a.surname || a.surname !== b.surname) return false
+  if (a.tokens.size < 2 || b.tokens.size < 2) return false
+  let shared = 0
+  for (const t of a.tokens) if (b.tokens.has(t)) shared++
+  return shared / Math.min(a.tokens.size, b.tokens.size) >= 0.85
+}
+
+/**
+ * Cleans and strictly deduplicates citations across all generation stages:
+ * - strips leading bullet markers,
+ * - drops fabricated generic placeholders ("Course Readings and Lecture Notes", etc.)
+ *   UNLESS they actually match a real fetched course-source title,
+ * - collapses the same source cited twice (normalized author+year, then title prefix).
+ */
+export function cleanAndDedupeCitations(
+  lists: string[][],
+  courseSources?: Array<{ title: string; sourceKind: string }>
+): string[] {
+  const sourceTitles = (courseSources || [])
+    .map((s) =>
+      String(s.title || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+    )
+    .filter((t) => t.length >= 6)
   const seen = new Set<string>()
+  const keptWorks: Array<{ surname: string; tokens: Set<string> }> = []
   const out: string[] = []
   for (const list of lists) {
     for (const raw of list) {
-      const s = String(raw || '').trim()
-      if (!s) continue
-      const key = s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      const cite = String(raw || '').replace(/^[•▪▸\-–—*\s]+/, '').trim()
+      if (!cite) continue
+      const normalized = cite.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      if (FABRICATED_CITATION_RE.test(cite)) {
+        const matchesRealSource = sourceTitles.some(
+          (t) => normalized.includes(t) || t.includes(normalized)
+        )
+        if (!matchesRealSource) continue
+      }
+      const key = normalizeCitationKey(cite)
       if (!key || seen.has(key)) continue
+      const work = { surname: citationSurname(cite), tokens: citationTitleTokens(cite) }
+      if (keptWorks.some((k) => isSameWork(k, work))) continue
       seen.add(key)
-      out.push(s)
+      keptWorks.push(work)
+      out.push(cite)
     }
   }
   return out
+}
+
+// ── Reference check: every cited work must trace to material the app actually read ──────────
+
+const REFERENCE_NAME_STOPWORDS = new Set([
+  ...CITATION_TITLE_STOPWORDS,
+  'eds', 'ed', 'et', 'al', 'inc', 'ltd', 'llc', 'press', 'university', 'publishing', 'publishers'
+])
+/** Words in a file/page title that never identify a work (terms, years, file noise). */
+const SOURCE_TITLE_NOISE = new Set(['fall', 'spring', 'summer', 'winter', 'pdf', 'docx', 'pptx', 'final', 'draft', 'copy', 'version'])
+
+function referenceTokens(text: string): string[] {
+  return text
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+}
+
+/** Distinctive author words: the segment before "(Year)" (APA) or the first sentence, minus initials. */
+function citationAuthorTokens(cite: string): string[] {
+  const yearIdx = cite.search(/\((?:19|20)\d{2}[a-z]?[^)]*\)|\(n\.d\.\)/i)
+  const segment = yearIdx > 0 ? cite.slice(0, yearIdx) : cite.split(/\.\s/)[0] || ''
+  return [...new Set(referenceTokens(segment).filter((w) => w.length >= 3 && !REFERENCE_NAME_STOPWORDS.has(w) && !/^\d+$/.test(w)))]
+}
+
+/**
+ * True when the citation's title appears as a PHRASE in the evidence (most of its words within a
+ * span barely longer than the title itself) with an author name close by: a reading's own
+ * reference line, a syllabus reading list, a video's title + channel, the assignment page.
+ * Scattered generic words ("women", "workers", "India" somewhere in the notes) never add up to a
+ * citation, so a real course author attached to an invented title is still caught.
+ */
+function citationAppearsInEvidence(cite: string, evidenceTokens: string[]): boolean {
+  const authors = citationAuthorTokens(cite)
+  let title = [...citationTitleTokens(cite)].filter((w) => !/^(?:19|20)\d{2}$/.test(w))
+  if (title.length < 2) {
+    const authorSet = new Set(authors)
+    title = [...new Set(referenceTokens(cite).filter((w) => w.length >= 3 && !authorSet.has(w) && !REFERENCE_NAME_STOPWORDS.has(w) && !/^\d+$/.test(w)))]
+  }
+  if (title.length === 0) return false
+  const titleSet = new Set(title)
+  const needTitle = authors.length === 0 ? Math.max(Math.min(2, title.length), Math.ceil(title.length * 0.85)) : Math.max(Math.min(2, title.length), Math.ceil(title.length * 0.6))
+  const maxSpan = title.length + 3
+  const AUTHOR_RADIUS = 40
+  const needAuthors = Math.max(1, Math.ceil(authors.length * 0.5))
+
+  const hits: Array<{ idx: number; word: string }> = []
+  evidenceTokens.forEach((w, idx) => {
+    if (titleSet.has(w)) hits.push({ idx, word: w })
+  })
+  // Sliding window over title-word hits: smallest spans that contain enough distinct title words
+  const counts = new Map<string, number>()
+  let left = 0
+  for (let right = 0; right < hits.length; right++) {
+    counts.set(hits[right].word, (counts.get(hits[right].word) || 0) + 1)
+    while (hits[right].idx - hits[left].idx + 1 > maxSpan) {
+      const w = hits[left].word
+      const c = (counts.get(w) || 0) - 1
+      if (c <= 0) counts.delete(w)
+      else counts.set(w, c)
+      left++
+    }
+    if (counts.size < needTitle) continue
+    if (authors.length === 0) return true
+    const near = new Set(
+      evidenceTokens.slice(Math.max(0, hits[left].idx - AUTHOR_RADIUS), hits[right].idx + AUTHOR_RADIUS + 1)
+    )
+    if (authors.filter((w) => near.has(w)).length >= needAuthors) return true
+  }
+  return false
+}
+
+/** Citing a course document by its own title (e.g. the syllabus file) also counts as traced. */
+function citationNamesCourseSource(cite: string, sourceTitles: string[]): boolean {
+  const citeTokens = new Set(referenceTokens(cite))
+  return sourceTitles.some((t) => {
+    const tokens = [...new Set(referenceTokens(t).filter((w) => !SOURCE_TITLE_NOISE.has(w) && !/^(?:19|20)\d{2}$/.test(w) && !REFERENCE_NAME_STOPWORDS.has(w)))]
+    if (tokens.length < 3) return false
+    return tokens.filter((w) => citeTokens.has(w)).length / tokens.length >= 0.85
+  })
+}
+
+/**
+ * Splits citations into those traceable to material the app actually read (assignment page,
+ * course documents, student-supplied context) and those it cannot confirm. Universal: works on
+ * any citation style and any platform's material because it only compares words.
+ */
+export function verifyCitationsAgainstEvidence(
+  citations: string[],
+  evidence: { texts: string[]; sourceTitles: string[] }
+): { verified: string[]; unverified: string[] } {
+  const evidenceTokens = referenceTokens([...evidence.sourceTitles, ...evidence.texts].join('\n'))
+  const verified: string[] = []
+  const unverified: string[] = []
+  for (const cite of citations) {
+    if (citationNamesCourseSource(cite, evidence.sourceTitles) || citationAppearsInEvidence(cite, evidenceTokens)) {
+      verified.push(cite)
+    } else {
+      unverified.push(cite)
+    }
+  }
+  return { verified, unverified }
+}
+
+export const UNVERIFIED_SOURCES_STEP_PREFIX = 'Look up and confirm these outside sources before citing them'
+
+/**
+ * Applies the reference check to a finished blueprint: only traced works stay in the References
+ * slide/section; the rest move to the student's review steps so nothing unconfirmed is submitted
+ * as if it were real.
+ */
+export function applyReferenceCheck(
+  blueprint: DeliverableBlueprint,
+  evidence: { texts: string[]; sourceTitles: string[] }
+): DeliverableBlueprint {
+  if (blueprint.citations.length === 0) return blueprint
+  const { verified, unverified } = verifyCitationsAgainstEvidence(blueprint.citations, evidence)
+  if (unverified.length === 0) return blueprint
+  const steps = blueprint.humanStepsRemaining.filter((s) => !s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX))
+  const step = `${UNVERIFIED_SOURCES_STEP_PREFIX} — they weren't in your course materials, so they were left off the References: ${unverified.map((c) => `“${c.length > 160 ? `${c.slice(0, 157)}…` : c}”`).join('; ')}`
+  return { ...blueprint, citations: verified, humanStepsRemaining: [step, ...steps] }
 }
 
 function isVoicePolishEligible(writingVoice?: WritingVoiceProfile): writingVoice is WritingVoiceProfile {
@@ -1771,6 +2752,10 @@ async function polishPaperSectionsWithVoice(params: {
   }
 }
 
+/** Prompt caps — exceeding them is reported as a bucket-A (context) finding. */
+const COURSE_MATERIALS_PROMPT_CHARS = 18_000
+const ASSIGNMENT_PAGE_PROMPT_CHARS = 14_000
+
 function buildCourseMaterialsPromptBlock(
   courseContextBlock?: string,
   courseSources?: Array<{ title: string; sourceKind: string }>
@@ -1784,7 +2769,7 @@ function buildCourseMaterialsPromptBlock(
           .slice(0, 12)
           .join('; ')}\n`
       : ''
-  return `<course_materials>\n${manifest}${trimmed.slice(0, 18_000)}\n</course_materials>`
+  return `<course_materials>\n${manifest}${trimmed.slice(0, COURSE_MATERIALS_PROMPT_CHARS)}\n</course_materials>`
 }
 
 function buildDefaultHumanSteps(detection: DeliverableDetectionResult): string[] {
@@ -1810,6 +2795,13 @@ function buildDefaultHumanSteps(detection: DeliverableDetectionResult): string[]
   ]
 }
 
+const SUBSTANCE_RULES_SHARED = `SUBSTANCE & ANTI-FABRICATION STANDARDS (this is what makes the deliverable beat a generic chatbot answer):
+- Anchor the ENTIRE deliverable on a SPECIFIC, concrete, real-world case study / country / community / organization. Take it from <course_materials> and <student_topic_angle> FIRST — the student's own class readings, rubric, and assignment instructions decide the case, frameworks, and terminology. Only if they name or imply none, choose a well-documented real case that fits the assignment prompt's own framing. NEVER use a vague nameless "rural communities" or "various stakeholders".
+- Use the course's own frameworks, required components, and vocabulary from <course_materials> wherever they exist, and make it evident the work was built from this specific class.
+- Every bullet and paragraph must carry a concrete mechanism, named actor, date, or figure. BAN vague filler such as "current research reveals significant gaps", "various factors", "stakeholders play an important role", "it is important to note".
+- NEVER invent statistics, percentages, currency amounts, report titles, or publication details. Every number must come from <course_materials> or be a widely documented figure you are certain is real, cited to its true original source. If you are not certain a figure is real, make the point qualitatively instead — a fabricated number is worse than no number.
+- Only cite real, nameable sources. NEVER fabricate placeholder citations like "Course Readings and Lecture Notes" or "Class Lecture Notes"; cite a course document ONLY if it actually appears in <course_materials>. Never list the same source twice.`
+
 export async function generateDeliverableFromPage(params: {
   apiKey: string
   backupApiKey?: string
@@ -1823,9 +2815,13 @@ export async function generateDeliverableFromPage(params: {
   courseContextBlock?: string
   courseSources?: Array<{ title: string; sourceKind: string }>
   topicHint?: string
+  /** `<assignment_requirements>` checklist from spec-coverage.ts (steers the writer; optional). */
+  requirementsChecklist?: string
   signal: AbortSignal
   baseDir?: string
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
+  /** Local fake model endpoint (tests only). */
+  endpointOverride?: LlmJsonRequest['endpointOverride']
 }): Promise<PortalDeliverableSummary> {
   const {
     apiKey,
@@ -1840,9 +2836,11 @@ export async function generateDeliverableFromPage(params: {
     courseContextBlock,
     courseSources,
     topicHint,
+    requirementsChecklist,
     signal,
     baseDir,
-    onRateLimitWait
+    onRateLimitWait,
+    endpointOverride
   } = params
 
   const voiceContextText = `${assignmentTitle}\n${topicHint || ''}\n${snapshot.documentText.slice(0, 3500)}`
@@ -1851,6 +2849,30 @@ export async function generateDeliverableFromPage(params: {
     ? `<student_topic_angle>\n${topicHint.trim()}\n</student_topic_angle>`
     : ''
   const courseMaterialsBlock = buildCourseMaterialsPromptBlock(courseContextBlock, courseSources)
+  // Bucket A: anything the model is denied because the prompt caps it (see output-integrity.ts)
+  const contextFindings: IntegrityFinding[] = []
+  if (snapshot.documentText.length > ASSIGNMENT_PAGE_PROMPT_CHARS) {
+    contextFindings.push({
+      bucket: 'A',
+      where: 'prompt · assignment page',
+      problem: 'truncated-input',
+      sample: `assignment page cut to ${ASSIGNMENT_PAGE_PROMPT_CHARS.toLocaleString()} of ${snapshot.documentText.length.toLocaleString()} chars`
+    })
+  }
+  if ((courseContextBlock || '').trim().length > COURSE_MATERIALS_PROMPT_CHARS) {
+    contextFindings.push({
+      bucket: 'A',
+      where: 'prompt · course materials',
+      problem: 'truncated-input',
+      sample: `course material cut to ${COURSE_MATERIALS_PROMPT_CHARS.toLocaleString()} of ${(courseContextBlock || '').trim().length.toLocaleString()} chars`
+    })
+  }
+
+  // What the app actually read: citations must trace back to this (see applyReferenceCheck).
+  const referenceEvidence = {
+    texts: [snapshot.documentText, userContext || '', topicHint || '', courseContextBlock || ''],
+    sourceTitles: (courseSources || []).map((s) => s.title)
+  }
 
   const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
   const geminiCascade = ['gemini-3.5-flash', model, 'gemini-3.5-flash-lite'].filter(
@@ -1880,7 +2902,8 @@ export async function generateDeliverableFromPage(params: {
           geminiSchema,
           thinkingLevel: 'MEDIUM',
           maxOutputTokens,
-          signal
+          signal,
+          endpointOverride
         })
         const { parsed } = parseSolverJsonWithRepair(res.text)
         return (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>
@@ -1894,9 +2917,12 @@ export async function generateDeliverableFromPage(params: {
           if (signal.aborted) throw error
           continue
         }
-        if (isTransientOverload(error) && overloadAttempts < geminiCascade.length) {
+        if (isTransientOverload(error) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
           overloadAttempts += 1
-          await waitWithCountdown(1500 * overloadAttempts, signal)
+          // Busy model / dropped connection: show the same paused countdown as a rate limit
+          await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), signal, (sec) =>
+            onRateLimitWait?.(sec, overloadAttempts, MAX_TRANSIENT_RETRIES)
+          )
           if (signal.aborted) throw error
           continue
         }
@@ -1913,20 +2939,26 @@ export async function generateDeliverableFromPage(params: {
     userContext?.trim() ? `<student_notes>\n${userContext.trim()}\n</student_notes>` : '',
     courseMaterialsBlock,
     voiceBlock,
-    `<assignment_page_rubric>\n${snapshot.documentText.slice(0, 14_000)}\n</assignment_page_rubric>`
+    `<assignment_page_rubric>\n${snapshot.documentText.slice(0, ASSIGNMENT_PAGE_PROMPT_CHARS)}\n</assignment_page_rubric>`,
+    requirementsChecklist?.trim() || ''
   ]
     .filter(Boolean)
     .join('\n\n')
 
-  const SLIDE_DESIGN_RULES = `SLIDE DESIGN & TELEPROMPTER STANDARDS:
-- Produce 7-9 substantive content slides (do NOT include a cover slide or references slide — those are rendered automatically).
+  const SLIDE_DESIGN_RULES = `SLIDE DESIGN & TELEPROMPTER STANDARDS (designer-grade, 16:9 — must look far better than copy-pasting into a chatbot):
+- Produce 7-9 substantive content slides (do NOT include a cover or references slide — those are rendered automatically).
 - Give every slide a crisp 2-4 word uppercase category "kicker" (e.g. "THEORETICAL FRAMEWORK", "EMPIRICAL EVIDENCE", "CASE COMPARISON", "POLICY IMPLICATIONS").
-- Vary "layout" purposefully across the deck using: "bullets", "two-column", "callout", and "table" (use at least one "two-column", one "callout", and one "table" when comparing frameworks, cases, or metrics).
-- Keep on-slide "bullets" concise and scannable (3-5 crisp bullets, max ~15-18 words each — NEVER walls of text on slides).
-- For "two-column" slides: put core points in "bullets" and complementary evidence/implications/case details in "rightColumn" (3-4 crisp items).
-- For "callout" slides: put a punchy 1-2 sentence thesis/framework statement in "callout" and supporting points in "bullets". Also add a concise "callout" key takeaway on key "bullets" or "table" slides when helpful.
-- For "table" slides: provide a structured "tableRows" 2D array with 1 header row + 3-4 compact data rows (3-4 columns each, crisp cell text).
+- Use SIX visual layouts and deliberately VARY them — NEVER five plain bullet slides in a row. "layout" values: "metrics", "process", "two-column", "table", "callout", "bullets". Across the deck include AT LEAST one "process" slide, one "table" slide, and one-to-two "two-column"/"callout" slides. Use a "metrics" slide ONLY when <course_materials> (or figures you are certain are real and can cite to their true original source) supply the exact numbers — otherwise choose another layout rather than inventing data.
+- Provide DYNAMIC, slide-specific headings — NEVER generic template labels. For "two-column" set "leftHeading" and "rightHeading"; for "callout" set "calloutHeading". Each heading must name the actual actor, mechanism, or finding the slide covers, not "Core Analysis" or "Evidence & Implications".
+- "metrics": provide 2-3 "metrics" cards { value, label, detail } — a verified statistic, a short label, and in "detail" the exact real source the figure came from; put 2-3 synthesized takeaways tying the numbers to the thesis in "bullets".
+- "process": provide 3-4 "steps" { stepTitle, detail } describing a concrete sequence / pipeline / roadmap; put an optional synthesis line in "callout".
+- "two-column": put core points in "bullets" and complementary evidence/implications/case details in "rightColumn" (3-4 crisp items each).
+- "callout": put a punchy 1-2 sentence thesis/framework statement in "callout" and supporting points in "bullets".
+- "table": provide a structured "tableRows" 2D array with 1 header row + 3-4 compact data rows (3-4 columns each, crisp cell text).
+- Keep on-slide "bullets" concise and scannable (3-5 crisp bullets, max ~15-18 words each — NEVER walls of text on slides). Add a concise "callout" key takeaway on key "bullets"/"table" slides when helpful.
 - Write rich, natural, conversational "speakerNotes" of ~110-150 spoken words per slide so a 7-9 slide deck yields a genuine ~6-9 minute presentation in Presenter View and Teleprompter.`
+
+  const SUBSTANCE_RULES = SUBSTANCE_RULES_SHARED
 
   let blueprint: DeliverableBlueprint
 
@@ -1953,15 +2985,20 @@ export async function generateDeliverableFromPage(params: {
       kind: detection.kind,
       slides,
       sections,
-      citations: Array.isArray(mockObj.citations)
-        ? mockObj.citations.map((c) => String(c || '').trim()).filter(Boolean)
-        : [],
+      citations: cleanAndDedupeCitations(
+        [
+          Array.isArray(mockObj.citations)
+            ? mockObj.citations.map((c) => String(c || '').trim()).filter(Boolean)
+            : []
+        ],
+        courseSources
+      ),
       humanStepsRemaining:
         Array.isArray(mockObj.humanStepsRemaining) && mockObj.humanStepsRemaining.length > 0
           ? mockObj.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
           : buildDefaultHumanSteps(detection)
     }
-    return writeDeliverableFiles(blueprint, course, baseDir)
+    return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings })
   }
 
   // Phase 3 Multi-Stage Grounded Generation for Mixed / Project deliverables
@@ -1971,6 +3008,7 @@ export async function generateDeliverableFromPage(params: {
       'You are the Academic Deliverable Builder inside AutoFill Desk (Stage 1 of 2: Publication-Grade Presentation Deck & Timed Teleprompter Script).',
       'Read the assignment rubric, <student_topic_angle> (if provided), and <course_materials> (if provided) deeply.',
       SLIDE_DESIGN_RULES,
+      SUBSTANCE_RULES,
       '- Ground concepts, theories, and terminology directly in <course_materials> whenever provided, and honor <student_topic_angle> as the central thesis direction.',
       '- Match the natural voice inside <writing_voice> in spoken speakerNotes when provided.',
       '- Include credible academic/course citations and a 2-3 item "humanStepsRemaining" checklist covering ONLY what the student must do personally.',
@@ -2009,6 +3047,7 @@ export async function generateDeliverableFromPage(params: {
     const stage2System = [
       'You are the Academic Deliverable Builder inside AutoFill Desk (Stage 2 of 2: Full-Depth Academic Paper).',
       'Write a cohesive, publication-grade university paper aligned with the Stage 1 presentation outline, the assignment rubric, <student_topic_angle>, and <course_materials>.',
+      SUBSTANCE_RULES,
       'PAPER DEPTH STANDARDS:',
       '- Produce 5-7 thorough, logically progressing academic sections (e.g., Introduction & Central Thesis, Course/Theoretical Framework, Deep Empirical/Textual Analysis, Case/Comparative Synthesis, Counterarguments & Limitations, Conclusion & Implications).',
       '- Write 2-3 substantive, well-developed paragraphs per section (~90-150 words per paragraph) — complete analytical prose, NEVER thin bullet stubs.',
@@ -2064,7 +3103,7 @@ export async function generateDeliverableFromPage(params: {
       kind: detection.kind,
       slides,
       sections,
-      citations: mergeUniqueStrings([stage2Citations, stage1Citations]),
+      citations: cleanAndDedupeCitations([stage2Citations, stage1Citations], courseSources),
       humanStepsRemaining: humanSteps
     }
   } else {
@@ -2099,6 +3138,7 @@ export async function generateDeliverableFromPage(params: {
     const singleSystem = [
       'You are the Academic Deliverable Builder inside AutoFill Desk. Read the assignment rubric, <student_topic_angle> (if provided), and <course_materials> (if provided) carefully and produce a thorough, publication-grade deliverable blueprint as strict JSON.',
       kindInstructions[detection.kind],
+      SUBSTANCE_RULES,
       '- Follow <writing_voice> stylometric targets cleanly whenever provided.',
       '- Include credible academic/course citations and a clear 2-3 item "humanStepsRemaining" checklist covering ONLY what the student must do personally.',
       'Return strict JSON matching the schema.'
@@ -2145,9 +3185,14 @@ export async function generateDeliverableFromPage(params: {
       kind: detection.kind,
       slides,
       sections,
-      citations: Array.isArray(obj.citations)
-        ? obj.citations.map((c) => String(c || '').trim()).filter(Boolean)
-        : [],
+      citations: cleanAndDedupeCitations(
+        [
+          Array.isArray(obj.citations)
+            ? obj.citations.map((c) => String(c || '').trim()).filter(Boolean)
+            : []
+        ],
+        courseSources
+      ),
       humanStepsRemaining:
         Array.isArray(obj.humanStepsRemaining) && obj.humanStepsRemaining.length > 0
           ? obj.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
@@ -2155,6 +3200,187 @@ export async function generateDeliverableFromPage(params: {
     }
   }
 
-  return writeDeliverableFiles(blueprint, course, baseDir)
+  return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings })
+}
+
+/**
+ * Instant in-app refinement: re-generates an already-produced deliverable in place from a single
+ * one-line student tweak (e.g. "make it shorter", "focus more on the ethics section"),
+ * reusing the persisted `.blueprint.json` so grounded course material & rubric alignment are kept.
+ * Overwrites the .pptx/.docx/.md files in the SAME folder — zero tab-switching, zero copy-paste.
+ */
+export async function refineDeliverableFromFeedback(params: {
+  apiKey: string
+  backupApiKey?: string
+  model?: string
+  folderPath: string
+  course: string
+  assignmentTitle: string
+  refinementPrompt: string
+  courseContextBlock?: string
+  courseSources?: Array<{ title: string; sourceKind: string }>
+  writingVoice?: WritingVoiceProfile
+  signal: AbortSignal
+  onRateLimitWait?: (sec: number, idx: number, max: number) => void
+}): Promise<PortalDeliverableSummary> {
+  const {
+    apiKey,
+    backupApiKey,
+    model,
+    folderPath,
+    course,
+    assignmentTitle,
+    refinementPrompt,
+    courseContextBlock,
+    courseSources,
+    writingVoice,
+    signal,
+    onRateLimitWait
+  } = params
+
+  const stored = loadStoredBlueprint(folderPath)
+  if (!stored) {
+    throw new Error(
+      'No saved blueprint was found for this deliverable, so it cannot be refined. Regenerate it first, then try Refine.'
+    )
+  }
+  const existing = stored.blueprint
+  const effectiveCourse = course || stored.courseName || ''
+
+  const refineInstruction = String(refinementPrompt || '').trim()
+  if (!refineInstruction) return writeDeliverableFiles(existing, effectiveCourse, undefined, { exactFolderPath: folderPath })
+
+  const courseMaterialsBlock = buildCourseMaterialsPromptBlock(courseContextBlock, courseSources)
+  const voiceContextText = `${assignmentTitle}\n${refineInstruction}`
+  const voiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
+
+  const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
+  const geminiCascade = ['gemini-3.5-flash', model, 'gemini-3.5-flash-lite'].filter(
+    (m, i, arr): m is string => Boolean(m) && arr.indexOf(m) === i
+  )
+
+  const systemInstruction = [
+    'You are the Academic Deliverable Builder inside AutoFill Desk performing a TARGETED in-place REFINEMENT of an existing deliverable blueprint.',
+    'Apply the <refinement_request> precisely while PRESERVING everything the student did not ask to change: keep the overall structure, rubric alignment, grounded course-material references, and citations intact unless the request explicitly asks to change them.',
+    'Return the COMPLETE updated blueprint as strict JSON matching the schema (not a diff) — re-emit all slides and sections, with the requested edits applied.',
+    SUBSTANCE_RULES_SHARED,
+    '- Keep "speakerNotes" rich and conversational (~110-150 spoken words per slide). Keep each slide\'s "layout" and dynamic headings designer-grade and varied.',
+    'Return strict JSON matching the schema.'
+  ].join('\n')
+
+  const promptText = [
+    effectiveCourse ? `Course: ${effectiveCourse}` : '',
+    `Assignment: ${assignmentTitle || existing.title}`,
+    `Deliverable Kind: ${existing.kind}`,
+    courseMaterialsBlock,
+    voiceBlock,
+    `<current_blueprint>\n${JSON.stringify(
+      {
+        title: existing.title,
+        subtitle: existing.subtitle,
+        slides: existing.slides,
+        sections: existing.sections,
+        citations: existing.citations,
+        humanStepsRemaining: existing.humanStepsRemaining
+      },
+      null,
+      1
+    ).slice(0, 48_000)}\n</current_blueprint>`,
+    `<refinement_request>\n${refineInstruction.slice(0, 4_000)}\n</refinement_request>`,
+    'Return the full refined JSON blueprint now.'
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
+  const MAX_WAITS = 3
+  let rateLimitWaits = 0
+  let overloadAttempts = 0
+  let refined: Record<string, unknown> = {}
+  while (true) {
+    const activeGeminiModel = geminiCascade[Math.min(overloadAttempts, geminiCascade.length - 1)]
+    try {
+      const res = await generateStructuredJson({
+        apiKey,
+        backupApiKey,
+        tier: 'deep',
+        taskRole: 'deliverable',
+        geminiModelOverride: isGeminiPrimary ? activeGeminiModel : undefined,
+        systemInstruction,
+        promptText,
+        geminiSchema: DELIVERABLE_SCHEMA,
+        thinkingLevel: 'MEDIUM',
+        maxOutputTokens: 16_000,
+        signal
+      })
+      const { parsed } = parseSolverJsonWithRepair(res.text)
+      refined = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>
+      break
+    } catch (error) {
+      if (signal.aborted) throw error
+      if (isRateLimitError(error) && rateLimitWaits < MAX_WAITS) {
+        const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
+        await waitWithCountdown(waitMs, signal, (sec) => onRateLimitWait?.(sec, rateLimitWaits, MAX_WAITS))
+        if (signal.aborted) throw error
+        continue
+      }
+      if (isTransientOverload(error) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
+        overloadAttempts += 1
+        // Busy model / dropped connection: show the same paused countdown as a rate limit
+          await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), signal, (sec) =>
+            onRateLimitWait?.(sec, overloadAttempts, MAX_TRANSIENT_RETRIES)
+          )
+        if (signal.aborted) throw error
+        continue
+      }
+      throw error
+    }
+  }
+
+  const refinedSlides = Array.isArray(refined.slides)
+    ? refined.slides.map(normalizeSlideSpec).filter((s): s is DeliverableSlideSpec => Boolean(s))
+    : []
+  let refinedSections = Array.isArray(refined.sections)
+    ? refined.sections.map(normalizeSectionSpec).filter((s): s is DeliverableSectionSpec => Boolean(s))
+    : []
+  const refinedCitations = Array.isArray(refined.citations)
+    ? refined.citations.map((c) => String(c || '').trim()).filter(Boolean)
+    : []
+
+  // Preserve voice fidelity on refined prose when the student has an active writing voice.
+  if (refinedSections.length > 0 && isVoicePolishEligible(writingVoice) && !signal.aborted) {
+    refinedSections = await polishPaperSectionsWithVoice({
+      apiKey,
+      backupApiKey,
+      model,
+      sections: refinedSections,
+      promptContext: `Course: ${effectiveCourse}\nAssignment: ${assignmentTitle || existing.title}\n${refineInstruction}`,
+      writingVoice,
+      courseContextBlock,
+      signal
+    })
+  }
+
+  const refinedBlueprint: DeliverableBlueprint = {
+    title:
+      (typeof refined.title === 'string' && refined.title.trim()) || existing.title || assignmentTitle,
+    subtitle: (typeof refined.subtitle === 'string' && refined.subtitle.trim()) || existing.subtitle,
+    kind: existing.kind,
+    slides: refinedSlides.length > 0 ? refinedSlides : existing.slides,
+    sections: refinedSections.length > 0 ? refinedSections : existing.sections,
+    citations: cleanAndDedupeCitations([refinedCitations, existing.citations], courseSources),
+    humanStepsRemaining:
+      Array.isArray(refined.humanStepsRemaining) && refined.humanStepsRemaining.length > 0
+        ? refined.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
+        : existing.humanStepsRemaining
+  }
+
+  // The student's own refine request counts as evidence (they may name a source to cite).
+  const checkedBlueprint = applyReferenceCheck(refinedBlueprint, {
+    texts: [refineInstruction, courseContextBlock || ''],
+    sourceTitles: (courseSources || []).map((s) => s.title)
+  })
+  return writeDeliverableFiles(checkedBlueprint, effectiveCourse, undefined, {
+    exactFolderPath: folderPath
+  })
 }
 

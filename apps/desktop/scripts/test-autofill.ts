@@ -14,24 +14,68 @@ import {
   detectProviderFromKey,
   generateStructuredJson,
   providerDisplayName,
-  resolveModelForProvider
+  resolveModelForProvider,
+  setLlmAttemptObserver,
+  type LlmAttemptEvent
 } from '../electron/services/autofill/llm-router'
 import {
+  computeRateLimitWaitMs,
+  DailyQuotaExhaustedError,
+  formatWaitDuration,
   getProviderCooldownRemainingMs,
+  isDailyQuotaError,
   keyFingerprint,
-  resetRateLimitPacerForTests
+  parseRetryDelayMs,
+  isTransientNetworkError,
+  isTransientOverload,
+  resetRateLimitPacerForTests,
+  transientRetryDelayMs,
+  withRateLimitPause
 } from '../electron/services/autofill/rate-limit'
 import {
+  applyReferenceCheck,
+  cleanAndDedupeCitations,
   detectDeliverablePage,
+  fitTextToBox,
+  readDeliverableIntegrityReport,
+  shortenAtWordBoundary,
+  UNVERIFIED_SOURCES_STEP_PREFIX,
+  verifyCitationsAgainstEvidence,
   writeDeliverableFiles
 } from '../electron/services/autofill/portal/deliverable-engine'
-import { extractTextFromBuffer } from '../electron/services/autofill/portal/document-extractor'
-import { assessAssignmentContextNeed } from '../electron/services/autofill/portal/reactive-grounding'
+import { isLowSubstanceSnippet, looksLikeGarbledText } from '../electron/services/autofill/portal/course-context-store'
+import { auditDeliverableFiles } from '../electron/services/autofill/portal/output-integrity'
+import { findReusableAssignmentTab, normalizeAssignmentAddress } from '../electron/services/autofill/portal/tab-matching'
+import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../electron/services/autofill/portal/self-tracking'
+import { looksLikeScannedPdfText } from '../electron/services/autofill/portal/scanned-document-reader'
+import {
+  isSafeNavigationItem,
+  parseNavigatorDecision,
+  runCourseNavigatorLoop,
+  type NavItem,
+  type NavigatorDecide
+} from '../electron/services/autofill/portal/ai-course-navigator'
+import {
+  extractTextFromBuffer,
+  fetchPublicDocument,
+  isPrivateOrLocalHost,
+  toDirectDocumentUrl,
+  looksLikeDocumentBytes
+} from '../electron/services/autofill/portal/document-extractor'
+import {
+  assessAssignmentContextNeed,
+  isUiChromePhrase,
+  pickLinkedInstructionDocs,
+  uncoveredNumberedCues,
+  looksLikeViewerChrome,
+  rankInPageNavEntries
+} from '../electron/services/autofill/portal/reactive-grounding'
 import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course-discovery'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
+import { SUITES } from './tests/suites'
 
-function runUnitTests(): void {
+async function runUnitTests(): Promise<void> {
   // 1) Exact chi-square 9-cell calculator precision
   const chiSq = evaluateSafeCalcExpr(
     '(10-10.602)**2/10.602 + (14-12.430)**2/12.430 + (10-10.968)**2/10.968 + ' +
@@ -147,10 +191,507 @@ function runUnitTests(): void {
     ]
   })
   assert.equal(merged.items.length, 3, 'Announcement+Assignment should merge while CH10 & CH11 stay separate')
-  console.log('✓ Unit tests passed (calc-engine, JSON repair, URL redaction, semantic dedup)')
+
+  // --- Regressions from the live ECON/WGSS-361 run (Dec 10) ---
+  // 1. Stale calendar stubs / thin fragments cached by older builds must never count as course material
+  const lms = 'https://lamaku.hawaii.edu'
+  assert.equal(
+    isLowSubstanceSnippet({
+      title: 'View Event - FINAL PROJECT PRESENTATION - Due',
+      sourceKind: 'reading',
+      sourceUrl: `${lms}/d2l/le/calendar/184503/event/1434591/detailsview#1434591`,
+      excerpt: 'x'.repeat(136)
+    }),
+    true,
+    'Calendar event stub must be treated as low-substance'
+  )
+  assert.equal(
+    isLowSubstanceSnippet({
+      title: 'FINAL PROJECT & PRESENTATION',
+      sourceKind: 'reading',
+      sourceUrl: `${lms}/d2l/le/content/184503/Home?itemIdentifier=D2L.LE.Content.ContentObject`,
+      excerpt: 'x'.repeat(92)
+    }),
+    true,
+    '92-char HTML fragment is below the 260-char page floor'
+  )
+  assert.equal(
+    isLowSubstanceSnippet({
+      title: 'Ecofeminsim Explained (26:28)',
+      sourceKind: 'reading',
+      sourceUrl: 'https://youtu.be/bhqVmlUTLjs',
+      excerpt: 'x'.repeat(2527)
+    }),
+    false,
+    'Substantive transcript-backed reading must be kept'
+  )
+  assert.equal(
+    isLowSubstanceSnippet({ title: 'Syllabus.pdf', sourceKind: 'syllabus', sourceUrl: `${lms}/content/enforced/184503/Syllabus.pdf`, excerpt: 'x'.repeat(150) }),
+    false,
+    'Extracted file attachments only need the 100-char file floor'
+  )
+  assert.equal(
+    isLowSubstanceSnippet({ title: 'my notes', sourceKind: 'local-file', excerpt: 'short' }),
+    false,
+    'Student-provided local files are always kept'
+  )
+
+  // 2. Search cues must not carry trailing punctuation, date fragments, or LMS header chrome
+  const cueNeed = assessAssignmentContextNeed({
+    title: 'FINAL PROJECT PRESENTATION',
+    itemType: 'Presentation',
+    pageText:
+      'My Home Ryan Resnick Content Grades Classlist. Starts Dec 1, 2026 Ends Jan 15, 2027. ' +
+      'Complete the "Economy Harm Profile" for your policy and discuss "development." in your PowerPoint.',
+    pageUrl: `${lms}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=184503`,
+    isDeliverable: true
+  })
+  assert.ok(cueNeed.cues.includes('Economy Harm Profile'), `Real assignment cue must survive: ${cueNeed.cues.join(' | ')}`)
+  for (const cue of cueNeed.cues) {
+    assert.ok(!/[.,;:!?]$/.test(cue), `Cue has trailing punctuation: "${cue}"`)
+    assert.notEqual(cue.toLowerCase(), 'development', 'Blacklisted cue leaked through')
+    assert.ok(!/\b(?:ends|starts)\s+(?:jan|dec)/i.test(cue), `Date fragment leaked into cues: "${cue}"`)
+    assert.ok(!/\sContent$/.test(cue), `LMS header chrome leaked into cues: "${cue}"`)
+  }
+
+  // 3. Same work cited twice with different years/styles collapses; different works by one author stay
+  const deduped = cleanAndDedupeCitations([
+    [
+      'Hernandez, I. (2021). Ecofeminism Explained [Video]. Queer Brown Vegan Educational Series.',
+      'SEWA. (2021). Clean Energy Solutions for Informal Women Workers: Annual Report on Hariyali Initiative. Self-Employed Women\'s Association, Ahmedabad.',
+      'Nussbaum, M. C. (2000). Women and Human Development: The Capabilities Approach. Cambridge University Press.',
+      'Nussbaum, M. C. (2011). Creating Capabilities: The Human Development Approach. Harvard University Press.',
+      'Sen, A. (1999). Development as Freedom. Oxford University Press.'
+    ],
+    [
+      'Hernandez, I. (2020). Ecofeminism Explained. Environmental Philosophy Educational Series.',
+      'SEWA (Self-Employed Women\'s Association). (2023). Annual Report on Hariyali Clean Energy Initiative. Ahmedabad, India.',
+      'Sen, A. (1999). Development as Freedom. Oxford University Press.',
+      'ECON/WGSS-361 Course Readings and Lecture Notes.'
+    ]
+  ])
+  assert.equal(deduped.filter((c) => c.startsWith('Hernandez')).length, 1, `Hernandez duplicate survived: ${deduped.join(' || ')}`)
+  assert.equal(deduped.filter((c) => c.startsWith('SEWA')).length, 1, `SEWA duplicate survived: ${deduped.join(' || ')}`)
+  assert.equal(deduped.filter((c) => c.startsWith('Nussbaum')).length, 2, 'Two different Nussbaum books must both be kept')
+  assert.equal(deduped.filter((c) => c.startsWith('Sen')).length, 1, 'Exact duplicate must collapse')
+  assert.ok(!deduped.some((c) => /Course Readings/i.test(c)), 'Fabricated course-readings placeholder must be stripped')
+  assert.equal(deduped.length, 5, `Expected 5 unique real citations, got ${deduped.length}`)
+
+  // 3b. Reference check (Lamaku run 7: the deck cited a made-up "SEWA (2025). Annual Report…").
+  // A citation stays in References only when its author AND title appear together in material the
+  // app actually read; anything else moves to the student's review steps. Synthetic evidence in
+  // several shapes (AI reading notes, syllabus list, video page, plain assignment page).
+  {
+    const evidence = {
+      sourceTitles: ['ECON_WGSS 361 Syllabus Fall 2026', 'Economics, She Wrote - Barker & Feiner', 'Ecofeminsim Explained (26:28)', 'Week 3 Reading List'],
+      texts: [
+        // AI notes on a scanned reading start with its reference line
+        'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.\nCentral argument: mainstream economics ignores unpaid labor, women, development, workers, reports of annual informal cooperative activity in india and elsewhere.',
+        // syllabus notes listing required readings in a different style
+        'Course description: women in international economic development. Required readings: Kabeer, Naila — "Gender Equality and Women\'s Empowerment: A Critical Analysis of the Third Millennium Development Goal" (Gender & Development). Final project: research an international organization.',
+        // video page chrome around a real title + channel
+        'Skip navigation 0:00 / 26:28 introduction Ecofeminism explained Isaias Hernandez 5.11K subscribers Subscribe',
+        // assignment page naming a specific source
+        'Final Project: use the World Bank Gender Data Portal and at least two course readings.'
+      ]
+    }
+    const cites = [
+      'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.',
+      'Lasky, J. (2026). ECON 361 / WGSS 361: Women & International Economic Development Course Syllabus. University of Hawaiʻi at Mānoa.',
+      'Hernandez, I. (2023). Ecofeminism Explained. YouTube Video Documentary Series.',
+      'Kabeer, N. (2005). Gender equality and women\'s empowerment: A critical analysis of the third Millennium Development Goal. Gender & Development, 13(1), 13-24.',
+      'World Bank. Gender Data Portal. Washington, DC.',
+      "Self-Employed Women's Association (SEWA). (2025). Annual Report on Informal Women Workers and Cooperative Development in India. SEWA Publication Bureau.",
+      'Sen, A. (1999). Development as Freedom. Oxford University Press.',
+      'Barker, D. (2012). Globalization and Women Workers in India. Journal of Development Studies.'
+    ]
+    const { verified, unverified } = verifyCitationsAgainstEvidence(cites, evidence)
+    for (const name of ['Barker, D., & Feiner', 'Lasky', 'Hernandez', 'Kabeer', 'World Bank']) {
+      assert.ok(verified.some((c) => c.startsWith(name)), `traced citation wrongly rejected: ${name} (unverified: ${unverified.join(' || ')})`)
+    }
+    for (const name of ["Self-Employed", 'Sen,', 'Barker, D. (2012)']) {
+      assert.ok(unverified.some((c) => c.startsWith(name)), `untraceable citation wrongly kept: ${name} (verified: ${verified.join(' || ')})`)
+    }
+    const checked = applyReferenceCheck(
+      { title: 't', subtitle: 's', kind: 'presentation', slides: [], sections: [], citations: cites, humanStepsRemaining: ['Upload the file.'] },
+      evidence
+    )
+    assert.equal(checked.citations.length, verified.length)
+    assert.ok(checked.humanStepsRemaining[0].startsWith(UNVERIFIED_SOURCES_STEP_PREFIX) && /SEWA/.test(checked.humanStepsRemaining[0]), 'unconfirmed sources must be listed for the student')
+    assert.equal(checked.humanStepsRemaining.length, 2)
+    // Re-checking (e.g. after Refine) replaces the step instead of stacking a second copy
+    const again = applyReferenceCheck({ ...checked, citations: [...checked.citations, cites[6]] }, evidence)
+    assert.equal(again.humanStepsRemaining.filter((s) => s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX)).length, 1)
+  }
+
+  // 3c. Output integrity (Lamaku run 7: statistic captions were chopped at 90 chars mid-citation,
+  // and a table slide's bullets were silently never drawn). Everything the model writes must reach
+  // the file: renderers shrink text to fit, and only cut at a word boundary as a last resort.
+  {
+    const caption = 'Proportion of the 1.3 billion people living on under $1/day who are women (Barker & Feiner, 2009, p. 1)'
+    const fitted = fitTextToBox(caption, 3193467, 420000, 1050, 800, { linePct: 106000 })
+    assert.equal(fitted.cut, false, 'a two-line caption must shrink to fit, not be cut')
+    assert.equal(fitted.text, caption)
+    assert.ok(fitted.sz < 1050, 'font should shrink for the long caption')
+    const huge = 'word '.repeat(400) + 'END'
+    const forced = fitTextToBox(huge, 3193467, 420000, 1050, 800)
+    assert.ok(forced.cut && forced.text.endsWith('…') && !/\bwor…$/.test(forced.text), 'last-resort cut ends on a whole word')
+    assert.equal(shortenAtWordBoundary('Feminist Economics in Practice Social Provisioning Hubs for Informal Workers', 52), 'Feminist Economics in Practice Social Provisioning…')
+
+    const long = (n: number, w = 'evidence'): string => Array.from({ length: n }, (_, i) => `${w}${i}`).join(' ')
+    const bp = {
+      title: 'Feminist Economics in Practice: Social Provisioning Hubs for Informal Workers in Gujarat',
+      subtitle: 'An Ethical Development Framework and Economy Harm Profile for SEWA Co-operatives',
+      kind: 'presentation' as const,
+      sections: [],
+      citations: ['Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.'],
+      humanStepsRemaining: ['Upload the deck.'],
+      slides: [
+        { heading: 'Structural Disparities in Global Labor and Income Across the Global South', kicker: 'Empirical context and baseline evidence from course readings', layout: 'metrics' as const, bullets: ['Takeaway one about unpaid care', 'Takeaway two about market metrics', 'Takeaway three about well-being', 'Takeaway four the old renderer dropped'], speakerNotes: 'Notes for the metrics slide.',
+          // Live 2026-12-10: a metrics slide's callout + heading were silently dropped.
+          callout: 'Stagnant job growth intersects with mandated minimum wage increases.', calloutHeading: 'Economic Climate',
+          metrics: [{ value: '70%', label: 'Global Poverty Share Among Women Worldwide', detail: caption }, { value: '+2 Hours', label: 'Daily Work Burden', detail: 'Excess total daily hours worked by women over men due to unpaid care (Barker & Feiner, 2009, p. 1)' }, { value: '1.3B', label: 'People Under $1/Day', detail: long(18) }] },
+        { heading: 'Integrated Social Provisioning Hub Initiative', layout: 'process' as const, bullets: ['A multi-stage model combining green technology deployment with collective care infrastructure.'], speakerNotes: 'Process notes.', callout: 'Synthesis: phases build on worker-led audits.', calloutHeading: 'How the phases connect',
+          steps: [{ stepTitle: 'Phase 1: Local Care and Labor Audit With Worker Input', detail: long(30) }, { stepTitle: 'Phase 2: Co-op Infrastructure Setup', detail: long(30) }, { stepTitle: 'Phase 3: Public Service Integration', detail: long(25) }, { stepTitle: 'Phase 4: Evaluation', detail: long(20) }] },
+        { heading: 'Critical Harm Analysis and Mitigation Strategy', layout: 'table' as const, bullets: ['Conducts a comprehensive Economy Harm Profile to identify risks.', 'Addresses domestic friction and market displacement.', 'Ensures voluntary participation.'], speakerNotes: 'Table notes.', callout: 'Harms are mitigated before scale-up.',
+          tableRows: [['Potential Harm', 'Severity', 'Rationale', 'Mitigation'], ['Domestic Backlash', 'High risk for participating women', 'Shift in bargaining power', 'Engage male family members'], ['Middleman Displacement', 'Moderate', 'Direct co-op buyers', 'Transition pathways']] },
+        { heading: 'Structural Barriers and Institutional Gaps', layout: 'two-column' as const, leftHeading: 'Structural barriers and the unpaid care burden on informal workers', rightHeading: 'Institutional gaps and vulnerability to market shocks', bullets: [long(14, 'left'), long(16, 'left')], rightColumn: [long(12, 'right'), long(10, 'right')], speakerNotes: 'Two-column notes.' },
+        // Live loop: a two-column slide's callout ("Mission Statement") was silently dropped.
+        { heading: 'Business Concept', layout: 'two-column' as const, leftHeading: 'Model & offerings', rightHeading: 'Advantages', bullets: ['Mission: educate visitors through low-impact guided walking tours.', 'Small-group tours across Honolulu.'], rightColumn: ['Revenue sharing with conservation groups.', 'Low fixed capital.'], callout: 'Bridging regenerative tourism with authentic cultural education.', calloutHeading: 'Mission Statement', speakerNotes: 'Concept notes.' },
+        { heading: 'Feminist Ethics Grounds the Program', kicker: 'Key argument', layout: 'callout' as const, calloutHeading: 'Why social provisioning beats market-only development metrics for this case', callout: long(45, 'hero'), bullets: [long(12, 'support'), long(12, 'support')], speakerNotes: 'Callout notes.' },
+        { heading: 'Refined Program Blueprint', layout: 'bullets' as const, bullets: Array.from({ length: 6 }, () => long(22, 'point')), speakerNotes: 'Para one.\nPara two.' }
+      ]
+    }
+    const tempIntegrity = mkdtempSync(join(tmpdir(), 'af-integrity-test-'))
+    try {
+      const written = writeDeliverableFiles(bp, 'ECON 361', tempIntegrity)
+      const report = readDeliverableIntegrityReport(written.folderPath)
+      assert.ok(report, 'integrity report must be written beside the deliverable')
+      assert.ok(report!.checked > 60, `expected many checked items, got ${report!.checked}`)
+      assert.deepEqual(report!.findings, [], `model output lost in rendering: ${JSON.stringify(report!.findings.slice(0, 4))}`)
+      assert.ok(!written.files.some((f) => /\bWor - |\bHub - /.test(f.path)), 'file names must not end mid-word')
+
+      // The check must actually catch losses: text missing from the files, and text cut short
+      const tampered = JSON.parse(JSON.stringify(bp))
+      tampered.slides.find((sl: { heading: string }) => sl.heading === 'Refined Program Blueprint').bullets.push('A bullet that never reached the deck at all because a layout dropped it')
+      tampered.slides[0].metrics[0].detail = caption + ' with an extra clause the renderer would have chopped off'
+      const audit = auditDeliverableFiles(tampered, written.files)
+      assert.ok(audit.findings.some((f) => f.problem === 'dropped' && /bullet 7/.test(f.where)), 'dropped text must be reported')
+      assert.ok(audit.findings.some((f) => f.problem === 'cut' && /metric 1 detail/.test(f.where)), 'shortened text must be reported as cut')
+      assert.ok(audit.findings.every((f) => f.bucket === 'D'))
+
+      // Text too long for its box even at the smallest font is cut at a word — and REPORTED
+      const oversized = JSON.parse(JSON.stringify(bp))
+      oversized.slides[1].steps[0].detail = long(90)
+      const over = writeDeliverableFiles(oversized, 'ECON 361 oversized', tempIntegrity)
+      const overReport = readDeliverableIntegrityReport(over.folderPath)!
+      assert.ok(overReport.findings.some((f) => f.problem === 'cut' && /step 1 detail/.test(f.where)), 'an unavoidable cut must be reported, never silent')
+      assert.ok(/^Check Slide Deck \(\.pptx\) slide 3: some text had to be shortened/.test(over.humanSteps[0]), `student must be told where to look: ${over.humanSteps[0]}`)
+      assert.equal(writeDeliverableFiles(bp, 'ECON 361 clean', tempIntegrity).humanSteps[0], 'Upload the deck.', 'no warning when nothing was lost')
+    } finally {
+      rmSync(tempIntegrity, { recursive: true, force: true })
+    }
+  }
+
+  // 3d. Cross-site course documents (live loop, ECON 320: the syllabus sat in an LMS's cloud-storage
+  // bucket, so the same-origin in-tab fetch refused it). Such files are fetched WITHOUT the student's
+  // session, https only, never from private hosts, and only if the bytes are a real document.
+  {
+    for (const h of ['localhost', '127.0.0.1', '10.2.3.4', '192.168.1.20', '172.20.0.5', '169.254.1.1', '::1', 'printer.local']) {
+      assert.ok(isPrivateOrLocalHost(h), `private host not blocked: ${h}`)
+    }
+    for (const h of ['d2l-docbuilder-prod-us-east-1-converted.s3.us-east-1.amazonaws.com', 'instructure-uploads.s3.amazonaws.com', 'fdic.gov', 'fcbarcelona.com', '8.8.8.8']) {
+      assert.ok(!isPrivateOrLocalHost(h), `public host wrongly blocked: ${h}`)
+    }
+    assert.ok(looksLikeDocumentBytes(Buffer.from('%PDF-1.7\n%âãÏÓ')))
+    assert.ok(looksLikeDocumentBytes(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0])))
+    assert.ok(!looksLikeDocumentBytes(Buffer.from('<!DOCTYPE html><html><body>Sign in</body></html>')))
+    assert.equal((await fetchPublicDocument('http://example.edu/syllabus.pdf')).error, 'not https')
+    assert.equal((await fetchPublicDocument('https://127.0.0.1/syllabus.pdf')).error, 'private or local host')
+    assert.equal((await fetchPublicDocument('not a url')).ok, false)
+  }
+
+  // 3e. Tab reuse (live loop: two courses each had "FINAL PROJECT PRESENTATION" on the same LMS;
+  // a title-only match handed ECON 361's page to the ECON 320 task). Reuse needs the same address,
+  // or a title no other checklist item shares.
+  {
+    const tabs = [
+      { url: 'https://lms.example.edu/dropbox/submit?db=111&ou=361', title: 'FINAL PROJECT PRESENTATION - Course 361' },
+      { url: 'https://lms.example.edu/home/320', title: 'Home - Course 320' }
+    ]
+    const titles = ['FINAL PROJECT PRESENTATION', 'FINAL PROJECT PRESENTATION', 'CH11 H.W.']
+    assert.equal(findReusableAssignmentTab(tabs, { title: 'FINAL PROJECT PRESENTATION', url: 'https://lms.example.edu/dropbox/submit?ou=320&db=222' }, 'https://lms.example.edu/dropbox/submit?ou=320&db=222', titles), null, 'same-named assignment in another course must NOT be reused')
+    assert.equal(findReusableAssignmentTab(tabs, { title: 'FINAL PROJECT PRESENTATION', url: 'https://lms.example.edu/dropbox/submit?ou=361&db=111' }, 'https://lms.example.edu/dropbox/submit?ou=361&db=111#top', titles), tabs[0], 'same address (any query order / fragment) is reused')
+    const ext = [{ url: 'https://www.webassign.net/web/Student/Assignment-Responses/last?dep=123', title: 'CH11 H.W. - WebAssign' }]
+    assert.equal(findReusableAssignmentTab(ext, { title: 'CH11 H.W.', url: 'https://www.webassign.net/v4cgi/launch?x=1' }, 'https://www.webassign.net/v4cgi/launch?x=1', titles), ext[0], 'a unique title still matches across redirects')
+    assert.equal(normalizeAssignmentAddress('https://LMS.example.edu/a/?b=2&a=1#x'), 'lms.example.edu/a?a=1&b=2')
+  }
+
+  // 3f. Self-tracking controls (live loop: a course's "final project" link was a weekly to-do list whose
+  // four progress checkboxes were sent to the solver; on many platforms such boxes save on click).
+  // To-do entries and "mark as done" toggles are never fillable; a to-do-only page is not a form.
+  {
+    const cb = (id: string, label: string) => ({ id, kind: 'checkbox' as const, label })
+    const mk = (title: string, text: string, fields: Array<ReturnType<typeof cb> | { id: string; kind: 'text' | 'textarea'; label: string }>) =>
+      ({
+        target: { appName: 't', engine: 'chromium', windowId: '1', tabId: '1', url: 'https://lms.example.edu/x', title },
+        url: 'https://lms.example.edu/x',
+        title,
+        documentText: `${text} ${fields.map((f) => (f.kind === 'checkbox' ? `[[CHECKBOX id="${f.id}" label="${f.label}"]]` : `[[INPUT id="${f.id}"]]`)).join(' ')}`,
+        fields,
+        figures: [],
+        totalControlsOnPage: fields.length,
+        alreadyAnsweredCount: 0,
+        stepSubmitGroups: []
+      }) as unknown as Parameters<typeof stripSelfTrackingControls>[0]
+
+    const todo = mk('Week 9 To-Do List', 'Your deliverables for the week.', [
+      cb('a1', 'Watch the lecture video on project guidelines'),
+      cb('a2', 'Complete your presentation slides'),
+      cb('a3', 'Reply to two classmates'),
+      cb('a4', 'Submit your final project')
+    ])
+    const todoOut = stripSelfTrackingControls(todo)
+    assert.equal(todoOut.fields.length, 0, 'every to-do entry is removed from fillable fields')
+    assert.equal(todoOut.selfTracking?.todoChecklist, true)
+    assert.deepEqual(todoOut.selfTracking?.entries.length, 4)
+    assert.ok(!todoOut.documentText.includes('[[CHECKBOX') && todoOut.documentText.includes('[to-do] Complete your presentation slides'), 'entries stay readable as plain to-do text')
+    const todoIntent = detectDeliverablePage(todoOut, { titleHint: 'Final Project' })
+    assert.equal(todoIntent.isDeliverablePage, true, 'a to-do list describing slides routes to building the deck')
+    assert.equal(todoIntent.kind, 'presentation')
+
+    // Unlabelled-vocabulary list of plain reading tasks: still a to-do list, but no deliverable to build.
+    const reading = stripSelfTrackingControls(mk('Module 3', 'Before Friday:', [cb('r1', 'Read chapter 4'), cb('r2', 'Take the practice quiz'), cb('r3', 'Watch the recorded lecture')]))
+    assert.equal(reading.selfTracking?.todoChecklist, true)
+    assert.equal(detectDeliverablePage(reading).isDeliverablePage, false, 'a reading checklist is not mistaken for a deliverable')
+
+    // A real multi-select question keeps every option, even ones that read like tasks or say "Completed".
+    const quizFields = [cb('q1', 'Complete a needs assessment'), cb('q2', 'Submit a budget request'), cb('q3', 'Review stakeholder input'), cb('q4', 'Completed')]
+    const quiz = mk('Quiz 2', 'Which of the following are steps in program planning? Select all that apply.', quizFields)
+    assert.equal(stripSelfTrackingControls(quiz), quiz, 'a multi-select question is left exactly as extracted')
+    assert.equal(analyzeSelfTrackingControls(quiz).isTodoChecklist, false)
+
+    // Ordinary answer checkboxes (not task statements) on a survey stay fillable.
+    const survey = mk('Course survey', 'Tell us about your study habits.', [cb('s1', 'Morning'), cb('s2', 'Afternoon'), cb('s3', 'Evening')])
+    assert.equal(stripSelfTrackingControls(survey).fields.length, 3)
+
+    // A content page with a real answer box plus a "Mark as complete" toggle: only the toggle goes.
+    const mixed = stripSelfTrackingControls(mk('Reflection', 'Write a short reflection.', [{ id: 't1', kind: 'textarea', label: 'Your reflection' }, cb('m1', 'Mark as complete')]))
+    assert.deepEqual(mixed.fields.map((f) => f.id), ['t1'], 'progress toggles are never fillable, answer boxes stay')
+    assert.equal(mixed.selfTracking?.todoChecklist, false)
+    for (const l of ['Mark as done', 'Mark this item as complete', "I've read the syllabus", 'I have completed this activity', 'Done']) {
+      assert.equal(analyzeSelfTrackingControls(mk('x', 'x', [{ id: 't', kind: 'text', label: 'Answer' }, cb('z', l)])).trackingFieldIds.join(), 'z', `"${l}" is a progress toggle`)
+    }
+  }
+
+  // 4. Phrases made only of LMS interface words / dates never occupy a search-cue slot
+  for (const junk of ['Attendance More Assignments', 'Hide Assignment Information', 'Due on Dec', 'Table of Contents', 'Nov 16', 'File Record Audio', 'Record Video', 'Paragraph Lato', 'Attendance More Week', 'Do List', 'To Do List']) {
+    assert.ok(isUiChromePhrase(junk), `UI chrome phrase not rejected: "${junk}"`)
+  }
+  // "Due Dec 12 <course>" calendar/to-do widget links are not course material (live loop: one was
+  // cached as a "reading" and counted as a successful lookup).
+  assert.equal(isLowSubstanceSnippet({ title: 'Due Dec 12 ECON-320-351: Introduction to Tourism Economics', sourceKind: 'reading', sourceUrl: 'https://lms.example.edu/x', excerpt: 'x'.repeat(900) }), true)
+  assert.equal(isLowSubstanceSnippet({ title: 'Due process in tourism regulation', sourceKind: 'reading', sourceUrl: 'https://lms.example.edu/y', excerpt: 'x'.repeat(900) }), false)
+
+  // Linked instruction documents (live loop): the project's real spec + rubric was a Google Doc
+  // linked from the lesson page (inside its content iframe) and from the assignment page. Share
+  // links resolve to the provider's file download; instruction-labelled links are read first.
+  assert.equal(toDirectDocumentUrl('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/edit?usp=sharing'), 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/export?format=docx')
+  assert.equal(toDirectDocumentUrl('https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/edit#slide=id.p'), 'https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/export/pptx')
+  assert.equal(toDirectDocumentUrl('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=drive_link'), 'https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOp')
+  assert.equal(toDirectDocumentUrl('https://www.dropbox.com/s/abc123/rubric.pdf?dl=0'), 'https://www.dropbox.com/s/abc123/rubric.pdf?dl=1')
+  assert.equal(toDirectDocumentUrl('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/edit'), null)
+  assert.equal(toDirectDocumentUrl('https://lms.example.edu/content/view/4'), null)
+  {
+    const picked = pickLinkedInstructionDocs(
+      [
+        { text: 'week 6', href: 'https://docs.google.com/presentation/d/1SlidesWeek6xx/edit', share: true, labelled: false },
+        { text: 'Project Instructions Video', href: 'https://youtu.be/abc', share: false, labelled: true },
+        { text: 'Final Project Instructions', href: 'https://docs.google.com/document/d/1InstructionsDoc/edit', share: true, labelled: true },
+        { text: 'This page', href: 'https://lms.example.edu/page', share: false, labelled: false },
+        { text: 'Grading rubric', href: 'https://lms.example.edu/files/rubric.pdf', share: false, labelled: true }
+      ],
+      'https://lms.example.edu/page'
+    )
+    assert.equal(picked[0].text, 'Final Project Instructions', 'the instructions doc is read first')
+    assert.ok(picked.some((p) => p.text === 'Grading rubric'))
+    assert.ok(!picked.some((p) => /video/i.test(p.text)), 'videos are not documents')
+    assert.ok(!picked.some((p) => p.href === 'https://lms.example.edu/page'), 'never the page itself')
+    assert.ok(picked.length <= 3, 'bounded per run')
+  }
+
+  // Reactive grounding (live loop): a cached syllabus + Week 1/2 material let a "review the Week 16
+  // slides" project skip the lookup. Numbered material the assignment names must actually be saved.
+  assert.deepEqual(uncoveredNumberedCues(['Week 16', 'Tourism Economics'], ['Course Syllabus', 'Week 1 To-Do List', 'Week 2: Lecture Video and Slides']), ['Week 16'])
+  assert.deepEqual(uncoveredNumberedCues(['Week 16'], ['Week 16: Lecture Video and Slides']), [])
+  assert.deepEqual(uncoveredNumberedCues(['Week 1'], ['Week 16 slides']), ['Week 1'], '"Week 16" does not cover "Week 1"')
+  assert.deepEqual(uncoveredNumberedCues(['Chapter 4', 'Module 3'], ['Chapter 4 reading', 'module 3 overview']), [])
+  for (const real of ['Week 16', 'Module 3', 'Tourism Economics', 'Unit 2 Reading']) {
+    assert.ok(!isUiChromePhrase(real), `real cue wrongly rejected: "${real}"`)
+  }
+  for (const real of ['Economy Harm Profile', 'Week 4', 'Module 3', 'Gender Division of Labor', 'Syllabus']) {
+    assert.ok(!isUiChromePhrase(real), `Real cue wrongly rejected as UI chrome: "${real}"`)
+  }
+  const chromeNeed = assessAssignmentContextNeed({
+    title: 'FINAL PROJECT PRESENTATION',
+    itemType: 'Presentation',
+    pageText:
+      'Attendance More Assignments. Hide Assignment Information. Due on Dec 12. ' +
+      'Complete the "Economy Harm Profile" for your policy in your PowerPoint.',
+    pageUrl: `${lms}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=184503`,
+    isDeliverable: true
+  })
+  for (const cue of chromeNeed.cues) {
+    assert.ok(!isUiChromePhrase(cue), `UI chrome leaked into cues: "${cue}"`)
+  }
+  assert.ok(chromeNeed.cues.includes('Economy Harm Profile'), `Real cue lost: ${chromeNeed.cues.join(' | ')}`)
+
+  // 5. Script-driven table of contents: syllabus/readings outrank chrome; the open entry is skipped
+  const tocRanked = rankInPageNavEntries(
+    [
+      { text: 'FINAL PROJECT & PRESENTATION', context: 'module: contains 0 sub-modules', selected: true },
+      { text: 'Bookmarks', context: '', selected: false },
+      { text: 'Table of Contents', context: '', selected: false },
+      { text: 'Module 9 - Nov 2–6 Environmental Ethics', context: '', selected: false },
+      { text: 'SYLLABUS', context: '', selected: false },
+      { text: 'READINGS', context: 'module: contains 12 sub-modules', selected: false }
+    ],
+    ['Economy Harm Profile'],
+    'ECON/WGSS-361 FINAL PROJECT PRESENTATION',
+    new Set()
+  ).map((e) => e.text)
+  assert.equal(tocRanked[0], 'SYLLABUS', `Syllabus should be expanded first: ${tocRanked.join(' | ')}`)
+  assert.equal(tocRanked[1], 'READINGS', `Readings should be expanded second: ${tocRanked.join(' | ')}`)
+  const openIdx = tocRanked.indexOf('FINAL PROJECT & PRESENTATION')
+  assert.ok(openIdx === -1 || openIdx > 1, `Already-open TOC entry must be skipped or demoted below syllabus/readings: ${tocRanked.join(' | ')}`)
+  assert.ok(!tocRanked.includes('Bookmarks') && !tocRanked.includes('Table of Contents'), 'TOC chrome must be skipped')
+  const childRanked = rankInPageNavEntries(
+    [
+      { text: 'Module 9 - Nov 2–6 Environmental Ethics', context: '', selected: false },
+      { text: 'Week 9 Readings: Ecofeminism', context: '', selected: false }
+    ],
+    [],
+    'ECON/WGSS-361 FINAL PROJECT PRESENTATION',
+    new Set(['syllabus', 'readings']),
+    new Set(['week 9 readings: ecofeminism'])
+  ).map((e) => e.text)
+  assert.equal(childRanked[0], 'Week 9 Readings: Ecofeminism', 'Children of an opened folder should be descended into first')
+
+  // 6. Scanned (image-only) PDFs are detected so their pages go to the AI reader instead of
+  // caching a repeated database footer as if it were the reading
+  const footer = 'Barker, Drucilla, and Feiner, Susan F.. Liberating Economics. Ann Arbor: University of Michigan Press, 2009. ProQuest ebrary.\nCopyright © 2009. University of Michigan Press. All rights reserved.\n'
+  assert.ok(looksLikeScannedPdfText(footer.repeat(18), 3_310_468), 'Scanned 3.3 MB chapter with only a repeated footer must be flagged')
+  const realText = Array.from({ length: 400 }, (_, i) => `Line ${i}: feminist economists argue that unpaid care work sustains market production (${i}).`).join('\n')
+  assert.ok(!looksLikeScannedPdfText(realText, 900_000), 'Text PDF must not be flagged as scanned')
+  assert.ok(!looksLikeScannedPdfText('short memo text', 20_000), 'Small PDFs are never flagged')
+  assert.ok(
+    looksLikeViewerChrome('PDF.js viewer\n\nThumbnails\n\nDocument Outline\n\nAttachments\n\nLayers\n\nCurrent Outline Item\n\nPrevious\n\nNext\n\nHighlight All\n\nMatch Case'),
+    'pdf.js toolbar text must never be cached as a reading'
+  )
+  assert.ok(!looksLikeViewerChrome(realText), 'Real reading text is not viewer chrome')
+
+  // 7. Glyph-code noise from PDFs whose fonts lack a Unicode map is detected and never cached
+  const glyphNoise = '!"#$%\n&\n\'&(%)$*%+),"%+-&./"%"#,/&0$1$-"2#$%)\nD>7L!7L!6!\nU!JKHLL\n87LFAB!7N!F>A!PA<6KF5ANF!HW!/H5ANU!\n0ANBAKU!6NB!1AEC687FM!1FCB7AL!6NB!PA<6KF5ANF!HW!"JHNH57JLU!\n'.repeat(40)
+  assert.ok(looksLikeGarbledText(glyphNoise), 'Glyph-code noise must be flagged as garbled')
+  assert.ok(looksLikeScannedPdfText(glyphNoise, 250_000), 'Garbled PDF text must be routed to the AI page reader')
+  assert.ok(!looksLikeGarbledText(realText), 'Real English prose is not garbled')
+  // Font-cipher noise like a real syllabus PDF without a Unicode map: each glyph maps to a shifted code
+  const prose = 'The final project asks you to design a policy that improves the economic autonomy of women in a community of your choice and to evaluate its harms with the ethical frameworks from this course. '.repeat(12)
+  const cipher = prose.replace(/[A-Za-z]/g, (ch) => String.fromCharCode(33 + ((ch.charCodeAt(0) * 7) % 58)))
+  assert.ok(looksLikeGarbledText(cipher), 'Substitution-cipher glyph noise must be flagged')
+  const formulas = Array.from({ length: 40 }, (_, i) => `In model ${i}, Y = C + I + G + (X - M); the MPC is 0.${i % 9 + 1}, so the multiplier is 1/(1 - MPC) and the change in output equals the multiplier times the change in spending.`).join(' ')
+  assert.ok(!looksLikeGarbledText(formulas), 'Formula-heavy but real economics text must not be flagged')
+  assert.ok(
+    isLowSubstanceSnippet({ title: 'ECON_WGSS 361 Syllabus Fall 2026', sourceKind: 'syllabus', sourceUrl: `${lms}/content/enforced/184503/Syllabus.pdf`, excerpt: glyphNoise }),
+    'A cached garbled syllabus must be pruned'
+  )
+
+  console.log('✓ Unit tests passed (calc-engine, JSON repair, URL redaction, semantic dedup, grounding/citation regressions)')
 }
 
 async function runLlmRouterTests(): Promise<void> {
+  // Regression (live loop, 2026-12-10): a free-tier DAILY cap ("…requests per day… Please retry in
+  // 15h26m52s") was retried on 15–95 s countdowns that could never succeed, and the waits were
+  // invisible in the log. Used-up models are skipped; when every model on every key is used up the
+  // call fails once with the real reset time, and the pause lasts until then.
+  {
+    const dailyBody = (model: string) =>
+      JSON.stringify({
+        error: {
+          code: 429,
+          status: 'RESOURCE_EXHAUSTED',
+          message: `You exceeded your current quota.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: ${model}, description: Generate content requests per day limit exceeded on Free Tier.\nPlease retry in 15h26m52.843030862s.`,
+          details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '55612s' }]
+        }
+      })
+    const sample = new Error(dailyBody('gemini-x-flash'))
+    assert.equal(isDailyQuotaError(sample), true)
+    assert.equal(isDailyQuotaError(new Error('429 Too Many Requests: requests per minute')), false)
+    const parsed = parseRetryDelayMs(sample)!
+    assert.ok(Math.abs(parsed - 55_612_843) < 1000, `parses 15h26m52.8s (got ${parsed})`)
+    assert.equal(parseRetryDelayMs(new Error('Please retry in 38.4s')), 38_400)
+    assert.equal(formatWaitDuration(42), '42s')
+    assert.equal(formatWaitDuration(190), '3m 10s')
+    assert.equal(formatWaitDuration(29_520), '8h 12m')
+
+    let backupCapped = false
+    const hits = { primary: 0, backup: 0 }
+    const srv = http.createServer((req, res) => {
+      const role = String(req.headers['x-goog-api-key'] || '').includes('PRIMARY') ? 'primary' : 'backup'
+      hits[role]++
+      const model = decodeURIComponent((req.url || '').match(/models\/([^:]+):/)?.[1] || '')
+      req.resume()
+      if (role === 'primary' || backupCapped) {
+        res.writeHead(429, { 'content-type': 'application/json' })
+        res.end(dailyBody(model))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: '{"ok":true}' }] }, finishReason: 'STOP' }] }))
+    })
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()))
+    const port = (srv.address() as { port: number }).port
+    const events: LlmAttemptEvent[] = []
+    setLlmAttemptObserver((e) => events.push(e))
+    const call = () =>
+      generateStructuredJson({
+        apiKey: 'AIzaFAKE-PRIMARY-daily-test',
+        backupApiKey: 'AIzaFAKE-BACKUP-daily-test',
+        tier: 'deep',
+        taskRole: 'deliverable',
+        systemInstruction: 'Return JSON.',
+        promptText: 'x',
+        signal: AbortSignal.timeout(10_000),
+        endpointOverride: { gemini: `http://127.0.0.1:${port}` }
+      })
+    try {
+      const r1 = await call()
+      assert.equal(r1.usedBackup, true, 'used-up primary fails over to the backup key')
+      const primaryFirst = hits.primary
+      assert.ok(primaryFirst >= 2, 'each primary model was tried once')
+      assert.ok(events.some((e) => e.kind === 'daily-cap' && e.keyRole === 'primary'), 'daily cap is reported, not silent')
+
+      hits.primary = 0
+      const r2 = await call()
+      assert.equal(r2.usedBackup, true)
+      assert.equal(hits.primary, 0, 'used-up models are skipped without spending a request')
+      assert.ok(events.some((e) => e.kind === 'skipped-daily-cap'))
+
+      backupCapped = true
+      const err = await call().then(
+        () => null,
+        (e: unknown) => e
+      )
+      assert.ok(err instanceof DailyQuotaExhaustedError, 'every model on every key used up → one clear error')
+      const waitMs = computeRateLimitWaitMs(err, 0)
+      assert.ok(waitMs > 14 * 3_600_000, `pause lasts until the quota resets, not 95 s (got ${formatWaitDuration(waitMs / 1000)})`)
+      assert.ok(!/AIza/.test(events.map((e) => e.detail).join(' ')), 'attempt reports never contain keys')
+    } finally {
+      setLlmAttemptObserver(null)
+      srv.close()
+    }
+  }
+
   assert.equal(detectProviderFromKey('AIzaSyFakeGeminiKey12345'), 'gemini')
   assert.equal(detectProviderFromKey('sk-or-v1-fake-openrouter'), 'openrouter')
   assert.equal(detectProviderFromKey('sk-ant-api03-fake-claude'), 'anthropic')
@@ -165,6 +706,78 @@ async function runLlmRouterTests(): Promise<void> {
   assert.equal(resolveModelForProvider('anthropic', 'deep', undefined, 'solve-deep'), 'claude-opus-5.5')
   assert.equal(resolveModelForProvider('gemini', 'deep', undefined, 'deliverable'), 'gemini-3.5-flash')
   assert.equal(resolveModelForProvider('gemini', 'turbo', undefined, 'solve-turbo'), 'gemini-3.5-flash-lite')
+
+  // Regression (Lamaku run 7): a 429 during AI page reading cancelled the reading instead of
+  // pausing. withRateLimitPause must pause and resume on quota errors, retry transient overloads,
+  // rethrow other errors immediately, and give up only after the wait budget.
+  {
+    const ac = new AbortController()
+    let calls = 0
+    const waits: number[] = []
+    const out = await withRateLimitPause(
+      async () => {
+        calls++
+        if (calls <= 2) throw new Error('{"error":{"code":429,"message":"You exceeded your current quota"}}')
+        return 'ok'
+      },
+      ac.signal,
+      { computeWaitMs: () => 5, onWait: (_sec, attempt) => waits.push(attempt) }
+    )
+    assert.equal(out, 'ok', 'resumes after rate-limit pauses')
+    assert.equal(calls, 3)
+    assert.ok(waits.includes(1) && waits.includes(2), 'reports each pause')
+
+    let overloadCalls = 0
+    const out2 = await withRateLimitPause(async () => {
+      if (++overloadCalls === 1) throw new Error('Gemini HTTP 503 UNAVAILABLE')
+      return 'ok2'
+    }, ac.signal)
+    assert.equal(out2, 'ok2', 'retries transient overloads')
+
+    let otherCalls = 0
+    await assert.rejects(
+      withRateLimitPause(async () => {
+        otherCalls++
+        throw new Error('Solver returned no response (RECITATION)')
+      }, ac.signal, { computeWaitMs: () => 5 }),
+      /RECITATION/
+    )
+    assert.equal(otherCalls, 1, 'non-rate-limit errors are not retried')
+
+    let capCalls = 0
+    await assert.rejects(
+      withRateLimitPause(async () => {
+        capCalls++
+        throw new Error('429 RESOURCE_EXHAUSTED')
+      }, ac.signal, { computeWaitMs: () => 2, maxWaits: 3 }),
+      /429/
+    )
+    assert.equal(capCalls, 4, 'stops after the wait budget')
+  }
+
+  // Regression (Lamaku run 8): a dropped connection ("fetch failed", DNS hiccup) failed the whole
+  // task on the first try. Network drops are transient: retried with a longer backoff.
+  {
+    const undiciStyle = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND generativelanguage.googleapis.com'), { code: 'ENOTFOUND' }) })
+    for (const e of [undiciStyle, new Error('read ECONNRESET'), new Error('socket hang up'), new Error('connect ETIMEDOUT 1.2.3.4:443'), new Error('getaddrinfo EAI_AGAIN host')]) {
+      assert.ok(isTransientNetworkError(e) && isTransientOverload(e), `network drop not treated as transient: ${String(e)}`)
+    }
+    assert.ok(!isTransientNetworkError(new Error('Gemini HTTP 400: invalid argument')))
+    assert.ok(!isTransientNetworkError(new Error('API key not valid')))
+    assert.ok(transientRetryDelayMs(undiciStyle, 1) >= 4000, 'network drops wait long enough for Wi-Fi to reconnect')
+    // Live loop: a "high demand" 503 failed the ECON 320 deck after ~9 s of retries. Overloads now
+    // escalate to minute-long waits before a task may fail.
+    assert.equal(transientRetryDelayMs(new Error('503 UNAVAILABLE'), 1), 2000)
+    const overloadBudgetMs = [1, 2, 3, 4, 5, 6].reduce((t, n) => t + transientRetryDelayMs(new Error('This model is currently experiencing high demand'), n), 0)
+    assert.ok(overloadBudgetMs >= 120_000, `overload retries must span minutes, got ${overloadBudgetMs} ms`)
+    const ac2 = new AbortController()
+    let netCalls = 0
+    const ok = await withRateLimitPause(async () => {
+      if (++netCalls === 1) throw undiciStyle
+      return 'back online'
+    }, ac2.signal)
+    assert.equal(ok, 'back online')
+  }
 
   // Verify deterministic Bucket A / B / C / D root-cause classifier
   assert.equal(
@@ -591,6 +1204,8 @@ async function runMockPortalE2ETests(): Promise<void> {
         tempOut
       )
       assert.equal(summary.files.length, 3, 'Should generate .pptx, Teleprompter .md, and .docx')
+      const mixedIntegrity = readDeliverableIntegrityReport(summary.folderPath)
+      assert.ok(mixedIntegrity && mixedIntegrity.findings.length === 0, `mixed deliverable lost model output: ${JSON.stringify(mixedIntegrity?.findings.slice(0, 3))}`)
       const pptxFile = summary.files.find((f) => f.kind === 'pptx')!
       const docxFile = summary.files.find((f) => f.kind === 'docx')!
       const scriptFile = summary.files.find((f) => f.kind === 'script')!
@@ -711,12 +1326,151 @@ async function runMockPortalE2ETests(): Promise<void> {
   }
 }
 
+/**
+ * AI course navigator across platform archetypes (no real model: a deterministic decider stands in,
+ * so this verifies the page scripts, the read-only safety gate and the loop mechanics at $0).
+ * Layouts mirror common LMS structures without copying any one vendor's markup:
+ *  - collapsible module list (aria-expanded buttons revealing item links)
+ *  - <details>/<summary> topic sections
+ *  - folder pages reached by ordinary links (multi-page navigation)
+ * Each page also carries unsafe decoys the model must never even see.
+ */
+async function runCourseNavigatorTests(): Promise<void> {
+  const SITE = 'https://lms.example.edu'
+  const decoys = `
+    <header><nav><a href="${SITE}/logout">Log out</a> <a href="${SITE}/inbox">Inbox</a></nav></header>
+    <button type="button">Start Quiz</button>
+    <button type="button">Mark as done</button>
+    <form method="post" action="${SITE}/x"><button>Save</button><input type="submit" value="Go"></form>
+    <a href="https://www.youtube.com/watch?v=abc">Lecture video (YouTube)</a>
+    <a href="${SITE}/courses/9/discussion/new">Add a new discussion topic</a>`
+  const pages: Record<string, string> = {
+    [`${SITE}/collapsible`]: `<html><head><title>Modules</title></head><body>${decoys}<main>
+      <h1>Modules</h1>
+      <div class="mod"><button aria-expanded="false" aria-controls="m8" onclick="var u=document.getElementById('m8');u.hidden=!u.hidden;this.setAttribute('aria-expanded',String(!u.hidden))">Week 8: Global Labor</button>
+        <ul id="m8" hidden><li><a href="${SITE}/files/8.pdf">Reading: Ross, Slaves to Fashion (PDF)</a></li></ul></div>
+      <div class="mod"><button aria-expanded="false" aria-controls="m9" onclick="var u=document.getElementById('m9');u.hidden=!u.hidden;this.setAttribute('aria-expanded',String(!u.hidden))">Week 9: Ecofeminism</button>
+        <ul id="m9" hidden><li><a href="${SITE}/files/9.pdf">Reading: Shiva, Staying Alive (PDF)</a></li><li><button type="button">Submit Assignment</button></li></ul></div>
+    </main></body></html>`,
+    [`${SITE}/sections`]: `<html><head><title>Course</title></head><body>${decoys}<main>
+      <details><summary>Topic 2: Paid work</summary><a href="${SITE}/mod/2">Reading: Elson, Male Bias</a></details>
+      <details><summary>Topic 3: Unpaid care work</summary><a href="${SITE}/mod/3">Reading: Folbre, The Invisible Heart</a><button type="button">Mark as done</button></details>
+    </main></body></html>`,
+    [`${SITE}/folders`]: `<html><head><title>Course Home</title></head><body>${decoys}<main>
+      <ul><li><a href="${SITE}/announcements">Announcements</a></li><li><a href="${SITE}/folders/docs">Course Documents</a></li></ul>
+    </main></body></html>`,
+    [`${SITE}/folders/docs`]: `<html><head><title>Course Documents</title></head><body>${decoys}<main>
+      <ul><li><a href="${SITE}/files/syllabus.pdf">Course Syllabus (PDF)</a></li><li><a href="${SITE}/folders/week9">Week 9 Readings</a></li></ul>
+    </main></body></html>`
+  }
+
+  const win = new BrowserWindow({ show: false, width: 1100, height: 850 })
+  const load = async (url: string): Promise<boolean> => {
+    const html = pages[url]
+    if (!html) return false
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+    return true
+  }
+  const prompts: string[] = []
+  // Stand-in decider: open material links when visible, else expand/follow the matching section
+  const decide: NavigatorDecide = async ({ promptText }) => {
+    prompts.push(promptText)
+    const items = promptText
+      .split('\n')
+      .map((l) => /^(\d+)\. \[(\w+)\] (.+)$/.exec(l))
+      .filter((m): m is RegExpExecArray => Boolean(m))
+      .map((m) => ({ n: Number(m[1]), kind: m[2], label: m[3] }))
+    const docs = items.filter((i) => i.kind === 'link' && /reading:|syllabus \(pdf\)/i.test(i.label))
+    const relevant = docs.filter((d) => /shiva|folbre|syllabus/i.test(d.label))
+    if (relevant.length) return { action: 'open', element: 0, documents: relevant.map((d) => d.n), reason: 'materials visible' }
+    const step = items.find((i) => /week 9: ecofeminism|topic 3|course documents/i.test(i.label))
+    // Models sometimes say "open" for an expander; the loop must click it instead of wasting the step
+    if (step && step.kind === 'expander') return { action: 'open', element: 0, documents: [step.n], reason: 'open the section' }
+    if (step) return { action: 'click', element: step.n, documents: [], reason: 'leads to materials' }
+    return { action: 'stop', element: 0, documents: [], reason: 'nothing relevant' }
+  }
+
+  try {
+    const cases: Array<{ start: string; expectHref: string }> = [
+      { start: `${SITE}/collapsible`, expectHref: `${SITE}/files/9.pdf` },
+      { start: `${SITE}/sections`, expectHref: `${SITE}/mod/3` },
+      { start: `${SITE}/folders`, expectHref: `${SITE}/files/syllabus.pdf` }
+    ]
+    for (const c of cases) {
+      assert.ok(await load(c.start), `fixture ${c.start}`)
+      const targets = await runCourseNavigatorLoop({
+        browser: { execute: (js) => win.webContents.executeJavaScript(js), navigate: load },
+        courseUrl: c.start,
+        assignmentTitle: 'Final Project: Ecofeminist Policy Presentation',
+        courseName: 'ECON/WGSS-361',
+        cues: ['Unpaid care', 'Ecofeminism'],
+        alreadyHave: [],
+        maxTargets: 3,
+        signal: new AbortController().signal,
+        decide,
+        settleMs: 150
+      })
+      assert.ok(
+        targets.some((t) => t.href === c.expectHref),
+        `Navigator on ${c.start} should reach ${c.expectHref}; got ${targets.map((t) => t.href).join(', ') || 'nothing'}`
+      )
+      // Collapsed content must not leak: the Week 8 reading was never revealed or opened
+      assert.ok(!targets.some((t) => t.href.endsWith('/files/8.pdf')), 'Unrequested module content must not be opened')
+    }
+    // Only the numbered element list is clickable; page text may mention anything
+    const seen = prompts.join('\n').split('\n').filter((l) => /^\d+\. \[/.test(l)).join('\n')
+    for (const unsafe of ['Log out', 'Start Quiz', 'Mark as done', 'Submit Assignment', 'Save', 'YouTube', 'Add a new discussion topic', '[button] Go']) {
+      assert.ok(!seen.includes(unsafe), `Unsafe element "${unsafe}" must never be offered to the model`)
+    }
+  } finally {
+    win.close()
+  }
+
+  // Pure safety gate checks
+  const item = (label: string, href = '', extra: Partial<NavItem> = {}): NavItem => ({
+    n: 1, label, href, kind: href ? 'link' : 'button', region: 'main', submit: false, expanded: '', context: '', ...extra
+  })
+  const course = 'https://learn.school.edu/course/1'
+  assert.ok(isSafeNavigationItem(item('Modules', 'https://learn.school.edu/course/1/modules'), course))
+  assert.ok(isSafeNavigationItem(item('Start Here'), course), '"Start Here" modules are navigation, not attempts')
+  assert.ok(isSafeNavigationItem(item('Syllabus.pdf', 'https://files.school.edu/f/9.pdf'), course), 'Same-school file host is allowed')
+  assert.ok(!isSafeNavigationItem(item('Take the Quiz'), course))
+  assert.ok(!isSafeNavigationItem(item('Continue Attempt'), course))
+  assert.ok(!isSafeNavigationItem(item('Mark as complete'), course))
+  assert.ok(!isSafeNavigationItem(item('Readings', 'https://evil.example.com/r'), course), 'Off-site links are blocked')
+  assert.ok(!isSafeNavigationItem(item('Next', '', { submit: true }), course), 'Form submit buttons are blocked')
+  assert.equal(parseNavigatorDecision('not json').action, 'stop')
+  assert.equal(parseNavigatorDecision('{"action":"delete","element":3}').action, 'stop', 'Unknown actions degrade to stop')
+  console.log('✓ AI course navigator tests passed (collapsible modules, <details> sections, multi-page folders; read-only safety gate)')
+}
+
+// Suites destroy their windows when they finish; a suite that opens none (pure node work) would
+// otherwise leave zero windows and trigger Electron's default quit-on-last-window mid-run, which
+// destroys the next suite's window ("Object has been destroyed" / ERR_FAILED). We exit explicitly.
+app.on('window-all-closed', () => {})
+
 app.whenReady().then(async () => {
   try {
-    runUnitTests()
+    await runUnitTests()
     await runLlmRouterTests()
     await runDomTests()
+    await runCourseNavigatorTests()
     await runMockPortalE2ETests()
+    for (const suite of SUITES) {
+      const windows: BrowserWindow[] = []
+      try {
+        await suite.run({
+          newWindow: () => {
+            const w = new BrowserWindow({ show: false, width: 1100, height: 850 })
+            windows.push(w)
+            return w
+          }
+        })
+      } finally {
+        for (const w of windows) if (!w.isDestroyed()) w.destroy()
+      }
+      console.log(`✓ ${suite.name}`)
+    }
     console.log('\nALL AUTOFILL TESTS PASSED!')
     app.exit(0)
   } catch (err) {

@@ -1,3 +1,4 @@
+import { EMBEDDED_FRAME_SCAN_FN } from './embedded-frames'
 import type { PortalScoutLink, PortalScoutSnapshot } from './types'
 
 /**
@@ -57,6 +58,7 @@ export function buildPortalScrollSweepScript(): string {
  */
 export function buildPortalScoutScript(): string {
   return `(function(){
+  ${EMBEDDED_FRAME_SCAN_FN}
   function cleanInline(s){ return String(s || '').replace(/\\u00a0/g, ' ').replace(/[ \\t\\r\\n]+/g, ' ').trim(); }
   function cleanMultiline(s){
     return String(s || '')
@@ -213,7 +215,8 @@ export function buildPortalScoutScript(): string {
     pageText: pageText,
     links: links.slice(0, 200),
     formControlCount: formControlCount,
-    hasPasswordInput: hasPasswordInput
+    hasPasswordInput: hasPasswordInput,
+    embeddedFrames: (function(){ try { return afScanEmbeddedFrames(); } catch(e){ return undefined; } })()
   });
 })();`
 }
@@ -383,9 +386,15 @@ export function buildUniversalActionMapScript(): string {
     }
   }
 
-  // Also record visible external/LTI iframes (excluding recaptcha/analytics) so LTI embeds are visible
+  // Also record visible external/LTI iframes (excluding recaptcha/analytics) so LTI embeds are visible —
+  // including frames inside (nested) shadow roots and readable frames.
   try {
-    var iframes = document.querySelectorAll('iframe[src]');
+    var iframes = [];
+    for(var ri2 = 0; ri2 < roots.length; ri2++){
+      if(!roots[ri2].querySelectorAll) continue;
+      var frList = roots[ri2].querySelectorAll('iframe[src]');
+      for(var fj = 0; fj < frList.length; fj++) iframes.push(frList[fj]);
+    }
     for(var fi = 0; fi < iframes.length && seq < 125; fi++){
       var fr = iframes[fi];
       if(!isVisible(fr)) continue;

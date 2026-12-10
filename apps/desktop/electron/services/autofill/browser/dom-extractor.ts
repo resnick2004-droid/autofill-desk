@@ -1,6 +1,9 @@
+import { EMBEDDED_FRAME_SCAN_FN } from '../portal/embedded-frames'
+
 export function buildExtractorScript(idPrefix = 'af'): string {
   const safePrefix = idPrefix.replace(/[^a-zA-Z0-9_]/g, '') || 'af'
   return `(function(){
+  ${EMBEDDED_FRAME_SCAN_FN}
   var ATTR = 'data-af-id';
   var ID_PREFIX = '${safePrefix}';
   var IGNORE_TAGS = { SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, META:1, LINK:1, HEAD:1, IFRAME:0 };
@@ -15,6 +18,18 @@ export function buildExtractorScript(idPrefix = 'af'): string {
   var MAX_FIGURES = 40;
   var totalControls = 0;
   var alreadyAnswered = 0;
+  // What each "already answered" control is, so non-answer controls (a search box with text, a sort
+  // dropdown, a page number) can be discounted later instead of making a page look like a question page.
+  var answeredControls = [];
+  function noteAnswered(el, kind, label, value, options) {
+    alreadyAnswered++;
+    if (answeredControls.length >= 60) return;
+    var d = { kind: kind, label: String(label || '').slice(0, 160), value: String(value || '').slice(0, 80) };
+    try { if (el) d.signals = controlSignals(el); } catch (e) {}
+    if (el && el.placeholder) d.placeholder = clean(el.placeholder).slice(0, 80);
+    if (options) d.options = options;
+    answeredControls.push(d);
+  }
   var seenElements = new WeakSet();
   var seenRadioGroups = new Map(); // doc+name -> { groupId, fieldIndex, answered, options[] }
   var out = [];
@@ -124,6 +139,46 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     }
     var sig = [el.name, el.id, el.getAttribute('autocomplete'), el.getAttribute('aria-label'), label].join(' ');
     return SENSITIVE_RE.test(sig);
+  }
+
+  // Structural facts used (outside the page) to keep non-answer controls out of answer slots:
+  // portal/non-answer-controls.ts. Roles, input types and ARIA labels only — never site markup.
+  function controlSignals(el) {
+    var s = {};
+    try {
+      if (el.tagName === 'INPUT') s.inputType = String(el.type || 'text').toLowerCase();
+      if (el.getAttribute('name')) s.name = String(el.getAttribute('name')).slice(0, 60);
+      var ac = el.getAttribute('autocomplete');
+      if (ac) s.autocomplete = String(ac).slice(0, 40);
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      var win = el.ownerDocument && el.ownerDocument.defaultView;
+      var cs = win && win.getComputedStyle ? win.getComputedStyle(el) : null;
+      var clipped = Boolean(cs && (
+        /rect\\(\\s*(0|1)px[ ,]+(0|1)px[ ,]+(0|1)px[ ,]+(0|1)px\\s*\\)|rect\\(\\s*0[ ,]+0[ ,]+0[ ,]+0\\s*\\)/.test(String(cs.clip || '')) ||
+        /inset\\(\\s*(50%|100%)/.test(String(cs.clipPath || ''))
+      ));
+      if (r && (r.width <= 2 || r.height <= 2 || r.right < -200 || r.bottom < -200)) s.visuallyHidden = true;
+      if (clipped) s.visuallyHidden = true;
+      var cur = el;
+      for (var d = 0; d < 14 && cur; d++) {
+        var next = cur.parentElement;
+        if (!next && cur.getRootNode) {
+          var rn = cur.getRootNode();
+          next = rn && rn.host ? rn.host : null;
+        }
+        cur = next;
+        if (!cur || cur.nodeType !== 1) break;
+        var role = (cur.getAttribute('role') || '').toLowerCase();
+        if (role === 'search' || cur.tagName === 'SEARCH') s.inSearch = true;
+        if (!s.region && (role || /^(NAV|FORM|SECTION|FIELDSET|ASIDE|HEADER|FOOTER)$/.test(cur.tagName))) {
+          var al = cur.getAttribute('aria-label');
+          if (al && clean(al)) s.region = clean(al).slice(0, 80);
+        }
+      }
+      var form = el.form || (el.closest ? el.closest('form') : null);
+      if (form && form.querySelector && form.querySelector('input[type="password"]')) s.inLoginForm = true;
+    } catch (e) {}
+    return s;
   }
 
   function getLabelText(el) {
@@ -273,8 +328,8 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       var checkedEl = allInGroup.find(function(r) { return r.checked; });
       var radioFeedback = checkedEl ? detectFieldFeedback(checkedEl) : null;
       if (checkedEl && radioFeedback !== 'incorrect') {
-        alreadyAnswered++;
         var checkedLbl = getLabelText(checkedEl) || clean(checkedEl.value);
+        noteAnswered(checkedEl, 'radio-group', '', checkedLbl, allInGroup.slice(0, 20).map(function(r, ri) { return { id: String(ri), label: (getLabelText(r) || clean(r.value)).slice(0, 80) }; }));
         seenRadioGroups.set(key, { answered: true });
         out.push(radioFeedback === 'correct' ? ' [ALREADY CORRECT: "' + checkedLbl + '"] ' : ' [ALREADY SELECTED: "' + checkedLbl + '"] ');
         return;
@@ -332,13 +387,13 @@ export function buildExtractorScript(idPrefix = 'af'): string {
         if (isSensitive(el, cbLabel)) return;
         totalControls++;
         if (el.checked) {
-          alreadyAnswered++;
+          noteAnswered(el, 'checkbox', cbLabel, 'checked');
           out.push(' [CHECKED: "' + cbLabel + '"] ');
           return;
         }
         var cbId = ID_PREFIX + '_' + (++seq);
         el.setAttribute(ATTR, cbId);
-        fields.push({ id: cbId, kind: 'checkbox', label: (cbLabel || 'Checkbox').slice(0, 180) });
+        fields.push({ id: cbId, kind: 'checkbox', label: (cbLabel || 'Checkbox').slice(0, 180), signals: controlSignals(el) });
         out.push(' [[CHECKBOX id="' + cbId + '" label="' + (cbLabel || 'Checkbox').replace(/"/g, "'").slice(0, 180) + '"]] ');
         return;
       }
@@ -350,13 +405,13 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       var curVal = clean(el.value);
       var inpFeedback = curVal ? detectFieldFeedback(el) : null;
       if (curVal && inpFeedback !== 'incorrect') {
-        alreadyAnswered++;
+        noteAnswered(el, 'text', lbl, curVal);
         out.push(inpFeedback === 'correct' ? ' [ALREADY CORRECT: "' + curVal + '"] ' : ' [ALREADY FILLED: "' + curVal + '"] ');
         return;
       }
       var id = ID_PREFIX + '_' + (++seq);
       el.setAttribute(ATTR, id);
-      var desc = { id: id, kind: 'text', label: (lbl || 'Text input').slice(0, 160) };
+      var desc = { id: id, kind: 'text', label: (lbl || 'Text input').slice(0, 160), signals: controlSignals(el) };
       if (el.placeholder) desc.placeholder = clean(el.placeholder).slice(0, 80);
       if (el.maxLength && el.maxLength > 0 && el.maxLength < 10000) desc.maxLength = el.maxLength;
       if (curVal && inpFeedback === 'incorrect') desc.previousWrongValue = curVal;
@@ -378,13 +433,13 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       var taVal = clean(el.value);
       var taFeedback = taVal ? detectFieldFeedback(el) : null;
       if (taVal && taFeedback !== 'incorrect') {
-        alreadyAnswered++;
+        noteAnswered(el, 'textarea', taLbl, taVal);
         out.push(taFeedback === 'correct' ? ' [ALREADY CORRECT: "' + taVal.slice(0, 120) + '"] ' : ' [ALREADY FILLED: "' + taVal.slice(0, 120) + '"] ');
         return;
       }
       var taId = ID_PREFIX + '_' + (++seq);
       el.setAttribute(ATTR, taId);
-      var taDesc = { id: taId, kind: 'textarea', label: (taLbl || 'Text area').slice(0, 160) };
+      var taDesc = { id: taId, kind: 'textarea', label: (taLbl || 'Text area').slice(0, 160), signals: controlSignals(el) };
       if (taVal && taFeedback === 'incorrect') taDesc.previousWrongValue = taVal.slice(0, 200);
       fields.push(taDesc);
       out.push(
@@ -407,7 +462,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       var isPlaceholder = !selectedOpt || !clean(selectedOpt.value) || PLACEHOLDER_SELECT_RE.test(selectedOpt.label);
       var selFeedback = !isPlaceholder ? detectFieldFeedback(el) : null;
       if (!isPlaceholder && selFeedback !== 'incorrect') {
-        alreadyAnswered++;
+        noteAnswered(el, 'select', selLbl, selectedOpt.label, selOpts.slice(0, 30).map(function(o) { return { id: o.id, label: String(o.label || '').slice(0, 80) }; }));
         out.push(selFeedback === 'correct' ? ' [ALREADY CORRECT: "' + selectedOpt.label + '"] ' : ' [ALREADY SELECTED: "' + selectedOpt.label + '"] ');
         return;
       }
@@ -418,7 +473,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
 
       var selId = ID_PREFIX + '_' + (++seq);
       el.setAttribute(ATTR, selId);
-      var selDesc = { id: selId, kind: 'select', label: (selLbl || 'Dropdown').slice(0, 160), options: validOpts };
+      var selDesc = { id: selId, kind: 'select', label: (selLbl || 'Dropdown').slice(0, 160), options: validOpts, signals: controlSignals(el) };
       if (!isPlaceholder && selectedOpt && selFeedback === 'incorrect') {
         selDesc.previousWrongValue = selectedOpt.label;
       }
@@ -438,13 +493,13 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       totalControls++;
       var ceVal = clean(el.innerText || el.textContent);
       if (ceVal) {
-        alreadyAnswered++;
+        noteAnswered(el, 'contenteditable', ceLbl, ceVal);
         out.push(' [ALREADY FILLED: "' + ceVal.slice(0, 120) + '"] ');
         return;
       }
       var ceId = ID_PREFIX + '_' + (++seq);
       el.setAttribute(ATTR, ceId);
-      fields.push({ id: ceId, kind: 'contenteditable', label: (ceLbl || 'Rich text answer').slice(0, 160) });
+      fields.push({ id: ceId, kind: 'contenteditable', label: (ceLbl || 'Rich text answer').slice(0, 160), signals: controlSignals(el) });
       out.push(' [[TEXTAREA id="' + ceId + '"]] ');
       return;
     }
@@ -500,7 +555,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
           var mqRoot = node.querySelector('.mq-root-block');
           var mqVal = clean(mqRoot ? mqRoot.textContent : '');
           if (mqVal) {
-            alreadyAnswered++;
+            noteAnswered(mqTa, 'text', getLabelText(node), mqVal);
             out.push(' [ALREADY FILLED: "' + mqVal + '"] ');
           } else {
             var mqId = ID_PREFIX + '_' + (++seq);
@@ -793,9 +848,11 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     figures: figures,
     totalControlsOnPage: totalControls,
     alreadyAnsweredCount: alreadyAnswered,
+    answeredControls: answeredControls,
     stepSubmitGroups: stepSubmitGroups,
     hasFinalSubmit: hasFinalSubmit,
-    hasFileUpload: Boolean(document.querySelector('input[type="file"]'))
+    hasFileUpload: Boolean(document.querySelector('input[type="file"]')),
+    embeddedFrames: (function(){ try { return afScanEmbeddedFrames(); } catch (e) { return undefined; } })()
   });
 })()`
 }

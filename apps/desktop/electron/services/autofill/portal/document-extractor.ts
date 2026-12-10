@@ -7,7 +7,8 @@ const MAX_OUTPUT_CHARS = 35_000
 const MAX_ZIP_ENTRY_BYTES = 12 * 1024 * 1024
 const MAX_ZIP_TOTAL_BYTES = 24 * 1024 * 1024
 const MAX_PDF_STREAM_BYTES = 8 * 1024 * 1024
-const MAX_BROWSER_FETCH_BYTES = 4 * 1024 * 1024
+// Course readings are often 5-12 MB scanned chapters; base64 of 12 MB (~16 MB) fits the bridge buffer
+const MAX_BROWSER_FETCH_BYTES = 12 * 1024 * 1024
 
 export type ExtractedDocumentKind = 'pdf' | 'docx' | 'pptx' | 'html' | 'text' | 'unknown'
 
@@ -905,6 +906,99 @@ function isMostlyUtf8Text(sample: Buffer): boolean {
  * Supports `.txt`, `.md`, `.csv`, `.html`, `.docx`, `.pptx`, and `.pdf` buffers.
  * Never throws; returns `''` for unsupported or image-only documents.
  */
+/** True for hosts a course document should never be fetched from (loopback, LAN, link-local). */
+export function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true
+  if (h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80')) return h.includes(':')
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!m) return false
+  const [a, b] = [Number(m[1]), Number(m[2])]
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+/** Document file signatures: PDF, OOXML zip (docx/pptx/xlsx), legacy Office (doc/ppt). */
+export function looksLikeDocumentBytes(buf: Buffer): boolean {
+  if (buf.length < 8) return false
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return true
+  if (buf.readUInt32LE(0) === 0x04034b50) return true
+  return buf.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))
+}
+
+/**
+ * Fetches a course document hosted on ANOTHER site than the portal tab (cloud-storage / CDN signed
+ * links). No cookies or session are sent. Only https, never private/LAN hosts, ≤12 MB, and the
+ * result is accepted only if its bytes are a real document — an HTML login or error page is
+ * rejected, so a link that needs the student's session simply fails and is reported.
+ */
+/**
+ * Instructors often keep the real instructions/rubric in a cloud document linked from the LMS page
+ * ("Final Project Instructions Google Doc"). The link opens an editor/viewer page, not the file;
+ * these standard share-link forms map to the providers' own file-download addresses so the file can
+ * be read (when it's shared publicly — otherwise the fetch reports that it needs sign-in).
+ * Returns null for anything that isn't a recognised share link.
+ */
+export function toDirectDocumentUrl(url: string): string | null {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  const host = u.hostname.toLowerCase()
+  if (host === 'docs.google.com') {
+    const m = u.pathname.match(/^\/(document|presentation|spreadsheets)\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/)
+    if (!m) return null
+    if (m[1] === 'document') return `https://docs.google.com/document/d/${m[2]}/export?format=docx`
+    if (m[1] === 'presentation') return `https://docs.google.com/presentation/d/${m[2]}/export/pptx`
+    return null // spreadsheets: no reader for them yet
+  }
+  if (host === 'drive.google.com') {
+    const id = u.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/)?.[1] || u.searchParams.get('id')
+    return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? `https://drive.google.com/uc?export=download&id=${id}` : null
+  }
+  if (host === 'www.dropbox.com' || host === 'dropbox.com') {
+    if (!/^\/(?:s|scl\/fi)\//.test(u.pathname)) return null
+    u.searchParams.set('dl', '1')
+    return u.href
+  }
+  return null
+}
+
+/** Hosts whose links are shared documents (used to spot instruction docs among a page's links). */
+export const SHARED_DOCUMENT_HOST_REGEX =
+  /^https:\/\/(?:docs\.google\.com\/(?:document|presentation)|drive\.google\.com\/(?:file|open)|(?:www\.)?dropbox\.com\/(?:s|scl\/fi)\/)/i
+
+export async function fetchPublicDocument(url: string, signal?: AbortSignal): Promise<BrowserAttachmentFetchResult> {
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(url)
+  } catch {
+    return { ok: false, mime: '', error: 'invalid URL' }
+  }
+  if (parsedUrl.protocol !== 'https:') return { ok: false, mime: '', error: 'not https' }
+  if (isPrivateOrLocalHost(parsedUrl.hostname)) return { ok: false, mime: '', error: 'private or local host' }
+  const timeout = AbortSignal.timeout(20_000)
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+  try {
+    const res = await fetch(parsedUrl, { redirect: 'follow', credentials: 'omit', signal: combined })
+    if (!res.ok) return { ok: false, mime: '', error: `HTTP ${res.status}` }
+    const finalHost = new URL(res.url || url).hostname
+    if (isPrivateOrLocalHost(finalHost)) return { ok: false, mime: '', error: 'redirected to a private host' }
+    const declared = Number(res.headers.get('content-length') || 0)
+    if (declared > MAX_BROWSER_FETCH_BYTES) return { ok: false, mime: '', error: `larger than the 12 MB cap` }
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.length > MAX_BROWSER_FETCH_BYTES) return { ok: false, mime: '', error: `larger than the 12 MB cap` }
+    const mime = (res.headers.get('content-type') || '').split(';')[0].trim()
+    if (!looksLikeDocumentBytes(buf)) {
+      return { ok: false, mime, error: /html/i.test(mime) ? 'returned a web page (likely needs sign-in)' : 'not a document file' }
+    }
+    return { ok: true, mime, base64: buf.toString('base64'), byteLength: buf.length, finalUrl: res.url || url }
+  } catch (err) {
+    return { ok: false, mime: '', error: err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120) }
+  }
+}
+
 export function extractTextFromBuffer(buf: Buffer, filenameOrMime: string): string {
   if (!buf || buf.length === 0) return ''
   try {
@@ -974,7 +1068,7 @@ export function extractTextFromFile(filePath: string): ExtractedFileResult {
  * runs synchronously on Chrome/Safari and does not await Promises).
  * Uses synchronous `XMLHttpRequest` with `overrideMimeType('text/plain; charset=x-user-defined')`
  * so same-origin authenticated LMS attachments (PDF/DOCX/PPTX/HTML/TXT) are fetched with full
- * session cookies intact, capped at 4 MB, returning JSON `{ ok, mime, base64?, text?, byteLength?, finalUrl?, error? }`.
+ * session cookies intact, capped at 12 MB, returning JSON `{ ok, mime, base64?, text?, byteLength?, finalUrl?, error? }`.
  */
 export function buildBrowserAttachmentFetchScript(url: string): string {
   const safeUrl = JSON.stringify(url)
@@ -1000,7 +1094,7 @@ export function buildBrowserAttachmentFetchScript(url: string): string {
     var mime = (xhr.getResponseHeader('content-type') || '').split(';')[0].trim().toLowerCase();
     var contentLen = parseInt(xhr.getResponseHeader('content-length') || '0', 10);
     if (contentLen && contentLen > ${maxBytes}) {
-      return JSON.stringify({ ok: false, mime: mime, error: 'Attachment exceeds 4 MB cap', finalUrl: xhr.responseURL || target.href });
+      return JSON.stringify({ ok: false, mime: mime, error: 'Attachment exceeds 12 MB cap', finalUrl: xhr.responseURL || target.href });
     }
     var raw = xhr.responseText || '';
     var len = raw.length;
@@ -1008,7 +1102,7 @@ export function buildBrowserAttachmentFetchScript(url: string): string {
       return JSON.stringify({ ok: false, mime: mime, error: 'Empty response', finalUrl: xhr.responseURL || target.href });
     }
     if (len > ${maxBytes}) {
-      return JSON.stringify({ ok: false, mime: mime, error: 'Attachment exceeds 4 MB cap', byteLength: len, finalUrl: xhr.responseURL || target.href });
+      return JSON.stringify({ ok: false, mime: mime, error: 'Attachment exceeds 12 MB cap', byteLength: len, finalUrl: xhr.responseURL || target.href });
     }
     var b0 = raw.charCodeAt(0) & 0xff;
     var b1 = len > 1 ? (raw.charCodeAt(1) & 0xff) : 0;

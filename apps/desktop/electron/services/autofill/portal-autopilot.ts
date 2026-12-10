@@ -19,6 +19,8 @@ import type {
 } from '@copilot/shared'
 import {
   computeRateLimitWaitMs,
+  transientRetryDelayMs,
+  MAX_TRANSIENT_RETRIES,
   isRateLimitError,
   isTransientOverload,
   MAX_RATE_LIMIT_WAITS,
@@ -314,9 +316,9 @@ export async function scoutPortalDashboard(params: {
         if (params.signal.aborted) throw error
         continue
       }
-      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
         overloadAttempts += 1
-        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), params.signal)
         if (params.signal.aborted) throw error
         continue
       }
@@ -660,9 +662,9 @@ export async function decideDiscoveryTargets(params: {
         if (params.signal.aborted) throw error
         continue
       }
-      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
         overloadAttempts += 1
-        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), params.signal)
         if (params.signal.aborted) throw error
         continue
       }
@@ -846,9 +848,9 @@ export async function decideUniversalTaskStep(params: {
         if (params.signal.aborted) throw error
         continue
       }
-      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
         overloadAttempts += 1
-        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), params.signal)
         if (params.signal.aborted) throw error
         continue
       }

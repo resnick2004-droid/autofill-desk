@@ -1,3 +1,5 @@
+import type { EmbeddedFrameScan } from '../browser/types'
+
 export interface PortalScoutLink {
   text: string
   href: string
@@ -11,6 +13,8 @@ export interface PortalScoutSnapshot {
   links: PortalScoutLink[]
   formControlCount: number
   hasPasswordInput?: boolean
+  /** Every embedded frame on the page (see portal/embedded-frames.ts) */
+  embeddedFrames?: EmbeddedFrameScan
 }
 
 export interface PortalStepActionOutcome {

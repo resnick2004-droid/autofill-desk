@@ -3,13 +3,39 @@ import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
-import { detectProviderFromKey, providerDisplayName } from './llm-router'
-import { CourseContextStore, normalizeCourseKey } from './portal/course-context-store'
+import { detectProviderFromKey, providerDisplayName, setLlmAttemptObserver, type LlmAttemptEvent } from './llm-router'
+import { CourseContextStore, isLowSubstanceSnippet, normalizeCourseKey } from './portal/course-context-store'
+import { applySpecCoverage, coverageNotePhrase, prepareSpecPlan } from './portal/spec-coverage'
+import { summarizeIntegrityReport } from './portal/output-integrity'
+import { findReusableAssignmentTab } from './portal/tab-matching'
+import { followEmbeddedToolFromSnapshot, openEmbeddedToolTab, scoutThroughEmbeddedTool } from './portal/embedded-tool-follow'
+import { decideEmbeddedToolForScout } from './portal/embedded-frames'
 import {
   detectDeliverablePage,
-  generateDeliverableFromPage
+  readDeliverableIntegrityReport,
+  generateDeliverableFromPage,
+  refineDeliverableFromFeedback
 } from './portal/deliverable-engine'
 import { gatherReactiveCourseContext } from './portal/reactive-grounding'
+import { createScannedDocumentReader } from './portal/scanned-document-reader'
+import { createAiCourseNavigator } from './portal/ai-course-navigator'
+import { nothingDoneVerdict } from './quality/honest-status'
+import { reportTaskScorecard } from './quality/live-scorecard'
+import { gateControlClick } from './portal/persist-gate'
+import {
+  DRAFT_BODY_ID,
+  DRAFT_SUBJECT_ID,
+  buildDraftOnlySnapshot,
+  buildWritingSolverContext,
+  detectOpenWritingTask,
+  restrictToWritingFields,
+  revealWritingEditor,
+  saveWritingDraft,
+  writingFilledNote,
+  writingNoEditorNote,
+  writingNoun,
+  type OpenWritingTask
+} from './portal/open-writing'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_DEFAULT_HOTKEY,
@@ -43,11 +69,14 @@ import {
   type KeybindActionId,
   type KeybindMap,
   type PortalItemPatch,
+  type PortalDeliverableSummary,
   type PortalMissionPlan,
   type PortalPacingMode,
   type PortalSource,
   type PortalSourceKind,
   type QuickDeliverableRecord,
+  type RefineDeliverableInput,
+  type RefineDeliverableResult,
   type SilentCourseHint,
   type StealthBookmarkTheme,
   type WritingVoiceSampleInput,
@@ -65,6 +94,7 @@ import {
   clickAndFollowNewTab,
   clickBrowserNavElement,
   clickBrowserQuestionSubmit,
+  bringBrowserTabToFront,
   closeBrowserTab,
   detectActiveBrowserTab,
   findMatchingOpenBrowserTab,
@@ -109,6 +139,7 @@ import {
 } from './portal-autopilot'
 import {
   computeRateLimitWaitMs,
+  formatWaitDuration,
   isRateLimitError,
   MAX_RATE_LIMIT_WAITS,
   waitWithCountdown
@@ -238,8 +269,57 @@ export class AutoFillController {
   // Lifecycle
   // ---------------------------------------------------------------------------
 
+  /** Latest reason an AI call had to wait, so pauses say why (busy vs. limit vs. today's cap). */
+  private lastAiWait: { kind: LlmAttemptEvent['kind']; at: number } | null = null
+  private loggedAiAttempts = new Map<string, number>()
+
+  private onLlmAttempt(e: LlmAttemptEvent): void {
+    // A skip costs no time, so it never explains a pause; everything else is the latest cause.
+    if (e.kind !== 'skipped-daily-cap') this.lastAiWait = { kind: e.kind, at: Date.now() }
+    // One log line per model/key/cause per minute: enough to diagnose, never a flood.
+    const sig = `${e.keyRole}|${e.model}|${e.kind}`
+    const now = Date.now()
+    if (now - (this.loggedAiAttempts.get(sig) ?? 0) < 60_000) return
+    this.loggedAiAttempts.set(sig, now)
+    const what =
+      e.kind === 'daily-cap' || e.kind === 'skipped-daily-cap'
+        ? `used up for today${e.retryInSec ? ` (resets in ${formatWaitDuration(e.retryInSec)})` : ''}`
+        : e.kind === 'rate-limit'
+          ? `rate-limited${e.retryInSec ? ` (retry in ${formatWaitDuration(e.retryInSec)})` : ''}`
+          : e.kind === 'busy'
+            ? 'busy (provider overloaded)'
+            : e.kind === 'network'
+              ? 'connection dropped'
+              : 'failed'
+    this.log(
+      e.kind === 'skipped-daily-cap' ? 'info' : 'warn',
+      `[AI] ${e.model} on ${e.keyRole} key ${what}${e.kind === 'skipped-daily-cap' ? ' — skipped' : `: ${e.detail}`}`
+    )
+    this.flightRecorder.record('llm_attempt_failed', {
+      provider: e.provider,
+      model: e.model,
+      keyRole: e.keyRole,
+      kind: e.kind,
+      retryInSec: e.retryInSec ?? null,
+      detail: e.detail
+    })
+  }
+
+  /** Status-bar wording for a pause, from the most recent AI wait. */
+  private aiPauseReason(): string {
+    const w = this.lastAiWait && Date.now() - this.lastAiWait.at < 5 * 60_000 ? this.lastAiWait : null
+    if (!w) return 'Paused — AI service busy, resuming automatically'
+    if (w.kind === 'daily-cap' || w.kind === 'skipped-daily-cap') {
+      return "Paused — today's free AI limit is used up; resumes automatically when it resets"
+    }
+    if (w.kind === 'rate-limit') return 'Paused — AI rate limit reached, resuming automatically'
+    if (w.kind === 'network') return 'Paused — connection dropped, retrying automatically'
+    return 'Paused — AI service busy, resuming automatically'
+  }
+
   init(): void {
     const settings = this.store.getSettings()
+    setLlmAttemptObserver((e) => this.onLlmAttempt(e))
     this.loadPersistedMission()
     this.overlay.setVisibilityListener(() => {
       this.setStatus(this.status)
@@ -364,6 +444,116 @@ export class AutoFillController {
       primary: this.store.getApiKey().key,
       backup: this.store.getBackupApiKey().key
     }
+  }
+
+  /** Logs the output-integrity check saved beside a deliverable (bucket A context / D output). */
+  private logDeliverableIntegrity(folderPath: string): void {
+    const report = readDeliverableIntegrityReport(folderPath)
+    if (!report) return
+    this.log(report.findings.length === 0 ? 'info' : 'warn', `[Integrity] ${summarizeIntegrityReport(report)}`)
+    for (const f of report.findings.slice(0, 8)) {
+      this.log('warn', `[Integrity] ${f.bucket} · ${f.problem} · ${f.where} — "${f.sample}"`)
+    }
+    this.flightRecorder.record('deliverable_integrity', { checked: report.checked, findings: report.findings })
+  }
+
+  /** Wiring for spec-coverage model calls (requirement list + coverage judge): pause, log, cache dir. */
+  private specCoverageDeps(signal: AbortSignal, progressLabel: string) {
+    return {
+      apiKey: this.store.getApiKey().key,
+      backupApiKey: this.getBackupKey(),
+      cacheDir: app.getPath('userData'),
+      signal,
+      onLog: (lvl: 'info' | 'warn', msg: string) => this.log(lvl, msg),
+      onRateLimitWait: (sec: number) => {
+        this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+        this.emitOverlay('retrying', `${progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 1, true)
+      }
+    }
+  }
+
+  /** Course material grounding has saved for a course, as spec-source candidates. */
+  private specSnippets(courseName: string) {
+    return this.courseContextStore.listForCourse(courseName).filter((sn) => !isLowSubstanceSnippet(sn))
+  }
+
+  /**
+   * Open-writing task whose editor couldn't be reached: draft the post anyway from the page's prompt
+   * (+ course grounding), save it as a file, and flag the task with a plain note. Never "Filled N".
+   */
+  private async draftOpenWritingWithoutEditor(p: {
+    item: PortalMissionPlan['items'][number]
+    task: OpenWritingTask
+    snapshot: DomPageSnapshot
+    why: string
+    apiKey: string
+    model: string
+    profile: string
+    signal: AbortSignal
+  }): Promise<void> {
+    const { item, task, snapshot, signal } = p
+    const noun = writingNoun(task)
+    this.log('warn', `[Autopilot] Writing task: no editor found (${p.why}) — drafting the ${noun} for the student to paste.`)
+    this.setStatus('thinking')
+    let grounding = ''
+    const course = this.courseMap
+      .list()
+      .find((c) => this.courseNameMatchesItem(c.name, item.course))
+    try {
+      const g = await gatherReactiveCourseContext({
+        tabTarget: snapshot.target,
+        courseName: item.course || course?.name || 'General',
+        courseUrl: course?.courseUrl,
+        assignmentTitle: item.title,
+        itemType: item.itemType,
+        pageText: snapshot.documentText,
+        pageUrl: snapshot.url,
+        isDeliverable: false,
+        store: this.courseContextStore,
+        signal,
+        onLog: (lvl, msg) => this.log(lvl, msg),
+        readScannedDocument: createScannedDocumentReader(p.apiKey, this.getBackupKey()),
+        aiNavigator: createAiCourseNavigator(p.apiKey, this.getBackupKey())
+      })
+      grounding = g.block
+      this.flightRecorder.record('grounding', {
+        title: item.title,
+        sources: g.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
+      })
+    } catch (err) {
+      this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — drafting from the page alone`)
+    }
+    let subject = ''
+    let body = ''
+    try {
+      const answers = await solveDomSnapshot({
+        apiKey: p.apiKey,
+        backupApiKey: this.getBackupKey(),
+        model: p.model,
+        context: [p.profile, `Course: ${item.course} — ${item.title}`, buildWritingSolverContext(task), grounding]
+          .filter(Boolean)
+          .join('\n'),
+        answerStyle: 'match-page',
+        writingVoice: this.voiceStore.getProfile(),
+        snapshot: buildDraftOnlySnapshot(snapshot, task),
+        signal,
+        onTrace: (ev, data) => this.flightRecorder.record(ev, data),
+        onRateLimitWait: (sec) => this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+      })
+      subject = answers.find((a) => a.id === DRAFT_SUBJECT_ID && a.action === 'fill')?.value ?? ''
+      body = answers.find((a) => a.id === DRAFT_BODY_ID && a.action === 'fill')?.value ?? ''
+    } catch (err) {
+      if (signal.aborted) return
+      this.log('warn', `[Autopilot] Drafting the ${noun} failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)}`)
+    }
+    if (signal.aborted) return
+    if (body.trim()) {
+      item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject, body, task })
+    }
+    item.status = 'flagged'
+    item.note = writingNoEditorNote(task, p.why, Boolean(body.trim()))
+    this.flightRecorder.record('writing_draft_only', { why: p.why, drafted: Boolean(body.trim()), chars: body.length })
+    this.broadcastMission()
   }
 
   private getBackupKey(): string | undefined {
@@ -795,6 +985,126 @@ export class AutoFillController {
     const resolved = resolve(filePath)
     if (resolved !== allowedRoot && !resolved.startsWith(`${allowedRoot}/`)) return
     void shell.openPath(resolved)
+  }
+
+  /**
+   * In-app Refine: rebuild an already-generated deliverable in place from a 1-line tweak,
+   * reusing the grounded course materials saved in its .blueprint.json. No tab switching,
+   * no copy-pasting, no re-grounding — the whole point is to beat ChatGPT's back-and-forth.
+   */
+  async refineDeliverable(input: RefineDeliverableInput): Promise<RefineDeliverableResult> {
+    const folderPath = (input.folderPath || '').trim()
+    if (!folderPath) {
+      return { ok: false, error: 'No deliverable folder to refine.' }
+    }
+    // Same allow-list guard as openLocalPath: never write outside the deliverables root.
+    const allowedRoot = resolve(join(homedir(), 'Documents', 'AutoFill Deliverables'))
+    const resolved = resolve(folderPath)
+    if (resolved !== allowedRoot && !resolved.startsWith(`${allowedRoot}/`)) {
+      return { ok: false, error: 'That folder is outside the AutoFill Deliverables directory.' }
+    }
+    const refinementPrompt = (input.refinementPrompt || '').trim()
+    if (!refinementPrompt) {
+      return { ok: false, error: 'Type a one-line tweak describing what to change.' }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return {
+        ok: false,
+        error: 'Add an API key under Settings → General first to refine deliverables.'
+      }
+    }
+    const settings = this.store.getSettings()
+    const ac = new AbortController()
+    this.setStatus('thinking')
+    this.emitHud('Refining deliverable…', 'working')
+    this.emitOverlay(
+      'solving',
+      'Refining deliverable',
+      'Rebuilding files in place from your tweak…',
+      0,
+      1,
+      true
+    )
+    try {
+      const summary = await refineDeliverableFromFeedback({
+        apiKey,
+        backupApiKey: this.getBackupKey(),
+        model: settings.model,
+        folderPath: resolved,
+        course: (input.course || '').trim(),
+        assignmentTitle: (input.assignmentTitle || '').trim() || 'Assignment Deliverable',
+        refinementPrompt,
+        courseSources:
+          input.groundedSources && input.groundedSources.length > 0
+            ? input.groundedSources
+            : undefined,
+        writingVoice: this.voiceStore.getProfile(),
+        signal: ac.signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.emitOverlay(
+            'retrying',
+            `Resuming in ${formatWaitDuration(sec)}…`,
+            this.aiPauseReason(),
+            0,
+            1,
+            true
+          )
+        }
+      })
+      this.logDeliverableIntegrity(summary.folderPath)
+      // Preserve the grounded-sources badge if the refine pass didn't re-attach it.
+      if (input.groundedSources && input.groundedSources.length > 0 && !summary.groundedSources) {
+        summary.groundedSources = input.groundedSources
+      }
+      this.applyRefinedDeliverable(resolved, summary)
+      const labels = summary.files.map((f) => f.label).join(' + ')
+      this.log(
+        'success',
+        `[Refine] Rebuilt deliverable (${labels || summary.kind}) in place → ${summary.folderPath}`
+      )
+      this.emitHud('Deliverable refined', 'success', 4000)
+      this.emitOverlay(
+        'done',
+        'Deliverable refined',
+        labels || 'Files updated in place',
+        summary.files.length,
+        summary.files.length,
+        false,
+        4500
+      )
+      this.setStatus('idle')
+      return { ok: true, summary }
+    } catch (error) {
+      this.setStatus('idle')
+      const message = error instanceof Error ? error.message : 'Could not refine deliverable.'
+      this.emitHud('Refine failed', 'warn', 4000)
+      this.emitOverlay('error', 'Refine failed', message, 0, 1, false, 4500)
+      this.log('error', `[Refine] ${message}`)
+      return { ok: false, error: message }
+    }
+  }
+
+  /** Patch the refined summary back into the quick-fill record and any matching mission item. */
+  private applyRefinedDeliverable(folderPath: string, summary: PortalDeliverableSummary): void {
+    const norm = resolve(folderPath)
+    if (
+      this.lastDeliverable &&
+      resolve(this.lastDeliverable.summary.folderPath) === norm
+    ) {
+      this.lastDeliverable = { ...this.lastDeliverable, summary }
+    }
+    let missionChanged = false
+    if (this.mission) {
+      for (const item of this.mission.items) {
+        if (item.deliverable && resolve(item.deliverable.folderPath) === norm) {
+          item.deliverable = summary
+          missionChanged = true
+        }
+      }
+    }
+    if (missionChanged) this.broadcastMission()
   }
 
   // ---------------------------------------------------------------------------
@@ -1340,8 +1650,8 @@ export class AutoFillController {
           missionId: this.nextMissionId++,
           signal: params.signal,
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${sec}s…`, 'warn')
-            this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+            this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
           }
         })
         for (const item of openPlan.items) {
@@ -1421,6 +1731,7 @@ export class AutoFillController {
       return cap
     }
 
+    const followedEmbedded = new Set<string>()
     for (let hop = 0; hop < 6; hop++) {
       if (params.signal.aborted) break
       const cap = await captureWithRetry(activeExternalTab)
@@ -1443,6 +1754,19 @@ export class AutoFillController {
         break
       }
 
+      // A page that only wraps an embedded external tool (e.g. an LTI frame in a shadow root): open the
+      // tool's own address in its own tab and keep scouting there (portal/embedded-frames.ts).
+      const embedded = decideEmbeddedToolForScout(cap.scout, followedEmbedded)
+      const toolTab = embedded.follow
+        ? await openEmbeddedToolTab(activeExternalTab, embedded, params.signal, followedEmbedded)
+        : null
+      if (toolTab) {
+        spawnedTabs.push(toolTab)
+        activeExternalTab = toolTab
+        this.log('info', `[External] ${params.courseName}: hop ${hop + 1} opened embedded tool in its own tab — ${embedded.reason}`)
+        continue
+      }
+
       const actionMap = await captureBrowserUniversalActionMap(activeExternalTab)
       const decision = await decideExternalLaunchStep({
         apiKey: params.apiKey,
@@ -1455,8 +1779,8 @@ export class AutoFillController {
         actionMap,
         signal: params.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
-          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -1545,8 +1869,8 @@ export class AutoFillController {
         missionId: this.nextMissionId++,
         signal: params.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
-          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -1685,8 +2009,8 @@ export class AutoFillController {
       portalDomain: params.portalDomain,
       signal: params.signal,
       onRateLimitWait: (sec) => {
-        this.emitHud(`Cooling ${sec}s…`, 'warn')
-        this.emitOverlay('retrying', `${stepLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+        this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+        this.emitOverlay('retrying', `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
       }
     })
 
@@ -1918,8 +2242,8 @@ export class AutoFillController {
       missionId: this.nextMissionId++,
       signal: params.signal,
       onRateLimitWait: (sec) => {
-        this.emitHud(`Cooling ${sec}s…`, 'warn')
-        this.emitOverlay('retrying', `${stepLabel} · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+        this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+        this.emitOverlay('retrying', `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
       }
     })
 
@@ -2127,8 +2451,8 @@ export class AutoFillController {
         actionMap,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
-          this.emitOverlay('retrying', `Finding classes · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.emitOverlay('retrying', `Finding classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -2239,8 +2563,8 @@ export class AutoFillController {
         missionId: this.nextMissionId++,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
-          this.emitOverlay('retrying', `Map My Classes · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.emitOverlay('retrying', `Map My Classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -2714,8 +3038,8 @@ export class AutoFillController {
         missionId: this.nextMissionId++,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
-          this.emitOverlay('retrying', `Daily Sweep · resuming in ${sec}s`, 'Paused cleanly on rate limit', 0, 0, true)
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.emitOverlay('retrying', `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -2859,9 +3183,16 @@ export class AutoFillController {
           if (!nav || run.signal.aborted) continue
           activeTab = nav
 
-          const subCap = await captureExternalPortalScout(activeTab)
+          let subCap = await captureExternalPortalScout(activeTab)
           if (!subCap || run.signal.aborted) continue
           activeTab = subCap.target
+          // Page only wraps an embedded external tool: scout the tool in its own tab instead.
+          const viaTool = await scoutThroughEmbeddedTool(subCap, run.signal, new Set<string>())
+          if (viaTool) {
+            this.log('info', `[Daily Sweep] ${dest.label}: opened embedded tool — ${viaTool.decision.reason}`)
+            subCap = { target: activeTab, scout: viaTool.scout }
+            await closeBrowserTab(viaTool.spawnedTab)
+          }
 
           if (isLoginWallSnapshot(subCap.scout)) {
             this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — skipped cleanly.`)
@@ -2882,8 +3213,8 @@ export class AutoFillController {
             missionId: this.nextMissionId++,
             signal: run.signal,
             onRateLimitWait: (sec) => {
-              this.emitHud(`Cooling ${sec}s…`, 'warn')
-              this.emitOverlay('retrying', `Daily Sweep · resuming in ${sec}s`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
+              this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+              this.emitOverlay('retrying', `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
             }
           })
         }
@@ -3015,10 +3346,10 @@ export class AutoFillController {
           maxTargets: Math.max(1, 5 - targets.length),
           signal: params.signal,
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
             this.emitOverlay(
               'retrying',
-              `Rate limit · resuming in ${sec}s`,
+              `Paused · resuming in ${formatWaitDuration(sec)}`,
               'Paused cleanly during universal portal discovery',
               0,
               0,
@@ -3086,10 +3417,10 @@ export class AutoFillController {
         missionId: this.nextMissionId++,
         signal: params.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
           this.emitOverlay(
             'retrying',
-            `Rate limit · resuming in ${sec}s`,
+            `Paused · resuming in ${formatWaitDuration(sec)}`,
             `Paused cleanly while reading ${t.label}`,
             i,
             maxHops,
@@ -3204,10 +3535,10 @@ export class AutoFillController {
         missionId,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
           this.emitOverlay(
             'retrying',
-            `Rate limit · resuming in ${sec}s`,
+            `Paused · resuming in ${formatWaitDuration(sec)}`,
             'Paused cleanly on portal scan — will continue automatically',
             0,
             0,
@@ -3382,10 +3713,10 @@ export class AutoFillController {
           missionId: this.nextMissionId++,
           signal: run.signal,
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
             this.emitOverlay(
               'retrying',
-              `Rate limit · resuming in ${sec}s`,
+              `Paused · resuming in ${formatWaitDuration(sec)}`,
               `Paused cleanly on ${src.name} — will continue automatically`,
               i,
               sources.length,
@@ -3667,22 +3998,20 @@ export class AutoFillController {
           const openDedicated = keepTabOpen || isExternalUrl || isExternalCourse
           let activeTab: BrowserTabTarget | null = null
           let openedDedicatedTab = false
+          // Set when the task's page is a to-do list (its progress checkboxes are never ticked).
+          let todoChecklist: NonNullable<DomPageSnapshot['selfTracking']> | null = null
 
           const effectiveHost = this.getHostname(effectiveUrl)
           if (effectiveHost) {
             const openTabs = await listBrowserWindowTabs(anchorTab.appName, anchorTab.engine, anchorTab.windowId)
-            const normItemTitle = item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-            const existingAssignTab = [...openTabs]
-              .reverse()
-              .find((t) => {
-                if (this.getHostname(t.url) !== effectiveHost) return false
-                const normTabTitle = t.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-                return (
-                  normItemTitle.length >= 4 &&
-                  normTabTitle.includes(normItemTitle) &&
-                  !/\bhome\b/i.test(t.title)
-                )
-              })
+            // Same address, or a title no other checklist item shares (two courses can both have
+            // a "Final Project" on one LMS — never hand one course's page to another's task)
+            const existingAssignTab = findReusableAssignmentTab(
+              openTabs,
+              item,
+              effectiveUrl,
+              (this.mission?.items ?? queue).map((i) => i.title)
+            )
             if (existingAssignTab) {
               activeTab = existingAssignTab
               openedDedicatedTab = true
@@ -3734,9 +4063,16 @@ export class AutoFillController {
             continue
           }
 
+          // Open writing (discussion post, journal, short answer…): see portal/open-writing.ts
+          let writingTask: OpenWritingTask = detectOpenWritingTask({ title: item.title, itemType: item.itemType })
+          let writingPromptText = ''
+          let writingRevealTried = false
+          let writingNoEditorWhy = 'no compose or reply button on the page'
+
           // 3) Universal Observe -> Decide -> Act gate & launch loop (up to 4 hops:
           //    e.g. click assignment on WebAssign list -> Start Quiz -> Confirm & Start -> questions)
           const clickedLaunchIds = new Set<string>()
+          const followedEmbedded = new Set<string>()
           for (let launchHop = 0; launchHop < 4; launchHop++) {
             if (taskSignal.aborted) break
             const initialSnap = await recaptureBrowserDomSnapshot(activeTab)
@@ -3748,6 +4084,19 @@ export class AutoFillController {
                 itemTypeHint: item.itemType
               })
               if (preDeliv.isDeliverablePage) break
+              // A to-do list page has nothing to launch, and its buttons (Update / Save) persist the
+              // student's progress marks: never click anything on it.
+              if (initialSnap.selfTracking?.todoChecklist) break
+            }
+            // Page only wraps an embedded external tool (LTI frame): continue in the tool's own tab.
+            const viaTool: Awaited<ReturnType<typeof followEmbeddedToolFromSnapshot>> = initialSnap
+              ? await followEmbeddedToolFromSnapshot(initialSnap, activeTab, taskSignal, followedEmbedded)
+              : null
+            if (viaTool) {
+              this.log('info', `[Autopilot] Opened the embedded tool for "${item.title}" in its own tab — ${viaTool.decision.reason}`)
+              activeTab = viaTool.tab
+              openedDedicatedTab = true
+              continue
             }
             const hasAnswerableField = Boolean(
               initialSnap?.fields.some(
@@ -3760,7 +4109,56 @@ export class AutoFillController {
                 initialSnap!.fields.length >= 2 ||
                 hasAnswerableField ||
                 initialSnap!.alreadyAnsweredCount >= 2)
-            if (hasRealQuestionPage) break
+            if (hasRealQuestionPage) {
+              // Logged so an early exit is visible (a discussion page once looked "answered" because of
+              // a search box with text, a sort dropdown and a page number).
+              this.log(
+                'info',
+                `[Autopilot] Page already shows questions (${initialSnap!.fields.length} field(s), ${initialSnap!.stepSubmitGroups?.length ?? 0} question block(s), ${initialSnap!.alreadyAnsweredCount} already answered) — nothing to open first.`
+              )
+              break
+            }
+
+            // Open writing: the editor sits behind a compose / new-thread / reply control. Reveal it
+            // (that click persists nothing) instead of asking the model what to click.
+            const writingHere = writingTask.isWriting
+              ? writingTask
+              : detectOpenWritingTask({ title: item.title, itemType: item.itemType, pageText: initialSnap?.documentText })
+            if (writingHere.isWriting && !writingRevealTried) {
+              writingRevealTried = true
+              writingPromptText = initialSnap?.documentText || ''
+              let revealTab: BrowserTabTarget = activeTab
+              const rev = await revealWritingEditor({
+                captureActionMap: () => captureBrowserUniversalActionMap(revealTab),
+                click: async (id) => {
+                  const c = await clickAndFollowNewTab(revealTab, id, taskSignal)
+                  if (c.ok) revealTab = c.target
+                  if (c.ok && c.openedNewTab) openedDedicatedTab = true
+                  return c
+                },
+                recapture: () => recaptureBrowserDomSnapshot(revealTab),
+                ensureVisible: async () => {
+                  const vis = await bringBrowserTabToFront(revealTab)
+                  this.log('info', `[Autopilot] Writing task: showing the page before opening its editor (${vis}).`)
+                  this.flightRecorder.record('tab_brought_forward', { reason: 'writing-editor', visibility: vis })
+                  return vis
+                },
+                wait: (ms) => delay(ms, taskSignal),
+                signal: taskSignal
+              })
+              activeTab = revealTab
+              this.log(rev.outcome === 'revealed' ? 'info' : 'warn', `[Autopilot] Writing task: ${rev.reason}.`)
+              this.flightRecorder.record('writing_reveal', { outcome: rev.outcome, control: rev.control?.label.slice(0, 60) ?? null })
+              if (rev.outcome === 'revealed') {
+                writingTask = writingHere
+                continue
+              }
+              if (rev.outcome !== 'no-reveal-control') {
+                writingTask = writingHere
+                writingNoEditorWhy = rev.reason
+                break
+              }
+            }
 
             const preActionMap = await captureBrowserUniversalActionMap(activeTab)
             if (!preActionMap) break
@@ -3776,12 +4174,12 @@ export class AutoFillController {
               unansweredCount: initialSnap?.fields.length ?? 0,
               signal: taskSignal,
               onRateLimitWait: (sec) => {
-                item.note = `Rate limit reached — paused cleanly, resuming in ${sec}s…`
+                item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
                 this.broadcastMission()
-                this.emitHud(`Cooling ${sec}s…`, 'warn')
+                this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
                 this.emitOverlay(
                   'retrying',
-                  `Task ${tIdx + 1}/${totalTasks} · Resuming in ${sec}s`,
+                  `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                   `Paused cleanly on ${item.title}`,
                   taskFilled,
                   taskTotal,
@@ -3799,6 +4197,21 @@ export class AutoFillController {
             }
             if (preDecision.action === 'click' && preDecision.elementId) {
               const targetEl = preActionMap.elements.find((e) => e.id === preDecision.elementId)
+              // Persist gate: Review First never clicks a control that saves, posts or starts an attempt.
+              const gate = gateControlClick(
+                { label: targetEl?.label || '', role: targetEl?.role, href: targetEl?.href, context: targetEl?.context },
+                item.completionMode
+              )
+              if (!gate.allowed) {
+                this.log('warn', `[Autopilot] ${gate.reason}`)
+                this.flightRecorder.record('click_blocked', { stage: 'before-solve', label: (targetEl?.label || '').slice(0, 60), effect: gate.effect })
+                if (!writingTask.isWriting) {
+                  item.status = 'flagged'
+                  item.note = `${gate.reason} Open it yourself when you're ready${openedDedicatedTab ? ' (left open in its tab)' : ''}.`
+                  this.broadcastMission()
+                }
+                break
+              }
               const clickSig = `${activeTab.url}|${preDecision.elementId}|${targetEl?.label || ''}`
               if (clickedLaunchIds.has(clickSig)) break
               clickedLaunchIds.add(clickSig)
@@ -3893,6 +4306,17 @@ export class AutoFillController {
             // - NEVER touch or launch a Proctored / LockDown Browser exam — promote to student-only and prepare a study guide.
             // - NEVER type a project/presentation/video/paper into a Dropbox "Comments" box — generate real local files instead.
             if (step === 1) {
+              if (snapshot.selfTracking?.todoChecklist) {
+                todoChecklist = snapshot.selfTracking
+                this.log(
+                  'info',
+                  `[Autopilot] ${snapshot.selfTracking.reason} Left all ${snapshot.selfTracking.untouchedCount} checkbox(es) untouched.`
+                )
+                this.flightRecorder.record('todo_checklist', {
+                  entries: snapshot.selfTracking.entries.map((e) => e.slice(0, 120)),
+                  untouched: snapshot.selfTracking.untouchedCount
+                })
+              }
               const deliv = detectDeliverablePage(snapshot, {
                 titleHint: item.title,
                 itemTypeHint: item.itemType
@@ -3960,8 +4384,21 @@ export class AutoFillController {
                   isDeliverable: true,
                   store: this.courseContextStore,
                   signal: taskSignal,
-                  onLog: (lvl, msg) => this.log(lvl, msg)
-                }).catch(() => ({ block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }))
+                  onLog: (lvl, msg) => this.log(lvl, msg),
+                  readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
+                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey())
+                }).catch((err: unknown) => {
+                  this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
+                  return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
+                })
+                // Spec coverage (M2): requirement list from the instructions steers the writer
+                const specPlan = isStudyGuide ? null : await prepareSpecPlan({
+                  ...this.specCoverageDeps(taskSignal, `Task ${tIdx + 1}/${totalTasks}`),
+                  assignmentTitle: item.title,
+                  pageText: snapshot.documentText,
+                  snippets: this.specSnippets(item.course || matchedCourseEntry?.name || 'General'),
+                  groundedTitles: grounding.sources.map((s) => s.title)
+                })
 
                 const built = await generateDeliverableFromPage({
                   apiKey,
@@ -3976,13 +4413,14 @@ export class AutoFillController {
                   courseContextBlock: grounding.block || undefined,
                   courseSources: grounding.sources.length > 0 ? grounding.sources : undefined,
                   topicHint: item.topicHint,
+                  requirementsChecklist: specPlan?.checklistBlock,
                   signal: taskSignal,
                   onRateLimitWait: (sec) => {
-                    this.emitHud(`Cooling ${sec}s…`, 'warn')
+                    this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
                     this.emitOverlay(
                       'retrying',
-                      `Task ${tIdx + 1}/${totalTasks} · resuming in ${sec}s`,
-                      'Paused cleanly on rate limit',
+                      `Task ${tIdx + 1}/${totalTasks} · resuming in ${formatWaitDuration(sec)}`,
+                      this.aiPauseReason(),
                       0,
                       1,
                       true
@@ -3992,7 +4430,14 @@ export class AutoFillController {
                 if (grounding.sources.length > 0) {
                   built.groundedSources = grounding.sources
                 }
+                const coverage = await applySpecCoverage({
+                  ...this.specCoverageDeps(taskSignal, `Task ${tIdx + 1}/${totalTasks}`),
+                  plan: specPlan,
+                  summary: built
+                })
+                if (coverage) this.flightRecorder.record('spec_coverage', { title: item.title, ...coverage })
                 item.deliverable = built
+                this.logDeliverableIntegrity(built.folderPath)
                 item.status = 'ready-review'
                 item.filledCount = built.files.length
                 item.totalFields = built.files.length
@@ -4001,14 +4446,31 @@ export class AutoFillController {
                   ? `Proctored exam left untouched — prepared ${labels || 'study guide'} for your personal exam.`
                   : `Prepared ${labels || 'deliverable'} — review${
                       deliv.requiresRecording ? ', record presentation,' : ''
-                    } & upload manually (Comments box untouched).`
+                    } & upload manually (${todoChecklist ? 'to-do list checkboxes untouched' : 'Comments box untouched'}).`
+                if (coverage) item.note = `${item.note} ${coverageNotePhrase(coverage)}`
                 this.broadcastMission()
                 this.flightRecorder.record('deliverable_built', {
                   title: item.title,
                   kind: built.kind,
                   workLane: item.workLane,
                   proctoredUntouched: isStudyGuide,
-                  files: built.files.map((f) => f.label)
+                  files: built.files.map((f) => f.label),
+                  specCoverage: coverage
+                })
+                break
+              }
+
+              // Open writing with no editor reachable: still draft it, save it, and say where it goes.
+              if (writingTask.isWriting && snapshot.fields.length === 0 && !todoChecklist) {
+                await this.draftOpenWritingWithoutEditor({
+                  item,
+                  task: writingTask,
+                  snapshot,
+                  why: writingNoEditorWhy,
+                  apiKey,
+                  model: settings.model,
+                  profile: settings.profile,
+                  signal: taskSignal
                 })
                 break
               }
@@ -4125,7 +4587,7 @@ export class AutoFillController {
             // Focus ONLY on the active question block's fields (empty or incorrect) so a POST reload never wipes
             // later questions AND the solver gets ONLY this question's clean text + charts!
             const groupKeyById = new Map(stepGroups.map((g) => [g.groupId, keyForGroup(g)]))
-            const targetFields = activeStepGroup
+            const targetFields = restrictToWritingFields(writingTask, activeStepGroup
               ? stepActionKind === 'empty'
                 ? snapshot.fields.filter((f) => activeStepGroup.unansweredFieldIds.includes(f.id))
                 : stepActionKind === 'retry-incorrect'
@@ -4136,7 +4598,7 @@ export class AutoFillController {
                   if (!f.qGroup) return true
                   const k = groupKeyById.get(f.qGroup)
                   return !k || !blockedGroupKeys.has(k)
-                })
+                }))
 
             const docSig = `${snapshot.url}|${targetFields.map((f) => `${f.label}:${f.previousWrongValue || ''}`).join('|')}|${
               activeStepGroup ? keyForGroup(activeStepGroup) : ''
@@ -4280,9 +4742,19 @@ export class AutoFillController {
                     isDeliverable: false,
                     store: this.courseContextStore,
                     signal: taskSignal,
-                    onLog: (lvl, msg) => this.log(lvl, msg)
-                  }).catch(() => ({ block: '', sources: [], fetchedCount: 0, tabReloaded: false }))
+                    onLog: (lvl, msg) => this.log(lvl, msg),
+                    readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
+                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey())
+                  }).catch((err: unknown) => {
+                    this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
+                    return { block: '', sources: [], fetchedCount: 0, tabReloaded: false }
+                  })
                   reactiveFormContext = formGrounding.block
+                  // Scorecard "ground" line for form / writing tasks (deliverables carry groundedSources).
+                  this.flightRecorder.record('grounding', {
+                    title: item.title,
+                    sources: formGrounding.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
+                  })
                   if (formGrounding.tabReloaded && !taskSignal.aborted) {
                     // Re-tag DOM fields after single-tab restore so data-af-id handles stay valid
                     await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
@@ -4299,23 +4771,24 @@ export class AutoFillController {
                     fieldsToSolve.length === targetFields.length && activeStepGroup
                       ? `Current question section: ${activeStepGroup.heading}`
                       : '',
+                    buildWritingSolverContext(writingTask, writingPromptText),
                     reactiveFormContext
                   ]
                     .filter(Boolean)
                     .join('\n'),
-                  answerStyle: settings.answerStyle,
+                  answerStyle: writingTask.isWriting ? 'match-page' : settings.answerStyle,
                   writingVoice: voiceProfile,
                   snapshot: solveSnapshot,
                   signal: taskSignal,
                   onTrace: (ev, data) => this.flightRecorder.record(ev, data),
                   onRateLimitWait: (sec) => {
                     hitRateLimit = true
-                    item.note = `Rate limit reached — paused cleanly, resuming in ${sec}s…`
+                    item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
                     this.broadcastMission()
-                    this.emitHud(`Cooling ${sec}s…`, 'warn')
+                    this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
                     this.emitOverlay(
                       'retrying',
-                      `Task ${tIdx + 1}/${totalTasks} · Resuming in ${sec}s`,
+                      `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                       `Paused cleanly on ${item.title} — no progress lost`,
                       taskFilled,
                       taskTotal,
@@ -4571,12 +5044,12 @@ export class AutoFillController {
                 unansweredCount: 0,
                 signal: taskSignal,
                 onRateLimitWait: (sec) => {
-                  item.note = `Rate limit reached — paused cleanly, resuming in ${sec}s…`
+                  item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
                   this.broadcastMission()
-                  this.emitHud(`Cooling ${sec}s…`, 'warn')
+                  this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
                   this.emitOverlay(
                     'retrying',
-                    `Task ${tIdx + 1}/${totalTasks} · Resuming in ${sec}s`,
+                    `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                     `Paused cleanly on ${item.title}`,
                     taskFilled,
                     taskTotal,
@@ -4589,7 +5062,15 @@ export class AutoFillController {
                 item.note = nextDecision.reason
                 break
               }
-              if (nextDecision.action === 'click' && nextDecision.elementId) {
+              const nextEl = postMap.elements.find((e) => e.id === nextDecision.elementId)
+              const nextGate = gateControlClick(
+                { label: nextEl?.label || '', role: nextEl?.role, href: nextEl?.href, context: nextEl?.context },
+                item.completionMode
+              )
+              if (nextDecision.action === 'click' && nextDecision.elementId && !nextGate.allowed) {
+                this.log('warn', `[Autopilot] ${nextGate.reason}`)
+                this.flightRecorder.record('click_blocked', { stage: 'after-solve', label: (nextEl?.label || '').slice(0, 60), effect: nextGate.effect })
+              } else if (nextDecision.action === 'click' && nextDecision.elementId) {
                 const clk = await clickBrowserNavElement(activeTab, nextDecision.elementId, taskSignal)
                 if (clk.ok) {
                   activeTab = { ...activeTab, url: clk.url }
@@ -4645,15 +5126,22 @@ export class AutoFillController {
             continue
           }
 
-          if (item.deliverable && item.deliverable.files.length > 0) {
+          if (item.deliverable && item.deliverable.files.length > 0 && item.status !== 'flagged') {
             item.status = 'ready-review'
             completedTasks += 1
           } else if (item.status !== 'flagged') {
-            if (taskFilled === 0 && taskTotal === 0 && submittedStepsCount === 0) {
-              item.status = 'flagged'
-              item.note = openedDedicatedTab
-                ? 'No fillable or unsubmitted questions found on this page — left open in its own tab to check manually.'
-                : 'No fillable or unsubmitted questions found on this page — check manually.'
+            // Honest status (quality/honest-status.ts): nothing filled, submitted or built is never "ready"
+            const nothingDone = nothingDoneVerdict({
+              todoEntries: todoChecklist?.entries ?? null,
+              filled: taskFilled,
+              totalFields: taskTotal,
+              submittedSteps: submittedStepsCount,
+              submittedFinal,
+              openedDedicatedTab
+            })
+            if (nothingDone) {
+              item.status = nothingDone.status
+              item.note = nothingDone.note
             } else if (item.completionMode === 'fill-and-submit' && submittedFinal) {
               item.status = 'completed'
               item.note =
@@ -4689,6 +5177,10 @@ export class AutoFillController {
                 taskFilled > 0
                   ? `Filled ${taskFilled} answer(s) across ${submittedStepsCount} unlocked step(s) — stopped before final assignment submit.`
                   : `Submitted ${submittedStepsCount} saved question step(s) — stopped before final assignment submit.`
+              completedTasks += 1
+            } else if (writingTask.isWriting) {
+              item.status = 'ready-review'
+              item.note = writingFilledNote(writingTask, taskFilled, openedDedicatedTab)
               completedTasks += 1
             } else {
               item.status = 'ready-review'
@@ -4729,6 +5221,14 @@ export class AutoFillController {
           this.broadcastMission()
         } finally {
           this.currentTaskAbort = null
+          // End-of-task scorecard (docs/quality/process.md §2): log, flight event, .scorecard.json
+          reportTaskScorecard({
+            item,
+            startedAt: taskStarted,
+            events: this.flightRecorder.getRecentEvents(400),
+            log: (level, message) => this.log(level, message),
+            record: (event, data) => this.flightRecorder.record(event, data)
+          })
         }
       }
 
@@ -5314,9 +5814,21 @@ export class AutoFillController {
             isDeliverable: true,
             store: this.courseContextStore,
             signal: run.signal,
-            onLog: (lvl, msg) => this.log(lvl, msg)
-          }).catch(() => ({ block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }))
+            onLog: (lvl, msg) => this.log(lvl, msg),
+            readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
+                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey())
+          }).catch((err: unknown) => {
+            this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
+            return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
+          })
         : { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
+      const specPlan = isStudyGuide ? null : await prepareSpecPlan({
+        ...this.specCoverageDeps(run.signal, 'Deliverable'),
+        assignmentTitle: snapshot.title || 'Assignment Deliverable',
+        pageText: snapshot.documentText,
+        snippets: this.specSnippets(''),
+        groundedTitles: quickGrounding.sources.map((s) => s.title)
+      })
 
       const built = await generateDeliverableFromPage({
         apiKey,
@@ -5330,13 +5842,14 @@ export class AutoFillController {
         userContext: settings.profile,
         courseContextBlock: quickGrounding.block || undefined,
         courseSources: quickGrounding.sources.length > 0 ? quickGrounding.sources : undefined,
+        requirementsChecklist: specPlan?.checklistBlock,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${sec}s…`, 'warn')
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
           this.emitOverlay(
             'retrying',
-            `Resuming in ${sec}s…`,
-            'Paused cleanly on rate limit',
+            `Resuming in ${formatWaitDuration(sec)}…`,
+            this.aiPauseReason(),
             0,
             1,
             true
@@ -5347,6 +5860,12 @@ export class AutoFillController {
         built.groundedSources = quickGrounding.sources
       }
       if (run.signal.aborted) return
+      const quickCoverage = await applySpecCoverage({
+        ...this.specCoverageDeps(run.signal, 'Deliverable'),
+        plan: specPlan,
+        summary: built
+      })
+      if (quickCoverage) this.flightRecorder.record('spec_coverage', { title: snapshot.title, ...quickCoverage })
 
       const title = snapshot.title || 'Assignment Deliverable'
       this.lastDeliverable = {
@@ -5355,6 +5874,7 @@ export class AutoFillController {
         summary: built,
         createdAt: Date.now()
       }
+      this.logDeliverableIntegrity(built.folderPath)
       const labels = built.files.map((f) => f.label).join(' + ')
       this.flightRecorder.record('deliverable_built', {
         source: 'quick-fill',
@@ -5574,10 +6094,10 @@ export class AutoFillController {
             }
           },
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
             this.emitOverlay(
               'retrying',
-              `Rate limit · resuming in ${sec}s`,
+              `Paused · resuming in ${formatWaitDuration(sec)}`,
               'Paused cleanly on current question — progress preserved',
               totalFilled,
               totalTarget,
@@ -5713,10 +6233,10 @@ export class AutoFillController {
             `Rate limit reached — pausing cleanly for ${Math.ceil(waitMs / 1000)}s before continuing section ${pass}…`
           )
           await waitWithCountdown(waitMs, params.signal, (sec) => {
-            this.emitHud(`Cooling ${sec}s…`, 'warn')
+            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
             this.emitOverlay(
               'retrying',
-              `Rate limit · resuming in ${sec}s`,
+              `Paused · resuming in ${formatWaitDuration(sec)}`,
               `Paused cleanly on section ${pass} — will continue automatically`,
               0,
               0,

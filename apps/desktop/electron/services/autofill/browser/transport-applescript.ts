@@ -31,7 +31,7 @@ function escapeAppleScriptString(value: string): string {
 async function runAppleScript(script: string, timeoutMs = 12_000): Promise<string> {
   const { stdout } = await execFileAsync('osascript', ['-e', script], {
     timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024
+    maxBuffer: 32 * 1024 * 1024
   })
   return stdout.trim()
 }
@@ -685,6 +685,55 @@ export async function clickAndFollowNewTab(
     }
   } catch {
     return { ok: false, target, openedNewTab: false, navigated: false }
+  }
+}
+
+/**
+ * Puts a tab on screen: makes it its window's active tab, raises that window, and brings the browser
+ * forward only if the page still reports itself hidden. Some portal UIs (rich-text editors, lazy
+ * components) don't render in a background tab — live 2026-12-10, a discussion's new-thread editor
+ * stayed on "Loading ..." until the page was visible. Returns the page's visibility afterwards.
+ */
+export async function bringBrowserTabToFront(target: BrowserTabTarget): Promise<'visible' | 'hidden' | 'unknown'> {
+  if (isMockBrowserEnabled()) return 'visible'
+  if (process.platform !== 'darwin') return 'unknown'
+  const readVisibility = async (): Promise<'visible' | 'hidden' | 'unknown'> => {
+    try {
+      const v = String(await executeInLockedTab(target, 'document.visibilityState')).trim()
+      return v === 'visible' ? 'visible' : v === 'hidden' ? 'hidden' : 'unknown'
+    } catch {
+      return 'unknown'
+    }
+  }
+  if ((await readVisibility()) === 'visible') return 'visible'
+  const safeApp = escapeAppleScriptString(target.appName)
+  const selectTab =
+    target.engine === 'chromium'
+      ? `set tabIdx to 0
+  repeat with i from 1 to count of tabs of targetWin
+    if ((id of tab i of targetWin) as text) is "${String(target.tabId)}" then set tabIdx to i
+  end repeat
+  if tabIdx is 0 then return "missing"
+  set active tab index of targetWin to tabIdx`
+      : `set current tab of targetWin to tab ${target.tabId} of targetWin`
+  const raise = (activate: boolean): string => `tell application "${safeApp}"
+  set targetWin to first window whose id is ${target.windowId}
+  ${selectTab}
+  set index of targetWin to 1
+  ${activate ? 'activate' : ''}
+  return "ok"
+end tell`
+  try {
+    // First without stealing focus from another app; only if the page is still hidden (window
+    // covered by another app) bring the browser itself forward.
+    await runAppleScript(raise(false), 4000)
+    await new Promise((r) => setTimeout(r, 250))
+    if ((await readVisibility()) === 'visible') return 'visible'
+    await runAppleScript(raise(true), 4000)
+    await new Promise((r) => setTimeout(r, 400))
+    return await readVisibility()
+  } catch {
+    return 'unknown'
   }
 }
 

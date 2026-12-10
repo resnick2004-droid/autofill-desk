@@ -311,6 +311,24 @@ function buildVisualHelpers(visual: DomVisualConfig = DEFAULT_VISUAL): string {
       fireEvents(el, ['keydown', 'input', 'keyup']);
     }
   }
+  // Final text for a rich-text (contenteditable) box: blank-line-separated paragraphs become <p>
+  // elements so a multi-paragraph post doesn't collapse into one block; single-line text stays plain.
+  function writeRichText(el, value) {
+    var text = String(value == null ? '' : value);
+    if (!/\\n/.test(text)) { el.textContent = text; return; }
+    var doc = el.ownerDocument || document;
+    while (el.firstChild) el.removeChild(el.firstChild);
+    var paras = text.split(/\\n{2,}/);
+    for (var pi = 0; pi < paras.length; pi++) {
+      var p = doc.createElement('p');
+      var lines = paras[pi].split('\\n');
+      for (var li = 0; li < lines.length; li++) {
+        if (li > 0) p.appendChild(doc.createElement('br'));
+        p.appendChild(doc.createTextNode(lines[li]));
+      }
+      el.appendChild(p);
+    }
+  }
   function getHighlightTarget(el) {
     if (el.tagName === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox')) {
       var lbl = el.closest && el.closest('label');
@@ -491,7 +509,7 @@ export function buildSingleFieldAsyncScript(
           await wait(cePlan.stepMs);
         }
       }
-      el.textContent = item.value;
+      writeRichText(el, item.value);
       fireEvents(el, ['input', 'change', 'blur']);
       var ceOk = norm(el.textContent).length > 0;
       finishGlow(saved, ceOk);
@@ -580,7 +598,7 @@ export function buildSingleFieldAnimateStartScript(
     if (plan.stepMs === 0) {
       el.focus && el.focus();
       if (isCE) {
-        el.textContent = item.value;
+        writeRichText(el, item.value);
         fireEvents(el, ['keydown', 'input', 'keyup', 'change', 'focusout', 'blur']);
       } else {
         writeTextControl(el, item.value, true);
@@ -610,7 +628,7 @@ export function buildSingleFieldAnimateStartScript(
         if (idx >= plan.chars.length) {
           clearInterval(timer);
           if (isCE) {
-            el.textContent = item.value;
+            writeRichText(el, item.value);
             fireEvents(el, ['keydown', 'input', 'keyup', 'change', 'focusout', 'blur']);
           } else {
             writeTextControl(el, item.value, true);

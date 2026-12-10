@@ -56,6 +56,7 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_EXPORT_ICS: 'autofill:portal-export-ics',
   PORTAL_OPEN_URL: 'autofill:portal-open-url',
   PORTAL_OPEN_LOCAL_PATH: 'autofill:portal-open-local-path',
+  PORTAL_REFINE_DELIVERABLE: 'autofill:portal-refine-deliverable',
   PORTAL_RESTORE_MISSION: 'autofill:portal-restore-mission',
   STEALTH_SET_THEME: 'autofill:stealth-set-theme',
   STEALTH_TOGGLE_LOCK: 'autofill:stealth-toggle-lock',
@@ -289,6 +290,23 @@ export interface PortalDeliverableSummary {
   humanSteps: string[]
   /** Course materials/rubrics reactively pulled and cited while generating this deliverable */
   groundedSources?: Array<{ title: string; sourceKind: string }>
+}
+
+export interface RefineDeliverableInput {
+  /** Absolute folder of an already-generated deliverable (holds its .blueprint.json + files) */
+  folderPath: string
+  course: string
+  assignmentTitle: string
+  /** 1-line natural-language tweak, e.g. "Use Kenya M-Pesa as the case study, add KPIs to slide 5" */
+  refinementPrompt: string
+  /** Grounded course sources already cited by the original deliverable, forwarded for continuity */
+  groundedSources?: Array<{ title: string; sourceKind: string }>
+}
+
+export interface RefineDeliverableResult {
+  ok: boolean
+  summary?: PortalDeliverableSummary
+  error?: string
 }
 
 export interface PortalMissionItem {
@@ -600,6 +618,7 @@ export interface AutoFillBridgeApi {
   exportCalendarInvite: (itemId: string) => Promise<{ ok: boolean; error?: string }>
   openPortalUrl: (url: string) => Promise<void>
   openLocalPath: (filePath: string) => Promise<void>
+  refineDeliverable: (input: RefineDeliverableInput) => Promise<RefineDeliverableResult>
   restoreMission: (mission: PortalMissionPlan) => Promise<PortalMissionPlan | null>
   setStealthTheme: (theme: StealthBookmarkTheme) => Promise<AutoFillState>
   toggleStealthLock: () => Promise<AutoFillState>

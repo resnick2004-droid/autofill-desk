@@ -121,6 +121,9 @@ export default function AutoFillApp(): React.JSX.Element {
     total: 0
   })
   const [teleprompterFeedback, setTeleprompterFeedback] = useState<Record<string, string>>({})
+  const [refineInput, setRefineInput] = useState<Record<string, string>>({})
+  const [refineBusy, setRefineBusy] = useState<Record<string, boolean>>({})
+  const [refineFeedback, setRefineFeedback] = useState<Record<string, string>>({})
   const [dismissedDeliverableAt, setDismissedDeliverableAt] = useState<number | null>(null)
   const [dismissedPermsBanner, setDismissedPermsBanner] = useState(false)
   const [undoToast, setUndoToast] = useState<{
@@ -289,6 +292,46 @@ export default function AutoFillApp(): React.JSX.Element {
         return next
       })
     }, 3000)
+  }
+
+  const handleRefineDeliverable = async (
+    key: string,
+    deliverable: PortalDeliverableSummary,
+    title: string,
+    course: string
+  ): Promise<void> => {
+    if (!api) return
+    const refinementPrompt = (refineInput[key] || '').trim()
+    if (!refinementPrompt) {
+      setRefineFeedback((prev) => ({ ...prev, [key]: 'Type a one-line tweak first.' }))
+      return
+    }
+    setRefineBusy((prev) => ({ ...prev, [key]: true }))
+    setRefineFeedback((prev) => ({ ...prev, [key]: 'Rebuilding files in place…' }))
+    const res = await api.refineDeliverable({
+      folderPath: deliverable.folderPath,
+      course,
+      assignmentTitle: title,
+      refinementPrompt,
+      groundedSources: deliverable.groundedSources
+    })
+    setRefineBusy((prev) => ({ ...prev, [key]: false }))
+    setRefineFeedback((prev) => ({
+      ...prev,
+      [key]: res.ok ? 'Refined in place ✓' : res.error || 'Could not refine'
+    }))
+    if (res.ok) {
+      setRefineInput((prev) => ({ ...prev, [key]: '' }))
+      void api.getState().then(applyState)
+    }
+    setTimeout(() => {
+      setRefineFeedback((prev) => {
+        if (!(key in prev)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }, 4000)
   }
 
   const patchOptions = useCallback(
@@ -948,11 +991,14 @@ export default function AutoFillApp(): React.JSX.Element {
           const renderDeliverableBlock = (
             keyPrefix: string,
             title: string,
-            deliverable: PortalDeliverableSummary
+            deliverable: PortalDeliverableSummary,
+            course = ''
           ): React.JSX.Element => {
             const scriptFile = deliverable.files.find((f) => f.kind === 'script')
             const otherFiles = deliverable.files.filter((f) => f.kind !== 'script')
             const tpKey = `${keyPrefix}:${scriptFile?.path ?? 'script'}`
+            const refineKey = `${keyPrefix}:refine`
+            const refineBusyNow = refineBusy[refineKey] === true
             return (
               <div className="deliv-block">
                 <div className="deliv-actions">
@@ -1008,6 +1054,43 @@ export default function AutoFillApp(): React.JSX.Element {
                       ))}
                     </ul>
                   </div>
+                )}
+                <div className="deliv-refine-wrap">
+                  <div className="deliv-refine-label">
+                    Optional tweak · your course materials are already built in
+                  </div>
+                  <div className="deliv-refine">
+                    <input
+                      type="text"
+                      className="af-input deliv-refine-input"
+                      placeholder="e.g. “make it shorter”, “focus more on the ethics section”, “more formal tone”"
+                      value={refineInput[refineKey] || ''}
+                      disabled={refineBusyNow}
+                      onChange={(e) =>
+                        setRefineInput((prev) => ({ ...prev, [refineKey]: e.target.value }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !refineBusyNow) {
+                          e.preventDefault()
+                          void handleRefineDeliverable(refineKey, deliverable, title, course)
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="af-btn af-btn--primary af-btn--xs"
+                      disabled={refineBusyNow || !(refineInput[refineKey] || '').trim()}
+                      title="Optional: nudge the draft's tone, length or emphasis. The right course references are already pulled in automatically — you don't need to supply them."
+                      onClick={() =>
+                        void handleRefineDeliverable(refineKey, deliverable, title, course)
+                      }
+                    >
+                      {refineBusyNow ? 'Refining…' : 'Refine'}
+                    </button>
+                  </div>
+                </div>
+                {refineFeedback[refineKey] && (
+                  <div className="deliv-refine-feedback">{refineFeedback[refineKey]}</div>
                 )}
               </div>
             )
@@ -1276,7 +1359,7 @@ export default function AutoFillApp(): React.JSX.Element {
 
                 {item.deliverable &&
                   item.deliverable.files.length > 0 &&
-                  renderDeliverableBlock(item.id, item.title, item.deliverable)}
+                  renderDeliverableBlock(item.id, item.title, item.deliverable, item.course)}
               </div>
             )
           }
@@ -1859,7 +1942,8 @@ export default function AutoFillApp(): React.JSX.Element {
                       {renderDeliverableBlock(
                         `quick-${quickDeliverable.createdAt}`,
                         quickDeliverable.title,
-                        quickDeliverable.summary
+                        quickDeliverable.summary,
+                        quickDeliverable.course
                       )}
                     </section>
                   )}
@@ -2423,7 +2507,12 @@ export default function AutoFillApp(): React.JSX.Element {
                               </div>
                               {item.deliverable &&
                                 item.deliverable.files.length > 0 &&
-                                renderDeliverableBlock(`done-${item.id}`, item.title, item.deliverable)}
+                                renderDeliverableBlock(
+                                  `done-${item.id}`,
+                                  item.title,
+                                  item.deliverable,
+                                  item.course
+                                )}
                             </div>
                           ))}
                         </div>

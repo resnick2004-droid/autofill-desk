@@ -2994,6 +2994,45 @@ kbd {
   gap: 6px;
 }
 
+.deliv-refine-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 1px;
+}
+
+.deliv-refine-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.deliv-refine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deliv-refine-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 5px 9px;
+}
+
+.deliv-refine-input::placeholder {
+  color: var(--muted);
+  opacity: 0.78;
+}
+
+.deliv-refine-feedback {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
 .deliv-steps-wrap {
   display: flex;
   flex-direction: column;

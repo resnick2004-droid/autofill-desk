@@ -4,6 +4,7 @@ import {
   DEFAULT_VISUAL,
   type BrowserTabTarget,
   type DomAnswerAction,
+  type DomAnsweredControl,
   type DomCaptureOutcome,
   type DomFieldDescriptor,
   type DomFigureDescriptor,
@@ -14,6 +15,8 @@ import {
   type DomVisualConfig
 } from './types'
 import { buildExtractorScript } from './dom-extractor'
+import { stripSelfTrackingControls } from '../portal/self-tracking'
+import { stripNonAnswerControls } from '../portal/non-answer-controls'
 import {
   buildFillerScript,
   buildSingleFieldAnimateStartScript,
@@ -67,6 +70,8 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
       figures?: DomFigureDescriptor[]
       totalControlsOnPage?: number
       alreadyAnsweredCount?: number
+      answeredControls?: DomAnsweredControl[]
+      embeddedFrames?: DomPageSnapshot['embeddedFrames']
       stepSubmitGroups?: DomStepSubmitGroup[]
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
@@ -74,7 +79,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
 
     return {
       ok: true,
-      snapshot: {
+      snapshot: stripSelfTrackingControls(stripNonAnswerControls({
         target,
         url: parsed.url || target.url,
         title: parsed.title || target.title,
@@ -83,10 +88,12 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
         figures: Array.isArray(parsed.figures) ? parsed.figures : [],
         totalControlsOnPage: Number(parsed.totalControlsOnPage) || 0,
         alreadyAnsweredCount: Number(parsed.alreadyAnsweredCount) || 0,
+        answeredControls: Array.isArray(parsed.answeredControls) ? parsed.answeredControls : [],
+        embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
         stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
         hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
         hasFileUpload: Boolean(parsed.hasFileUpload)
-      }
+      }))
     }
   } catch (error) {
     return classifyAppleScriptError(error, target.appName)
@@ -107,11 +114,13 @@ export async function recaptureBrowserDomSnapshot(
       figures?: DomFigureDescriptor[]
       totalControlsOnPage?: number
       alreadyAnsweredCount?: number
+      answeredControls?: DomAnsweredControl[]
+      embeddedFrames?: DomPageSnapshot['embeddedFrames']
       stepSubmitGroups?: DomStepSubmitGroup[]
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
     }
-    return {
+    return stripSelfTrackingControls(stripNonAnswerControls({
       target,
       url: parsed.url || target.url,
       title: parsed.title || target.title,
@@ -120,10 +129,12 @@ export async function recaptureBrowserDomSnapshot(
       figures: Array.isArray(parsed.figures) ? parsed.figures : [],
       totalControlsOnPage: Number(parsed.totalControlsOnPage) || 0,
       alreadyAnsweredCount: Number(parsed.alreadyAnsweredCount) || 0,
+      answeredControls: Array.isArray(parsed.answeredControls) ? parsed.answeredControls : [],
+      embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
       stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
       hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
       hasFileUpload: Boolean(parsed.hasFileUpload)
-    }
+    }))
   } catch {
     return null
   }

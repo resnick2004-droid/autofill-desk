@@ -2,12 +2,59 @@ import { GoogleGenAI, ThinkingLevel, type Schema } from '@google/genai'
 import { isMockSolverEnabled, mockGenerateStructuredJson } from './mock-solver'
 import {
   computeRateLimitWaitMs,
+  DailyQuotaExhaustedError,
   getProviderCooldownRemainingMs,
+  isDailyQuotaError,
   isRateLimitError,
+  isTransientNetworkError,
   isTransientOverload,
+  markModelDailyExhausted,
+  modelDailyExhaustedUntil,
   paceRequestForKey,
+  parseRetryDelayMs,
   recordProviderRateLimit
 } from './rate-limit'
+
+/** Why one model call failed (or was skipped), for the run log and the status bar. */
+export type LlmAttemptKind = 'daily-cap' | 'rate-limit' | 'busy' | 'network' | 'skipped-daily-cap' | 'other'
+export interface LlmAttemptEvent {
+  provider: LlmProvider
+  model: string
+  keyRole: 'primary' | 'backup'
+  kind: LlmAttemptKind
+  /** Provider's retry hint (s), or for a used-up model the seconds until it resets */
+  retryInSec?: number
+  detail: string
+}
+
+let attemptObserver: ((e: LlmAttemptEvent) => void) | null = null
+/** One observer (the controller) sees every failed or skipped model attempt across all call sites. */
+export function setLlmAttemptObserver(fn: ((e: LlmAttemptEvent) => void) | null): void {
+  attemptObserver = fn
+}
+function reportAttempt(e: LlmAttemptEvent): void {
+  try {
+    attemptObserver?.(e)
+  } catch {
+    // observers never break a call
+  }
+}
+
+export function classifyLlmError(err: unknown): LlmAttemptKind {
+  if (isDailyQuotaError(err)) return 'daily-cap'
+  if (isRateLimitError(err)) return 'rate-limit'
+  if (isTransientNetworkError(err)) return 'network'
+  if (isTransientOverload(err)) return 'busy'
+  return 'other'
+}
+
+/** Short, secret-free description of a provider error (status + first words of the message). */
+function errorDetail(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  const code = raw.match(/"code"\s*:\s*(\d{3})/)?.[1] || raw.match(/\b(4\d\d|5\d\d)\b/)?.[1] || ''
+  const msg = (raw.match(/"message"\s*:\s*"([^"]{0,120})/)?.[1] || raw).replace(/AIza[0-9A-Za-z_-]+/g, '[key]')
+  return `${code ? `${code} ` : ''}${msg.replace(/\s+/g, ' ').slice(0, 110)}`
+}
 
 export type LlmProvider = 'gemini' | 'openrouter' | 'openai' | 'anthropic'
 export type EngineTier = 'turbo' | 'deep'
@@ -144,7 +191,8 @@ export function resolveModelForProvider(
 }
 
 async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): Promise<LlmJsonResponse> {
-  const client = new GoogleGenAI({ apiKey })
+  const baseUrl = req.endpointOverride?.gemini
+  const client = new GoogleGenAI(baseUrl ? { apiKey, httpOptions: { baseUrl } } : { apiKey })
   const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = []
   for (const img of req.images ?? []) {
     if (img.caption) parts.push({ text: img.caption })
@@ -332,7 +380,8 @@ async function callAnthropic(
 async function dispatchSingleProvider(
   req: LlmJsonRequest,
   apiKey: string,
-  useOverrides: boolean
+  useOverrides: boolean,
+  keyRole: 'primary' | 'backup' = useOverrides ? 'primary' : 'backup'
 ): Promise<LlmJsonResponse> {
   const provider = detectProviderFromKey(apiKey)
   const model = resolveModelForProvider(
@@ -352,19 +401,64 @@ async function dispatchSingleProvider(
             (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
           )
     let lastErr: unknown
+    let earliestReset = 0
     for (let i = 0; i < candidates.length; i++) {
       if (req.signal.aborted) throw new Error('Aborted')
+      const usedUpUntil = modelDailyExhaustedUntil(provider, apiKey, candidates[i])
+      if (usedUpUntil) {
+        // Already used up today: skip without spending a request.
+        earliestReset = earliestReset ? Math.min(earliestReset, usedUpUntil) : usedUpUntil
+        reportAttempt({
+          provider,
+          model: candidates[i],
+          keyRole,
+          kind: 'skipped-daily-cap',
+          retryInSec: Math.round((usedUpUntil - Date.now()) / 1000),
+          detail: 'used up for today'
+        })
+        continue
+      }
       try {
         return await callGemini(req, apiKey, candidates[i])
       } catch (err) {
         lastErr = err
         const msg = err instanceof Error ? err.message : String(err)
+        const kind = classifyLlmError(err)
+        if (kind === 'daily-cap') {
+          const resetAt = markModelDailyExhausted(provider, apiKey, candidates[i], err)
+          earliestReset = earliestReset ? Math.min(earliestReset, resetAt) : resetAt
+        }
+        if (!req.signal.aborted) {
+          const hint = parseRetryDelayMs(err)
+          reportAttempt({
+            provider,
+            model: candidates[i],
+            keyRole,
+            kind,
+            retryInSec: hint ? Math.round(hint / 1000) : undefined,
+            detail: errorDetail(err)
+          })
+        }
         const canRotateModel =
-          i < candidates.length - 1 &&
           !req.signal.aborted &&
           (isRateLimitError(err) || isTransientOverload(err) || /\b404\b|not found/i.test(msg))
         if (!canRotateModel) throw err
       }
+    }
+    // Every candidate on this key is used up for the day (now or earlier): one clear error with the
+    // reset time, so callers pause until then instead of retrying a cap that can't clear.
+    const allDailyCapped =
+      earliestReset > 0 && candidates.every((m) => modelDailyExhaustedUntil(provider, apiKey, m) > 0)
+    if (allDailyCapped) {
+      reportAttempt({
+        provider,
+        model: candidates.join(' / '),
+        keyRole,
+        kind: 'daily-cap',
+        retryInSec: Math.round((earliestReset - Date.now()) / 1000),
+        detail: 'every model on this key is used up for today'
+      })
+      throw new DailyQuotaExhaustedError(earliestReset, `${keyRole} key`)
     }
     throw lastErr
   }
@@ -397,7 +491,7 @@ export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJs
       const fallbackRes = await dispatchSingleProvider(req, backupKey, false)
       return { ...fallbackRes, usedBackup: true }
     } catch (backupErr) {
-      if (isRateLimitError(backupErr)) {
+      if (isRateLimitError(backupErr) && !isDailyQuotaError(backupErr)) {
         recordProviderRateLimit(backupProvider, backupKey, computeRateLimitWaitMs(backupErr, 0))
       }
       throw backupErr
@@ -426,7 +520,8 @@ export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJs
     }
     return await dispatchSingleProvider(req, primaryKey, true)
   } catch (err) {
-    if (isRateLimitError(err)) {
+    // A daily cap is tracked per model (see dispatchSingleProvider), not as a whole-key cooldown.
+    if (isRateLimitError(err) && !isDailyQuotaError(err)) {
       recordProviderRateLimit(primaryProvider, primaryKey, computeRateLimitWaitMs(err, 0))
     }
 
@@ -442,6 +537,14 @@ export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJs
       backupProvider!,
       err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)
     )
-    return await dispatchBackup()
+    try {
+      return await dispatchBackup()
+    } catch (backupErr) {
+      // Both keys used up for the day: report the earliest moment either one comes back.
+      if (err instanceof DailyQuotaExhaustedError && backupErr instanceof DailyQuotaExhaustedError) {
+        throw new DailyQuotaExhaustedError(Math.min(err.resetAt, backupErr.resetAt), 'primary and backup keys')
+      }
+      throw backupErr
+    }
   }
 }

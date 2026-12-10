@@ -66,6 +66,26 @@ export interface DomFieldDescriptor {
   qGroup?: string
   /** Set when this editable field was already submitted & marked INCORRECT by the platform (eligible for self-correction retry) */
   previousWrongValue?: string
+  /**
+   * Structural facts the extractor saw about the control (input type, autocomplete, visibility,
+   * labelled region). Used only to keep non-answer controls — search boxes, pagination, sign-in
+   * fields, hidden helper inputs — out of answer slots (portal/non-answer-controls.ts).
+   */
+  signals?: DomFieldSignals
+}
+
+export interface DomFieldSignals {
+  inputType?: string
+  name?: string
+  autocomplete?: string
+  /** Rendered at (near) zero size, clipped away or far off-screen */
+  visuallyHidden?: boolean
+  /** Inside a role="search" landmark (crossing shadow-root boundaries) */
+  inSearch?: boolean
+  /** Inside a form that also holds a password field (a sign-in form) */
+  inLoginForm?: boolean
+  /** aria-label of the nearest labelled landmark/group around the control (e.g. "Pagination") */
+  region?: string
 }
 
 export interface DomStepSubmitGroup {
@@ -93,8 +113,53 @@ export interface DomFigureDescriptor {
   srcUrl?: string
 }
 
+/**
+ * One embedded frame (`<iframe>`/`<frame>`) found anywhere on the page — light DOM, inside (nested)
+ * open shadow roots, or inside readable same-origin frames. See portal/embedded-frames.ts.
+ */
+export interface EmbeddedFrameInfo {
+  /** Raw `src` attribute */
+  src: string
+  /** Absolute address of the frame (its current address when readable, else the resolved `src`) */
+  resolvedSrc: string
+  /** title / aria-label / name */
+  title: string
+  /** Number of shadow roots enclosing the frame (0 = light DOM) */
+  shadowDepth: number
+  /** Number of frames enclosing the frame (0 = top document) */
+  frameDepth: number
+  width: number
+  height: number
+  /** Frame area / top viewport area, capped at 1 */
+  areaShare: number
+  visible: boolean
+  /** The frame's document can be read from the page (same origin, loaded) */
+  readable: boolean
+  /** The frame's address is on another origin than the page */
+  crossOrigin: boolean
+  /** Visible text length inside the frame (readable frames only; 0 otherwise) */
+  textLength: number
+  /** MIME type of a readable frame's document (e.g. text/html, application/pdf) */
+  contentType?: string
+}
+
+export interface EmbeddedFrameScan {
+  /** Visible text of the page itself (incl. open shadow roots; excl. frames and navigation chrome), capped */
+  ownTextLength: number
+  viewportWidth: number
+  viewportHeight: number
+  frames: EmbeddedFrameInfo[]
+}
+
+/** A control that already holds a value when the page was read (never offered to the solver). */
+export type DomAnsweredControl = Pick<DomFieldDescriptor, 'kind' | 'label' | 'placeholder' | 'options' | 'signals'> & {
+  value?: string
+}
+
 export interface DomPageSnapshot {
   target: BrowserTabTarget
+  /** Every embedded frame on the page (see portal/embedded-frames.ts); absent on older captures */
+  embeddedFrames?: EmbeddedFrameScan
   url: string
   title: string
   /** Cleaned document text in reading order with inline [[FIELD ...]] and [[FIGURE ...]] markers */
@@ -103,12 +168,30 @@ export interface DomPageSnapshot {
   figures: DomFigureDescriptor[]
   totalControlsOnPage: number
   alreadyAnsweredCount: number
+  /** What the already-answered controls are (so search/sort/page controls can be discounted). */
+  answeredControls?: DomAnsweredControl[]
   /** Per-question / per-part submit buttons detected on the page (e.g. WebAssign "Submit Answer", Pearson "Check Answer") */
   stepSubmitGroups?: DomStepSubmitGroup[]
   /** Whether a whole-assignment final submit button (e.g. "Submit Assignment", "Turn In") is visible */
   hasFinalSubmit?: boolean
   /** Whether the page contains an <input type="file"> upload control (presentation/paper dropbox) */
   hasFileUpload?: boolean
+  /**
+   * Set when self-tracking controls (to-do / "mark as done" / progress checkboxes) were removed from
+   * `fields` so nothing ever ticks them (see portal/self-tracking.ts). `todoChecklist` means the
+   * whole page is a to-do list — the work is what its entries describe, not a form.
+   */
+  selfTracking?: {
+    todoChecklist: boolean
+    entries: string[]
+    untouchedCount: number
+    reason: string
+  }
+  /**
+   * Controls removed from `fields` because they are not answer slots (search, pagination, sort,
+   * hidden helper inputs, sign-in fields — see portal/non-answer-controls.ts).
+   */
+  nonAnswerControls?: Array<{ label: string; reason: string }>
 }
 
 export interface DomAnswerAction {

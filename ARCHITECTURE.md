@@ -1,17 +1,33 @@
 # AutoFill Desk & Stealth HUD — Architecture Guide
 
+> Agents: start with [AGENTS.md](AGENTS.md) (product rules, commands, gotchas) and
+> [docs/decisions.md](docs/decisions.md) (why). This file is the module map.
+
 > **Pre-Audit Revert Point:** `snapshot/pre-audit-2026-12-09` (commit `66ff8e5`).
 > Roll back at any time with: `git checkout snapshot/pre-audit-2026-12-09`
 
 ---
 
-## 1. Product Mission
+## 1. Goals → pipeline → code
 
-A calm, stealth-capable academic desk assistant:
-1. **Map & Collect:** One click maps active courses across any campus LMS / external platform and organizes upcoming tasks & alerts (filtering past/future terms and deduplicating announcements).
-2. **Solve Accurately on Attempt #1:** Universal DOM extraction, visual figure reading, sandboxed exact math (`calcExpr`), W3C-compliant dirty-tracking, per-question & answer-wall submission, and safe multi-attempt correction.
-3. **Prepare Non-Form Deliverables:** Never misfill Dropbox `"Comments"` boxes on file-upload projects; instead, read the rubric and generate ready-to-review `.pptx` slide decks, `.docx` drafts, and Stealth Teleprompter speaker scripts.
-4. **Stealth HUD:** Lightweight always-on-top Status Bar & Stealth Teleprompter for exams and live presentations.
+Goals, task types and the quality bar: [docs/product/goals.md](docs/product/goals.md). Status per
+capability: [docs/product/capabilities.md](docs/product/capabilities.md). The app is one pipeline;
+each stage has a scorecard line ([docs/quality/process.md](docs/quality/process.md)). Code by stage
+(paths under `apps/desktop/electron/services/autofill/` unless noted):
+
+| Stage | Modules |
+|---|---|
+| **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course-discovery.ts`, `portal/mission-dedup.ts`, `portal/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
+| **Perceive & navigate** (read pages, move between them) | `browser/transport-applescript.ts`, `browser/dom-extractor.ts`, `portal/page-scripts.ts`, `portal/tab-matching.ts`, `portal/embedded-frames.ts` + `portal/embedded-tool-follow.ts` (tools inside frames/shadow roots) |
+| **Classify** (task type, lane, safety) | `portal/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/self-tracking.ts` |
+| **Ground** (spec, rubric, course material) | `portal/reactive-grounding.ts`, `portal/ai-course-navigator.ts`, `portal/document-extractor.ts`, `portal/scanned-document-reader.ts`, `portal/course-context-store.ts`, `portal/spec-coverage.ts` (requirement list from the instructions) |
+| **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts`, `browser/step-submit.ts`, `portal/deliverable-engine.ts` (generation + .pptx/.docx renderers), `voice-store.ts` |
+| **Check** (verify before the student sees it) | `portal/output-integrity.ts`, `applyReferenceCheck()` in `portal/deliverable-engine.ts`, `portal/spec-coverage.ts` (coverage check), `quality/honest-status.ts`, `quality/scorecard.ts` + `quality/live-scorecard.ts` (per-task stage scorecard), `quality/case-file.ts` |
+| **Run & observe** | `controller.ts` (mission runner), `llm-router.ts`, `rate-limit.ts`, `flight-recorder.ts`, `dev-harness.ts` |
+| **Quality tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `page-corpus/` (capture + offline replay), `quality/` (case replay → scorecard, `npm run quality:replay`), `tests/` (suites registry), `bench-models.ts`, `mock-portal-server.ts`, `simulate-student.ts` |
+
+New code goes in the module for its stage; a new task type gets its own handler module, never a
+per-site branch.
 
 ---
 
@@ -61,6 +77,43 @@ Always separate **product/wrapper mechanics** (Buckets A, C, D — tested at \$0
 - Live Same-Payload Attempt-1 A/B Model Comparison: `BENCH_API_KEY="sk-or-v1-..." npm run bench:models -- --models openai/gpt-6.1-terra,google/gemini-4-neon,anthropic/claude-sonnet-5.5`
 
 ---
+
+## 4b. Reactive Course Grounding (deliverables & open-ended work)
+
+`portal/reactive-grounding.ts` → `gatherReactiveCourseContext()`, cache in `portal/course-context-store.ts`
+(`course-context.json`), consumed by `portal/deliverable-engine.ts`.
+
+1. **Triage (0 LLM calls):** decides whether the assignment needs course material and extracts search
+   cues (UI-chrome, date and toolbar phrases are filtered out). Stale/low-substance cache entries
+   (calendar stubs, viewer chrome, glyph noise) are pruned first.
+2. **Tier 1 (0 hops):** fetch files linked on the assignment page through the student's authenticated tab.
+3. **Tier 2 (temporary tab, bounded):** open the course index (Content/Modules/Syllabus); if module
+   entries are script-driven, click the most relevant TOC entries (syllabus, readings, cue matches;
+   max 4 clicks) and collect the links that appear; then extract up to 3 targets (deliverables). Each
+   target page is resolved to its underlying document (pdf.js `?file=`, `data-location`, embeds).
+4. **Documents:** text extracted locally (`document-extractor.ts`); PDFs without usable text (scanned, or
+   fonts with no Unicode map) go to `portal/scanned-document-reader.ts`, which has Gemini read the pages
+   and return paraphrased study notes (Gemini keys only, ≤3 per run). Unreadable material is reported
+   in the log, never cached as filler.
+5. **Outcome gate → AI navigator:** if the rule-based path read nothing, `portal/ai-course-navigator.ts`
+   gets ≤5 read-only steps on the course site (open/click/stop over an accessibility-label snapshot;
+   a safety gate removes submit/start-quiz/post/delete/off-site controls before the model sees them).
+   If still nothing, the log says so plainly and the draft relies on the assignment page.
+6. **Reference check:** before files are written, `applyReferenceCheck()` (deliverable-engine) keeps a
+   citation only if its title appears as a phrase, with an author nearby, in what the app actually read
+   (assignment page, course material, student text). Others leave the References and are listed in the
+   student's review steps ("look up and confirm these outside sources").
+7. **Refine (optional):** `refineDeliverableFromFeedback()` edits a finished deck from `.blueprint.json`.
+8. **Output-integrity check:** after files are written, `portal/output-integrity.ts` reads them back
+   and confirms every item the model wrote (headings, bullets, metric cards, steps, table cells,
+   speaker notes, references) is present in full — bucket **D** if dropped or cut. Prompt caps that
+   hid part of the assignment page or course material are bucket **A**. Saved as `.integrity.json`
+   beside the files and logged as `[Integrity] …`. Renderers never chop model text at fixed
+   character counts: `fitTextToBox()` shrinks the font to the box and only cuts at a word, which the
+   check then reports.
+
+All model calls added here (page reader, navigator) go through `withRateLimitPause()` in `rate-limit.ts`:
+a free-tier 429 pauses with a countdown and resumes; it never cancels the step. Use it for any new call.
 
 ## 5. Before-Audit vs. After-Audit Structure
 

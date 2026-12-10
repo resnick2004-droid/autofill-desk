@@ -8,14 +8,21 @@ import type { BrowserTabTarget } from '../browser/types'
 import { redactUrlForTrace } from '../flight-recorder'
 import {
   CourseContextStore,
+  isLowSubstanceSnippet,
+  looksLikeViewerChrome,
   type CourseContextSourceKind
 } from './course-context-store'
 import {
   buildBrowserAttachmentFetchScript,
   extractTextFromBuffer,
-  type BrowserAttachmentFetchResult
+  type BrowserAttachmentFetchResult,
+  fetchPublicDocument,
+  SHARED_DOCUMENT_HOST_REGEX,
+  toDirectDocumentUrl
 } from './document-extractor'
 import { buildPortalScoutScript } from './page-scripts'
+import { looksLikeScannedPdfText, type ScannedDocumentReader } from './scanned-document-reader'
+import type { AiCourseNavigator } from './ai-course-navigator'
 import type { PortalScoutLink, PortalScoutSnapshot } from './types'
 
 export type DirectAttachmentKind = 'rubric' | 'reading' | 'slides' | 'syllabus'
@@ -47,8 +54,10 @@ export interface ReactiveGroundingResult {
   tabReloaded?: boolean
 }
 
-const MAX_TIER1_ATTACHMENTS = 2
+export const MAX_TIER1_ATTACHMENTS = 2
 const MAX_TIER2_TARGETS = 2
+/** Deliverables (projects/papers/decks) need breadth: syllabus + readings, still strictly bounded. */
+export const MAX_TIER2_TARGETS_DELIVERABLE = 3
 
 const SELF_CONTAINED_PLATFORM_HOSTS = [
   'webassign.net',
@@ -70,7 +79,20 @@ const SELF_CONTAINED_PLATFORM_HOSTS = [
 ]
 
 const NAV_CHROME_LINK_REGEX =
-  /\b(log\s*out|sign\s*out|log\s*in|sign\s*in|privacy\s*policy|terms\s*of\s*(use|service)|accessibility|help\s*center|support|calendar|grades|inbox|dashboard|account|profile|settings|notifications|people|roster|zoom|panopto\s*home|skip\s*to)\b/i
+  /\b(log\s*out|sign\s*out|log\s*in|sign\s*in|privacy\s*policy|terms\s*of\s*(use|service)|accessibility|help\s*center|support|calendar|grades|inbox|dashboard|account|profile|settings|notifications|people|roster|zoom|panopto\s*home|skip\s*to|view\s*event|upcoming\s*event|due\s*date|announcements?|news\s*feed)\b/i
+
+/**
+ * Hard-blocks calendar / event / due-date / dropbox / submission stubs from EVER being selected as
+ * a course reading. These are tiny metadata reminders (e.g. a 136-char "View Event - FINAL PROJECT
+ * PRESENTATION - Due" calendar entry) that overlap the assignment title but contain no real
+ * content — matched universally by URL path or link label across D2L/Canvas/Blackboard/Moodle with
+ * zero school-specific hardcoding.
+ */
+const CALENDAR_EVENT_STUB_URL_REGEX =
+  /\/(?:calendar|events?|detailsview|folder_submit|dropbox)\b|[?&]event_?id=/i
+
+const CALENDAR_EVENT_STUB_LABEL_REGEX =
+  /\b(view\s*event|upcoming\s*event|due\s*date|submission|dropbox|quiz|announcements?|news)\b|^\s*due\s*[:\-]?\s*(?:on\s+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\d{1,2}\/\d{1,2}|today|tomorrow)\b/i
 
 const ATTACHMENT_EXT_REGEX = /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])/i
 
@@ -109,8 +131,86 @@ const GENERIC_PHRASE_BLACKLIST = new Set([
   'united states',
   'table of contents',
   'grading rubric',
-  'rubric criteria'
+  'rubric criteria',
+  'my home',
+  'pacific state campus',
+  'development',
+  'learning environment'
 ])
+
+/** Due/availability date fragments that the capitalized-phrase scan picks up from LMS widgets. */
+const CUE_DATE_FRAGMENT_REGEX =
+  /\b(?:ends?|due|opens?|closes?|starts?|available|until)\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d/i
+
+/** Universal LMS navigation labels that end a phrase only when it was scraped from header chrome. */
+const CUE_NAV_TAIL_REGEX =
+  /\s(?:content|home|grades|calendar|classlist|discussions|quizzes|announcements|notifications|messages|logout)$/i
+
+/**
+ * Generic LMS interface vocabulary (buttons, widgets, nav, date words). A cue made ENTIRELY of these
+ * words ("Attendance More Assignments", "Hide Assignment Information", "Due on Dec") is UI chrome,
+ * never subject matter, so it must not occupy a search-cue slot. Deliberately excludes structural
+ * words like module/week/unit/chapter/syllabus/reading so "Week 4" and "Module 3" survive.
+ */
+const LMS_UI_WORDS = new Set([
+  'attendance', 'more', 'less', 'assignment', 'assignments', 'hide', 'show', 'information', 'info',
+  'due', 'on', 'at', 'by', 'the', 'of', 'and', 'for', 'to', 'in', 'a', 'an', 'my', 'all', 'none',
+  'view', 'details', 'detail', 'submit', 'submission', 'submissions', 'dropbox', 'folder', 'status',
+  'edit', 'open', 'opens', 'close', 'closes', 'closed', 'ends', 'starts', 'available', 'availability',
+  'until', 'next', 'previous', 'back', 'menu', 'settings', 'profile', 'help', 'search', 'filter', 'sort',
+  'home', 'content', 'contents', 'table', 'grades', 'grade', 'calendar', 'classlist', 'discussions',
+  'quizzes', 'announcements', 'notifications', 'messages', 'logout', 'course', 'courses', 'tools',
+  'select', 'expand', 'collapse', 'print', 'download', 'upload', 'page', 'pages', 'list', 'new', 'add',
+  'remove', 'read', 'unread', 'posted', 'updated', 'date', 'time', 'today', 'tomorrow', 'yesterday',
+  'score', 'points', 'out', 'feedback', 'bookmarks', 'bookmark', 'schedule', 'progress', 'class',
+  'groups', 'group', 'activity', 'activities', 'feed', 'am', 'pm',
+  // Rich-text editor / upload toolbars ("File Record Audio", "Record Video", "Paragraph Lato")
+  'file', 'files', 'record', 'audio', 'video', 'paragraph', 'lato', 'arial', 'font', 'size', 'bold',
+  'italic', 'underline', 'insert', 'image', 'link', 'attach', 'attachment', 'attachments', 'comments',
+  'comment', 'text', 'editor', 'format', 'styles', 'normal', 'heading', 'emoji', 'equation', 'browse',
+  'choose', 'drop', 'here', 'or', 'your', 'computer', 'cancel', 'save', 'ok', 'done', 'apply', 'reset',
+  'clear', 'confirm', 'continue', 'retry',
+  // To-do / checklist widgets ("To Do List", "Checklist")
+  'do', 'todo', 'checklist', 'checklists', 'item', 'items',
+  'jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april', 'may', 'jun', 'june', 'jul',
+  'july', 'aug', 'august', 'sep', 'sept', 'september', 'oct', 'october', 'nov', 'november', 'dec',
+  'december', 'mon', 'monday', 'tue', 'tues', 'tuesday', 'wed', 'wednesday', 'thu', 'thur', 'thurs',
+  'thursday', 'fri', 'friday', 'sat', 'saturday', 'sun', 'sunday'
+])
+
+/**
+ * Numbered material the assignment refers to ("Week 16", "Module 3", "Chapter 4") that no saved
+ * source title covers. Word-bounded, so "Week 1" never counts as covering "Week 16".
+ */
+export function uncoveredNumberedCues(cues: string[], savedTitles: string[]): string[] {
+  const titles = savedTitles.map((t) => t.toLowerCase())
+  return cues.filter((cue) => {
+    const c = cue.toLowerCase().replace(/\s+/g, ' ').trim()
+    if (!/\d/.test(c) || isUiChromePhrase(c)) return false
+    if (!/^(?:week|module|unit|chapter|ch\.?|lesson|lecture|topic|part|session|section)\s*\d+[a-z]?$/i.test(c)) return false
+    const re = new RegExp(`(?:^|[^a-z0-9])${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s*')}(?![0-9])`, 'i')
+    return !titles.some((t) => re.test(t))
+  })
+}
+
+/** True when every word of a phrase is LMS UI chrome, a month/weekday, or a number. */
+export function isUiChromePhrase(phrase: string): boolean {
+  const words = phrase
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+  if (words.length === 0) return true
+  // Structural words name real material only with a number ("Week 4", "Module 3"); without one
+  // ("Attendance More Week") they are navigation chrome like the rest.
+  const numbered = words.some((w) => /\d/.test(w))
+  return words.every(
+    (w) =>
+      LMS_UI_WORDS.has(w) ||
+      /^\d+(?:st|nd|rd|th)?$/.test(w) ||
+      (!numbered && STRUCTURAL_NAV_WORDS.has(w))
+  )
+}
+const STRUCTURAL_NAV_WORDS = new Set(['week', 'weeks', 'module', 'modules', 'unit', 'units', 'lesson', 'lessons'])
 
 const CUE_STOPWORDS = new Set([
   'assignment',
@@ -153,6 +253,10 @@ const CUE_STOPWORDS = new Set([
   'into',
   'part',
   'final',
+  'project',
+  'projects',
+  'presentation',
+  'presentations',
   'draft',
   'first',
   'second',
@@ -205,7 +309,10 @@ function extractDirectAttachments(links: PageLinkInput[] | undefined, pageUrl: s
     const context = (link.context || '').trim()
     if (NAV_CHROME_LINK_REGEX.test(label) && !ATTACHMENT_EXT_REGEX.test(rawHref)) continue
 
-    const isFileExt = ATTACHMENT_EXT_REGEX.test(rawHref)
+    // Never treat calendar/event/due-date/dropbox submission stubs as readings
+    if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+
+    const isFileExt = ATTACHMENT_EXT_REGEX.test(rawHref) || SHARED_DOCUMENT_HOST_REGEX.test(rawHref)
     const isLmsFileUrl = ATTACHMENT_URL_HINT_REGEX.test(rawHref)
     const isMaterialLabel = ATTACHMENT_LABEL_HINT_REGEX.test(label)
 
@@ -244,9 +351,18 @@ function extractSearchCues(title: string, pageText: string): string[] {
   const cues: string[] = []
   const seen = new Set<string>()
   const addCue = (raw: string): void => {
-    const clean = raw.replace(/\s+/g, ' ').trim()
+    // Trailing punctuation would let "development." slip past the "development" blacklist entry
+    const clean = raw.replace(/\s+/g, ' ').trim().replace(/[.,;:!?]+$/, '')
     const key = clean.toLowerCase()
     if (!clean || clean.length < 3 || clean.length > 48) return
+    // Reject synthetic autofill DOM ids (af_1, af-2, af3) that leak in from tagged elements
+    if (/^af[_-]?\d+$/i.test(clean)) return
+    // Reject date fragments from due/availability widgets ("Ends Jan", "Due Dec 12", "Jan 15")
+    if (CUE_DATE_FRAGMENT_REGEX.test(clean)) return
+    // Reject header chrome glued onto a phrase, e.g. "<Student Name> Content" from the LMS nav bar
+    if (clean.includes(' ') && CUE_NAV_TAIL_REGEX.test(clean)) return
+    // Reject phrases built purely from interface words ("Hide Assignment Information", "Due on Dec")
+    if (isUiChromePhrase(clean)) return
     if (seen.has(key) || GENERIC_PHRASE_BLACKLIST.has(key)) return
     seen.add(key)
     cues.push(clean)
@@ -397,8 +513,11 @@ export function assessAssignmentContextNeed(params: {
   }
 }
 
+export { looksLikeViewerChrome }
+
 function looksLikeAuthOrErrorPage(text: string): boolean {
   if (!text || text.trim().length < 50) return true
+  if (looksLikeViewerChrome(text)) return true
   if (text.length > 1800) return false
   const lower = text.toLowerCase()
   const authSignals = [
@@ -416,20 +535,47 @@ function looksLikeAuthOrErrorPage(text: string): boolean {
   return authSignals.some((sig) => lower.includes(sig))
 }
 
+/** Reason the most recent fetchAttachmentInTab call returned null (for grounding logs). */
+let lastAttachmentFetchFailure = ''
+
+/** Optional OCR hook for image-only documents, bounded per grounding run. */
+interface ScannedDocOcrContext {
+  reader: ScannedDocumentReader
+  title: string
+  signal: AbortSignal
+  budget: { remaining: number }
+  onLog?: (level: 'info' | 'warn', msg: string) => void
+}
+
 async function fetchAttachmentInTab(
   tabTarget: BrowserTabTarget,
-  attachmentUrl: string
+  attachmentUrl: string,
+  ocr?: ScannedDocOcrContext
 ): Promise<{ text: string; mime: string } | null> {
-  const tabOrigin = getOrigin(tabTarget.url)
-  const attOrigin = getOrigin(attachmentUrl)
-  if (!tabOrigin || !attOrigin || tabOrigin !== attOrigin) {
+  lastAttachmentFetchFailure = ''
+  const fail = (reason: string): null => {
+    lastAttachmentFetchFailure = reason
     return null
   }
+  // A cloud-document share link (Google Docs/Drive, Dropbox) opens an editor page: read the file.
+  attachmentUrl = toDirectDocumentUrl(attachmentUrl) ?? attachmentUrl
+  const tabOrigin = getOrigin(tabTarget.url)
+  const attOrigin = getOrigin(attachmentUrl)
+  const crossSite = !tabOrigin || !attOrigin || tabOrigin !== attOrigin
   try {
-    const raw = await executeInLockedTab(tabTarget, buildBrowserAttachmentFetchScript(attachmentUrl))
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as BrowserAttachmentFetchResult
-    if (!parsed.ok) return null
+    let parsed: BrowserAttachmentFetchResult
+    if (crossSite) {
+      // Course files are often served from another domain (cloud storage / CDN signed links, e.g.
+      // an LMS's converted-document bucket). The student's session is never sent there: fetch the
+      // file directly, and accept it only if it really is a document (see fetchPublicDocument).
+      parsed = await fetchPublicDocument(attachmentUrl, ocr?.signal)
+      if (!parsed.ok) return fail(`document on another site (${attOrigin || 'unknown'}): ${parsed.error || 'not readable'}`)
+    } else {
+      const raw = await executeInLockedTab(tabTarget, buildBrowserAttachmentFetchScript(attachmentUrl))
+      if (!raw) return fail('empty script result (likely too large for the browser bridge)')
+      parsed = JSON.parse(raw) as BrowserAttachmentFetchResult
+      if (!parsed.ok) return fail(parsed.error || 'fetch not ok')
+    }
 
     const hint = parsed.mime && !ATTACHMENT_EXT_REGEX.test(attachmentUrl)
       ? parsed.mime
@@ -439,18 +585,152 @@ async function fetchAttachmentInTab(
     if (parsed.base64) {
       const buf = Buffer.from(parsed.base64, 'base64')
       extracted = extractTextFromBuffer(buf, hint)
+      // Scanned (image-only) PDFs yield only footers/watermarks, and PDFs whose fonts lack a
+      // Unicode map yield glyph-code noise: let the model read the pages instead (free Gemini key,
+      // bounded per run). Never return the noise itself as if it were the document.
+      const isPdf = /pdf/i.test(parsed.mime || '') || /\.pdf(?:$|[?#])/i.test(attachmentUrl) || buf.subarray(0, 4).toString('latin1') === '%PDF'
+      if (isPdf && looksLikeScannedPdfText(extracted, buf.length)) {
+        if (!ocr) return fail('PDF has no usable text layer and no AI page reader is available (non-Gemini key)')
+        if (ocr.budget.remaining <= 0 || ocr.signal.aborted) {
+          return fail('PDF has no usable text layer and this run\'s AI page-reading budget is used up')
+        } else {
+          ocr.budget.remaining--
+          ocr.onLog?.('info', `[Grounding] "${ocr.title}" has no usable text layer (scanned or undecodable fonts, ${Math.round(buf.length / 1024)} KB) — reading its pages with the AI model`)
+          try {
+            let loggedAttempt = 0
+            const notes = await ocr.reader({
+              title: ocr.title,
+              mimeType: 'application/pdf',
+              dataBase64: parsed.base64,
+              signal: ocr.signal,
+              onRateLimitWait: (sec, attempt, max) => {
+                if (attempt === loggedAttempt) return
+                loggedAttempt = attempt
+                ocr.onLog?.('info', `[Grounding] Rate limit while reading "${ocr.title}" — pausing ${sec}s, then resuming (wait ${attempt}/${max})`)
+              }
+            })
+            if (notes.length >= 200) {
+              extracted = notes
+            } else {
+              return fail('scanned PDF and the AI page reader returned too little text')
+            }
+          } catch (err) {
+            return fail(`scanned PDF; AI page reader failed: ${err instanceof Error ? err.message.slice(0, 140) : String(err)}`)
+          }
+        }
+      }
     } else if (parsed.text) {
       extracted = extractTextFromBuffer(Buffer.from(parsed.text, 'utf8'), parsed.mime || attachmentUrl)
     }
 
-    if (!extracted || looksLikeAuthOrErrorPage(extracted)) return null
+    if (!extracted) {
+      return fail(`no extractable text (${parsed.mime || 'unknown type'}, ${parsed.byteLength ?? '?'} bytes; possibly a scanned/image PDF)`)
+    }
+    if (looksLikeAuthOrErrorPage(extracted)) return fail('response looked like a login/error page')
     return { text: extracted, mime: parsed.mime || '' }
-  } catch {
-    return null
+  } catch (err) {
+    return fail(err instanceof Error ? err.message.slice(0, 160) : 'unknown error')
   }
 }
 
-function buildMaterialPageExtractorScript(): string {
+/**
+ * Starts in-page text extraction from a pdf.js viewer (the viewer most LMSs use to display PDFs:
+ * D2L, Canvas, Moodle). The viewer has already downloaded and parsed the PDF, so we read its text
+ * layer instead of re-downloading a multi-MB binary through the browser bridge. Async work stores
+ * its result on window.__afPdfExtract; poll it with buildPdfJsExtractPollScript().
+ */
+function buildPdfJsExtractStartScript(documentUrl: string): string {
+  return `(function(){
+  var docUrl = ${JSON.stringify(documentUrl)};
+  var MAX_PAGES = 40, MAX_CHARS = 60000;
+  window.__afPdfExtract = { status: 'running', text: '', pages: 0 };
+  var roots = [document];
+  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
+    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
+  }
+  var app = null, lib = null;
+  roots.forEach(function(root){
+    root.querySelectorAll('iframe').forEach(function(fr){
+      try {
+        var w = fr.contentWindow;
+        if (!app && w && w.PDFViewerApplication) app = w.PDFViewerApplication;
+        if (!lib && w && w.pdfjsLib) lib = w.pdfjsLib;
+      } catch (e) {}
+    });
+  });
+  if (!app && window.PDFViewerApplication) app = window.PDFViewerApplication;
+  if (!lib && window.pdfjsLib) lib = window.pdfjsLib;
+  function waitForDoc(tries){
+    return new Promise(function(resolve){
+      (function check(n){
+        if (app && app.pdfDocument) return resolve(app.pdfDocument);
+        if (n <= 0) return resolve(null);
+        setTimeout(function(){ check(n - 1); }, 500);
+      })(tries);
+    });
+  }
+  waitForDoc(app ? 16 : 0).then(function(doc){
+    if (doc) return doc;
+    if (lib && lib.getDocument) return lib.getDocument(docUrl).promise;
+    return null;
+  }).then(function(doc){
+    if (!doc) { window.__afPdfExtract = { status: 'error', error: app || lib ? 'pdf not loaded' : 'no pdf.js viewer', text: '' }; return; }
+    var total = Math.min(doc.numPages || 0, MAX_PAGES);
+    var parts = [];
+    var len = 0;
+    function page(i){
+      if (i > total || len >= MAX_CHARS) {
+        window.__afPdfExtract = { status: 'done', text: parts.join('\\n\\n').slice(0, MAX_CHARS), pages: doc.numPages || 0 };
+        return;
+      }
+      doc.getPage(i).then(function(p){ return p.getTextContent(); }).then(function(tc){
+        var line = (tc.items || []).map(function(it){ return (it.str || '') + (it.hasEOL ? '\\n' : ' '); }).join('');
+        line = line.replace(/[ \\t]+/g, ' ').replace(/\\n\\s*\\n+/g, '\\n').trim();
+        if (line) { parts.push(line); len += line.length; }
+        page(i + 1);
+      }).catch(function(){ page(i + 1); });
+    }
+    page(1);
+  }).catch(function(err){
+    window.__afPdfExtract = { status: 'error', error: String(err && err.message || err).slice(0, 160), text: '' };
+  });
+  return app || lib ? 'started' : 'no-pdfjs';
+})()`
+}
+
+function buildPdfJsExtractPollScript(): string {
+  return `(function(){ var r = window.__afPdfExtract || { status: 'missing', text: '' }; return JSON.stringify(r); })()`
+}
+
+/** Extracts a viewed PDF's text through the page's own pdf.js viewer. Bounded to ~14s. */
+async function extractPdfViaViewer(
+  tab: BrowserTabTarget,
+  documentUrl: string,
+  signal: AbortSignal
+): Promise<{ text: string; reason: string }> {
+  let started = ''
+  try {
+    started = (await executeInLockedTab(tab, buildPdfJsExtractStartScript(documentUrl))) || ''
+  } catch (err) {
+    return { text: '', reason: err instanceof Error ? err.message.slice(0, 120) : 'start failed' }
+  }
+  if (!started.includes('started')) return { text: '', reason: 'no pdf.js viewer on page' }
+  for (let i = 0; i < 14 && !signal.aborted; i++) {
+    await waitMs(1000, signal)
+    try {
+      const raw = await executeInLockedTab(tab, buildPdfJsExtractPollScript())
+      if (!raw) continue
+      const res = JSON.parse(raw) as { status?: string; text?: string; error?: string }
+      if (res.status === 'done') return { text: res.text || '', reason: res.text ? '' : 'pdf has no text layer (scanned?)' }
+      if (res.status === 'error') return { text: '', reason: res.error || 'pdf.js error' }
+    } catch {
+      // keep polling
+    }
+  }
+  return { text: '', reason: 'pdf.js extraction timed out' }
+}
+
+export function buildMaterialPageExtractorScript(): string {
   return `(function(){
   function cleanMultiline(s){
     return String(s || '')
@@ -483,15 +763,148 @@ function buildMaterialPageExtractorScript(): string {
     }
   }
 
+  // LMS Content viewers (D2L/Canvas/Blackboard) commonly wrap the actual reading/rubric in an
+  // <iframe>: capture a same-origin document iframe's src (prefer file types) and/or its rendered
+  // inner text so embedded readings are extracted cleanly.
+  var iframeSrc = '';
+  var iframeText = '';
+  var frames = document.querySelectorAll('iframe[src], iframe');
+  for (var k = 0; k < frames.length; k++) {
+    var fr = frames[k];
+    var src = fr.src || fr.getAttribute('src') || '';
+    if (!iframeSrc && src && /^https?:\\/\\//i.test(src) && /\\.(pdf|docx|pptx|html?|txt)(?:$|[?#])/i.test(src)) {
+      iframeSrc = src;
+    }
+    try {
+      var fdoc = fr.contentDocument;
+      if (fdoc && fdoc.body) {
+        var ftxt = cleanMultiline(fdoc.body.innerText || fdoc.body.textContent || '');
+        if (ftxt.length > iframeText.length) iframeText = ftxt;
+      }
+    } catch (e) { /* cross-origin iframe — not readable, skip */ }
+    if (iframeSrc && iframeText.length > 400) break;
+  }
+
+  // The actual document behind an LMS file viewer. Viewers (pdf.js, D2L/Canvas/Blackboard file
+  // previewers) render a PDF/DOCX/PPTX inside a relative "viewer.html?file=<encoded doc url>" iframe
+  // and/or expose the raw file on a data-location / data-src attribute — resolve it to an absolute
+  // same-origin URL so the file itself can be fetched and parsed instead of the viewer shell.
+  var DOC_EXT = /\\.(pdf|docx?|pptx?|txt|rtf)(?:$|[?#])/i;
+  function absUrl(u, base){
+    try { return new URL(u, base || window.location.href).href; } catch (e) { return ''; }
+  }
+  function fromViewer(u){
+    if (!u) return '';
+    try {
+      var parsed = new URL(u, window.location.href);
+      var f = parsed.searchParams.get('file') || parsed.searchParams.get('url') || parsed.searchParams.get('src');
+      if (f) {
+        var decoded = f;
+        for (var d = 0; d < 2 && /%[0-9a-f]{2}/i.test(decoded) && !DOC_EXT.test(decoded); d++) {
+          try { decoded = decodeURIComponent(decoded); } catch (e2) { break; }
+        }
+        var resolved = absUrl(decoded, parsed.href);
+        if (resolved && DOC_EXT.test(resolved)) return resolved;
+      }
+    } catch (e) {}
+    return '';
+  }
+  var documentUrl = '';
+  var dataEls = document.querySelectorAll('[data-location], [data-src], [data-file-url], [data-url]');
+  for (var m = 0; m < dataEls.length && !documentUrl; m++) {
+    var dl = dataEls[m];
+    var raw = dl.getAttribute('data-location') || dl.getAttribute('data-src') || dl.getAttribute('data-file-url') || dl.getAttribute('data-url') || '';
+    if (raw && DOC_EXT.test(raw)) documentUrl = absUrl(raw);
+  }
+  if (!documentUrl) {
+    var viewers = document.querySelectorAll('iframe, embed, object');
+    for (var n = 0; n < viewers.length && !documentUrl; n++) {
+      var vEl = viewers[n];
+      var vSrc = vEl.getAttribute('src') || vEl.getAttribute('data') || '';
+      documentUrl = fromViewer(vSrc);
+      if (!documentUrl && vSrc && DOC_EXT.test(vSrc.split('?')[0])) documentUrl = absUrl(vSrc);
+      if (!documentUrl) {
+        try { documentUrl = fromViewer(vEl.contentWindow && vEl.contentWindow.location ? vEl.contentWindow.location.href : ''); } catch (e3) {}
+      }
+    }
+  }
+  if (documentUrl && !/^https?:\\/\\//i.test(documentUrl)) documentUrl = '';
+
+  // Linked documents on the page that hold the work's details: cloud share links (Google Docs/
+  // Drive, Dropbox), document files, and links labelled as instructions / guidelines / rubric.
+  var docLinks = [];
+  var seenDoc = {};
+  var DOC_LABEL = /\\b(instructions?|guidelines?|rubric|prompt|assignment\\s+(?:sheet|details|description)|requirements|grading\\s+criteria|project\\s+(?:description|details|overview))\\b/i;
+  var SHARE_HOST = /^https:\\/\\/(?:docs\\.google\\.com\\/(?:document|presentation)|drive\\.google\\.com\\/(?:file|open)|(?:www\\.)?dropbox\\.com\\/(?:s|scl\\/fi)\\/)/i;
+  var linkRoots = [document];
+  for (var lr = 0; lr < linkRoots.length && lr < 60; lr++) {
+    try {
+      linkRoots[lr].querySelectorAll('*').forEach(function(el){
+        if (el.shadowRoot) linkRoots.push(el.shadowRoot);
+        // Lesson content often lives in a same-origin iframe (LMS content viewers)
+        if (el.tagName === 'IFRAME') { try { if (el.contentDocument) linkRoots.push(el.contentDocument); } catch (e5) {} }
+      });
+    } catch (e4) {}
+  }
+  linkRoots.forEach(function(root){
+    root.querySelectorAll('a[href]').forEach(function(a){
+      if (docLinks.length >= 10) return;
+      var href = a.href || '';
+      if (!/^https?:\\/\\//i.test(href) || seenDoc[href]) return;
+      var text = cleanMultiline(a.innerText || a.textContent || a.getAttribute('aria-label') || a.getAttribute('title') || '').replace(/\\n/g, ' ').slice(0, 140);
+      var isShare = SHARE_HOST.test(href);
+      var isFile = DOC_EXT.test(href.split('#')[0]);
+      var isLabelled = DOC_LABEL.test(text) && !/^javascript:/i.test(href);
+      if (!isShare && !isFile && !isLabelled) return;
+      seenDoc[href] = 1;
+      docLinks.push({ text: text, href: href, share: isShare, labelled: isLabelled });
+    });
+  });
+
   return JSON.stringify({
+    documentUrl: documentUrl,
     url: window.location.href,
     title: document.title || '',
     hasPassword: hasPassword,
     transcriptText: transcriptText.slice(0, 18000),
     bodyText: bodyText.slice(0, 18000),
-    downloadHref: downloadHref
+    downloadHref: downloadHref,
+    iframeSrc: iframeSrc,
+    iframeText: iframeText.slice(0, 18000),
+    docLinks: docLinks
   });
 })()`
+}
+
+interface LinkedDocCandidate {
+  text: string
+  href: string
+  share: boolean
+  labelled: boolean
+}
+
+/** Linked instruction documents read per grounding run (each is one fetch; never a crawl). */
+const MAX_LINKED_DOCS = 3
+
+/**
+ * Which of a material page's links to read for the work's details: instruction-labelled links and
+ * cloud share links first, then plain document files. Excludes the page itself and the document
+ * the page already displays (that one is read through its viewer).
+ */
+export function pickLinkedInstructionDocs(
+  links: LinkedDocCandidate[],
+  pageHref: string,
+  displayedDocUrl?: string
+): LinkedDocCandidate[] {
+  const same = (a: string, b?: string): boolean => Boolean(b) && a.split('#')[0] === (b || '').split('#')[0]
+  const score = (l: LinkedDocCandidate): number =>
+    (l.labelled ? 4 : 0) + (l.share ? 3 : 0) + (/\b(rubric|instructions?|guidelines?)\b/i.test(l.text) ? 2 : 0)
+  return links
+    .filter((l) => /^https?:\/\//i.test(l.href) && !same(l.href, pageHref) && !same(l.href, displayedDocUrl))
+    .filter((l) => !NAV_CHROME_LINK_REGEX.test(l.text) || l.share)
+    .filter((l) => !/\b(video|youtube|vimeo|panopto|zoom)\b/i.test(`${l.text} ${l.href}`) || /\bdoc\b/i.test(l.text))
+    .sort((a, b) => score(b) - score(a))
+    .slice(0, MAX_LINKED_DOCS)
 }
 
 const COURSE_INDEX_LINK_REGEX =
@@ -520,13 +933,80 @@ function findCourseIndexLink(links: PortalScoutLink[], currentUrl: string): Port
   return candidates[0]
 }
 
-function selectCueMatchingLinks(
+const MODULE_FOLDER_KEYWORD_REGEX =
+  /\b(final\s*project|syllabus|readings?|ethic|harm|module|unit|week|lesson|chapter|topic|course\s*documents?|course\s*materials?|lecture|slides?|overview|resources?)\b/i
+
+/**
+ * Second-hop selector for LMS Content/Modules trees that list module/unit FOLDERS instead of
+ * direct readings. Picks the single best-matching folder to open (max 1 extra hop) — scored by
+ * overlap with the assignment cues/title plus a universal module/unit/syllabus keyword bonus.
+ * Zero school-specific hardcoding; skips nav chrome, calendar/event stubs, and already-cached links.
+ */
+function findBestModuleFolderLink(
+  links: PortalScoutLink[],
+  cues: string[],
+  assignmentTitle: string,
+  currentUrl: string,
+  courseName: string,
+  store: CourseContextStore
+): PortalScoutLink | null {
+  const curClean = currentUrl.split('#')[0].replace(/\/+$/, '')
+  const curOrigin = getOrigin(currentUrl)
+  const normalizedCues = cues.map((c) => c.toLowerCase().trim()).filter((c) => c.length >= 3)
+  const titleTokens = assignmentTitle
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !CUE_STOPWORDS.has(w))
+
+  const seen = new Set<string>()
+  let best: { link: PortalScoutLink; score: number } | null = null
+
+  for (const link of links) {
+    const rawHref = (link.href || '').trim()
+    if (!rawHref || !/^https?:\/\//i.test(rawHref)) continue
+    const cleanHref = rawHref.split('#')[0].replace(/\/+$/, '')
+    if (!cleanHref || cleanHref === curClean || seen.has(cleanHref)) continue
+    if (curOrigin && getOrigin(cleanHref) !== curOrigin) continue
+    seen.add(cleanHref)
+
+    const label = (link.text || '').trim()
+    const context = (link.context || '').trim()
+    if (!label || NAV_CHROME_LINK_REGEX.test(label)) continue
+    if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+    if (store.findBySourceUrl(courseName, rawHref)) continue
+
+    const labelLower = label.toLowerCase()
+    const hayLower = `${label} ${context}`.toLowerCase()
+
+    let score = 0
+    for (const cue of normalizedCues) {
+      if (labelLower.includes(cue)) score += 5
+      else if (hayLower.includes(cue)) score += 2
+    }
+    for (const tok of titleTokens) {
+      if (labelLower.includes(tok)) score += 2
+      else if (hayLower.includes(tok)) score += 0.8
+    }
+    if (MODULE_FOLDER_KEYWORD_REGEX.test(labelLower)) score += 1.5
+
+    // Require a genuine folder/keyword or cue match — never open an arbitrary link
+    if (score < 1.5) continue
+    if (!best || score > best.score) best = { link, score }
+  }
+
+  return best ? best.link : null
+}
+
+export function selectCueMatchingLinks(
   links: PortalScoutLink[],
   cues: string[],
   assignmentTitle: string,
   pageUrl: string,
   courseName: string,
-  store: CourseContextStore
+  store: CourseContextStore,
+  limit: number = MAX_TIER2_TARGETS,
+  /** Pages being scanned right now: links back to them are navigation, never material */
+  selfUrls: string[] = []
 ): Array<{ link: PortalScoutLink; score: number; kind: CourseContextSourceKind }> {
   const normalizedCues = cues.map((c) => c.toLowerCase().trim()).filter((c) => c.length >= 3)
   const titleTokens = assignmentTitle
@@ -535,7 +1015,7 @@ function selectCueMatchingLinks(
     .filter((w) => w.length >= 4 && !CUE_STOPWORDS.has(w))
 
   const pageClean = pageUrl.split('#')[0].replace(/\/+$/, '')
-  const seen = new Set<string>()
+  const seen = new Set<string>(selfUrls.map((u) => u.split('#')[0].replace(/\/+$/, '')).filter(Boolean))
   const scored: Array<{ link: PortalScoutLink; score: number; kind: CourseContextSourceKind }> = []
 
   for (const link of links) {
@@ -548,6 +1028,8 @@ function selectCueMatchingLinks(
     const label = (link.text || '').trim()
     const context = (link.context || '').trim()
     if (!label || NAV_CHROME_LINK_REGEX.test(label)) continue
+    // Never spend a Tier 2 slot on a calendar/event/due-date/dropbox submission stub
+    if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
     if (/^(?:home|course\s*home|overview|assignments|quizzes|exams|discussions|announcements|grades|people|modules|content|files)$/i.test(label)) continue
     if (COURSE_INDEX_LINK_REGEX.test(label) && !normalizedCues.includes(label.toLowerCase())) continue
 
@@ -591,7 +1073,262 @@ function selectCueMatchingLinks(
 
   return scored
     .sort((a, b) => b.score - a.score)
-    .slice(0, MAX_TIER2_TARGETS)
+    .slice(0, limit)
+}
+
+/** An in-page navigation entry (script-driven TOC/tree item that has no real href). */
+export interface InPageNavEntry {
+  text: string
+  context: string
+  selected: boolean
+}
+
+/**
+ * Collects script-driven table-of-contents entries: `javascript:` / `#` anchors, onclick-only
+ * anchors and ARIA tree items. Many LMS content trees (D2L "Table of Contents", Moodle/Blackboard
+ * collapsible folders) render modules this way, so they are invisible to href-based link scouting.
+ */
+export function buildInPageNavEntriesScript(): string {
+  return `(function(){
+  function cleanInline(s){ return String(s || '').replace(/\\u00a0/g, ' ').split('\\n')[0].replace(/\\s+/g, ' ').trim(); }
+  function isHidden(el){
+    try { var r = el.getBoundingClientRect(); var cs = getComputedStyle(el);
+      return (r.width === 0 && r.height === 0) || cs.visibility === 'hidden' || cs.display === 'none'; } catch (e) { return false; }
+  }
+  var roots = [document];
+  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
+    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
+  }
+  var SEL = 'a[href^="javascript" i], a[href="#"], a:not([href])[onclick], [role="treeitem"]';
+  var out = []; var seen = {};
+  roots.forEach(function(root){
+    root.querySelectorAll(SEL).forEach(function(el){
+      if (isHidden(el)) return;
+      var text = cleanInline(el.getAttribute('aria-label') && el.getAttribute('role') === 'treeitem' ? el.getAttribute('aria-label') : (el.innerText || el.textContent || ''));
+      if (!text || text.length < 3 || text.length > 140 || seen[text.toLowerCase()]) return;
+      seen[text.toLowerCase()] = 1;
+      var holder = el.closest('li, [role="treeitem"]') || el.parentElement;
+      var cls = holder && typeof holder.className === 'string' ? holder.className : '';
+      // Open entry: aria-selected/current, a "...Selected..." state class on its item (e.g. D2L
+      // "d2l-le-TreeAccordionItem-SelectedRoot"), or a DISPLAYED screen-reader "selected" marker
+      // (trees ship a hidden display:none marker on every item; only the open one shows it).
+      var selected = !!(el.closest('[aria-selected="true"], [aria-current]:not([aria-current="false"])')) ||
+        cls.split(/\\s+/).some(function(c){ return /selected/i.test(c) && !/(?:un|not)-?selected/i.test(c); });
+      if (!selected && holder && holder.tagName === 'LI') {
+        var marks = holder.querySelectorAll('span, div');
+        for (var mi = 0; mi < marks.length && mi < 80; mi++) {
+          var mk = marks[mi];
+          if (mk.children.length !== 0 || mk.closest('li') !== holder) continue;
+          if (String(mk.textContent || '').trim().toLowerCase() !== 'selected') continue;
+          try { if (getComputedStyle(mk).display === 'none') continue; } catch (e) { continue; }
+          selected = true; break;
+        }
+      }
+      var ctx = holder ? String(holder.innerText || holder.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 220) : '';
+      out.push({ text: text, context: ctx, selected: selected });
+    });
+  });
+  return JSON.stringify(out.slice(0, 200));
+})()`
+}
+
+export function buildClickInPageNavEntryScript(entryText: string): string {
+  return `(function(){
+  var want = ${JSON.stringify(entryText.toLowerCase())};
+  function cleanInline(s){ return String(s || '').replace(/\\u00a0/g, ' ').split('\\n')[0].replace(/\\s+/g, ' ').trim().toLowerCase(); }
+  var roots = [document];
+  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
+    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
+  }
+  // Anchors first (they carry the onclick handler), tree items only as a fallback
+  var PASSES = ['a[href^="javascript" i], a[href="#"], a:not([href])[onclick]', '[role="treeitem"]'];
+  for (var p = 0; p < PASSES.length; p++)
+  for (var r = 0; r < roots.length; r++) {
+    var els = roots[r].querySelectorAll(PASSES[p]);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var t = el.getAttribute('role') === 'treeitem' && el.getAttribute('aria-label') ? cleanInline(el.getAttribute('aria-label')) : cleanInline(el.innerText || el.textContent || '');
+      if (t === want) {
+        try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+        el.click();
+        return 'clicked';
+      }
+    }
+  }
+  return 'missing';
+})()`
+}
+
+/**
+ * Ranks script-driven TOC entries worth expanding for this assignment. Prefers the syllabus,
+ * readings and modules overlapping the assignment cues/title; demotes the highlighted (open) entry,
+ * skips LMS chrome and calendar stubs. `childTexts` marks entries that
+ * just appeared under a folder we opened, which earn a bonus so we descend into it.
+ */
+export function rankInPageNavEntries(
+  entries: InPageNavEntry[],
+  cues: string[],
+  assignmentTitle: string,
+  alreadyClicked: Set<string>,
+  childTexts?: Set<string>
+): InPageNavEntry[] {
+  const normalizedCues = cues.map((c) => c.toLowerCase().trim()).filter((c) => c.length >= 3)
+  const titleTokens = assignmentTitle
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !CUE_STOPWORDS.has(w))
+
+  const scored: Array<{ entry: InPageNavEntry; score: number }> = []
+  for (const entry of entries) {
+    const label = entry.text.trim()
+    const key = label.toLowerCase()
+    if (!label || alreadyClicked.has(key)) continue
+    if (NAV_CHROME_LINK_REGEX.test(label) || isUiChromePhrase(label)) continue
+    if (CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+
+    let score = 0
+    for (const cue of normalizedCues) {
+      if (key.includes(cue)) score += 5
+    }
+    for (const tok of titleTokens) {
+      if (key.includes(tok)) score += 2
+    }
+    if (/\bsyllabus\b/i.test(label)) score += 4
+    else if (/\b(readings?|course\s*(?:documents?|materials?)|lecture\s*(?:notes|slides)|slides?)\b/i.test(label)) score += 3
+    else if (MODULE_FOLDER_KEYWORD_REGEX.test(label)) score += 1
+    if (childTexts?.has(key)) score += 2.5
+    // The highlighted entry is usually already on screen, but trees restore the pane separately
+    // from the highlight, so demote rather than skip it.
+    if (entry.selected) score -= 2.5
+    if (score < 1) continue
+    scored.push({ entry, score })
+  }
+  return scored.sort((a, b) => b.score - a.score).map((s) => s.entry)
+}
+
+function waitMs(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const t = setTimeout(resolve, ms)
+    signal.addEventListener('abort', () => { clearTimeout(t); resolve() }, { once: true })
+  })
+}
+
+const MAX_IN_PAGE_NAV_CLICKS = 4
+
+/**
+ * When an index page's modules are script-driven TOC entries (no hrefs), click the most relevant
+ * ones (bounded) and collect the topic links each click reveals. Returns the newly revealed links.
+ */
+async function expandInPageNavigation(params: {
+  tab: BrowserTabTarget
+  baselineLinks: PortalScoutLink[]
+  cues: string[]
+  assignmentTitle: string
+  wantTargets: (revealed: PortalScoutLink[]) => boolean
+  signal: AbortSignal
+  onLog?: (level: 'info' | 'warn', msg: string) => void
+}): Promise<PortalScoutLink[]> {
+  const { tab, baselineLinks, cues, assignmentTitle, wantTargets, signal, onLog } = params
+  const knownHrefs = new Set(baselineLinks.map((l) => l.href.split('#')[0]))
+  const clicked = new Set<string>()
+  // Content trees restore the last-viewed module on load, so material links may already be on the
+  // page before any click: seed them (syllabus/readings/rubric/slides) so they are not ignored.
+  const revealed: PortalScoutLink[] = baselineLinks.filter((l) =>
+    /\b(syllabus|readings?|rubric|lecture|slides?|chapter|article)\b/i.test(l.text || '') &&
+    !NAV_CHROME_LINK_REGEX.test(l.text || '') &&
+    !COURSE_INDEX_LINK_REGEX.test(l.text || '')
+  )
+  if (wantTargets(revealed)) return revealed
+  let previousEntryTexts: Set<string> | null = null
+  let childTexts: Set<string> | undefined
+
+  for (let i = 0; i < MAX_IN_PAGE_NAV_CLICKS && !signal.aborted; i++) {
+    let entries: InPageNavEntry[] = []
+    try {
+      const raw = await executeInLockedTab(tab, buildInPageNavEntriesScript())
+      entries = raw ? (JSON.parse(raw) as InPageNavEntry[]) : []
+    } catch {
+      entries = []
+    }
+    if (previousEntryTexts) {
+      const prev = previousEntryTexts
+      childTexts = new Set(entries.map((e) => e.text.toLowerCase()).filter((t) => !prev.has(t)))
+    }
+    previousEntryTexts = new Set(entries.map((e) => e.text.toLowerCase()))
+
+    const ranked = rankInPageNavEntries(entries, cues, assignmentTitle, clicked, childTexts)
+    if (ranked.length === 0) break
+    const pick = ranked[0]
+    clicked.add(pick.text.toLowerCase())
+
+    let clickResult = ''
+    try {
+      clickResult = (await executeInLockedTab(tab, buildClickInPageNavEntryScript(pick.text))) || ''
+    } catch {
+      clickResult = ''
+    }
+    if (!clickResult.includes('clicked')) continue
+    onLog?.('info', `[Grounding] Tier 2 expanding table-of-contents entry "${pick.text}"`)
+
+    // Poll briefly for the topic links this entry reveals (script-rendered, no page load)
+    let found = 0
+    for (let poll = 0; poll < 6 && !signal.aborted; poll++) {
+      await waitMs(900, signal)
+      try {
+        const rawScout = await executeInLockedTab(tab, buildPortalScoutScript())
+        if (!rawScout) continue
+        const snap = JSON.parse(rawScout) as PortalScoutSnapshot
+        for (const link of snap.links) {
+          const key = link.href.split('#')[0]
+          if (knownHrefs.has(key)) continue
+          knownHrefs.add(key)
+          revealed.push(link)
+          found++
+        }
+      } catch {
+        // keep polling
+      }
+      if (found > 0 && poll >= 1) break
+    }
+    if (found > 0) {
+      onLog?.('info', `[Grounding] Tier 2 entry "${pick.text}" revealed ${found} new link(s)`)
+    }
+    if (wantTargets(revealed)) break
+  }
+  return revealed
+}
+
+/**
+ * Fallback picker for links revealed by expanding a TOC entry: everything inside an opened
+ * module is relevant by construction, so take document-like topics even without a cue match.
+ */
+function selectRevealedTopicLinks(
+  revealed: PortalScoutLink[],
+  pageUrl: string,
+  courseName: string,
+  store: CourseContextStore,
+  limit: number
+): Array<{ link: PortalScoutLink; score: number; kind: CourseContextSourceKind }> {
+  const pageOrigin = getOrigin(pageUrl)
+  const out: Array<{ link: PortalScoutLink; score: number; kind: CourseContextSourceKind }> = []
+  const seen = new Set<string>()
+  for (const link of revealed) {
+    const href = (link.href || '').trim()
+    const label = (link.text || '').trim()
+    if (!href || !label || seen.has(href)) continue
+    seen.add(href)
+    if (pageOrigin && getOrigin(href) !== pageOrigin) continue
+    if (NAV_CHROME_LINK_REGEX.test(label) || isUiChromePhrase(label)) continue
+    if (CALENDAR_EVENT_STUB_URL_REGEX.test(href) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+    if (store.findBySourceUrl(courseName, href)) continue
+    let score = 1
+    if (ATTACHMENT_EXT_REGEX.test(href) || ATTACHMENT_URL_HINT_REGEX.test(href)) score += 1.5
+    if (/\bsyllabus\b/i.test(label)) score += 2.5
+    else if (/\b(rubric|reading|slides?|lecture|chapter|article)\b/i.test(label)) score += 1
+    out.push({ link, score, kind: classifyAttachmentKind(label, href, link.context || '') })
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, limit)
 }
 
 /**
@@ -616,6 +1353,10 @@ export async function gatherReactiveCourseContext(params: {
   store: CourseContextStore
   signal: AbortSignal
   onLog?: (level: 'info' | 'warn', msg: string) => void
+  /** Reads image-only (scanned) PDFs via the AI model; omitted = scanned PDFs are skipped */
+  readScannedDocument?: ScannedDocumentReader
+  /** Fallback when rule-based lookup finds nothing readable: AI-guided, read-only course navigation */
+  aiNavigator?: AiCourseNavigator
 }): Promise<ReactiveGroundingResult> {
   const {
     tabTarget,
@@ -629,8 +1370,14 @@ export async function gatherReactiveCourseContext(params: {
     isDeliverable,
     store,
     signal,
-    onLog
+    onLog,
+    readScannedDocument,
+    aiNavigator
   } = params
+  // Syllabus + up to 2 readings may need page reading (scans / undecodable fonts) on the free key
+  const ocrBudget = { remaining: isDeliverable ? 3 : 2 }
+  const ocrFor = (title: string): ScannedDocOcrContext | undefined =>
+    readScannedDocument ? { reader: readScannedDocument, title, signal, budget: ocrBudget, onLog } : undefined
 
   const queryText = `${assignmentTitle} ${pageText.slice(0, 2000)}`.trim()
 
@@ -647,6 +1394,16 @@ export async function gatherReactiveCourseContext(params: {
     links: pageLinks,
     isDeliverable
   })
+
+  // Drop calendar/event stubs and sub-floor fragments cached by older builds so they can never
+  // satisfy grounding (and silently suppress the real Content/Modules lookup).
+  const pruned = store.pruneLowSubstanceSnippets(courseName)
+  if (pruned > 0) {
+    onLog?.(
+      'info',
+      `[Grounding] Discarded ${pruned} cached calendar/stub fragment(s) too thin to count as course material`
+    )
+  }
 
   // Dormant fast-path: check ONLY local cache for exact high-overlap hits (0 browser hops)
   if (!need.needed) {
@@ -668,8 +1425,8 @@ export async function gatherReactiveCourseContext(params: {
     if (store.findBySourceUrl(courseName, att.url)) {
       continue
     }
-    const fetched = await fetchAttachmentInTab(tabTarget, att.url)
-    if (fetched && fetched.text.length >= 60) {
+    const fetched = await fetchAttachmentInTab(tabTarget, att.url, ocrFor(att.label))
+    if (fetched && fetched.text.length >= 100) {
       store.upsertSnippet({
         courseName,
         title: att.label,
@@ -696,19 +1453,49 @@ export async function gatherReactiveCourseContext(params: {
     requireLexicalMatch: true
   })
 
+  // The assignment may point at specific numbered material ("review the Week 16 slides"). Material
+  // cached for other weeks (or the syllabus) must not stand in for it: look it up if it's missing.
+  const missingReferenced = uncoveredNumberedCues(
+    need.cues,
+    store
+      .listForCourse(courseName)
+      .filter((sn) => !isLowSubstanceSnippet(sn))
+      .map((sn) => sn.title)
+  )
+
+  // A deliverable (project/paper/deck) needs real breadth: one cached video or page must not stand
+  // in for the whole course, so require >= 2 substantive sources before skipping the course lookup.
   const needsTier2 =
     !signal.aborted &&
     Boolean(courseUrl && /^https?:\/\//i.test(courseUrl)) &&
     (need.cues.length > 0 || Boolean(isDeliverable)) &&
-    (afterTier1.block.length < 900 || (fetchedCount === 0 && afterTier1.sources.length === 0))
+    (isDeliverable
+      ? afterTier1.block.length < 1800 || afterTier1.sources.length < 2 || missingReferenced.length > 0
+      : afterTier1.block.length < 900 || (fetchedCount === 0 && afterTier1.sources.length === 0))
+
+  if (!needsTier2 && !signal.aborted) {
+    onLog?.(
+      'info',
+      `[Grounding] Using ${afterTier1.sources.length} saved course source(s) (${afterTier1.sources
+        .slice(0, 3)
+        .map((src) => `"${src.title.slice(0, 40)}"`)
+        .join(', ')}) — no new lookup needed`
+    )
+  } else if (missingReferenced.length > 0) {
+    onLog?.('info', `[Grounding] Assignment refers to ${missingReferenced.join(', ')}, not saved yet — looking it up`)
+  }
 
   // Tier 2 (targeted 1-2 hop lookup in a temporary tab; assignment tab stays untouched)
   if (needsTier2 && courseUrl) {
+    const tier2Limit = isDeliverable ? MAX_TIER2_TARGETS_DELIVERABLE : MAX_TIER2_TARGETS
     let tempTab: BrowserTabTarget | null = null
+    const linkedDocQueue: LinkedDocCandidate[] = []
+    const linkedDocSeen = new Set<string>()
+    let linkedDocsTried = 0
     try {
       onLog?.(
         'info',
-        `[Grounding] Tier 2 targeted lookup on ${redactUrlForTrace(courseUrl)} (max ${MAX_TIER2_TARGETS} items)`
+        `[Grounding] Tier 2 targeted lookup on ${redactUrlForTrace(courseUrl)} (max ${tier2Limit} items)`
       )
       tempTab = await openNewBrowserTab(tabTarget, courseUrl, signal, 12_000)
       if (tempTab && !signal.aborted) {
@@ -727,10 +1514,13 @@ export async function gatherReactiveCourseContext(params: {
             assignmentTitle,
             pageUrl,
             courseName,
-            store
+            store,
+            tier2Limit,
+            [courseUrl, scout.url || '']
           )
 
-          // If course home didn't list cue-matching materials directly, follow at most 1 index tab (Modules/Content/Syllabus)
+          // If course home didn't list cue-matching materials directly, follow at most 1 index tab
+          // (Modules/Content/Syllabus), then at most 1 further module/unit folder hop inside it.
           if (chosen.length === 0 && !signal.aborted) {
             const indexLink = findCourseIndexLink(scout.links, scout.url || courseUrl)
             if (indexLink) {
@@ -741,36 +1531,124 @@ export async function gatherReactiveCourseContext(params: {
               const navTab = await navigateBrowserTabAndWait(tempTab, indexLink.href, signal, 10_000)
               if (navTab && !signal.aborted) {
                 tempTab = navTab
+                let indexScout: PortalScoutSnapshot | null = null
                 try {
                   const rawIndexScout = await executeInLockedTab(tempTab, buildPortalScoutScript())
                   if (rawIndexScout) {
-                    const indexScout = JSON.parse(rawIndexScout) as PortalScoutSnapshot
-                    if (!indexScout.hasPasswordInput) {
+                    const parsedIndex = JSON.parse(rawIndexScout) as PortalScoutSnapshot
+                    if (!parsedIndex.hasPasswordInput) {
+                      indexScout = parsedIndex
                       chosen = selectCueMatchingLinks(
                         indexScout.links,
                         need.cues,
                         assignmentTitle,
                         pageUrl,
                         courseName,
-                        store
+                        store,
+                        tier2Limit,
+                        [tempTab?.url || '', indexLink.href, parsedIndex.url || '']
                       )
                     }
                   }
                 } catch {
                   // Ignore scout parse errors on index page
                 }
+
+                // Script-driven table of contents (e.g. D2L Content "Table of Contents"): module
+                // entries are javascript:/onclick anchors with no href, so click the most relevant
+                // ones (syllabus, readings, cue-matching modules; max 4 clicks) and collect the
+                // topic links each reveals.
+                if (chosen.length === 0 && indexScout && !signal.aborted && tempTab) {
+                  const revealed = await expandInPageNavigation({
+                    tab: tempTab,
+                    baselineLinks: indexScout.links,
+                    cues: need.cues,
+                    assignmentTitle,
+                    wantTargets: (r) =>
+                      selectRevealedTopicLinks(r, tempTab?.url || indexLink.href, courseName, store, tier2Limit)
+                        .length >= tier2Limit,
+                    signal,
+                    onLog
+                  })
+                  if (revealed.length > 0) {
+                    const cueMatched = selectCueMatchingLinks(revealed, need.cues, assignmentTitle, pageUrl, courseName, store, tier2Limit)
+                    const fallback = selectRevealedTopicLinks(
+                      revealed,
+                      tempTab?.url || indexLink.href,
+                      courseName,
+                      store,
+                      tier2Limit
+                    )
+                    // The syllabus frames every deliverable (objectives, required readings, grading):
+                    // reserve it a slot when present, then cue matches, then other revealed material.
+                    const syllabus = fallback.filter((c) => /\bsyllabus\b/i.test(c.link.text || ''))
+                    const merged: typeof chosen = []
+                    const have = new Set<string>()
+                    for (const c of [...syllabus.slice(0, 1), ...cueMatched, ...fallback]) {
+                      if (merged.length >= tier2Limit) break
+                      if (have.has(c.link.href)) continue
+                      have.add(c.link.href)
+                      merged.push(c)
+                    }
+                    chosen = merged
+                  }
+                }
+
+                // Second hop: the Content/Modules index often lists module/unit FOLDERS (e.g.
+                // "Final Project", "Module 4", "Syllabus & Info"), not direct readings. Open the
+                // single best-matching folder (max 1 extra hop) and re-scout for the real lesson
+                // pages / PDFs / PPTX / DOCX inside it.
+                if (chosen.length === 0 && indexScout && !signal.aborted && tempTab) {
+                  const folderLink = findBestModuleFolderLink(
+                    indexScout.links,
+                    need.cues,
+                    assignmentTitle,
+                    tempTab.url || indexLink.href,
+                    courseName,
+                    store
+                  )
+                  if (folderLink) {
+                    onLog?.(
+                      'info',
+                      `[Grounding] Tier 2 opening module folder "${folderLink.text}" (${redactUrlForTrace(folderLink.href)})`
+                    )
+                    const folderTab = await navigateBrowserTabAndWait(tempTab, folderLink.href, signal, 10_000)
+                    if (folderTab && !signal.aborted) {
+                      tempTab = folderTab
+                      try {
+                        const rawFolderScout = await executeInLockedTab(tempTab, buildPortalScoutScript())
+                        if (rawFolderScout) {
+                          const folderScout = JSON.parse(rawFolderScout) as PortalScoutSnapshot
+                          if (!folderScout.hasPasswordInput) {
+                            chosen = selectCueMatchingLinks(
+                              folderScout.links,
+                              need.cues,
+                              assignmentTitle,
+                              pageUrl,
+                              courseName,
+                              store,
+                              tier2Limit
+                            )
+                          }
+                        }
+                      } catch {
+                        // Ignore scout parse errors on module folder page
+                      }
+                    }
+                  }
+                }
               }
             }
           }
 
-          // Extract at most 2 cue-matching targets (never bulk-crawl)
-          for (const target of chosen.slice(0, MAX_TIER2_TARGETS)) {
-            if (signal.aborted || !tempTab) break
+          // Read one chosen material page/file and cache it if it holds real course content
+          const extractTarget = async (target: { link: PortalScoutLink; kind: CourseContextSourceKind }): Promise<void> => {
+            if (signal.aborted || !tempTab) return
 
             // Try direct sync XHR first if it looks like a downloadable file on the same origin
             if (ATTACHMENT_EXT_REGEX.test(target.link.href) || ATTACHMENT_URL_HINT_REGEX.test(target.link.href)) {
-              const directFile = await fetchAttachmentInTab(tempTab, target.link.href)
-              if (directFile && directFile.text.length >= 80) {
+              const directFile = await fetchAttachmentInTab(tempTab, target.link.href, ocrFor(target.link.text))
+              if (directFile && directFile.text.length >= 100) {
                 store.upsertSnippet({
                   courseName,
                   title: target.link.text,
@@ -783,45 +1661,98 @@ export async function gatherReactiveCourseContext(params: {
                   'info',
                   `[Grounding] Tier 2 cached ${target.kind} "${target.link.text}" (${directFile.text.length} chars) from ${redactUrlForTrace(target.link.href)}`
                 )
-                continue
+                return
               }
             }
 
             // Otherwise navigate temporary tab to the target page and extract readable content or transcript
             const visited = await navigateBrowserTabAndWait(tempTab, target.link.href, signal, 10_000)
-            if (!visited || signal.aborted) continue
+            if (!visited || signal.aborted) return
             tempTab = visited
 
             try {
               const rawPage = await executeInLockedTab(tempTab, buildMaterialPageExtractorScript())
-              if (!rawPage) continue
+              if (!rawPage) return
               const pageData = JSON.parse(rawPage) as {
+                documentUrl?: string
                 url?: string
                 title?: string
                 hasPassword?: boolean
                 transcriptText?: string
                 bodyText?: string
                 downloadHref?: string
+                iframeSrc?: string
+                iframeText?: string
+                docLinks?: Array<{ text: string; href: string; share: boolean; labelled: boolean }>
               }
-              if (pageData.hasPassword) continue
+              if (pageData.hasPassword) return
+              linkedDocQueue.push(
+                ...pickLinkedInstructionDocs(pageData.docLinks || [], target.link.href, pageData.documentUrl)
+              )
 
               let finalKind: CourseContextSourceKind = target.kind
               let extractedText = ''
+              let extractedFrom = target.link.href
 
-              if (pageData.transcriptText && pageData.transcriptText.length >= 120) {
+              // A file viewer (pdf.js / LMS previewer) wraps the real document: fetch the file itself
+              if (pageData.documentUrl) {
+                const viewedFile = await fetchAttachmentInTab(tempTab, pageData.documentUrl, ocrFor(target.link.text))
+                if (viewedFile && viewedFile.text.length >= 100) {
+                  extractedText = viewedFile.text
+                  extractedFrom = pageData.documentUrl
+                  if (/\.pptx?(?:$|[?#])/i.test(pageData.documentUrl)) finalKind = 'slides'
+                } else {
+                  const fetchFailure = lastAttachmentFetchFailure || 'too little text'
+                  const viaViewer = await extractPdfViaViewer(tempTab, pageData.documentUrl, signal)
+                  if (viaViewer.text.length >= 100) {
+                    extractedText = viaViewer.text
+                    extractedFrom = pageData.documentUrl
+                  } else {
+                    onLog?.(
+                      'warn',
+                      `[Grounding] Tier 2 could not read the document inside the viewer at ${redactUrlForTrace(pageData.documentUrl)} (download: ${fetchFailure}; viewer: ${viaViewer.reason || 'too little text'})`
+                    )
+                  }
+                }
+              }
+              // The page is only a viewer shell around that document: its chrome text is not the reading
+              const viewerShellOnly = Boolean(pageData.documentUrl) && !extractedText
+
+              if (extractedText) {
+                // already resolved from the viewer's underlying file
+              } else if (pageData.transcriptText && pageData.transcriptText.length >= 120) {
                 finalKind = 'transcript'
                 extractedText = pageData.transcriptText
               } else if (
+                !viewerShellOnly &&
                 pageData.downloadHref &&
                 (!pageData.bodyText || pageData.bodyText.length < 300)
               ) {
-                const embeddedFile = await fetchAttachmentInTab(tempTab, pageData.downloadHref)
-                if (embeddedFile && embeddedFile.text.length >= 80) {
+                const embeddedFile = await fetchAttachmentInTab(tempTab, pageData.downloadHref, ocrFor(target.link.text))
+                if (embeddedFile && embeddedFile.text.length >= 100) {
                   extractedText = embeddedFile.text
                 }
               }
 
-              if (!extractedText && pageData.bodyText && pageData.bodyText.length >= 80) {
+              // Embedded LMS content-viewer iframe (D2L/Canvas/Blackboard wrap readings in an <iframe>)
+              if (
+                !extractedText &&
+                !viewerShellOnly &&
+                pageData.iframeSrc &&
+                (!pageData.bodyText || pageData.bodyText.length < 300)
+              ) {
+                const framedFile = await fetchAttachmentInTab(tempTab, pageData.iframeSrc, ocrFor(target.link.text))
+                if (framedFile && framedFile.text.length >= 100) {
+                  extractedText = framedFile.text
+                }
+              }
+
+              if (!extractedText && !viewerShellOnly && pageData.iframeText && pageData.iframeText.length >= 260) {
+                extractedText = pageData.iframeText
+              }
+
+              // Raised floor (260) so tiny calendar/metadata stubs never masquerade as real readings
+              if (!extractedText && !viewerShellOnly && pageData.bodyText && pageData.bodyText.length >= 260) {
                 extractedText = pageData.bodyText
               }
 
@@ -837,12 +1768,115 @@ export async function gatherReactiveCourseContext(params: {
                 fetchedCount++
                 onLog?.(
                   'info',
-                  `[Grounding] Tier 2 cached ${finalKind} "${snippetTitle}" (${extractedText.length} chars) from ${redactUrlForTrace(target.link.href)}`
+                  `[Grounding] Tier 2 cached ${finalKind} "${snippetTitle}" (${extractedText.length} chars) from ${redactUrlForTrace(extractedFrom)}`
+                )
+              } else {
+                onLog?.(
+                  'warn',
+                  `[Grounding] Tier 2 found no readable material on "${target.link.text}" (${redactUrlForTrace(target.link.href)})`
                 )
               }
-            } catch {
-              // Skip unreadable page without failing the pipeline
+            } catch (err) {
+              onLog?.(
+                'warn',
+                `[Grounding] Tier 2 skipped "${target.link.text}": ${err instanceof Error ? err.message : String(err)}`
+              )
             }
+          }
+
+          // Read the documents the visited pages link to for the work's details (instructions doc,
+          // rubric, assignment sheet) — at most MAX_LINKED_DOCS per run, never a crawl.
+          const readLinkedDocs = async (): Promise<void> => {
+            while (linkedDocQueue.length > 0 && linkedDocsTried < MAX_LINKED_DOCS && !signal.aborted && tempTab) {
+              const doc = linkedDocQueue.shift()!
+              if (linkedDocSeen.has(doc.href) || store.findBySourceUrl(courseName, doc.href)) continue
+              linkedDocSeen.add(doc.href)
+              linkedDocsTried++
+              const label = doc.text || 'Linked document'
+              const got = await fetchAttachmentInTab(tempTab, doc.href, ocrFor(label))
+              if (got && got.text.length >= 100) {
+                const kind = classifyAttachmentKind(label, doc.href, '')
+                store.upsertSnippet({ courseName, title: label.slice(0, 120), sourceKind: kind, sourceUrl: doc.href, excerpt: got.text })
+                fetchedCount++
+                onLog?.('info', `[Grounding] Read linked ${kind} "${label.slice(0, 60)}" (${got.text.length} chars) from ${redactUrlForTrace(doc.href)}`)
+              } else {
+                onLog?.('warn', `[Grounding] Couldn't read linked document "${label.slice(0, 60)}" (${redactUrlForTrace(doc.href)}): ${lastAttachmentFetchFailure || 'too little text'}`)
+              }
+            }
+          }
+
+          // Extract a bounded number of cue-matching targets (never bulk-crawl)
+          const fetchedBeforeTargets = fetchedCount
+          for (const target of chosen.slice(0, tier2Limit)) {
+            if (signal.aborted || !tempTab) break
+            await extractTarget(target)
+          }
+          await readLinkedDocs()
+
+          // Outcome check: did the rule-based lookup yield any readable course material? If not, the
+          // layout didn't match our patterns — let the AI navigator find the materials (read-only,
+          // bounded) instead of silently writing the deliverable without the course.
+          // Success means finding what the assignment refers to, not just "something got saved":
+          // if it named numbered material ("Week 16") that is still missing, keep looking.
+          const stillMissing = uncoveredNumberedCues(
+            missingReferenced,
+            store
+              .listForCourse(courseName)
+              .filter((sn) => !isLowSubstanceSnippet(sn))
+              .map((sn) => sn.title)
+          )
+          if (
+            (fetchedCount === fetchedBeforeTargets || stillMissing.length > 0) &&
+            aiNavigator &&
+            !signal.aborted &&
+            tempTab
+          ) {
+            onLog?.(
+              'info',
+              fetchedCount === fetchedBeforeTargets
+                ? '[Grounding] Rule-based lookup found no readable course material — asking the AI navigator (read-only, max 5 steps)'
+                : `[Grounding] Rule-based lookup didn't find ${stillMissing.join(', ')} — asking the AI navigator (read-only, max 5 steps)`
+            )
+            const home = await navigateBrowserTabAndWait(tempTab, courseUrl, signal, 12_000)
+            if (home && !signal.aborted) {
+              tempTab = home
+              const navTargets = await aiNavigator({
+                browser: {
+                  execute: (js) => executeInLockedTab(tempTab as BrowserTabTarget, js),
+                  navigate: async (url) => {
+                    const moved = await navigateBrowserTabAndWait(tempTab as BrowserTabTarget, url, signal, 10_000)
+                    if (moved) tempTab = moved
+                    return Boolean(moved)
+                  }
+                },
+                courseUrl,
+                assignmentTitle,
+                courseName,
+                cues: need.cues,
+                alreadyHave: store
+                  .listForCourse(courseName)
+                  .filter((sn) => !isLowSubstanceSnippet(sn))
+                  .map((sn) => sn.title),
+                maxTargets: tier2Limit,
+                signal,
+                onLog
+              }).catch((err: unknown) => {
+                onLog?.('warn', `[Grounding] AI navigator failed: ${err instanceof Error ? err.message.slice(0, 140) : String(err)}`)
+                return [] as PortalScoutLink[]
+              })
+              for (const link of navTargets) {
+                if (signal.aborted || !tempTab) break
+                if (store.findBySourceUrl(courseName, link.href)) continue
+                await extractTarget({ link, kind: classifyAttachmentKind(link.text, link.href, link.context || '') })
+              }
+              await readLinkedDocs()
+            }
+          }
+          if (fetchedCount === fetchedBeforeTargets && !signal.aborted) {
+            onLog?.(
+              'warn',
+              '[Grounding] No readable course material found for this assignment — the draft will rely on the assignment page alone'
+            )
           }
         }
       }

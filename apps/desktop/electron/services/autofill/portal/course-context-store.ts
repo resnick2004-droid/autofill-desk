@@ -24,6 +24,75 @@ export interface CourseContextSnippet {
   fetchedAt: number
 }
 
+/** LMS calendar / event / submission-folder URLs: reminders and dropboxes, never reading material. */
+const STUB_SOURCE_URL_RE =
+  /\/(?:calendar|events?|detailsview|folder_submit|dropbox)\b|[?&]event_?id=/i
+// "Due Dec 12 …" / "Due: 12/15" entries are calendar/to-do widgets pointing at a due item, not material
+const STUB_SOURCE_TITLE_RE =
+  /\b(view\s*event|upcoming\s*event|due\s*date)\b|^\s*due\s*[:\-]?\s*(?:on\s+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\d{1,2}\/\d{1,2}|today|tomorrow)\b/i
+const FILE_SOURCE_URL_RE =
+  /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b|content\/enforced\/|bbcswebdav\/|d2l\/common\/viewFile)/i
+
+/**
+ * True for cached snippets too thin to count as course material: calendar/event/dropbox stubs
+ * and fragments under the substance floors (HTML pages < 260 chars, files < 100, transcripts < 120).
+ * Older builds cached such stubs; they must never satisfy grounding or reach the prompt.
+ * Student-provided local files are always kept.
+ */
+const FUNCTION_WORDS = new Set([
+  'the', 'and', 'of', 'to', 'in', 'a', 'is', 'for', 'on', 'that', 'with', 'as', 'by', 'are', 'be', 'this',
+  'it', 'or', 'from', 'at', 'an', 'was', 'not', 'their', 'which', 'have', 'will', 'you', 'your',
+  // a few common Romance/Germanic function words so non-English readings are not flagged
+  'de', 'la', 'el', 'en', 'y', 'que', 'los', 'las', 'le', 'les', 'et', 'des', 'du', 'der', 'die', 'und', 'das'
+])
+
+/**
+ * True when extracted text is glyph-code noise rather than language — e.g. a PDF whose fonts lack a
+ * Unicode map, so "the" comes out as "F>A". Language-level statistics, no site knowledge. Requires
+ * 2 of 3 signals so formula-heavy or unusual (but real) text isn't flagged:
+ *  - function words (2+ letters) are < 4% of words   (real prose: ~10-45%)
+ *  - vowels are < 28% of letters                     (EN/ES/FR/DE prose: ~35-47%)
+ *  - punctuation/symbols are > 15% of characters     (prose: ~3-8%)
+ */
+export function looksLikeGarbledText(text: string): boolean {
+  const sample = (text || '').slice(0, 20000)
+  const tokens = (sample.toLowerCase().match(/[a-z\u00e0-\u00ff]+/g) || []).filter((t) => t.length >= 2)
+  if (tokens.length < 150) return false
+  let fw = 0
+  for (const t of tokens) if (FUNCTION_WORDS.has(t)) fw++
+  const letters = sample.match(/[a-z\u00e0-\u00ff]/gi) || []
+  const vowels = sample.match(/[aeiou\u00e0-\u00e6\u00e8-\u00ef\u00f2-\u00f6\u00f9-\u00fc]/gi) || []
+  const symbols = sample.match(/[!"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~\\]/g) || []
+  const signals = [
+    fw / tokens.length < 0.04,
+    letters.length > 0 && vowels.length / letters.length < 0.28,
+    symbols.length / Math.max(1, sample.length) > 0.15
+  ].filter(Boolean).length
+  return signals >= 2
+}
+
+/** Toolbar text of a PDF viewer shell (pdf.js etc.), which is never the document's content. */
+const PDF_VIEWER_CHROME_REGEX =
+  /pdf\.js viewer|\bthumbnails\b[\s\S]{0,80}\bdocument outline\b|\bhighlight all\b[\s\S]{0,80}\bmatch case\b/i
+
+export function looksLikeViewerChrome(text: string): boolean {
+  return PDF_VIEWER_CHROME_REGEX.test(text.slice(0, 1500)) && text.length < 4000
+}
+
+export function isLowSubstanceSnippet(
+  s: Pick<CourseContextSnippet, 'title' | 'sourceKind' | 'sourceUrl' | 'excerpt'>
+): boolean {
+  if (s.sourceKind === 'local-file') return false
+  const url = s.sourceUrl || ''
+  const len = (s.excerpt || '').trim().length
+  if (looksLikeGarbledText(s.excerpt || '') || looksLikeViewerChrome(s.excerpt || '')) return true
+  if (url && FILE_SOURCE_URL_RE.test(url)) return len < 100
+  if (url && STUB_SOURCE_URL_RE.test(url)) return true
+  if (STUB_SOURCE_TITLE_RE.test(s.title || '')) return true
+  if (s.sourceKind === 'transcript') return len < 120
+  return len < 260
+}
+
 export interface UpsertCourseSnippetInput {
   id?: string
   courseName: string
@@ -459,6 +528,20 @@ export class CourseContextStore {
     return found ? { ...found, keywords: [...found.keywords] } : undefined
   }
 
+  /** Deletes this course's calendar stubs / sub-floor fragments (e.g. cached by older builds). Returns count removed. */
+  pruneLowSubstanceSnippets(courseName: string): number {
+    const key = normalizeCourseKey(courseName)
+    if (!key) return 0
+    const file = this.load()
+    const before = file.snippets.length
+    file.snippets = file.snippets.filter(
+      (s) => !(courseKeysMatch(s.courseKey, key) && isLowSubstanceSnippet(s))
+    )
+    const removed = before - file.snippets.length
+    if (removed > 0) this.persist()
+    return removed
+  }
+
   removeSnippet(id: string): boolean {
     const file = this.load()
     const before = file.snippets.length
@@ -479,7 +562,7 @@ export class CourseContextStore {
     maxChars = 7500,
     options?: RetrieveContextOptions
   ): RetrievedCourseContext {
-    const candidates = this.listForCourse(courseName)
+    const candidates = this.listForCourse(courseName).filter((s) => !isLowSubstanceSnippet(s))
     if (candidates.length === 0) {
       return { block: '', sources: [] }
     }

@@ -86,6 +86,8 @@ const autofillApi: AutoFillBridgeApi = {
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_EXPORT_ICS, itemId),
   openPortalUrl: (url) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_URL, url),
   openLocalPath: (filePath) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_LOCAL_PATH, filePath),
+  refineDeliverable: (input) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REFINE_DELIVERABLE, input),
   restoreMission: (mission) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, mission),
   setStealthTheme: (theme) => ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_SET_THEME, theme),

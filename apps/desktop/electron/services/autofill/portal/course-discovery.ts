@@ -11,6 +11,8 @@ import {
 import type { CourseWorkLocation } from '@copilot/shared'
 import {
   computeRateLimitWaitMs,
+  transientRetryDelayMs,
+  MAX_TRANSIENT_RETRIES,
   isRateLimitError,
   isTransientOverload,
   MAX_RATE_LIMIT_WAITS,
@@ -212,9 +214,9 @@ export async function extractCoursesFromActionMap(params: {
         if (params.signal.aborted) throw error
         continue
       }
-      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
         overloadAttempts += 1
-        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), params.signal)
         if (params.signal.aborted) throw error
         continue
       }
@@ -476,9 +478,9 @@ export async function analyzeCourseWorkspace(params: {
         if (params.signal.aborted) throw error
         continue
       }
-      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
         overloadAttempts += 1
-        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), params.signal)
         if (params.signal.aborted) throw error
         continue
       }
@@ -671,9 +673,9 @@ export async function decideExternalLaunchStep(params: {
         if (params.signal.aborted) throw error
         continue
       }
-      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
         overloadAttempts += 1
-        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), params.signal)
         if (params.signal.aborted) throw error
         continue
       }
@@ -857,9 +859,9 @@ export async function detectExternalToolFromSyllabus(params: {
         if (params.signal.aborted) throw error
         continue
       }
-      if ((timedOut || isTransientOverload(error)) && overloadAttempts < modelCascade.length) {
+      if ((timedOut || isTransientOverload(error)) && overloadAttempts < MAX_TRANSIENT_RETRIES) {
         overloadAttempts += 1
-        await waitWithCountdown(1500 * overloadAttempts, params.signal)
+        await waitWithCountdown(transientRetryDelayMs(error, overloadAttempts), params.signal)
         if (params.signal.aborted) throw error
         continue
       }

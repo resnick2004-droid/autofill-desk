@@ -12,6 +12,7 @@ import {
   type PortalMissionPlan,
   type PortalPacingMode,
   type PortalSourceKind,
+  type RefineDeliverableInput,
   type StealthBookmarkTheme,
   type WritingVoiceSampleInput,
   type WritingVoiceSettingsPatch
@@ -223,6 +224,18 @@ export function registerAutoFillIpcHandlers(
       controller.openLocalPath(filePath.trim())
     }
   })
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_REFINE_DELIVERABLE, (_event, input: unknown) =>
+    controller.refineDeliverable(
+      input && typeof input === 'object'
+        ? (input as RefineDeliverableInput)
+        : ({
+            folderPath: '',
+            course: '',
+            assignmentTitle: '',
+            refinementPrompt: ''
+          } as RefineDeliverableInput)
+    )
+  )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, (_event, mission: unknown) =>
     controller.restoreMission(mission as PortalMissionPlan)
   )

@@ -1,0 +1,290 @@
+/**
+ * Open writing in a text box — discussion posts, replies, journal entries, short answers,
+ * reflections (goals.md §3: "Draft in place; student reviews & posts").
+ *
+ * Universal pattern (not tied to any LMS): a writing space often shows no editor until a compose
+ * control is clicked ("Start a New Thread", "New post", "Reply", "Add entry"). The page meanwhile
+ * carries other inputs (search, pager) that must never receive the post (see
+ * non-answer-controls.ts). The handler:
+ *   1. recognises a writing task from the checklist item (type/title) plus page vocabulary;
+ *   2. when no answer field is visible, finds a *reveal* control with the persist gate, clicks it
+ *      (it opens an editor and saves nothing), and re-reads the page until the editor appears —
+ *      textarea, contenteditable, rich-text iframe, inside shadow roots — plus a subject/title box;
+ *   3. lets the normal solver draft subject + body from the prompt (+ course grounding) and the
+ *      normal dom-writer fill them; Review First never clicks Post/Submit/Save;
+ *   4. when no editor can be found, still drafts the post, saves it as a file, and says plainly
+ *      where the student must paste it.
+ *
+ * Only labels, roles and control kinds are used — never a site's ids, classes or URLs.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { PortalDeliverableSummary } from '@copilot/shared'
+import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
+import { classifyControl } from './persist-gate'
+import type { UniversalActionMap, UniversalNavElement } from './types'
+
+export type OpenWritingKind = 'discussion' | 'journal' | 'short-answer' | 'reflection' | 'reply'
+
+export interface OpenWritingTask {
+  isWriting: boolean
+  kind: OpenWritingKind | null
+  reason: string
+}
+
+const NOT_WRITING_RE = /\b(quiz|exam|midterm|test|proctored|presentation|slides?|video|recording|upload|dropbox|paper|essay\s+file|project\s+file)\b/i
+const META_RE: Array<[OpenWritingKind, RegExp]> = [
+  ['discussion', /\b(discussion|discuss|forum|thread|bulletin\s+board|message\s+board|introduce\s+yourself|introductions?\s+post)\b|\bpost(?![-\w])/i],
+  ['reply', /\b(reply|replies|respond\s+to\s+(?:a\s+|two\s+|\d+\s+)?(?:classmates?|peers?|posts?))\b/i],
+  ['journal', /\b(journal|blog|learning\s+log|diary)\b/i],
+  ['reflection', /\b(reflection|reflect|reflective\s+(?:response|writing))\b/i],
+  ['short-answer', /\b(short[-\s]answer|written\s+response|free[-\s]response|open[-\s]ended\s+(?:question|response))\b/i]
+]
+const PAGE_WRITING_RE =
+  /\b(start\s+a\s+new\s+thread|new\s+thread|create\s+(?:a\s+)?(?:new\s+)?(?:thread|post)|reply\s+to\s+(?:this\s+)?(?:thread|topic|post)|discussion\s+(?:forum|board|topic)|journal\s+entr(?:y|ies)|add\s+(?:an?\s+)?entry|initial\s+post|post\s+your\s+(?:response|answer|reply))\b/i
+
+/** Recognise an open-writing task from checklist metadata plus (optionally) the page itself. Pure. */
+export function detectOpenWritingTask(meta: {
+  title: string
+  itemType?: string
+  pageText?: string
+}): OpenWritingTask {
+  const hay = `${meta.title || ''} ${meta.itemType || ''}`
+  if (NOT_WRITING_RE.test(hay) && !/\b(discussion|forum|journal|thread)\b/i.test(hay)) {
+    return { isWriting: false, kind: null, reason: 'item names another task type' }
+  }
+  for (const [kind, re] of META_RE) {
+    if (re.test(hay)) return { isWriting: true, kind, reason: `item reads as ${kind} writing` }
+  }
+  if (meta.pageText && PAGE_WRITING_RE.test(meta.pageText.slice(0, 20_000))) {
+    return { isWriting: true, kind: 'discussion', reason: 'page is a discussion/journal space' }
+  }
+  return { isWriting: false, kind: null, reason: '' }
+}
+
+/** Ranks reveal controls: start a new post/thread/entry first, a plain "Reply" last. */
+function revealRank(label: string): number {
+  const l = label.toLowerCase()
+  if (/\b(new|start|create|compose|add)\b.*\b(thread|post|topic|discussion|entry|journal|blog)\b|^compose\b/.test(l)) return 3
+  if (/\b(reply|respond)\s+to\s+(?:this\s+|the\s+)?(?:thread|topic|discussion)\b/.test(l)) return 2
+  return 1
+}
+
+/** The control that opens a writing editor on this page, or null. Pure (uses the persist gate). */
+export function findRevealControl(
+  elements: Array<Pick<UniversalNavElement, 'id' | 'label' | 'role' | 'href' | 'context'>>
+): { id: string; label: string } | null {
+  let best: { id: string; label: string } | null = null
+  let bestRank = 0
+  for (const e of elements) {
+    const cls = classifyControl({ label: e.label, role: e.role, href: e.href, context: e.context })
+    if (cls.effect !== 'reveal' || !cls.opensEditor) continue
+    const rank = revealRank(e.label)
+    if (rank > bestRank) {
+      best = { id: e.id, label: e.label }
+      bestRank = rank
+    }
+  }
+  return best
+}
+
+export interface WritingEditor {
+  bodyId: string
+  subjectId: string | null
+  /** Text-like fields that belong to the editor (subject + body + other free-text boxes) */
+  fieldIds: string[]
+}
+
+const BODY_LABEL_RE =
+  /\b(message|body|post|reply|response|content|description|text|editor|rich\s*text|entry|comment|answer|discussion|your\s+(?:post|reply|response|answer))\b/i
+const SUBJECT_LABEL_RE =
+  /^\s*(?:subject|title|thread\s+(?:title|subject)|post\s+(?:title|subject)|entry\s+title|topic\s+title|heading|headline)\b/i
+
+/** Locates the writing editor among answerable fields (after non-answer controls were removed). Pure. */
+export function findWritingEditor(fields: DomFieldDescriptor[]): WritingEditor | null {
+  const prose = fields.filter((f) => f.kind === 'textarea' || f.kind === 'contenteditable')
+  if (!prose.length) return null
+  const body = prose.find((f) => BODY_LABEL_RE.test(f.label)) ?? prose[0]
+  const subject = fields.find((f) => f.kind === 'text' && SUBJECT_LABEL_RE.test(`${f.label}`)) ?? null
+  const fieldIds = fields
+    .filter((f) => f.kind === 'text' || f.kind === 'textarea' || f.kind === 'contenteditable')
+    .map((f) => f.id)
+  return { bodyId: body.id, subjectId: subject?.id ?? null, fieldIds }
+}
+
+/**
+ * For a writing task, the only things to fill are the editor's free-text boxes: never the
+ * "post anonymously" / "subscribe" / rating controls that sit in the same form.
+ */
+export function restrictToWritingFields<T extends DomFieldDescriptor>(task: OpenWritingTask, fields: T[]): T[] {
+  if (!task.isWriting) return fields
+  const textLike = (f: T): boolean => f.kind === 'text' || f.kind === 'textarea' || f.kind === 'contenteditable'
+  // A post/journal/reflection is only ever text: also after the editor was filled, when the form's
+  // leftover checkboxes are all that remains. A short-answer set may mix in choice questions, so
+  // there the restriction applies only while a writing editor is on the page.
+  if (task.kind !== 'short-answer' || findWritingEditor(fields)) return fields.filter(textLike)
+  return fields
+}
+
+const KIND_NOUN: Record<OpenWritingKind, string> = {
+  discussion: 'discussion post',
+  reply: 'reply to classmates',
+  journal: 'journal entry',
+  reflection: 'reflection',
+  'short-answer': 'short written answer'
+}
+
+export function writingNoun(task: OpenWritingTask): string {
+  return task.kind ? KIND_NOUN[task.kind] : 'written response'
+}
+
+/** Extra solver context for a writing task: what to write and the prompt shown before the reveal. */
+export function buildWritingSolverContext(task: OpenWritingTask, promptText?: string): string {
+  if (!task.isWriting) return ''
+  const noun = writingNoun(task)
+  const lines = [
+    `This task is open writing: a ${noun}. Write the complete ${noun} the prompt asks for, as the student, in first person.`,
+    'Answer every part of the question; meet any stated length, word count or number of points; use specific examples and the course material in the reference context where it is relevant (name the reading/lecture you draw on).',
+    'Plain text only: paragraphs separated by a blank line, no markdown, no headings unless the prompt asks. Never write placeholders or notes to the student.',
+    'A subject/title box gets a short, specific title (at most 10 words). Leave options, ratings and checkboxes alone.'
+  ]
+  const prompt = String(promptText || '').replace(/\[\[[A-Z]+ id="[^"]*"[^\]]*\]\]/g, ' ').replace(/\s+\n/g, '\n').trim()
+  if (prompt) lines.push(`Writing prompt as shown on the topic page:\n${prompt.slice(0, 6000)}`)
+  return lines.join('\n')
+}
+
+export const DRAFT_SUBJECT_ID = 'af_draft_subject'
+export const DRAFT_BODY_ID = 'af_draft_body'
+
+/**
+ * A snapshot with one virtual subject box and one virtual body box, so the existing solver can draft
+ * the post even when the page offers no editor. Pure.
+ */
+export function buildDraftOnlySnapshot<T extends DomPageSnapshot>(snap: T, task: OpenWritingTask): T {
+  const noun = writingNoun(task)
+  return {
+    ...snap,
+    documentText: `${snap.documentText || ''}\n\nSubject: [[INPUT id="${DRAFT_SUBJECT_ID}" type="text"]]\nYour ${noun}: [[TEXTAREA id="${DRAFT_BODY_ID}"]]`,
+    fields: [
+      { id: DRAFT_SUBJECT_ID, kind: 'text', label: `Subject / title of the ${noun}` },
+      { id: DRAFT_BODY_ID, kind: 'textarea', label: `Your ${noun}` }
+    ],
+    stepSubmitGroups: []
+  }
+}
+
+function safeName(name: string): string {
+  const c = String(name || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (c.length <= 72) return c || 'Written response'
+  const head = c.slice(0, 72)
+  const cut = head.lastIndexOf(' ')
+  return (cut >= 36 ? head.slice(0, cut) : head).replace(/[\s,;:(–—-]+$/, '')
+}
+
+/** Saves the drafted post as a plain-text file the student can paste from. */
+export function saveWritingDraft(params: {
+  course: string
+  title: string
+  subject: string
+  body: string
+  task: OpenWritingTask
+  baseDir?: string
+}): PortalDeliverableSummary {
+  const folderPath = join(
+    params.baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables'),
+    safeName(`${params.course ? `${params.course} - ` : ''}${params.title}`)
+  )
+  mkdirSync(folderPath, { recursive: true })
+  const noun = writingNoun(params.task)
+  const path = join(folderPath, `${safeName(params.title)} - Draft ${noun}.txt`)
+  const text = `${params.subject ? `Subject: ${params.subject.trim()}\n\n` : ''}${params.body.trim()}\n`
+  writeFileSync(path, text, 'utf8')
+  return {
+    kind: 'paper',
+    folderPath,
+    // The shared file kinds have no plain-text entry; 'docx' renders as a plain "Open" button.
+    files: [{ label: `Draft ${noun} (.txt)`, path, kind: 'docx' }],
+    humanSteps: [
+      `Open the ${noun} page and click its compose/reply button.`,
+      'Paste the draft, review it, and post it yourself.'
+    ]
+  }
+}
+
+/** Status lines the student sees. */
+export function writingFilledNote(task: OpenWritingTask, filled: number, leftOpenInTab: boolean): string {
+  const noun = writingNoun(task)
+  return `Drafted your ${noun} in the editor (${filled} box${filled === 1 ? '' : 'es'}) — nothing was posted. Review it${
+    leftOpenInTab ? ' in its tab' : ''
+  } and post it yourself.`
+}
+
+export function writingNoEditorNote(task: OpenWritingTask, why: string, hasDraft: boolean): string {
+  const noun = writingNoun(task)
+  return hasDraft
+    ? `Couldn't find where to write the ${noun} (${why}) — open it and paste the draft. Nothing was posted.`
+    : `Couldn't find where to write the ${noun} (${why}) and couldn't draft it — nothing was posted.`
+}
+
+export interface RevealOps {
+  captureActionMap: () => Promise<UniversalActionMap | null>
+  /** Clicks a tagged action-map element (and follows navigation/new tabs) */
+  click: (elementId: string) => Promise<{ ok: boolean }>
+  /** Re-reads the page (non-answer controls already removed) */
+  recapture: () => Promise<DomPageSnapshot | null>
+  wait: (ms: number) => Promise<void>
+  /**
+   * Puts the page on screen before the editor is opened. Some editors only render in a visible tab
+   * (live 2026-12-10: a new-thread editor stayed on "Loading ..." in a background tab, and showing the
+   * page afterwards did not resume it). No-op when the page is already visible.
+   */
+  ensureVisible?: () => Promise<'visible' | 'hidden' | 'unknown'>
+  signal?: AbortSignal
+}
+
+export interface RevealResult {
+  outcome: 'revealed' | 'no-reveal-control' | 'click-failed' | 'editor-not-found'
+  control?: { id: string; label: string }
+  snapshot?: DomPageSnapshot
+  editor?: WritingEditor
+  reason: string
+}
+
+/**
+ * Finds the compose/new-thread/reply control, clicks it (a reveal persists nothing), and polls the
+ * page until an editor appears (editors often load asynchronously, inside shadow roots/iframes).
+ */
+export async function revealWritingEditor(
+  ops: RevealOps,
+  opts: { polls?: number; pollMs?: number } = {}
+): Promise<RevealResult> {
+  const map = await ops.captureActionMap()
+  if (!map) return { outcome: 'no-reveal-control', reason: 'page controls unreadable' }
+  const control = findRevealControl(map.elements)
+  if (!control) return { outcome: 'no-reveal-control', reason: 'no compose/new-post/reply button on the page' }
+  const shown = ops.ensureVisible ? await ops.ensureVisible() : 'unknown'
+  const clk = await ops.click(control.id)
+  if (!clk.ok) return { outcome: 'click-failed', control, reason: `"${control.label}" could not be clicked` }
+  const polls = opts.polls ?? 8
+  const pollMs = opts.pollMs ?? 900
+  let last: DomPageSnapshot | null = null
+  for (let i = 0; i < polls && !ops.signal?.aborted; i++) {
+    await ops.wait(i === 0 ? Math.min(400, pollMs) : pollMs)
+    last = await ops.recapture()
+    const editor = last ? findWritingEditor(last.fields) : null
+    if (last && editor) {
+      const via = shown === 'visible' && ops.ensureVisible ? ' (page on screen)' : ''
+      return { outcome: 'revealed', control, snapshot: last, editor, reason: `opened the editor via "${control.label}"${via}` }
+    }
+  }
+  return {
+    outcome: 'editor-not-found',
+    control,
+    snapshot: last ?? undefined,
+    reason: `clicked "${control.label}" but no text editor appeared`
+  }
+}
