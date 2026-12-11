@@ -17,6 +17,7 @@ Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` re
 
 ## Goals, roadmap and how work is chosen
 
+- **Picking the project up in a new session:** [docs/handoff.md](docs/handoff.md).
 - **Goals and the bar** (beat the 30-minute copy-paste-into-a-chatbot alternative, by task type, on
   any portal): [docs/product/goals.md](docs/product/goals.md). Start here.
 - **What works today, with evidence level:** [docs/product/capabilities.md](docs/product/capabilities.md).
@@ -26,6 +27,8 @@ Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` re
 - **How quality is measured:** [docs/quality/process.md](docs/quality/process.md) — stage scorecard,
   case files, testing ladder (unit → replay of real pages → one live confirmation), fix protocol.
   Never "run again and hope": a live run starts with the expected scorecard written down.
+  The measure of any change is the harness scores (context, delivery) on the whole eval set
+  (process.md §0).
 
 ## Product principles (stated by the product owner — treat as requirements)
 
@@ -35,12 +38,18 @@ Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` re
    not just Lamaku (D2L) or Cengage. When a live test on one platform fails, fix the underlying
    *pattern* (see "Generalization rule"), never that site's markup. No per-site selectors, URL paths
    or labels as requirements. Prove generality with synthetic fixtures, not per-site tests.
+   *Amended 2026-12-11 (owner approved):* one universal interface for course material, with a small
+   read-only connector per major portal behind it (the portal's own data interface, e.g. the course
+   table of contents) and the generic browser navigation as the fallback for every other site. The
+   generic path still takes no per-site patches.
 3. **No manual navigation.** The flow is: Daily Sweep (scan the portal) → checklist of all
    assignments → Run. The app navigates itself; the student never has to open the right page first.
 4. **Reactive course grounding.** Don't pre-crawl every class. When an assignment runs, pull only the
    course material it references or needs (syllabus, rubric, readings), cache it per course, reuse it.
    Class-specific references are pulled automatically — never supplied by the student. The in-app
    *Refine* box is optional polish only.
+   *Amended 2026-12-11 (owner approved):* the first time the app works on a course it may read that
+   course's material once (read-only) and save it; still never every class up front.
 5. **Zero setup for end users.** Friends should install and go: no extra tools, extensions or config.
 6. **Free while developing.** Testing uses the app's own free Gemini key. Rate limits must *pause and
    resume* a task, never cancel it. Don't recommend paid keys/credits unless asked.
@@ -109,6 +118,15 @@ improvements.
 
 ## How to work
 
+- **The harness is the work, not the model's writing (owner, 2026-12-11).** Development uses a cheap
+  model whose output quality is not ours to tune. Only two questions count: did the harness get the
+  right information to the model (bucket A), and did it take the model's answer and fill the
+  assignment properly (bucket D)? Bucket B is recorded and left alone. Measure both sides without
+  depending on the model's prose (docs/quality/process.md §0).
+- **No single-assignment test/re-run loops (owner, 2026-12-11).** Re-running one assignment, patching
+  what it exposed and re-running again does not raise overall quality and is not how work proceeds.
+  A change is judged on the whole eval set (many assignments, several courses/platforms) by its
+  context and delivery scores; if the set's result doesn't move, the change isn't an improvement.
 - **Close the loop yourself.** Run the app, run the test, read the logs, fix, re-run. Don't make the
   owner relay errors. Use subagents/worktrees for independent work when it helps.
 - **Explain before driving the owner's screen** (real browser, real portal) and get an OK first.

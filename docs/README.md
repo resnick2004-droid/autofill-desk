@@ -4,6 +4,7 @@ Read in this order:
 
 | Doc | Answers |
 |---|---|
+| [handoff.md](handoff.md) | Where the project stands and what to do next (written 2026-12-11 for a new session) |
 | [product/goals.md](product/goals.md) | What the product must achieve and the objective bar (beat the 30-minute copy-paste) |
 | [product/capabilities.md](product/capabilities.md) | What works today, with evidence level (Live / Replay / Mock / Unit / None) |
 | [roadmap.md](roadmap.md) | What to build next, in order, with exit criteria |

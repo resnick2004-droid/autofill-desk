@@ -4,6 +4,32 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — Workflow overhaul: stop single-assignment test/re-run loops
+
+- **Owner:** "We are currently in a phase of 'test, re-run, test, re-run' for a singular assignment.
+  This is not a sustainable practice to increase the quality of the product overall and does not fit
+  the 'Global' outlook." Evidence: live ECON 320 grounding scored 5 PASS · 1 WARN · 1 FAIL before the
+  grounding judge and 5 · 1 · 1 after two more live captures and four more guard rails.
+- Rule added to AGENTS.md ("How to work"): changes are judged on the whole eval set against the
+  copy-paste baseline, never on one assignment's re-run.
+- Research on outside tools/projects done the same day (LMS data APIs, eval tooling, browser-agent
+  frameworks, document converters).
+- **Owner approved (same day):** (1) portal connectors behind one universal interface, with browser
+  navigation as fallback (amends principle 2); (2) reading a course's material once on first use
+  (amends principle 4); (3) one read-only request on Lamaku to confirm the course table of contents
+  comes back as data — not run yet (blocked by the session's permission check).
+- New workflow: one frozen eval set (20–30 real assignments, 2–3 courses) → one command → fix the
+  most common failure type → rerun the whole set. Live portal runs only confirm a milestone.
+- **Owner, same day — the harness is the work, not the model:** "when we do an API call it's to a
+  cheap Gemini model. I do not care about the quality of that output … What is important is our
+  harness's work. Is the output quality bad because our harness failed to get the correct
+  information/context to the LLM? Did it fail to take the LLM [output] and then fill out the
+  assignment properly? That is all I care about." So the measure is two harness scores — context
+  (package sent to the model vs. what the task needs) and delivery (a stand-in answer lands
+  correctly, nothing submitted) — not a blind grade of the cheap model's writing against the
+  copy-paste baseline. Buckets A and D are the work; B is recorded only. Writing-style tuning stops.
+  The copy-paste comparison returns when the launch model is chosen.
+
 ## 2026-12-10 — Goals, roadmap and quality process embedded in the repo
 
 - **End goal (owner):** take workload off any student, on any portal, for any task; where the
@@ -101,6 +127,16 @@ add an entry here whenever a durable requirement is stated.
   efficiency) appears in those decks. Follow-ups fixed: a short lecture page could take a deck's
   place in the writer's sources (now left out once 3+ real sources exist), and the specificity log
   credited one source twice and hid the others (each source now credited once).
+- **Spec coverage live on a deck (ECON 320 final project, Review First, nothing submitted).** It
+  caught a real gap: 12/13, no References slide (scorecard write FAIL). Cause (A): the ranking sent
+  the writer only the project instructions, so the deck applied no course concepts and cited outside
+  sources the reference check correctly removed — leaving the required References list empty. Fixes,
+  generic: a single assignment's package is at most 2 framing sources (instructions/rubric/to-do)
+  plus at least 2 course-content sources, unranked content matched against the instructions' own
+  text; thin lecture pages leave the choice when real sources exist; when the instructions require
+  references and none survive the check, the References list cites the course material the work
+  visibly draws on (never instructions, never unused material). Re-run: 13/13, References cites the
+  course textbook (traced to the Week 1 deck), all stages PASS.
 - **Pages that save answers as you type: never typed into during the test phase (owner: "build the
   WebAssign autosave guard").** A WebAssign homework page stores answers 10 s after any question is
   touched (`new WA.Assignment.AutosaveManager(…, { delay: 10000 })`), so even Review First would
@@ -112,6 +148,37 @@ add an entry here whenever a durable requirement is stated.
   (only the WebAssign homework flagged) and live, read-only, on the WebAssign homework (flagged) and
   the D2L discussion editor (not flagged). The policy is a named test-phase setting; letting Review
   First fill such pages later is the owner's decision.
+- **Benchmark D1 lost to copy-paste (M3, blind, two graders: app 15/14 vs baseline 16/17).** On the
+  ECON 320 final-project deck the app answered "positive and negative effects of a strong dollar" with
+  negatives plus "mitigations" and gave no overall verdict, yet its own check said 13/13: the word rule
+  saw the topic words and stopped (wrapper). A gap only ever became a note to the student. Now a
+  multi-part requirement (positive/negative, pros/cons, "direct, indirect, and induced effects") and a
+  verdict question ("overall assessment", "whether … or …") are never passed by word overlap; the judge
+  must see every part and an explicit verdict. When the check finds ≤5 gaps, the app runs ONE targeted
+  revision (via the Refine path) and keeps it only if more requirements are covered, else restores the
+  first draft byte-for-byte (`portal/coverage-repair.ts`). Writer rules (bucket B): keep a theory's
+  defining features consistent and reason out each effect's direction; never credit a claim to a
+  source that isn't in the course material or the references; plain section-word headings, no
+  corporate buzzwords.
+- **Outside research when the instructions ask for it (owner: "yes add google search research").**
+  A normal model call can't look anything up, so asked for "articles" it can only cite from memory.
+  When the instructions ask for outside sources (articles, data, reports; not the course's own
+  readings), one Gemini call with Google's search tool finds 3–5 sources. A source is kept only if
+  the search actually retrieved its site (Google's redirect followed to the real URL and page
+  title); the kept sources go to the writer with a "Cite as" line, so the reference check accepts
+  them and still drops invented ones (`portal/outside-research.ts`). A refused search never puts the
+  key in a cooldown for ordinary calls. **Free-key finding:** the search tool is paid-only for
+  Gemini 3.x on the free tier, and 2.5 Flash-Lite (the one free-tier search model) is closed to new
+  users, so on the app's free key it is refused: the app writes from course material, tells the
+  student to add 2–3 sources, and stops asking for 12 h. Also from the D1 re-run: a "bullets"
+  slide carrying a second column lost it in rendering (bucket D, caught by the integrity check);
+  such slides now render as two columns.
+- **Benchmark D2 won (app 17 vs copy-paste 14, blind).** The one flaw a grader found was a
+  labelled part with no content: the Economy Harm Profile's "Identified harms & who is harmed"
+  column was a bare heading (the model returned an empty list). Nothing was lost in rendering and
+  the requirement's words appeared elsewhere, so neither check saw it. Empty labelled parts (column
+  heading with no items, callout heading with no text, header-only table) now trigger the same
+  one-time repair revision, kept only if requirements stay covered and fewer parts are empty.
 - **Generality is the main bottleneck.** The product can't be tested per site — schools use countless
   LMSs and external tools. Fixes must target universal patterns (script-driven content trees, PDF
   viewers, scanned/garbled PDFs), proven with synthetic fixtures; runtime outcome checks and an
@@ -162,6 +229,59 @@ add an entry here whenever a durable requirement is stated.
   page. Grounding now follows linked instruction documents (Google Docs/Drive, Dropbox share links,
   instruction-labelled files; max 3 per run, public documents only — never the student's session),
   and a lookup only counts as done when it found the numbered material the assignment names.
+- **Free outside research (owner: "yes build the free research option").** Google's search tool is
+  paid-only on the free key, so when an assignment asks for outside sources the app now falls back to
+  free open databases (OpenAlex scholarly abstracts + Wikipedia): queries are sanitized (no personal
+  details, generic client name), every fact must be supported by the source text, and citations come
+  from the database record. Live on benchmark D1: 5 real papers with DOIs reached References.
+- **A named unit is only "read" when its content was read (benchmark W2, bucket A).** A Week 6
+  discussion was grounded in Weeks 1 and 13 and came last in the blind grade. Three things counted
+  as "Week 6 covered" when they weren't: a 663-char module overview, the Week 6 to-do list (admin
+  pages were exempt from the thin-page rule), and the assignment's own entry in the content tree.
+  One rule now decides coverage everywhere (look-up trigger, "still missing?" check, the AI
+  navigator's "already have" list); a "transcript" kind guessed from a "Lecture Video" label is
+  kept only when a transcript was actually read; and discussion-page noise (sort labels, stylized
+  thread titles, nav widgets) is kept out of search cues. Live re-run read the Week 6 lecture and
+  its Google Slides deck; the post went from 16 (last) to 19 (first) in a blind grade.
+- **Judge grounding on a whole course, offline (owner: "it seems like we are trying to piece
+  together and perfectly implement a system one by one for each assignment … how do we make this
+  more efficient").** W2 took three live runs to expose three gaps one at a time. Now a course is
+  captured once (live, read-only: the app's own grounding through a recording browser) and the
+  current grounding code is replayed offline over every assignment, scored by rules (named unit read?
+  real content? own page excluded?). Rules-mode replay matches live on 7/7 ECON 320 assignments.
+  Its first runs found, across the course at once: the course-title link to the course home taking a
+  lookup slot (it matched the course name in the prompt), the assignment's own page still entering
+  through other link pickers, Google Slides links browsed as "unit folders", and an instructions
+  document named after a week not counting as that week. Live grounding (rules) went from 3 PASS ·
+  4 FAIL to 5 PASS · 1 WARN · 1 FAIL. Next: the model-judged "do we have what the prompt needs?"
+  loop, compared against this baseline on the same capture.
+- **Model-judged grounding loop (owner: "build the model-judged loop and compare it"), 2026-12-11.**
+  Instead of one more rule per assignment type, a small model (`portal/grounding-judge.ts`, scan
+  tier, ≤ 3 calls) reads the prompt and a preview of every saved source and answers: enough? what's
+  missing (as link titles)? what goes to the writer? "Not enough" sends the AI navigator for exactly
+  what it named (≤ 2 rounds, read-only). Rules stay as guard rails on its answer: own page never
+  sent, a named unit's material never dropped, whole-course prompts keep ≥ 2 units, a thin lecture
+  page is dropped beside the same unit's deck. Offline on the ECON 320 capture (AI baseline 5 PASS ·
+  1 WARN · 1 FAIL, noise 1/14): judged 4·2·1, then 3·3·1 after making "enough" require course content.
+  The judge's diagnoses were right (Week 16 whole-course prompt with only Week 14 material; final
+  project with instructions only; another assignment's prompt kept out of Week 6), but its lookups
+  went down paths the capture never recorded (17 uncaptured clicks), and it still accepts
+  instructions alone for a brainstorm post (Week 15). **Not enabled in the app** — bench only
+  (`"judge":true`) until a live judged capture shows the lookups pay off.
+  Live judged capture (same day, read-only; first attempt hit an expired session — the bench now
+  stops on a sign-in page and keeps nothing): 4 PASS · 2 WARN · 1 FAIL vs. live AI 5·1·1. Better:
+  no to-do lists or thin pages reached the writer (AI live sent both for Week 13), whole-course
+  prompts got 4–5 weeks of slides (AI: 4 and 2). Worse: Week 15 brainstorm post lost the Week 11
+  slides (the judge's call). Final project: the judge asked for the workshop weeks (no syllabus
+  outline saved, so it guessed), its second lookup found the Week 1 deck, and its last answer
+  dropped it — now a guard rail keeps content the judge asked for and got (unit-tested; replay
+  diverged from live on that assignment, so not yet shown on real pages). Judged replay = live 5/7.
+  Second live judged capture, with "read the syllabus first" for projects/papers: **5 PASS · 1 WARN ·
+  1 FAIL** (= live AI on counts). Final project now PASS (instructions + Week 1 and Week 2 decks,
+  kept by the guard rail after the judge's own last answer dropped them); Week 15 still WARN. The
+  syllabus step read the home page's 268-char "Syllabus" stub and stopped; it now needs a real
+  outline (≥ 1500 chars or week lines) before it counts, else the navigator looks in the content
+  tree (unit-tested, not yet live).
 
 ## 2026-12-09 → 12-10 — Product design & quality (Antigravity chat `c7510eb7`)
 

@@ -66,6 +66,41 @@ npm run corpus:replay [-- <name filter>]
   you learn into a synthetic regression case instead.
 - Replay loads each page with scripts stripped and all network blocked, runs the app's own extractor
   and page-intent logic, and prints fields, to-do entries and the detected intent.
+- The serializer records what the live layout hid (`data-af-h`: display:none, visibility:hidden,
+  screen-reader-only, text with no box); replays restyle those so extraction sees what the student saw.
+
+### Course grounding benchmark (whole course, offline)
+
+Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:
+
+```bash
+# 1. Capture (live, read-only, background tabs; ~4 min for 7 assignments). Run once per mode.
+curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: application/json' \
+  -d '{"mode":"capture","course":"ECON-320-351","ai":false,"assignments":[{"id":"d_1","title":"…","url":"https://…","itemType":"Discussion","isDeliverable":false}]}'
+# 2. Replay offline as often as you like (rules only: free and deterministic; "ai":true uses the ranker)
+curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: application/json' \
+  -d '{"mode":"replay","course":"ECON-320-351","ai":false}'
+```
+
+- Capture runs the app's own grounding through a recording browser and saves every page state (per
+  assignment run: LMS pages change with session state), every click result and every document fetch,
+  plus what live grounding gave the writer. Saved under
+  `~/Library/Application Support/@copilot/desktop/benchmark/course-capture/<course>/` — private, never
+  committed.
+- Replay runs the **current** grounding code in hidden windows on an isolated session whose requests
+  are answered only from the capture. Log lines `[Bench] PASS|WARN|FAIL <assignment> — reasons |
+  writer got: … | = live` and a JSON report in the capture folder. "not captured" = the new code
+  wanted a page the capture never saw (recapture to cover it).
+- Score rules (bench/grounding-batch.ts): FAIL = nothing reached the writer, a unit the prompt names
+  wasn't read, or the assignment's own page was used as material; WARN = only admin/overview pages,
+  or a whole-course prompt drawing on < 2 units.
+- Fidelity: rules-mode replay matched live on 7/7 ECON 320 assignments (2026-12-10). With AI ranking
+  the verdicts match but the exact pages can differ (the model's picks vary run to run).
+- `"judge":true` (with `"ai":true`) adds the grounding judge (portal/grounding-judge.ts): after the
+  lookup a model checks "is this enough for this prompt, what's missing, what should the writer get?",
+  may send the navigator for what's missing (≤ 2 rounds), and picks the writer's sources inside the
+  rule guard rails. Judged replays reuse the AI capture's pages first; the summary also counts
+  **noise** — to-do/list pages, thin pages and other assignments' prompts that reached the writer.
 
 ## 7. Report
 
