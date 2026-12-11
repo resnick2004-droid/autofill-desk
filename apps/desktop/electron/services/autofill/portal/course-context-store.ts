@@ -364,7 +364,14 @@ function truncateCleanly(text: string, limit: number): string {
 export class CourseContextStore {
   private data: CourseContextFile | null = null
 
-  private getFilePath(): string {
+  /**
+   * `filePath: null` keeps everything in memory (benchmark replays must never touch the student's
+   * saved course material); omitted = the app's `course-context.json`.
+   */
+  constructor(private readonly options: { filePath?: string | null } = {}) {}
+
+  private getFilePath(): string | null {
+    if (this.options.filePath !== undefined) return this.options.filePath
     return join(app.getPath('userData'), 'course-context.json')
   }
 
@@ -372,6 +379,10 @@ export class CourseContextStore {
     if (this.data) return this.data
     try {
       const filePath = this.getFilePath()
+      if (!filePath) {
+        this.data = { version: 1, snippets: [] }
+        return this.data
+      }
       if (existsSync(filePath)) {
         const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<CourseContextFile>
         if (parsed && Array.isArray(parsed.snippets)) {
@@ -399,6 +410,7 @@ export class CourseContextStore {
   private persist(): void {
     if (!this.data) return
     const filePath = this.getFilePath()
+    if (!filePath) return
     const tmpPath = `${filePath}.tmp`
     try {
       writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode: 0o600 })

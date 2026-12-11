@@ -1,9 +1,4 @@
-import {
-  closeBrowserTab,
-  executeInLockedTab,
-  navigateBrowserTabAndWait,
-  openNewBrowserTab
-} from '../browser/transport-applescript'
+import { liveGroundingBrowser, type GroundingBrowser } from './grounding-browser'
 import type { BrowserTabTarget } from '../browser/types'
 import { redactUrlForTrace } from '../flight-recorder'
 import {
@@ -17,7 +12,6 @@ import {
   buildBrowserAttachmentFetchScript,
   extractTextFromBuffer,
   type BrowserAttachmentFetchResult,
-  fetchPublicDocument,
   SHARED_DOCUMENT_HOST_REGEX,
   toDirectDocumentUrl
 } from './document-extractor'
@@ -27,6 +21,7 @@ import type { AiCourseNavigator } from './ai-course-navigator'
 import {
   askRelevanceRanker,
   courseOutlineFrom,
+  composeAssignmentPackage,
   COURSE_WIDE_RANK_DEPTH,
   MAX_RANKING_CALLS_PER_RUN,
   mergeRanked,
@@ -43,13 +38,24 @@ import {
   detectCourseWideScope,
   MAX_COURSE_SPAN_TARGETS,
   createCourseSpanNavPlanner,
+  isAdministrativeSource,
   isThinLectureShell,
   rankCourseSpanNavEntries,
   selectCourseSpanLinks,
+  THIN_LECTURE_CHARS,
   type CourseSpanCoverage,
   unitNumberOf
 } from './course-span'
 import type { PortalScoutLink, PortalScoutSnapshot } from './types'
+import {
+  applyJudgeGuardRails,
+  askGroundingJudge,
+  judgeSourcesFrom,
+  MAX_JUDGE_CALLS_PER_RUN,
+  type GroundingJudge,
+  type JudgeBudget,
+  type JudgeVerdict
+} from './grounding-judge'
 
 export type DirectAttachmentKind = 'rubric' | 'reading' | 'slides' | 'syllabus'
 
@@ -80,7 +86,12 @@ export interface ReactiveGroundingResult {
   tabReloaded?: boolean
   /** The prompt asks about the whole course; `block` spreads lecture/reading material across the term */
   courseWide?: boolean
+  /** The grounding judge's last answer, when one ran (portal/grounding-judge.ts) */
+  judge?: { enough: boolean; lookFor: string[]; reason: string; calls: number; lookups: number; packaged: boolean }
 }
+
+/** Lookup rounds the grounding judge may ask for after the rule-based lookup (each: ≤5 navigator steps). */
+export const MAX_JUDGE_LOOKUPS = 2
 
 export const MAX_TIER1_ATTACHMENTS = 2
 const MAX_TIER2_TARGETS = 2
@@ -203,6 +214,11 @@ const LMS_UI_WORDS = new Set([
   // Discussion / forum widgets ("Subscribe to this thread", "Start a New Thread", "Mark as unread")
   'subscribe', 'subscribed', 'unsubscribe', 'thread', 'threads', 'reply', 'replies', 'flag', 'flagged',
   'unflag', 'mark', 'as', 'this', 'start', 'update', 'post', 'posts', 'topic', 'forum', 'forums',
+  // Sort / filter labels on thread lists ("Most Recent Activity", "Oldest First", "Unanswered")
+  'most', 'recent', 'recently', 'latest', 'newest', 'oldest', 'first', 'last', 'popular', 'unanswered',
+  'answered',
+  // Page furniture ("Attendance More Side", "Side Panel", "Navbar")
+  'side', 'sidebar', 'panel', 'navbar', 'nav', 'widget', 'widgets', 'banner', 'footer', 'header',
   // To-do / checklist widgets ("To Do List", "Checklist")
   'do', 'todo', 'checklist', 'checklists', 'item', 'items',
   'jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april', 'may', 'jun', 'june', 'jul',
@@ -224,6 +240,37 @@ export function uncoveredNumberedCues(cues: string[], savedTitles: string[]): st
     const re = new RegExp(`(?:^|[^a-z0-9])${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s*')}(?![0-9])`, 'i')
     return !titles.some((t) => re.test(t))
   })
+}
+
+/** The work's own instructions (spec, guidelines, rubric): admin by title, yet the material a unit names. */
+const INSTRUCTION_DOC_TITLE_RE = /\b(?:instructions?|guidelines?|rubrics?|assignment\s+sheet|project\s+(?:brief|description|overview))\b/i
+
+/**
+ * Titles of saved material that really covers its unit. Not covering: a short page (an overview
+ * or lecture shell that only lists the unit's items, < THIN_LECTURE_CHARS), and a listing/admin
+ * page named after the unit ("Week 6 To-Do List", "Week 6 Announcements", the syllabus) — so none
+ * stands in for "Week 6 covered", when deciding to look the unit up or when judging whether the
+ * lookup found it. The work's own instructions document for that unit does cover it.
+ */
+export function coveringTitles(
+  snippets: Array<Pick<CourseContextSnippet, 'title' | 'sourceKind' | 'sourceUrl' | 'excerpt'>>
+): string[] {
+  const short = (sn: { sourceKind?: string; excerpt?: string }): boolean =>
+    sn.sourceKind !== 'transcript' && sn.sourceKind !== 'local-file' && (sn.excerpt || '').length < THIN_LECTURE_CHARS
+  return snippets
+    .filter((sn) => !isLowSubstanceSnippet(sn) && !short(sn))
+    .filter((sn) => !isAdministrativeSource(sn) || (sn.sourceKind !== 'syllabus' && INSTRUCTION_DOC_TITLE_RE.test(sn.title)))
+    .map((sn) => sn.title)
+}
+
+/**
+ * Alternating-case text ("AiRLiNE SeAt PriCiNG") is something a person typed for effect — a
+ * classmate's thread title on a discussion page — never the name of course material. Counts
+ * lower→upper flips inside words; ordinary names (iPhone, McDonald's, PowerPoint, LaTeX) stay under.
+ */
+export function isStylizedCasePhrase(phrase: string): boolean {
+  const flips = (phrase.match(/[a-z](?=[A-Z])/g) || []).length
+  return flips >= 4
 }
 
 /** True when every word of a phrase is LMS UI chrome, a month/weekday, or a number. */
@@ -396,6 +443,8 @@ function extractSearchCues(title: string, pageText: string): string[] {
     if (clean.includes(' ') && CUE_NAV_TAIL_REGEX.test(clean)) return
     // Reject phrases built purely from interface words ("Hide Assignment Information", "Due on Dec")
     if (isUiChromePhrase(clean)) return
+    // Reject stylized user text ("AiRLiNE SeAt PriCiNG" — a classmate's thread title on the page)
+    if (isStylizedCasePhrase(clean)) return
     if (seen.has(key) || GENERIC_PHRASE_BLACKLIST.has(key)) return
     seen.add(key)
     cues.push(clean)
@@ -584,6 +633,7 @@ interface ScannedDocOcrContext {
 }
 
 async function fetchAttachmentInTab(
+  browser: GroundingBrowser,
   tabTarget: BrowserTabTarget,
   attachmentUrl: string,
   ocr?: ScannedDocOcrContext
@@ -604,10 +654,10 @@ async function fetchAttachmentInTab(
       // Course files are often served from another domain (cloud storage / CDN signed links, e.g.
       // an LMS's converted-document bucket). The student's session is never sent there: fetch the
       // file directly, and accept it only if it really is a document (see fetchPublicDocument).
-      parsed = await fetchPublicDocument(attachmentUrl, ocr?.signal)
+      parsed = await browser.fetchPublic(attachmentUrl, ocr?.signal)
       if (!parsed.ok) return fail(`document on another site (${attOrigin || 'unknown'}): ${parsed.error || 'not readable'}`)
     } else {
-      const raw = await executeInLockedTab(tabTarget, buildBrowserAttachmentFetchScript(attachmentUrl))
+      const raw = await browser.fetchInTab(tabTarget, attachmentUrl, buildBrowserAttachmentFetchScript(attachmentUrl))
       if (!raw) return fail('empty script result (likely too large for the browser bridge)')
       parsed = JSON.parse(raw) as BrowserAttachmentFetchResult
       if (!parsed.ok) return fail(parsed.error || 'fetch not ok')
@@ -740,21 +790,23 @@ function buildPdfJsExtractPollScript(): string {
 
 /** Extracts a viewed PDF's text through the page's own pdf.js viewer. Bounded to ~14s. */
 async function extractPdfViaViewer(
+  browser: GroundingBrowser,
   tab: BrowserTabTarget,
   documentUrl: string,
   signal: AbortSignal
 ): Promise<{ text: string; reason: string }> {
   let started = ''
   try {
-    started = (await executeInLockedTab(tab, buildPdfJsExtractStartScript(documentUrl))) || ''
+    started = (await browser.act(tab, buildPdfJsExtractStartScript(documentUrl))) || ''
   } catch (err) {
     return { text: '', reason: err instanceof Error ? err.message.slice(0, 120) : 'start failed' }
   }
   if (!started.includes('started')) return { text: '', reason: 'no pdf.js viewer on page' }
   for (let i = 0; i < 14 && !signal.aborted; i++) {
-    await waitMs(1000, signal)
+    await browser.wait(1000, signal)
     try {
-      const raw = await executeInLockedTab(tab, buildPdfJsExtractPollScript())
+      // pdf.js state lives in the page's own scripts: an 'act', not a plain DOM read
+      const raw = await browser.act(tab, buildPdfJsExtractPollScript())
       if (!raw) continue
       const res = JSON.parse(raw) as { status?: string; text?: string; error?: string }
       if (res.status === 'done') return { text: res.text || '', reason: res.text ? '' : 'pdf has no text layer (scanned?)' }
@@ -1047,6 +1099,29 @@ function findBestModuleFolderLink(
   return best ? best.link : null
 }
 
+/** A link to a file or a cloud document (read it as a document; never navigate into it as a page). */
+export function isDocumentLink(href: string): boolean {
+  return ATTACHMENT_EXT_REGEX.test(href) || ATTACHMENT_URL_HINT_REGEX.test(href) || toDirectDocumentUrl(href) !== null
+}
+
+const normalizeCaptureLikeUrl = (u: string): string => (u || '').split('#')[0].replace(/\/+$/, '')
+
+/**
+ * Same item under another label? LMSs list an assignment in several places (its discussion page,
+ * an entry in the content tree) with the type tacked on: "Week 6: … (Discussion)", "… - Quiz".
+ */
+export function isSameItemTitle(a: string, b: string): boolean {
+  const norm = (s: string): string =>
+    s
+      .toLowerCase()
+      .replace(/\s*[([][^)\]]*[)\]]\s*$/g, '')
+      .replace(/\s+[-–—|]\s+(?:discussion|assignment|quiz|dropbox|submission|topic|forum)s?$/i, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+  const x = norm(a)
+  return x.length >= 8 && x === norm(b)
+}
+
 export function selectCueMatchingLinks(
   links: PortalScoutLink[],
   cues: string[],
@@ -1056,7 +1131,9 @@ export function selectCueMatchingLinks(
   store: CourseContextStore,
   limit: number = MAX_TIER2_TARGETS,
   /** Pages being scanned right now: links back to them are navigation, never material */
-  selfUrls: string[] = []
+  selfUrls: string[] = [],
+  /** A saved page that may be opened again (a thin shell for a unit the assignment names) */
+  allowReopen?: (saved: CourseContextSnippet) => boolean
 ): Array<{ link: PortalScoutLink; score: number; kind: CourseContextSourceKind }> {
   const normalizedCues = cues.map((c) => c.toLowerCase().trim()).filter((c) => c.length >= 3)
   const titleTokens = assignmentTitle
@@ -1082,9 +1159,12 @@ export function selectCueMatchingLinks(
     if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
     if (/^(?:home|course\s*home|overview|assignments|quizzes|exams|discussions|announcements|grades|people|modules|content|files)$/i.test(label)) continue
     if (COURSE_INDEX_LINK_REGEX.test(label) && !normalizedCues.includes(label.toLowerCase())) continue
+    // The assignment's own entry in the content tree is the prompt again, not course material
+    if (isSameItemTitle(label, assignmentTitle)) continue
 
-    // Skip already cached URLs so we don't re-fetch them
-    if (store.findBySourceUrl(courseName, rawHref)) continue
+    // Skip already cached URLs so we don't re-fetch them (unless a thin shell must be re-read)
+    const savedPage = store.findBySourceUrl(courseName, rawHref)
+    if (savedPage && !allowReopen?.(savedPage)) continue
 
     const labelLower = label.toLowerCase()
     const hayLower = `${label} ${context}`.toLowerCase()
@@ -1256,14 +1336,6 @@ export function rankInPageNavEntries(
   return scored.sort((a, b) => b.score - a.score).map((s) => s.entry)
 }
 
-function waitMs(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve()
-    const t = setTimeout(resolve, ms)
-    signal.addEventListener('abort', () => { clearTimeout(t); resolve() }, { once: true })
-  })
-}
-
 const MAX_IN_PAGE_NAV_CLICKS = 4
 
 /**
@@ -1271,6 +1343,7 @@ const MAX_IN_PAGE_NAV_CLICKS = 4
  * ones (bounded) and collect the topic links each click reveals. Returns the newly revealed links.
  */
 async function expandInPageNavigation(params: {
+  browser: GroundingBrowser
   tab: BrowserTabTarget
   baselineLinks: PortalScoutLink[]
   cues: string[]
@@ -1287,7 +1360,7 @@ async function expandInPageNavigation(params: {
    */
   prefer?: (entries: InPageNavEntry[]) => Promise<string[] | null>
 }): Promise<PortalScoutLink[]> {
-  const { tab, baselineLinks, cues, assignmentTitle, wantTargets, signal, onLog, rank, prefer } = params
+  const { browser, tab, baselineLinks, cues, assignmentTitle, wantTargets, signal, onLog, rank, prefer } = params
   const maxClicks = params.maxClicks ?? MAX_IN_PAGE_NAV_CLICKS
   const knownHrefs = new Set(baselineLinks.map((l) => l.href.split('#')[0]))
   const clicked = new Set<string>()
@@ -1306,7 +1379,7 @@ async function expandInPageNavigation(params: {
   for (let i = 0; i < maxClicks && !signal.aborted; i++) {
     let entries: InPageNavEntry[] = []
     try {
-      const raw = await executeInLockedTab(tab, buildInPageNavEntriesScript())
+      const raw = await browser.read(tab, buildInPageNavEntriesScript())
       entries = raw ? (JSON.parse(raw) as InPageNavEntry[]) : []
     } catch {
       entries = []
@@ -1334,7 +1407,7 @@ async function expandInPageNavigation(params: {
 
     let clickResult = ''
     try {
-      clickResult = (await executeInLockedTab(tab, buildClickInPageNavEntryScript(pick.text))) || ''
+      clickResult = (await browser.act(tab, buildClickInPageNavEntryScript(pick.text))) || ''
     } catch {
       clickResult = ''
     }
@@ -1344,9 +1417,9 @@ async function expandInPageNavigation(params: {
     // Poll briefly for the topic links this entry reveals (script-rendered, no page load)
     let found = 0
     for (let poll = 0; poll < 6 && !signal.aborted; poll++) {
-      await waitMs(900, signal)
+      await browser.wait(900, signal)
       try {
-        const rawScout = await executeInLockedTab(tab, buildPortalScoutScript())
+        const rawScout = await browser.read(tab, buildPortalScoutScript())
         if (!rawScout) continue
         const snap = JSON.parse(rawScout) as PortalScoutSnapshot
         for (const link of snap.links) {
@@ -1402,6 +1475,32 @@ function selectRevealedTopicLinks(
 }
 
 /**
+ * Should grounding open the course to look up more material (Tier 2)?
+ * Numbered material the assignment names ("Week 6", "Chapter 3") that isn't saved yet always
+ * triggers a lookup — for discussions too, not only deliverables (benchmark W2: a Week 6
+ * discussion was grounded in the syllabus, a Week 2 to-do list and Week 1 because those were
+ * "enough" saved text, and the Week 6 lecture was never read).
+ */
+export function needsCourseLookup(p: {
+  hasCourseUrl: boolean
+  courseSpanShort: boolean
+  hasCues: boolean
+  isDeliverable: boolean
+  savedChars: number
+  savedSources: number
+  fetchedCount: number
+  missingReferenced: number
+}): boolean {
+  if (!p.hasCourseUrl) return false
+  if (p.courseSpanShort) return true
+  if (p.missingReferenced > 0) return true
+  if (!p.hasCues && !p.isDeliverable) return false
+  return p.isDeliverable
+    ? p.savedChars < 1800 || p.savedSources < 2
+    : p.savedChars < 900 || (p.fetchedCount === 0 && p.savedSources === 0)
+}
+
+/**
  * 3-step Reactive Pull-on-Demand Grounding pipeline:
  *  - Zero-LLM triage: stays 100% dormant on self-contained tasks (0 browser hops).
  *  - Tier 1 (0 navigation hops): fetches up to 2 direct same-origin attachments right from `tabTarget`.
@@ -1429,6 +1528,10 @@ export async function gatherReactiveCourseContext(params: {
   aiNavigator?: AiCourseNavigator
   /** Chooses what to open and what to send by meaning (relevance-ranker.ts); omitted = rules only */
   relevanceRanker?: RelevanceRanker
+  /** Where pages are opened and read: the student's Chrome by default; a recorder or offline replay for benchmarks */
+  browser?: GroundingBrowser
+  /** Model check of what was collected: enough? what's missing? what goes to the writer? Omitted = rules only */
+  groundingJudge?: GroundingJudge
 }): Promise<ReactiveGroundingResult> {
   const {
     tabTarget,
@@ -1445,8 +1548,10 @@ export async function gatherReactiveCourseContext(params: {
     onLog,
     readScannedDocument,
     aiNavigator,
-    relevanceRanker
+    relevanceRanker,
+    groundingJudge
   } = params
+  const browser = params.browser ?? liveGroundingBrowser
   // Syllabus + up to 2 readings may need page reading (scans / undecodable fonts) on the free key
   const ocrBudget = { remaining: isDeliverable ? 3 : 2 }
   const ocrFor = (title: string): ScannedDocOcrContext | undefined =>
@@ -1504,6 +1609,48 @@ export async function gatherReactiveCourseContext(params: {
   let fetchedCount = 0
   let tabReloaded = false
 
+  // Grounding judge (grounding-judge.ts): reads the prompt and every saved source, says whether that is
+  // enough, what is missing, and what the writer should get. Bounded calls; null answers keep the rules.
+  const judgeBudget: JudgeBudget = { remaining: groundingJudge ? MAX_JUDGE_CALLS_PER_RUN : 0 }
+  let judgeVerdict: JudgeVerdict | null = null
+  let judgeSawIds = new Set<string>()
+  let judgeCalls = 0
+  let judgeLookups = 0
+  // Sources the judge's own lookups found (it asked for them by name)
+  const judgeFoundIds = new Set<string>()
+  const isSelfSource = (s: Pick<CourseContextSnippet, 'title' | 'sourceUrl'>): boolean =>
+    isSameItemTitle(s.title, assignmentTitle) ||
+    Boolean(s.sourceUrl && pageUrl && normalizeCaptureLikeUrl(s.sourceUrl) === normalizeCaptureLikeUrl(pageUrl))
+  const askJudge = async (): Promise<JudgeVerdict | null> => {
+    const saved = savedSources().filter((s) => !isSelfSource(s))
+    const v = await askGroundingJudge(
+      groundingJudge,
+      {
+        assignmentTitle,
+        prompt: pageText,
+        courseWide,
+        isDeliverable: Boolean(isDeliverable),
+        courseOutline: courseOutlineFrom(saved),
+        sources: judgeSourcesFrom(saved),
+        signal
+      },
+      judgeBudget,
+      onLog
+    )
+    if (!v) return null
+    judgeCalls++
+    judgeVerdict = v
+    judgeSawIds = new Set(saved.map((s) => s.id))
+    const titleOf = (id: string): string => saved.find((s) => s.id === id)?.title.slice(0, 40) || id
+    onLog?.(
+      'info',
+      `[Judge] ${v.enough ? 'Enough' : 'Not enough'} (${saved.length} saved) — use: ${v.use.map((id) => `"${titleOf(id)}"`).join(', ') || 'none'}${
+        v.lookFor.length ? ` | missing: ${v.lookFor.map((x) => `"${x}"`).join(', ')}` : ''
+      }${v.reason ? ` — ${v.reason}` : ''}`
+    )
+    return v
+  }
+
   // Tier 1 (0 navigation hops): fetch up to 2 direct same-origin attachments from the current tab
   const tier1Targets = need.directAttachments.slice(0, MAX_TIER1_ATTACHMENTS)
   for (const att of tier1Targets) {
@@ -1511,7 +1658,7 @@ export async function gatherReactiveCourseContext(params: {
     if (store.findBySourceUrl(courseName, att.url)) {
       continue
     }
-    const fetched = await fetchAttachmentInTab(tabTarget, att.url, ocrFor(att.label))
+    const fetched = await fetchAttachmentInTab(browser, tabTarget, att.url, ocrFor(att.label))
     if (fetched && fetched.text.length >= 100) {
       store.upsertSnippet({
         courseName,
@@ -1541,13 +1688,11 @@ export async function gatherReactiveCourseContext(params: {
 
   // The assignment may point at specific numbered material ("review the Week 16 slides"). Material
   // cached for other weeks (or the syllabus) must not stand in for it: look it up if it's missing.
-  const missingReferenced = uncoveredNumberedCues(
-    need.cues,
-    store
-      .listForCourse(courseName)
-      .filter((sn) => !isLowSubstanceSnippet(sn))
-      .map((sn) => sn.title)
-  )
+  // A thin lecture page (title + a link to its slides) doesn't cover its unit: the deck it links does.
+  const missingReferenced = uncoveredNumberedCues(need.cues, coveringTitles(store.listForCourse(courseName)))
+  // Saved thin shells for the units the assignment names may be opened again to read their deck
+  const reopenForMissingUnit = (saved: CourseContextSnippet): boolean =>
+    isThinLectureShell(saved) && uncoveredNumberedCues(missingReferenced, [saved.title]).length < missingReferenced.length
 
   // Whole-course prompt: the syllabus and to-do lists are not enough — it needs lecture/reading
   // content from several units of the term (portal/course-span.ts).
@@ -1561,12 +1706,26 @@ export async function gatherReactiveCourseContext(params: {
   // in for the whole course, so require >= 2 substantive sources before skipping the course lookup.
   const needsTier2 =
     !signal.aborted &&
-    hasCourseUrl &&
-    (courseSpanShort ||
-      ((need.cues.length > 0 || Boolean(isDeliverable)) &&
-        (isDeliverable
-          ? afterTier1.block.length < 1800 || afterTier1.sources.length < 2 || missingReferenced.length > 0
-          : afterTier1.block.length < 900 || (fetchedCount === 0 && afterTier1.sources.length === 0))))
+    needsCourseLookup({
+      hasCourseUrl,
+      courseSpanShort,
+      hasCues: need.cues.length > 0,
+      isDeliverable: Boolean(isDeliverable),
+      savedChars: afterTier1.block.length,
+      savedSources: afterTier1.sources.length,
+      fetchedCount,
+      missingReferenced: missingReferenced.length
+    })
+
+  // The rules found no reason to look anything up: let the judge check that against the prompt itself
+  let judgeForcedLookup = false
+  if (groundingJudge && hasCourseUrl && !needsTier2 && !(span && !courseSpanShort) && !signal.aborted) {
+    const v = await askJudge()
+    if (v && !v.enough && v.lookFor.length > 0 && aiNavigator) {
+      judgeForcedLookup = true
+      onLog?.('info', `[Judge] Saved material isn't enough for this prompt — looking up ${v.lookFor.map((x) => `"${x}"`).join(', ')}`)
+    }
+  }
 
   if (span) {
     onLog?.(
@@ -1591,7 +1750,7 @@ export async function gatherReactiveCourseContext(params: {
   }
 
   // Tier 2 (targeted 1-2 hop lookup in a temporary tab; assignment tab stays untouched)
-  if (needsTier2 && courseUrl) {
+  if ((needsTier2 || judgeForcedLookup) && courseUrl) {
     const tier2Limit = courseSpanShort
       ? MAX_COURSE_SPAN_TARGETS
       : isDeliverable
@@ -1602,14 +1761,14 @@ export async function gatherReactiveCourseContext(params: {
     // it links is the week's real material (course-span.ts THIN_LECTURE_CHARS)
     const isCached = (href: string): boolean => {
       const saved = store.findBySourceUrl(courseName, href)
-      return Boolean(saved) && !(courseSpanShort && saved && isThinLectureShell(saved))
+      return Boolean(saved) && !(saved && ((courseSpanShort && isThinLectureShell(saved)) || reopenForMissingUnit(saved)))
     }
     // Course-wide prompts pick lecture/reading pages spread across uncovered units; others match cues
     type Tier2Target = { link: PortalScoutLink; score: number; kind: CourseContextSourceKind }
     const selectTargets = (links: PortalScoutLink[], fromUrl: string, selfUrls: string[], limit: number): Tier2Target[] =>
       courseSpanShort
         ? selectCourseSpanLinks({ links, pageUrl: fromUrl, coveredUnits, isCached, limit, selfUrls })
-        : selectCueMatchingLinks(links, need.cues, assignmentTitle, pageUrl, courseName, store, limit, selfUrls)
+        : selectCueMatchingLinks(links, need.cues, assignmentTitle, pageUrl, courseName, store, limit, selfUrls, reopenForMissingUnit)
     // Wider pool of rule-approved material links seen on the way, for the ranker's final pick: cue
     // matches plus content links that share no words with the prompt (rules would never pick those).
     const linkPool = new Map<string, Tier2Target>()
@@ -1619,7 +1778,10 @@ export async function gatherReactiveCourseContext(params: {
         if (!linkPool.has(key)) linkPool.set(key, t)
       }
     }
-    const pickTargets = (links: PortalScoutLink[], fromUrl: string, selfUrls: string[] = []): Tier2Target[] => {
+    const pickTargets = (links: PortalScoutLink[], fromUrl: string, selfUrlsIn: string[] = []): Tier2Target[] => {
+      // The course home (the course-title link in every page's header) is navigation, never material:
+      // it matched the course name in the prompt and took one of the two lookup slots (ECON 320 capture)
+      const selfUrls = courseUrl ? [...selfUrlsIn, courseUrl] : selfUrlsIn
       if (rankBudget.remaining > 0) {
         addToPool(selectTargets(links, fromUrl, selfUrls, MAX_RANKED_LINK_POOL))
         if (!courseSpanShort) {
@@ -1674,11 +1836,11 @@ export async function gatherReactiveCourseContext(params: {
         'info',
         `[Grounding] Tier 2 targeted lookup on ${redactUrlForTrace(courseUrl)} (max ${tier2Limit} items)`
       )
-      tempTab = await openNewBrowserTab(tabTarget, courseUrl, signal, 12_000)
+      tempTab = await browser.open(tabTarget, courseUrl, signal, 12_000)
       if (tempTab && !signal.aborted) {
         let scout: PortalScoutSnapshot | null = null
         try {
-          const rawScout = await executeInLockedTab(tempTab, buildPortalScoutScript())
+          const rawScout = await browser.read(tempTab, buildPortalScoutScript())
           if (rawScout) scout = JSON.parse(rawScout) as PortalScoutSnapshot
         } catch {
           scout = null
@@ -1697,12 +1859,12 @@ export async function gatherReactiveCourseContext(params: {
                 'info',
                 `[Grounding] Tier 2 opening index "${indexLink.text}" (${redactUrlForTrace(indexLink.href)})`
               )
-              const navTab = await navigateBrowserTabAndWait(tempTab, indexLink.href, signal, 10_000)
+              const navTab = await browser.navigate(tempTab, indexLink.href, signal, 10_000)
               if (navTab && !signal.aborted) {
                 tempTab = navTab
                 let indexScout: PortalScoutSnapshot | null = null
                 try {
-                  const rawIndexScout = await executeInLockedTab(tempTab, buildPortalScoutScript())
+                  const rawIndexScout = await browser.read(tempTab, buildPortalScoutScript())
                   if (rawIndexScout) {
                     const parsedIndex = JSON.parse(rawIndexScout) as PortalScoutSnapshot
                     if (!parsedIndex.hasPasswordInput) {
@@ -1727,6 +1889,7 @@ export async function gatherReactiveCourseContext(params: {
                   // spread across the term (bounded clicks) and take the lecture/reading in each.
                   const tocUrl = tempTab.url || indexLink.href
                   const revealed = await expandInPageNavigation({
+                    browser,
                     tab: tempTab,
                     baselineLinks: indexScout.links,
                     cues: need.cues,
@@ -1743,6 +1906,7 @@ export async function gatherReactiveCourseContext(params: {
                   if (revealed.length > 0) chosen = pickTargets(revealed, tocUrl)
                 } else if (chosen.length === 0 && indexScout && !signal.aborted && tempTab) {
                   const revealed = await expandInPageNavigation({
+                    browser,
                     tab: tempTab,
                     baselineLinks: indexScout.links,
                     cues: need.cues,
@@ -1783,7 +1947,8 @@ export async function gatherReactiveCourseContext(params: {
                 // lecture/reading inside each (one navigation per folder, never a crawl).
                 if (courseSpanShort && chosen.length < tier2Limit && indexScout && !signal.aborted && tempTab) {
                   const folderEntries = indexScout.links
-                    .filter((l) => /^https?:\/\//i.test(l.href || '') && !isCached(l.href))
+                    // A document link ("Week 11 slides" → Google Slides, a PDF) is material, not a folder
+                    .filter((l) => /^https?:\/\//i.test(l.href || '') && !isCached(l.href) && !isDocumentLink(l.href))
                     .map((l) => ({ ...l, text: (l.text || '').trim() }))
                   const haveUnits = new Set<number>([...coveredUnits])
                   for (const c of chosen) {
@@ -1795,11 +1960,11 @@ export async function gatherReactiveCourseContext(params: {
                   for (const folder of folders) {
                     if (signal.aborted || !tempTab) break
                     onLog?.('info', `[Grounding] Tier 2 opening unit folder "${folder.text}" (${redactUrlForTrace(folder.href)})`)
-                    const folderTab = await navigateBrowserTabAndWait(tempTab, folder.href, signal, 10_000)
+                    const folderTab = await browser.navigate(tempTab, folder.href, signal, 10_000)
                     if (!folderTab || signal.aborted) continue
                     tempTab = folderTab
                     try {
-                      const rawFolderScout = await executeInLockedTab(tempTab, buildPortalScoutScript())
+                      const rawFolderScout = await browser.read(tempTab, buildPortalScoutScript())
                       if (!rawFolderScout) continue
                       const folderScout = JSON.parse(rawFolderScout) as PortalScoutSnapshot
                       if (folderScout.hasPasswordInput) continue
@@ -1837,11 +2002,11 @@ export async function gatherReactiveCourseContext(params: {
                       'info',
                       `[Grounding] Tier 2 opening module folder "${folderLink.text}" (${redactUrlForTrace(folderLink.href)})`
                     )
-                    const folderTab = await navigateBrowserTabAndWait(tempTab, folderLink.href, signal, 10_000)
+                    const folderTab = await browser.navigate(tempTab, folderLink.href, signal, 10_000)
                     if (folderTab && !signal.aborted) {
                       tempTab = folderTab
                       try {
-                        const rawFolderScout = await executeInLockedTab(tempTab, buildPortalScoutScript())
+                        const rawFolderScout = await browser.read(tempTab, buildPortalScoutScript())
                         if (rawFolderScout) {
                           const folderScout = JSON.parse(rawFolderScout) as PortalScoutSnapshot
                           if (!folderScout.hasPasswordInput) {
@@ -1879,10 +2044,17 @@ export async function gatherReactiveCourseContext(params: {
           // Read one chosen material page/file and cache it if it holds real course content
           const extractTarget = async (target: { link: PortalScoutLink; kind: CourseContextSourceKind }): Promise<void> => {
             if (signal.aborted || !tempTab) return
+            // Every path (rules, ranker, course-span folders, AI navigator) ends here: the assignment's
+            // own entry or page is the prompt again, never course material
+            if (isSameItemTitle(target.link.text || '', assignmentTitle) || normalizeCaptureLikeUrl(target.link.href) === normalizeCaptureLikeUrl(pageUrl)) {
+              onLog?.('info', `[Grounding] Tier 2 skipped "${(target.link.text || '').slice(0, 60)}": it is this assignment's own page`)
+              return
+            }
 
             // Try direct sync XHR first if it looks like a downloadable file on the same origin
-            if (ATTACHMENT_EXT_REGEX.test(target.link.href) || ATTACHMENT_URL_HINT_REGEX.test(target.link.href)) {
-              const directFile = await fetchAttachmentInTab(tempTab, target.link.href, ocrFor(target.link.text))
+            // Files and cloud documents (Google Slides/Docs share links) are read as files, never browsed
+            if (isDocumentLink(target.link.href)) {
+              const directFile = await fetchAttachmentInTab(browser, tempTab, target.link.href, ocrFor(target.link.text))
               if (directFile && directFile.text.length >= 100) {
                 store.upsertSnippet({
                   courseName,
@@ -1901,12 +2073,12 @@ export async function gatherReactiveCourseContext(params: {
             }
 
             // Otherwise navigate temporary tab to the target page and extract readable content or transcript
-            const visited = await navigateBrowserTabAndWait(tempTab, target.link.href, signal, 10_000)
+            const visited = await browser.navigate(tempTab, target.link.href, signal, 10_000)
             if (!visited || signal.aborted) return
             tempTab = visited
 
             try {
-              const rawPage = await executeInLockedTab(tempTab, buildMaterialPageExtractorScript())
+              const rawPage = await browser.read(tempTab, buildMaterialPageExtractorScript())
               if (!rawPage) return
               const pageData = JSON.parse(rawPage) as {
                 documentUrl?: string
@@ -1934,14 +2106,14 @@ export async function gatherReactiveCourseContext(params: {
 
               // A file viewer (pdf.js / LMS previewer) wraps the real document: fetch the file itself
               if (pageData.documentUrl) {
-                const viewedFile = await fetchAttachmentInTab(tempTab, pageData.documentUrl, ocrFor(target.link.text))
+                const viewedFile = await fetchAttachmentInTab(browser, tempTab, pageData.documentUrl, ocrFor(target.link.text))
                 if (viewedFile && viewedFile.text.length >= 100) {
                   extractedText = viewedFile.text
                   extractedFrom = pageData.documentUrl
                   if (/\.pptx?(?:$|[?#])/i.test(pageData.documentUrl)) finalKind = 'slides'
                 } else {
                   const fetchFailure = lastAttachmentFetchFailure || 'too little text'
-                  const viaViewer = await extractPdfViaViewer(tempTab, pageData.documentUrl, signal)
+                  const viaViewer = await extractPdfViaViewer(browser, tempTab, pageData.documentUrl, signal)
                   if (viaViewer.text.length >= 100) {
                     extractedText = viaViewer.text
                     extractedFrom = pageData.documentUrl
@@ -1966,7 +2138,7 @@ export async function gatherReactiveCourseContext(params: {
                 pageData.downloadHref &&
                 (!pageData.bodyText || pageData.bodyText.length < 300)
               ) {
-                const embeddedFile = await fetchAttachmentInTab(tempTab, pageData.downloadHref, ocrFor(target.link.text))
+                const embeddedFile = await fetchAttachmentInTab(browser, tempTab, pageData.downloadHref, ocrFor(target.link.text))
                 if (embeddedFile && embeddedFile.text.length >= 100) {
                   extractedText = embeddedFile.text
                 }
@@ -1979,7 +2151,7 @@ export async function gatherReactiveCourseContext(params: {
                 pageData.iframeSrc &&
                 (!pageData.bodyText || pageData.bodyText.length < 300)
               ) {
-                const framedFile = await fetchAttachmentInTab(tempTab, pageData.iframeSrc, ocrFor(target.link.text))
+                const framedFile = await fetchAttachmentInTab(browser, tempTab, pageData.iframeSrc, ocrFor(target.link.text))
                 if (framedFile && framedFile.text.length >= 100) {
                   extractedText = framedFile.text
                 }
@@ -1993,6 +2165,10 @@ export async function gatherReactiveCourseContext(params: {
               if (!extractedText && !viewerShellOnly && pageData.bodyText && pageData.bodyText.length >= 260) {
                 extractedText = pageData.bodyText
               }
+
+              // A "Lecture Video and Slides" label guessed 'transcript'; only a transcript actually
+              // read makes it one — page text around the player is a reading (and may be a thin shell)
+              if (finalKind === 'transcript' && extractedText !== pageData.transcriptText) finalKind = 'reading'
 
               if (extractedText && !looksLikeAuthOrErrorPage(extractedText)) {
                 const snippetTitle = (target.link.text || pageData.title || 'Course Material').slice(0, 120)
@@ -2031,7 +2207,7 @@ export async function gatherReactiveCourseContext(params: {
               linkedDocSeen.add(doc.href)
               linkedDocsTried++
               const label = linkedDocTitle(doc.text, doc.parentTitle)
-              const got = await fetchAttachmentInTab(tempTab, doc.href, ocrFor(label))
+              const got = await fetchAttachmentInTab(browser, tempTab, doc.href, ocrFor(label))
               if (got && got.text.length >= 100) {
                 const kind = classifyAttachmentKind(label, doc.href, '')
                 store.upsertSnippet({ courseName, title: label, sourceKind: kind, sourceUrl: doc.href, excerpt: got.text })
@@ -2094,14 +2270,9 @@ export async function gatherReactiveCourseContext(params: {
           // layout didn't match our patterns — let the AI navigator find the materials (read-only,
           // bounded) instead of silently writing the deliverable without the course.
           // Success means finding what the assignment refers to, not just "something got saved":
-          // if it named numbered material ("Week 16") that is still missing, keep looking.
-          const stillMissing = uncoveredNumberedCues(
-            missingReferenced,
-            store
-              .listForCourse(courseName)
-              .filter((sn) => !isLowSubstanceSnippet(sn))
-              .map((sn) => sn.title)
-          )
+          // if it named numbered material ("Week 16") that is still missing, keep looking. A thin
+          // overview page read for that unit (it only lists the unit's items) doesn't count.
+          const stillMissing = uncoveredNumberedCues(missingReferenced, coveringTitles(store.listForCourse(courseName)))
           if (
             (fetchedCount === fetchedBeforeTargets || stillMissing.length > 0) &&
             aiNavigator &&
@@ -2114,14 +2285,16 @@ export async function gatherReactiveCourseContext(params: {
                 ? '[Grounding] Rule-based lookup found no readable course material — asking the AI navigator (read-only, max 5 steps)'
                 : `[Grounding] Rule-based lookup didn't find ${stillMissing.join(', ')} — asking the AI navigator (read-only, max 5 steps)`
             )
-            const home = await navigateBrowserTabAndWait(tempTab, courseUrl, signal, 12_000)
+            const home = await browser.navigate(tempTab, courseUrl, signal, 12_000)
             if (home && !signal.aborted) {
               tempTab = home
               const navTargets = await aiNavigator({
                 browser: {
-                  execute: (js) => executeInLockedTab(tempTab as BrowserTabTarget, js),
+                  execute: (js) => browser.read(tempTab as BrowserTabTarget, js),
+                  act: (js) => browser.act(tempTab as BrowserTabTarget, js),
+                  wait: (ms, s) => browser.wait(ms, s),
                   navigate: async (url) => {
-                    const moved = await navigateBrowserTabAndWait(tempTab as BrowserTabTarget, url, signal, 10_000)
+                    const moved = await browser.navigate(tempTab as BrowserTabTarget, url, signal, 10_000)
                     if (moved) tempTab = moved
                     return Boolean(moved)
                   }
@@ -2130,10 +2303,8 @@ export async function gatherReactiveCourseContext(params: {
                 assignmentTitle,
                 courseName,
                 cues: need.cues,
-                alreadyHave: store
-                  .listForCourse(courseName)
-                  .filter((sn) => !isLowSubstanceSnippet(sn))
-                  .map((sn) => sn.title),
+                // Thin overview pages are left out so the navigator goes inside them for the real item
+                alreadyHave: coveringTitles(store.listForCourse(courseName)),
                 maxTargets: tier2Limit,
                 signal,
                 onLog
@@ -2149,6 +2320,92 @@ export async function gatherReactiveCourseContext(params: {
               await readLinkedDocs()
             }
           }
+          // Judge loop: is what we have enough for THIS prompt? If not, the navigator looks for exactly
+          // what the judge names (read-only, bounded), and the judge checks again.
+          if (groundingJudge && !signal.aborted && tempTab) {
+            // One bounded navigator run for named material; returns what it opened and read
+            const lookUp = async (lookingFor: string[], maxTargets: number): Promise<void> => {
+              if (!aiNavigator || !tempTab || signal.aborted) return
+              const home = await browser.navigate(tempTab, courseUrl, signal, 12_000)
+              if (!home || signal.aborted) return
+              tempTab = home
+              const found = await aiNavigator({
+                browser: {
+                  execute: (js) => browser.read(tempTab as BrowserTabTarget, js),
+                  act: (js) => browser.act(tempTab as BrowserTabTarget, js),
+                  wait: (ms, s) => browser.wait(ms, s),
+                  navigate: async (url) => {
+                    const moved = await browser.navigate(tempTab as BrowserTabTarget, url, signal, 10_000)
+                    if (moved) tempTab = moved
+                    return Boolean(moved)
+                  }
+                },
+                courseUrl,
+                assignmentTitle,
+                courseName,
+                cues: need.cues,
+                lookingFor,
+                alreadyHave: savedSources().map((s) => s.title),
+                maxTargets,
+                signal,
+                onLog
+              }).catch((err: unknown) => {
+                onLog?.('warn', `[Judge] Lookup failed: ${err instanceof Error ? err.message.slice(0, 140) : String(err)}`)
+                return [] as PortalScoutLink[]
+              })
+              for (const link of found) {
+                if (signal.aborted || !tempTab) break
+                if (store.findBySourceUrl(courseName, link.href)) continue
+                await extractTarget({ link, kind: classifyAttachmentKind(link.text, link.href, link.context || '') })
+              }
+              await readLinkedDocs()
+            }
+
+            // A project/paper draws on the course's units: the judge needs the syllabus's week-by-week
+            // outline to name the right ones (live ECON 320 final project: without it, it asked for the
+            // project-workshop weeks, which hold no content). Read it first: a "syllabus" link on the
+            // course home, else the navigator looks for it.
+            // Only a syllabus with a real outline counts (live: the home page's "Syllabus" link opened a
+            // 268-char stub; the real 14k-char syllabus sat in the content tree)
+            const hasSyllabus = (): boolean =>
+              savedSources().some(
+                (s) => (s.sourceKind === 'syllabus' || /\bsyllabus\b/i.test(s.title)) && (s.excerpt.length >= THIN_LECTURE_CHARS || courseOutlineFrom([s]).length > 0)
+              )
+            if (isDeliverable && !hasSyllabus() && tempTab) {
+              onLog?.('info', '[Judge] Reading the syllabus first, so the check knows the course\'s weeks')
+              const home = await browser.navigate(tempTab, courseUrl, signal, 12_000)
+              if (home && !signal.aborted) {
+                tempTab = home
+                let homeLinks: PortalScoutLink[] = []
+                try {
+                  homeLinks = (JSON.parse(await browser.read(tempTab, buildPortalScoutScript())) as PortalScoutSnapshot).links || []
+                } catch {
+                  homeLinks = []
+                }
+                const link = homeLinks.find((l) => /\bsyllabus\b/i.test(l.text || '') && /^https?:\/\//i.test(l.href || ''))
+                if (link) await extractTarget({ link, kind: 'syllabus' })
+              }
+              if (!hasSyllabus()) await lookUp(['Course syllabus'], 1)
+              if (!hasSyllabus()) onLog?.('info', '[Judge] No syllabus found — the check works without the course outline')
+            }
+
+            for (let round = 0; round <= MAX_JUDGE_LOOKUPS && !signal.aborted && tempTab; round++) {
+              const stale = !judgeVerdict || savedSources().some((s) => !judgeSawIds.has(s.id))
+              const v = stale ? await askJudge() : judgeVerdict
+              if (!v || v.enough || v.lookFor.length === 0 || !aiNavigator || round === MAX_JUDGE_LOOKUPS) break
+              const before = fetchedCount
+              const haveBefore = new Set(savedSources().map((s) => s.id))
+              judgeLookups++
+              onLog?.('info', `[Judge] Looking for ${v.lookFor.map((x) => `"${x}"`).join(', ')} (round ${round + 1}, read-only, max 5 steps)`)
+              await lookUp(v.lookFor, tier2Limit)
+              for (const s of savedSources()) if (!haveBefore.has(s.id)) judgeFoundIds.add(s.id)
+              if (fetchedCount === before) {
+                onLog?.('info', '[Judge] That lookup found nothing new — stopping')
+                break
+              }
+            }
+          }
+
           if (fetchedCount === fetchedBeforeTargets && !signal.aborted) {
             onLog?.(
               'warn',
@@ -2165,16 +2422,44 @@ export async function gatherReactiveCourseContext(params: {
         tempTab &&
         (tempTab.tabId !== tabTarget.tabId || tempTab.windowId !== tabTarget.windowId)
       ) {
-        await closeBrowserTab(tempTab).catch(() => undefined)
+        await browser.close(tempTab).catch(() => undefined)
       } else if (tempTab && pageUrl && !signal.aborted) {
         // Single-tab browser fallback (e.g. mock-browser): restore the assignment page cleanly
-        await navigateBrowserTabAndWait(tabTarget, pageUrl, signal, 8000).catch(() => undefined)
+        await browser.navigate(tabTarget, pageUrl, signal, 8000).catch(() => undefined)
         tabReloaded = true
       }
     }
   }
 
+  // The judge's package (with the rules as guard rails) replaces the ranker's when it answered
+  let judgedContext: { block: string; sources: Array<{ title: string; sourceKind: string }> } | null = null
+  if (groundingJudge && !signal.aborted) {
+    if (!judgeVerdict || savedSources().some((s) => !judgeSawIds.has(s.id))) await askJudge()
+    const verdict = judgeVerdict as JudgeVerdict | null
+    if (verdict) {
+      const saved = savedSources()
+      // Material saved after the judge's last look was found for what it asked for: keep it
+      const fresh = saved.filter((s) => !judgeSawIds.has(s.id)).map((s) => s.id)
+      // Still "not enough" after looking: real content it asked for and got is kept, never dropped
+      // (live ECON 320 final project: round 2 found the Week 1 deck, the last answer left it out)
+      const requested = verdict.enough
+        ? []
+        : saved.filter((s) => judgeFoundIds.has(s.id) && !isAdministrativeSource(s) && !isThinLectureShell(s)).map((s) => s.id)
+      const namedUnits = courseWide ? [] : uncoveredNumberedCues(need.cues, [])
+      const namedUnitSources = namedUnits.length
+        ? saved.filter((s) => uncoveredNumberedCues(namedUnits, coveringTitles([s])).length < namedUnits.length)
+        : []
+      const chosen = applyJudgeGuardRails({ useIds: [...verdict.use, ...fresh, ...requested], saved, isSelf: isSelfSource, namedUnitSources, courseWide })
+      if (chosen) {
+        onLog?.('info', `[Judge] Sources for the writer (${chosen.length} of ${saved.length} saved): ${chosen.map((s) => `"${s.title.slice(0, 50)}"`).join(', ')}`)
+        judgedContext = store.contextFromSnippets(courseName, orderChosenPackage(chosen, saved, courseWide), 8500, courseWide)
+      }
+    }
+  }
+  const finalVerdict = judgeVerdict as JudgeVerdict | null
+
   const finalContext =
+    judgedContext ??
     (await choosePackageByMeaning({
       ranker: relevanceRanker,
       budget: rankBudget,
@@ -2194,7 +2479,10 @@ export async function gatherReactiveCourseContext(params: {
     ...finalContext,
     fetchedCount,
     tabReloaded,
-    courseWide
+    courseWide,
+    judge: finalVerdict
+      ? { enough: finalVerdict.enough, lookFor: finalVerdict.lookFor, reason: finalVerdict.reason, calls: judgeCalls, lookups: judgeLookups, packaged: Boolean(judgedContext) }
+      : undefined
   }
 }
 
@@ -2202,6 +2490,13 @@ export async function gatherReactiveCourseContext(params: {
  * Which saved sources reach the writer, chosen by meaning (relevance-ranker.ts). Null = keep the rule
  * selection (no ranker, nothing to choose between, or the call failed).
  */
+/** Words every course page shares: they say nothing about which lecture fits an assignment. */
+const GENERIC_PACKAGE_WORDS = new Set([
+  'course', 'class', 'students', 'student', 'week', 'weeks', 'lecture', 'slides', 'video', 'reading', 'readings',
+  'assignment', 'assignments', 'project', 'final', 'presentation', 'include', 'should', 'would', 'their',
+  'about', 'there', 'these', 'those', 'which', 'where', 'please', 'complete', 'submit', 'points', 'grade'
+])
+
 async function choosePackageByMeaning(p: {
   ranker?: RelevanceRanker
   budget: RankingBudget
@@ -2218,6 +2513,7 @@ async function choosePackageByMeaning(p: {
   const pool = packageCandidates(p.saved, p.courseWide)
   if (pool.length < 2) return null
   const want = p.courseWide ? 5 : 4
+  const rankDepth = Math.min(pool.length, COURSE_WIDE_RANK_DEPTH)
   const choice = await askRelevanceRanker(
     p.ranker,
     {
@@ -2227,7 +2523,7 @@ async function choosePackageByMeaning(p: {
       courseWide: p.courseWide,
       courseOutline: courseOutlineFrom(p.saved),
       candidates: pool.map(packageCandidateView),
-      want: p.courseWide ? Math.min(pool.length, COURSE_WIDE_RANK_DEPTH) : want,
+      want: rankDepth,
       signal: p.signal
     },
     p.budget,
@@ -2237,9 +2533,28 @@ async function choosePackageByMeaning(p: {
   const byId = new Map(pool.map((s) => [s.id, s] as const))
   const ranked = mergeRanked<CourseContextSnippet>([], byId, choice.ids, pool.length, false)
   // Whole-course: best from each part of the term first, then the model's order
+  // Single assignment: its instructions plus the course content it should apply. Content the model
+  // didn't rank is matched against the instructions' own text (the task page may be only a to-do
+  // list; the topics live in the instructions document).
+  const frameText = ranked
+    .filter((s) => isAdministrativeSource(s))
+    .slice(0, 2)
+    .map((s) => s.excerpt.slice(0, 4000))
+    .join(' ')
+  const promptTerms = new Set(
+    (`${p.assignmentTitle} ${p.pageText.slice(0, 3000)} ${frameText}`.toLowerCase().match(/[a-z]{5,}/g) || []).filter(
+      (w) => !GENERIC_PACKAGE_WORDS.has(w)
+    )
+  )
+  const overlap = (s: CourseContextSnippet): number => {
+    const words = new Set(`${s.title} ${s.excerpt.slice(0, 3000)}`.toLowerCase().match(/[a-z]{5,}/g) || [])
+    let n = 0
+    for (const w of promptTerms) if (words.has(w)) n++
+    return n
+  }
   const chosen = p.courseWide
     ? spreadAcrossTerm(ranked, pool, (s) => unitNumberOf(s.title), want, (s) => s.excerpt.length)
-    : ranked.slice(0, want)
+    : composeAssignmentPackage(ranked, pool, want, (s) => isAdministrativeSource(s), overlap)
   if (chosen.length === 0) return null
   const ordered = orderChosenPackage(chosen, p.saved, p.courseWide)
   p.onLog?.(

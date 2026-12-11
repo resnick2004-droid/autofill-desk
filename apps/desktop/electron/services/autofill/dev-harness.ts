@@ -152,6 +152,71 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         return sendJson(200, { ok: true, result })
       }
 
+      // Roadmap M3: copy-paste baseline on the app's own key (dev builds only)
+      if (req.method === 'POST' && urlPath === '/bench/baseline') {
+        const payload = await readJsonBody<{ prompt?: string; taskRole?: 'solve-turbo' | 'deliverable' }>(req)
+        if (!payload.prompt || !payload.prompt.trim()) return sendJson(400, { ok: false, error: 'prompt is required' })
+        return sendJson(200, await autofill.runBenchmarkBaseline({ prompt: payload.prompt, taskRole: payload.taskRole }))
+      }
+
+      if (req.method === 'POST' && urlPath === '/bench/item') {
+        const payload = await readJsonBody<{ id?: string; title?: string; course?: string; url?: string; itemType?: string; remove?: boolean }>(req)
+        if (!payload.id) return sendJson(400, { ok: false, error: 'id is required' })
+        if (!/^bench_/i.test(payload.id)) return sendJson(400, { ok: false, error: 'only bench_ items can be added or removed here' })
+        if (payload.remove) {
+          autofill.removeMissionItems([payload.id])
+          return sendJson(200, { ok: true, removed: payload.id })
+        }
+        if (!payload.title || !payload.course || !payload.url) return sendJson(400, { ok: false, error: 'title, course and url are required' })
+        try {
+          autofill.addBenchmarkItem({ id: payload.id, title: payload.title, course: payload.course, url: payload.url, itemType: payload.itemType })
+          return sendJson(200, { ok: true, added: payload.id })
+        } catch (err) {
+          return sendJson(400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        }
+      }
+
+      if (req.method === 'POST' && urlPath === '/bench/research') {
+        const payload = await readJsonBody<{ assignmentTitle?: string; instructions?: string; course?: string }>(req)
+        if (!payload.instructions || !payload.instructions.trim()) return sendJson(400, { ok: false, error: 'instructions are required' })
+        return sendJson(
+          200,
+          await autofill.runResearchProbe({
+            assignmentTitle: payload.assignmentTitle || 'Assignment',
+            instructions: payload.instructions,
+            course: payload.course
+          })
+        )
+      }
+
+      // Course grounding benchmark: capture a course (live, read-only) or replay it offline
+      if (req.method === 'POST' && urlPath === '/bench/course') {
+        const payload = await readJsonBody<{
+          mode?: 'capture' | 'replay'
+          course?: string
+          assignments?: Array<{ id: string; title: string; url: string; itemType?: string; isDeliverable?: boolean }>
+          ai?: boolean
+          judge?: boolean
+          ids?: string[]
+          sequential?: boolean
+        }>(req)
+        if (payload.mode !== 'capture' && payload.mode !== 'replay') return sendJson(400, { ok: false, error: 'mode must be capture or replay' })
+        if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
+        const assignments = (payload.assignments || [])
+          .filter((a) => a && a.id && a.title && /^https:\/\//i.test(a.url || ''))
+          .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable) }))
+        const res = autofill.startCourseGroundingBench({
+          mode: payload.mode,
+          course: payload.course,
+          assignments,
+          ai: payload.ai,
+          judge: payload.judge,
+          ids: payload.ids,
+          sequential: payload.sequential
+        })
+        return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
+      }
+
       if (req.method === 'POST' && urlPath === '/student/screenshot') {
         const payload = await readJsonBody<{
           target?: 'desk' | 'overlay' | 'hud' | 'browser'

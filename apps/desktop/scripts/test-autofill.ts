@@ -360,7 +360,10 @@ async function runUnitTests(): Promise<void> {
         // Live loop: a two-column slide's callout ("Mission Statement") was silently dropped.
         { heading: 'Business Concept', layout: 'two-column' as const, leftHeading: 'Model & offerings', rightHeading: 'Advantages', bullets: ['Mission: educate visitors through low-impact guided walking tours.', 'Small-group tours across Honolulu.'], rightColumn: ['Revenue sharing with conservation groups.', 'Low fixed capital.'], callout: 'Bridging regenerative tourism with authentic cultural education.', calloutHeading: 'Mission Statement', speakerNotes: 'Concept notes.' },
         { heading: 'Feminist Ethics Grounds the Program', kicker: 'Key argument', layout: 'callout' as const, calloutHeading: 'Why social provisioning beats market-only development metrics for this case', callout: long(45, 'hero'), bullets: [long(12, 'support'), long(12, 'support')], speakerNotes: 'Callout notes.' },
-        { heading: 'Refined Program Blueprint', layout: 'bullets' as const, bullets: Array.from({ length: 6 }, () => long(22, 'point')), speakerNotes: 'Para one.\nPara two.' }
+        { heading: 'Refined Program Blueprint', layout: 'bullets' as const, bullets: Array.from({ length: 6 }, () => long(22, 'point')), speakerNotes: 'Para one.\nPara two.' },
+        // Live D1 re-run: a "bullets" slide the model gave a right column + column headings lost all of them.
+        { heading: 'Market Structure of Guided Tours', layout: 'bullets' as const, leftHeading: 'Market structure attributes', rightHeading: 'Differentiating factors', bullets: ['Differentiated products with cultural partners.', 'Many operators, low entry barriers.'], rightColumn: ['Access to local practitioners.', 'Downward-sloping demand with some pricing power.'], speakerNotes: 'Structure notes.' },
+        { heading: 'Why the Niche Holds', layout: 'callout' as const, callout: 'Differentiation, not price, keeps visitors loyal.', calloutHeading: 'Core claim', bullets: ['Repeat visitors cite the guides.'], rightColumn: ['Reviews mention cultural depth.'], speakerNotes: 'Niche notes.' }
       ]
     }
     const tempIntegrity = mkdtempSync(join(tmpdir(), 'af-integrity-test-'))

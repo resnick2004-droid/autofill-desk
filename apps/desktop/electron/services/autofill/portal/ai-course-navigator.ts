@@ -42,8 +42,13 @@ export interface NavigatorDecision {
 
 /** Minimal browser surface so the same loop runs on AppleScript tabs and headless test windows. */
 export interface NavigatorBrowser {
+  /** Read-only page scripts (the snapshot) */
   execute: (js: string) => Promise<string>
   navigate: (url: string) => Promise<boolean>
+  /** Scripts that change the page (expanding an entry); defaults to `execute` */
+  act?: (js: string) => Promise<string>
+  /** Settle wait after an expand; defaults to a real timer */
+  wait?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
 export type NavigatorDecide = (prompt: { systemInstruction: string; promptText: string; signal: AbortSignal }) => Promise<NavigatorDecision>
@@ -56,6 +61,8 @@ export interface AiCourseNavigatorParams {
   courseName: string
   cues: string[]
   alreadyHave: string[]
+  /** Specific material still missing, named by the grounding judge (portal/grounding-judge.ts) */
+  lookingFor?: string[]
   maxTargets: number
   signal: AbortSignal
   onLog?: (level: 'info' | 'warn', msg: string) => void
@@ -190,11 +197,12 @@ export function formatNavigatorPrompt(params: {
   courseName: string
   cues: string[]
   alreadyHave: string[]
+  lookingFor?: string[]
   clicked: string[]
   snapshot: NavSnapshot
   safeItems: NavItem[]
 }): string {
-  const { assignmentTitle, courseName, cues, alreadyHave, clicked, snapshot, safeItems } = params
+  const { assignmentTitle, courseName, cues, alreadyHave, lookingFor, clicked, snapshot, safeItems } = params
   const lines = safeItems.map((it) => {
     const extra = [it.expanded ? `expanded=${it.expanded}` : '', it.context ? `in "${it.context}"` : '', it.region === 'nav' ? 'site menu' : '']
       .filter(Boolean)
@@ -205,6 +213,7 @@ export function formatNavigatorPrompt(params: {
     `Assignment: ${assignmentTitle}`,
     `Course: ${courseName || 'unknown'}`,
     cues.length ? `Assignment cues: ${cues.slice(0, 6).join('; ')}` : '',
+    lookingFor?.length ? `Still needed — find these first: ${lookingFor.slice(0, 4).join('; ')}` : '',
     alreadyHave.length ? `Materials already collected (don't re-open): ${alreadyHave.slice(0, 8).join('; ')}` : '',
     clicked.length ? `Already clicked: ${clicked.join('; ')}` : '',
     `Current page: ${snapshot.title} — ${redactUrlForTrace(snapshot.url)}`,
@@ -243,7 +252,7 @@ function waitMs(ms: number, signal: AbortSignal): Promise<void> {
 export async function runCourseNavigatorLoop(
   params: AiCourseNavigatorParams & { decide: NavigatorDecide; maxSteps?: number; settleMs?: number }
 ): Promise<PortalScoutLink[]> {
-  const { browser, courseUrl, assignmentTitle, courseName, cues, alreadyHave, maxTargets, signal, onLog, decide } = params
+  const { browser, courseUrl, assignmentTitle, courseName, cues, alreadyHave, lookingFor, maxTargets, signal, onLog, decide } = params
   const maxSteps = params.maxSteps ?? MAX_NAV_STEPS
   const settleMs = params.settleMs ?? 2500
   const clicked: string[] = []
@@ -265,7 +274,7 @@ export async function runCourseNavigatorLoop(
 
     const decision = await decide({
       systemInstruction: NAVIGATOR_SYSTEM_INSTRUCTION,
-      promptText: formatNavigatorPrompt({ assignmentTitle, courseName, cues, alreadyHave, clicked, snapshot, safeItems }),
+      promptText: formatNavigatorPrompt({ assignmentTitle, courseName, cues, alreadyHave, lookingFor, clicked, snapshot, safeItems }),
       signal
     })
     const byN = new Map(safeItems.map((it) => [it.n, it]))
@@ -307,9 +316,9 @@ export async function runCourseNavigatorLoop(
       const ok = await browser.navigate(it.href)
       if (!ok) break
     } else {
-      const res = await browser.execute(buildNavigatorClickScript(it.n)).catch(() => '')
+      const res = await (browser.act ?? browser.execute)(buildNavigatorClickScript(it.n)).catch(() => '')
       if (!String(res).includes('clicked')) continue
-      await waitMs(settleMs, signal)
+      await (browser.wait ?? waitMs)(settleMs, signal)
     }
   }
   return targets

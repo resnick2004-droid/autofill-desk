@@ -1,9 +1,15 @@
-import { readFileSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
-import { detectProviderFromKey, providerDisplayName, setLlmAttemptObserver, type LlmAttemptEvent } from './llm-router'
+import {
+  detectProviderFromKey,
+  generateStructuredJson,
+  providerDisplayName,
+  setLlmAttemptObserver,
+  type LlmAttemptEvent
+} from './llm-router'
 import { CourseContextStore, isLowSubstanceSnippet, normalizeCourseKey } from './portal/course-context-store'
 import { applySpecCoverage, coverageNotePhrase, prepareSpecPlan } from './portal/spec-coverage'
 import { summarizeIntegrityReport } from './portal/output-integrity'
@@ -14,12 +20,21 @@ import {
   detectDeliverablePage,
   readDeliverableIntegrityReport,
   generateDeliverableFromPage,
+  loadStoredBlueprint,
   refineDeliverableFromFeedback
 } from './portal/deliverable-engine'
+import { findEmptySections, repairCoverageGaps, snapshotDeliverableFolder } from './portal/coverage-repair'
+import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources } from './portal/outside-research'
+import { isMockSolverEnabled } from './mock-solver'
 import { gatherReactiveCourseContext } from './portal/reactive-grounding'
-import { createScannedDocumentReader } from './portal/scanned-document-reader'
-import { createAiCourseNavigator } from './portal/ai-course-navigator'
-import { createRelevanceRanker } from './portal/relevance-ranker'
+import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/scanned-document-reader'
+import { createAiCourseNavigator, type AiCourseNavigator } from './portal/ai-course-navigator'
+import { createRelevanceRanker, type RelevanceRanker } from './portal/relevance-ranker'
+import { createGroundingJudge, type GroundingJudge } from './portal/grounding-judge'
+import { liveGroundingBrowser } from './portal/grounding-browser'
+import { CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ReplayMiss } from './bench/course-capture'
+import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-batch'
+import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
 import { gateControlClick } from './portal/persist-gate'
@@ -161,7 +176,8 @@ import {
   formatWaitDuration,
   isRateLimitError,
   MAX_RATE_LIMIT_WAITS,
-  waitWithCountdown
+  waitWithCountdown,
+  withRateLimitPause
 } from './rate-limit'
 import { detectFormFields, type DetectedField } from './vision'
 import {
@@ -505,6 +521,114 @@ export class AutoFillController {
         this.emitOverlay('retrying', `${progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 1, true)
       }
     }
+  }
+
+  /**
+   * Outside research when the instructions ask for it (articles, data, reports): one Google-search
+   * call, only retrieved pages kept. Returns the grounding merged with the research (research first,
+   * so the writer's size cap never cuts it) and a note for the student when research was asked for
+   * but none could be added. Study guides and mock runs never search.
+   */
+  private async withOutsideResearch(params: {
+    grounding: { block: string; sources: Array<{ title: string; sourceKind: string }> }
+    instructions: string
+    assignmentTitle: string
+    course: string
+    signal: AbortSignal
+    skip?: boolean
+  }): Promise<{ block: string; sources: Array<{ title: string; sourceKind: string }>; missingStep?: string }> {
+    const { grounding } = params
+    if (params.skip || isMockSolverEnabled() || !asksForOutsideResearch(params.instructions)) {
+      return { block: grounding.block, sources: grounding.sources }
+    }
+    this.emitHud('Searching for outside sources…', 'working')
+    const research = await researchOutsideSources({
+      apiKey: this.store.getApiKey().key,
+      backupApiKey: this.getBackupKey(),
+      assignmentTitle: params.assignmentTitle,
+      courseName: params.course,
+      instructions: params.instructions,
+      signal: params.signal,
+      onLog: (lvl, msg) => this.log(lvl, msg)
+    })
+    if (!research) return { block: grounding.block, sources: grounding.sources, missingStep: RESEARCH_MISSING_STEP }
+    this.flightRecorder.record('outside_research', {
+      title: params.assignmentTitle,
+      sources: research.sources.map((s) => ({ publisher: s.publisher, year: s.year, title: s.title.slice(0, 120) })),
+      queries: research.queries.slice(0, 6)
+    })
+    return {
+      block: [research.block, grounding.block].filter(Boolean).join('\n\n'),
+      sources: [...grounding.sources, ...research.sources.map((s) => ({ title: s.title, sourceKind: 'web-article' }))]
+    }
+  }
+
+  /**
+   * Runs the requirement check on a finished deliverable and, if it finds a few gaps, one targeted
+   * revision (kept only if it covers more; otherwise the original files are restored).
+   */
+  private async checkAndRepairCoverage(params: {
+    built: PortalDeliverableSummary
+    plan: Awaited<ReturnType<typeof prepareSpecPlan>>
+    course: string
+    assignmentTitle: string
+    courseContextBlock?: string
+    courseSources?: Array<{ title: string; sourceKind: string }>
+    signal: AbortSignal
+    progressLabel: string
+  }): Promise<{ built: PortalDeliverableSummary; coverage: Awaited<ReturnType<typeof applySpecCoverage>> }> {
+    const { plan, course, assignmentTitle, courseContextBlock, courseSources, signal, progressLabel } = params
+    const deps = this.specCoverageDeps(signal, progressLabel)
+    const check = (summary: PortalDeliverableSummary) => applySpecCoverage({ ...deps, plan, summary })
+    const coverage = await check(params.built)
+    const emptyIn = (summary: PortalDeliverableSummary): string[] => {
+      const stored = loadStoredBlueprint(summary.folderPath)
+      return stored ? findEmptySections(stored.blueprint) : []
+    }
+    const emptySections = emptyIn(params.built)
+    if (emptySections.length > 0) this.log('warn', `[Coverage] Empty labelled part(s): ${emptySections.join('; ').slice(0, 300)}`)
+    if (!coverage || (coverage.missing.length === 0 && emptySections.length === 0) || signal.aborted) {
+      return { built: params.built, coverage }
+    }
+    const groundedSources = params.built.groundedSources
+    let restore: () => Promise<void>
+    try {
+      restore = snapshotDeliverableFolder(params.built.folderPath)
+    } catch {
+      return { built: params.built, coverage }
+    }
+    const settings = this.store.getSettings()
+    const result = await repairCoverageGaps({
+      summary: params.built,
+      coverage,
+      kind: params.built.kind,
+      emptySections,
+      countEmpty: (summary) => emptyIn(summary).length,
+      signal,
+      onLog: (lvl, msg) => this.log(lvl, msg),
+      restore,
+      check,
+      refine: async (instruction) => {
+        this.emitHud('Adding missing requirements…', 'working')
+        const revised = await refineDeliverableFromFeedback({
+          apiKey: this.store.getApiKey().key,
+          backupApiKey: this.getBackupKey(),
+          model: settings.model,
+          folderPath: params.built.folderPath,
+          course,
+          assignmentTitle,
+          refinementPrompt: instruction,
+          courseContextBlock,
+          courseSources,
+          writingVoice: this.voiceStore.getProfile(),
+          signal,
+          onRateLimitWait: deps.onRateLimitWait
+        })
+        if (groundedSources) revised.groundedSources = groundedSources
+        return revised
+      }
+    })
+    return { built: result.summary, coverage: result.coverage }
   }
 
   /** Course material grounding has saved for a course, as spec-source candidates. */
@@ -1149,6 +1273,238 @@ export class AutoFillController {
     return this.getState()
   }
 
+  /**
+   * Dev harness only: runs the outside-research step alone (one search call) and returns what it
+   * kept and the log lines, so the search path can be checked without a full deliverable run.
+   */
+  async runResearchProbe(input: {
+    assignmentTitle: string
+    instructions: string
+    course?: string
+  }): Promise<{ ok: boolean; asked: boolean; sources?: Array<{ publisher: string; year: string; title: string; url: string; facts: number }>; queries?: string[]; log: string[] }> {
+    const log: string[] = []
+    const asked = asksForOutsideResearch(input.instructions)
+    const ctl = new AbortController()
+    const research = await researchOutsideSources({
+      apiKey: this.store.getApiKey().key,
+      backupApiKey: this.getBackupKey(),
+      assignmentTitle: input.assignmentTitle,
+      courseName: input.course || '',
+      instructions: input.instructions,
+      signal: ctl.signal,
+      onLog: (lvl, msg) => {
+        log.push(`${lvl}: ${msg}`)
+        this.log(lvl, msg)
+      }
+    })
+    return {
+      ok: Boolean(research),
+      asked,
+      sources: research?.sources.map((s) => ({ publisher: s.publisher, year: s.year, title: s.title, url: s.url, facts: s.facts.length })),
+      queries: research?.queries,
+      log
+    }
+  }
+
+  private courseBenchRunning = false
+
+  /**
+   * Course grounding benchmark (dev harness only; bench/course-capture.ts). `capture` runs the app's
+   * own grounding live, read-only, for each listed assignment and saves every page it saw;
+   * `replay` runs the current grounding code offline over that capture and scores every assignment.
+   * Runs in the background: progress and the scorecard go to the log ("[Bench]") and to
+   * benchmark/course-capture/<course>/replay-*.json.
+   */
+  startCourseGroundingBench(input: {
+    mode: 'capture' | 'replay'
+    course: string
+    assignments?: CapturedAssignment[]
+    /** Use the AI ranker/navigator (the app's default); false = rules only, no model calls */
+    ai?: boolean
+    /** Add the grounding judge (portal/grounding-judge.ts) on top of the AI ranker/navigator */
+    judge?: boolean
+    /** Replay only these assignment ids */
+    ids?: string[]
+    /** Replay: share one store across assignments in list order (as the app does over a term) */
+    sequential?: boolean
+  }): { ok: boolean; error?: string; dir?: string } {
+    if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
+    const courseEntry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
+    if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
+    const slug = courseEntry.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    const dir = join(app.getPath('userData'), 'benchmark', 'course-capture', slug)
+    if (input.mode === 'capture' && !input.assignments?.length) return { ok: false, error: 'assignments are required to capture' }
+    if (input.mode === 'replay' && !existsSync(join(dir, 'capture.json'))) return { ok: false, error: 'no capture for this course yet' }
+    this.courseBenchRunning = true
+    const judge = input.ai !== false && Boolean(input.judge)
+    const run = input.mode === 'capture'
+      ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge)
+      : this.replayCourseGrounding(dir, input.ai !== false, input.ids, Boolean(input.sequential), judge)
+    run
+      .catch((err: unknown) => this.log('warn', `[Bench] ${input.mode} failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
+      .finally(() => {
+        this.courseBenchRunning = false
+      })
+    return { ok: true, dir }
+  }
+
+  private benchAi(
+    ai: boolean,
+    judge = false
+  ): { relevanceRanker?: RelevanceRanker; aiNavigator?: AiCourseNavigator; readScannedDocument?: ScannedDocumentReader; groundingJudge?: GroundingJudge } {
+    const key = this.store.getApiKey().key
+    if (!ai || !key) return {}
+    return {
+      relevanceRanker: createRelevanceRanker(key, this.getBackupKey()),
+      aiNavigator: createAiCourseNavigator(key, this.getBackupKey()),
+      readScannedDocument: createScannedDocumentReader(key, this.getBackupKey()),
+      groundingJudge: judge ? createGroundingJudge(key, this.getBackupKey()) : undefined
+    }
+  }
+
+  /** Bench mode label: pages are captured per mode; judged runs share the AI-mode capture's pages first. */
+  private benchMode(ai: boolean, judge: boolean): 'rules' | 'ai' | 'judged' {
+    return !ai ? 'rules' : judge ? 'judged' : 'ai'
+  }
+
+  private async captureCourseForBench(dir: string, course: string, courseUrl: string, assignments: CapturedAssignment[], ai: boolean, judge = false): Promise<void> {
+    const serializePath = join(app.getAppPath(), 'scripts', 'page-corpus', 'capture-page.js')
+    if (!existsSync(serializePath)) throw new Error('page serializer (scripts/page-corpus/capture-page.js) not found')
+    const serializeJs = readFileSync(serializePath, 'utf8')
+    const fromTab = await detectActiveBrowserTab()
+    if (!fromTab) throw new Error('no Chrome window to open background tabs in')
+    const capture = new CourseCaptureStore(dir, { course, courseUrl, assignments })
+    const browser = createRecordingBrowser(liveGroundingBrowser, capture, serializeJs, (m) => this.log('warn', `[Bench] ${m}`))
+    const ctl = new AbortController()
+    this.log('info', `[Bench] Capturing ${assignments.length} assignment(s) of ${course} (read-only, background tabs)`)
+    for (const [i, a] of assignments.entries()) {
+      this.log('info', `[Bench] ${i + 1}/${assignments.length} "${a.title.slice(0, 70)}"`)
+      const mode = this.benchMode(ai, judge)
+      capture.scope = `${mode}:${a.id}`
+      const res = await runGroundingCase({
+        browser,
+        fromTab,
+        assignment: a,
+        course,
+        courseUrl,
+        store: new CourseContextStore({ filePath: null }),
+        signal: ctl.signal,
+        otherAssignmentTitles: assignments.map((x) => x.title),
+        ...this.benchAi(ai, judge)
+      }).catch((err: unknown) => {
+        this.log('warn', `[Bench] "${a.title.slice(0, 60)}" failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
+        return null
+      })
+      if (res?.signedOut) {
+        capture.dropScope(capture.scope)
+        capture.save()
+        this.log('warn', '[Bench] Signed out of the portal (its sign-in page came back) — capture stopped, nothing from this run kept. Sign in and run it again.')
+        return
+      }
+      if (res) {
+        capture.index.live = capture.index.live ?? {}
+        capture.index.live[mode] = { ...(capture.index.live[mode] ?? {}), [a.id]: { verdict: res.verdict, sources: res.sources.map((s) => s.title), log: res.log } }
+        this.log('info', `[Bench]   live (${mode}): ${res.verdict} — ${res.reasons.join('; ')} (${res.sources.length} source(s), ${Math.round(res.ms / 1000)}s)`)
+      }
+      capture.save()
+    }
+    capture.save()
+    this.log('success', `[Bench] Capture saved: ${Object.keys(capture.index.pages).length} page state(s), ${Object.keys(capture.index.fetchInTab).length + Object.keys(capture.index.fetchPublic).length} document(s)`)
+  }
+
+  private async replayCourseGrounding(dir: string, ai: boolean, ids: string[] | undefined, sequential: boolean, judge = false): Promise<void> {
+    const capture = new CourseCaptureStore(dir)
+    const { course, courseUrl } = capture.index
+    const cases = capture.index.assignments.filter((a) => !ids?.length || ids.includes(a.id))
+    const ctl = new AbortController()
+    const shared = sequential ? new CourseContextStore({ filePath: null }) : null
+    const results: Array<GroundingCaseResult & { misses: ReplayMiss[]; live: { verdict: string; sources: string[] } | null; sameAsLive: boolean | null }> = []
+    const mode = this.benchMode(ai, judge)
+    const otherAssignmentTitles = capture.index.assignments.map((x) => x.title)
+    this.log('info', `[Bench] Replaying grounding for ${cases.length} assignment(s) of ${course} offline (${mode === 'judged' ? 'AI ranking + grounding judge' : ai ? 'with AI ranking' : 'rules only'}${sequential ? ', shared store' : ''})`)
+    clearReplayServing()
+    for (const a of cases) {
+      const misses: ReplayMiss[] = []
+      // A judged run replays its own captured path; without one, the AI run's pages are the closest
+      capture.scope = `${mode === 'judged' && !capture.index.live?.judged ? 'ai' : mode}:${a.id}`
+      const browser = createReplayBrowser({ store: capture, makeWindow: makeReplayWindow, setServing: setReplayServing, misses })
+      try {
+        const res = await runGroundingCase({
+          browser,
+          fromTab: { appName: 'replay', engine: 'chromium', windowId: 'replay', tabId: '0', url: courseUrl, title: '' },
+          assignment: a,
+          course,
+          courseUrl,
+          store: shared ?? new CourseContextStore({ filePath: null }),
+          signal: ctl.signal,
+          otherAssignmentTitles,
+          ...this.benchAi(ai, judge)
+        })
+        const live = capture.index.live?.[mode]?.[a.id]
+        const sameAsLive = live ? live.sources.join('|') === res.sources.map((s) => s.title).join('|') : null
+        results.push({ ...res, misses, live: live ?? null, sameAsLive })
+        const src = res.sources.map((s) => `"${s.title.slice(0, 40)}"${s.noise ? ` [${s.noise}]` : s.admin ? ' [admin]' : ''}`).join(', ') || '—'
+        const judged = res.judge ? ` | judge: ${res.judge.enough ? 'enough' : `missing ${res.judge.lookFor.map((x) => `"${x.slice(0, 40)}"`).join(', ') || '?'}`} (${res.judge.calls} call(s), ${res.judge.lookups} lookup(s))` : ''
+        this.log(res.verdict === 'FAIL' ? 'warn' : 'info', `[Bench] ${res.verdict.padEnd(4)} ${a.title.slice(0, 60)} — ${res.reasons.join('; ')} | writer got: ${src}${judged}${misses.length ? ` | ${misses.filter((m) => m.kind !== 'page-approx').length} not captured, ${misses.filter((m) => m.kind === 'page-approx').length} approx` : ''}${sameAsLive === null ? '' : sameAsLive ? ' | = live' : ` | live was ${live?.verdict}: ${live?.sources.map((t) => `"${t.slice(0, 30)}"`).join(', ') || '—'}`}`)
+      } finally {
+        browser.closeAll()
+        clearReplayServing()
+      }
+    }
+    const tally = (v: string): number => results.filter((r) => r.verdict === v).length
+    const out = join(dir, `replay-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+    writeFileSync(out, JSON.stringify({ ai, judge, mode, sequential, results }, null, 2), { mode: 0o600 })
+    const noise = results.reduce((n, r) => n + r.sources.filter((s) => s.noise).length, 0)
+    const sent = results.reduce((n, r) => n + r.sources.length, 0)
+    const compared = results.filter((r) => r.sameAsLive !== null)
+    const fidelity = compared.length ? ` · replay = live on ${compared.filter((r) => r.sameAsLive).length}/${compared.length}` : ''
+    this.log('success', `[Bench] Grounding replay (${mode}): ${tally('PASS')} PASS · ${tally('WARN')} WARN · ${tally('FAIL')} FAIL of ${results.length} · noise ${noise}/${sent} source(s) sent · ${results.reduce((n, r) => n + r.misses.filter((m) => m.kind !== 'page-approx').length, 0)} uncaptured${fidelity} — details in ${out.split('/').slice(-2).join('/')}`)
+  }
+
+  /**
+   * Benchmark baseline (roadmap M3, dev harness only): what a student gets by pasting the assignment
+   * into a chatbot — the same model the app uses, no course material, no checks, no voice. Runs on
+   * the app's own key; the key never leaves the main process.
+   */
+  async runBenchmarkBaseline(input: {
+    prompt: string
+    taskRole?: 'solve-turbo' | 'deliverable'
+  }): Promise<{ ok: boolean; text?: string; model?: string; error?: string }> {
+    const key = this.store.getApiKey().key
+    if (!key) return { ok: false, error: 'No API key saved in the app' }
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 180_000)
+    try {
+      const res = await withRateLimitPause(
+        () =>
+          generateStructuredJson({
+            apiKey: key,
+            backupApiKey: this.getBackupKey(),
+            tier: 'turbo',
+            taskRole: input.taskRole || 'solve-turbo',
+            systemInstruction:
+              'You are a helpful assistant. Do exactly what the user asks. Reply with JSON only: {"answer": "<your complete response, as you would write it in a chat>"}.',
+            promptText: input.prompt,
+            maxOutputTokens: 8192,
+            signal: ctl.signal
+          }),
+        ctl.signal
+      )
+      let text = res.text
+      try {
+        const parsed = JSON.parse(res.text) as { answer?: unknown }
+        if (typeof parsed.answer === 'string') text = parsed.answer
+      } catch {
+        // keep the raw text
+      }
+      return { ok: true, text, model: res.model }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message.slice(0, 200) : String(err) }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async analyzeVoice(): Promise<{ ok: boolean; state: AutoFillState; error?: string }> {
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
@@ -1466,6 +1822,45 @@ export class AutoFillController {
         this.applyItemPatch(item, patch)
       }
     }
+    this.broadcastMission()
+    return this.mission
+  }
+
+  /**
+   * Dev harness only (benchmark M3): puts a past assignment on the checklist so the real pipeline
+   * can run on it (e.g. an earlier week's discussion whose own post is the reference). Not selected,
+   * Review First. Removed with removeMissionItems when the benchmark run is done.
+   */
+  addBenchmarkItem(input: { id: string; title: string; course: string; url: string; itemType?: string }): PortalMissionPlan | null {
+    if (!this.mission) return null
+    if (!/^bench_[a-z0-9_]+$/i.test(input.id)) throw new Error('benchmark item ids start with bench_')
+    this.mission.items = this.mission.items.filter((i) => i.id !== input.id)
+    const item: PortalMissionPlan['items'][number] = {
+      id: input.id,
+      title: input.title,
+      course: input.course,
+      sourceName: (() => {
+        try {
+          return new URL(input.url).hostname
+        } catch {
+          return undefined
+        }
+      })(),
+      importance: 'standard',
+      importanceReason: 'Benchmark task (past assignment)',
+      bucket: 'task',
+      itemType: input.itemType || 'Discussion Post',
+      workLane: 'fillable',
+      summary: 'Benchmark task (past assignment) — Review First, nothing is posted.',
+      url: input.url,
+      selected: false,
+      dueLabel: 'Past assignment (benchmark)',
+      completionMode: 'fill-and-review',
+      status: 'pending',
+      filledCount: 0,
+      totalFields: 0
+    }
+    this.mission.items.push(item)
     this.broadcastMission()
     return this.mission
   }
@@ -4642,8 +5037,16 @@ export class AutoFillController {
                   snippets: this.specSnippets(item.course || matchedCourseEntry?.name || 'General'),
                   groundedTitles: grounding.sources.map((s) => s.title)
                 })
+                const writing = await this.withOutsideResearch({
+                  grounding,
+                  instructions: specPlan?.selection.specText || snapshot.documentText,
+                  assignmentTitle: item.title,
+                  course: item.course,
+                  signal: taskSignal,
+                  skip: isStudyGuide
+                })
 
-                const built = await generateDeliverableFromPage({
+                const firstDraft = await generateDeliverableFromPage({
                   apiKey,
                   backupApiKey: this.getBackupKey(),
                   model: settings.model,
@@ -4653,8 +5056,8 @@ export class AutoFillController {
                   snapshot,
                   writingVoice: this.voiceStore.getProfile(),
                   userContext: settings.profile,
-                  courseContextBlock: grounding.block || undefined,
-                  courseSources: grounding.sources.length > 0 ? grounding.sources : undefined,
+                  courseContextBlock: writing.block || undefined,
+                  courseSources: writing.sources.length > 0 ? writing.sources : undefined,
                   topicHint: item.topicHint,
                   requirementsChecklist: specPlan?.checklistBlock,
                   signal: taskSignal,
@@ -4671,13 +5074,19 @@ export class AutoFillController {
                   }
                 })
                 if (grounding.sources.length > 0) {
-                  built.groundedSources = grounding.sources
+                  firstDraft.groundedSources = grounding.sources
                 }
-                const coverage = await applySpecCoverage({
-                  ...this.specCoverageDeps(taskSignal, `Task ${tIdx + 1}/${totalTasks}`),
+                const { built, coverage } = await this.checkAndRepairCoverage({
+                  built: firstDraft,
                   plan: specPlan,
-                  summary: built
+                  course: item.course,
+                  assignmentTitle: item.title,
+                  courseContextBlock: writing.block || undefined,
+                  courseSources: writing.sources.length > 0 ? writing.sources : undefined,
+                  signal: taskSignal,
+                  progressLabel: `Task ${tIdx + 1}/${totalTasks}`
                 })
+                if (writing.missingStep) built.humanSteps = [writing.missingStep, ...built.humanSteps]
                 if (coverage) this.flightRecorder.record('spec_coverage', { title: item.title, ...coverage })
                 item.deliverable = built
                 this.logDeliverableIntegrity(built.folderPath)
@@ -6136,8 +6545,16 @@ export class AutoFillController {
         snippets: this.specSnippets(''),
         groundedTitles: quickGrounding.sources.map((s) => s.title)
       })
+      const quickWriting = await this.withOutsideResearch({
+        grounding: quickGrounding,
+        instructions: specPlan?.selection.specText || snapshot.documentText,
+        assignmentTitle: snapshot.title || 'Assignment Deliverable',
+        course: '',
+        signal: run.signal,
+        skip: isStudyGuide
+      })
 
-      const built = await generateDeliverableFromPage({
+      const quickDraft = await generateDeliverableFromPage({
         apiKey,
         backupApiKey: this.getBackupKey(),
         model: settings.model,
@@ -6147,8 +6564,8 @@ export class AutoFillController {
         snapshot,
         writingVoice: this.voiceStore.getProfile(),
         userContext: settings.profile,
-        courseContextBlock: quickGrounding.block || undefined,
-        courseSources: quickGrounding.sources.length > 0 ? quickGrounding.sources : undefined,
+        courseContextBlock: quickWriting.block || undefined,
+        courseSources: quickWriting.sources.length > 0 ? quickWriting.sources : undefined,
         requirementsChecklist: specPlan?.checklistBlock,
         signal: run.signal,
         onRateLimitWait: (sec) => {
@@ -6164,14 +6581,20 @@ export class AutoFillController {
         }
       })
       if (quickGrounding.sources.length > 0) {
-        built.groundedSources = quickGrounding.sources
+        quickDraft.groundedSources = quickGrounding.sources
       }
       if (run.signal.aborted) return
-      const quickCoverage = await applySpecCoverage({
-        ...this.specCoverageDeps(run.signal, 'Deliverable'),
+      const { built, coverage: quickCoverage } = await this.checkAndRepairCoverage({
+        built: quickDraft,
         plan: specPlan,
-        summary: built
+        course: '',
+        assignmentTitle: snapshot.title || 'Assignment Deliverable',
+        courseContextBlock: quickWriting.block || undefined,
+        courseSources: quickWriting.sources.length > 0 ? quickWriting.sources : undefined,
+        signal: run.signal,
+        progressLabel: 'Deliverable'
       })
+      if (quickWriting.missingStep) built.humanSteps = [quickWriting.missingStep, ...built.humanSteps]
       if (quickCoverage) this.flightRecorder.record('spec_coverage', { title: snapshot.title, ...quickCoverage })
 
       const title = snapshot.title || 'Assignment Deliverable'

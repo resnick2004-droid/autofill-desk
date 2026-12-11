@@ -13,6 +13,7 @@ import type {
 import type { DomPageSnapshot } from '../browser/types'
 import { parseSolverJsonWithRepair } from '../calc-engine'
 import { detectOpenWritingTask } from './open-writing'
+import { isAdministrativeSource, unitNumberOf } from './course-span'
 import { detectProviderFromKey, generateStructuredJson, type LlmJsonRequest } from '../llm-router'
 import { isMockSolverEnabled } from '../mock-solver'
 import {
@@ -1266,6 +1267,10 @@ function buildContentSlideXml(
   if (effectiveLayout === 'table' && !hasValidTable) effectiveLayout = 'bullets'
   if (effectiveLayout === 'metrics' && !hasValidMetrics) effectiveLayout = 'bullets'
   if (effectiveLayout === 'process' && !hasValidSteps) effectiveLayout = 'bullets'
+  // A plain slide the model gave a second column (and column headings) is a two-column slide: the
+  // bullets/callout renderers have nowhere to put them, so they'd be silently dropped (live D1 re-run).
+  const rightItemCount = (s.rightColumn || []).filter((x) => x && x.trim()).length
+  if ((effectiveLayout === 'bullets' || effectiveLayout === 'callout') && rightItemCount >= 1) effectiveLayout = 'two-column'
 
   if (s.isReferences) {
     shapes.push(
@@ -2673,14 +2678,72 @@ export const UNVERIFIED_SOURCES_STEP_PREFIX = 'Look up and confirm these outside
  */
 export function applyReferenceCheck(
   blueprint: DeliverableBlueprint,
-  evidence: { texts: string[]; sourceTitles: string[] }
+  evidence: {
+    texts: string[]
+    sourceTitles: string[]
+    /** Course material the writer was given; cited when the work requires references but none remain */
+    courseSources?: Array<{ title: string; sourceKind: string }>
+    courseName?: string
+  }
 ): DeliverableBlueprint {
-  if (blueprint.citations.length === 0) return blueprint
-  const { verified, unverified } = verifyCitationsAgainstEvidence(blueprint.citations, evidence)
-  if (unverified.length === 0) return blueprint
-  const steps = blueprint.humanStepsRemaining.filter((s) => !s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX))
-  const step = `${UNVERIFIED_SOURCES_STEP_PREFIX} — they weren't in your course materials, so they were left off the References: ${unverified.map((c) => `“${c.length > 160 ? `${c.slice(0, 157)}…` : c}”`).join('; ')}`
-  return { ...blueprint, citations: verified, humanStepsRemaining: [step, ...steps] }
+  let checked = blueprint
+  if (blueprint.citations.length > 0) {
+    const { verified, unverified } = verifyCitationsAgainstEvidence(blueprint.citations, evidence)
+    if (unverified.length > 0) {
+      const steps = blueprint.humanStepsRemaining.filter((s) => !s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX))
+      const step = `${UNVERIFIED_SOURCES_STEP_PREFIX} — they weren't in your course materials, so they were left off the References: ${unverified.map((c) => `“${c.length > 160 ? `${c.slice(0, 157)}…` : c}”`).join('; ')}`
+      checked = { ...blueprint, citations: verified, humanStepsRemaining: [step, ...steps] }
+    }
+  }
+  if (checked.citations.length > 0 || !evidence.courseSources?.length) return checked
+  if (!referencesRequired(evidence.texts.join('\n'))) return checked
+  const fromCourse = courseMaterialCitations(checked, evidence.courseSources, evidence.courseName || '')
+  return fromCourse.length > 0 ? { ...checked, citations: fromCourse } : checked
+}
+
+/** The instructions ask for a reference list / citations (any common wording). Pure. */
+const REFERENCES_REQUIRED_RE =
+  /\breferences?\s+(?:slide|page|list|section)\b|\bworks\s+cited\b|\bbibliograph|\b(?:cite|citing|citations?)\b[^.\n]{0,80}\b(?:sources?|apa|mla|chicago|format|style)\b|\blist(?:ing)?\s+(?:all\s+)?(?:of\s+)?(?:your\s+|the\s+)?sources\b|\b(?:apa|mla)\s+(?:format|style|citations?)\b/i
+export function referencesRequired(text: string): boolean {
+  return REFERENCES_REQUIRED_RE.test(text || '')
+}
+
+const COURSE_SOURCE_LABEL: Record<string, string> = {
+  slides: 'Lecture slides',
+  lecture: 'Lecture',
+  transcript: 'Lecture video transcript',
+  reading: 'Course reading',
+  page: 'Course page',
+  'local-file': 'Course file'
+}
+
+/**
+ * Reference entries for course material the work visibly draws on: lecture/reading sources (not
+ * instructions, rubrics or to-do lists) at least two of whose distinctive title words, or whose
+ * week/unit, appear in the deliverable's text. Never a source the work doesn't use. Pure.
+ */
+export function courseMaterialCitations(
+  bp: Pick<DeliverableBlueprint, 'slides' | 'sections' | 'title' | 'subtitle'>,
+  courseSources: Array<{ title: string; sourceKind: string }>,
+  courseName: string
+): string[] {
+  const body = JSON.stringify({ t: bp.title, s: bp.subtitle, slides: bp.slides, sections: bp.sections }).toLowerCase()
+  const out: string[] = []
+  for (const src of courseSources) {
+    if (out.length >= 6) break
+    if (!COURSE_SOURCE_LABEL[src.sourceKind] || isAdministrativeSource(src)) continue
+    const title = src.title.replace(/\s+/g, ' ').trim()
+    const words = [...new Set(title.toLowerCase().match(/[a-z]{5,}/g) || [])].filter(
+      (w) => !/^(lecture|slides?|video|reading|chapter|module|notes|introduction|course)$/.test(w)
+    )
+    const hits = words.filter((w) => body.includes(w)).length
+    const unit = unitNumberOf(title)
+    const unitNamed = unit !== null && new RegExp(`\\b(?:week|unit|module|chapter|lecture)\\s*${unit}\\b`).test(body)
+    if (hits >= Math.min(2, words.length) && (hits > 0 || unitNamed)) {
+      out.push(`${title}. ${COURSE_SOURCE_LABEL[src.sourceKind]}${courseName ? `, ${courseName}` : ''}.`)
+    }
+  }
+  return out
 }
 
 function isVoicePolishEligible(writingVoice?: WritingVoiceProfile): writingVoice is WritingVoiceProfile {
@@ -2800,7 +2863,10 @@ const SUBSTANCE_RULES_SHARED = `SUBSTANCE & ANTI-FABRICATION STANDARDS (this is 
 - Use the course's own frameworks, required components, and vocabulary from <course_materials> wherever they exist, and make it evident the work was built from this specific class.
 - Every bullet and paragraph must carry a concrete mechanism, named actor, date, or figure. BAN vague filler such as "current research reveals significant gaps", "various factors", "stakeholders play an important role", "it is important to note".
 - NEVER invent statistics, percentages, currency amounts, report titles, or publication details. Every number must come from <course_materials> or be a widely documented figure you are certain is real, cited to its true original source. If you are not certain a figure is real, make the point qualitatively instead — a fabricated number is worse than no number.
-- Only cite real, nameable sources. NEVER fabricate placeholder citations like "Course Readings and Lecture Notes" or "Class Lecture Notes"; cite a course document ONLY if it actually appears in <course_materials>. Never list the same source twice.`
+- Only cite real, nameable sources. NEVER fabricate placeholder citations like "Course Readings and Lecture Notes" or "Class Lecture Notes"; cite a course document ONLY if it actually appears in <course_materials>. Never list the same source twice.
+- Never credit a claim to a source in the text ("state data shows", "as Chapter 3 explains", "a 2023 report found") unless that source is in <course_materials> or in "citations"; every source the text names must appear in "citations".
+- When you apply a theory or model (a market structure, elasticity, a multiplier, an exchange-rate or policy effect), keep every claim consistent with that model's standard definition and reason out the DIRECTION of each effect step by step (who pays more or less, who gains, why). Never mix in features of a different model.
+- When the instructions ask for several parts (positive AND negative effects; direct, indirect AND induced effects; an overall verdict), answer each part explicitly and label it with the instructions' own words. A softened or mitigated downside is not an upside, and an "overall assessment" states its verdict plainly.`
 
 export async function generateDeliverableFromPage(params: {
   apiKey: string
@@ -2871,7 +2937,9 @@ export async function generateDeliverableFromPage(params: {
   // What the app actually read: citations must trace back to this (see applyReferenceCheck).
   const referenceEvidence = {
     texts: [snapshot.documentText, userContext || '', topicHint || '', courseContextBlock || ''],
-    sourceTitles: (courseSources || []).map((s) => s.title)
+    sourceTitles: (courseSources || []).map((s) => s.title),
+    courseSources,
+    courseName: course
   }
 
   const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
@@ -2947,7 +3015,7 @@ export async function generateDeliverableFromPage(params: {
 
   const SLIDE_DESIGN_RULES = `SLIDE DESIGN & TELEPROMPTER STANDARDS (designer-grade, 16:9 — must look far better than copy-pasting into a chatbot):
 - Produce 7-9 substantive content slides (do NOT include a cover or references slide — those are rendered automatically).
-- Give every slide a crisp 2-4 word uppercase category "kicker" (e.g. "THEORETICAL FRAMEWORK", "EMPIRICAL EVIDENCE", "CASE COMPARISON", "POLICY IMPLICATIONS").
+- Give every slide a crisp 2-4 word uppercase category "kicker" (e.g. "THEORETICAL FRAMEWORK", "EMPIRICAL EVIDENCE", "CASE COMPARISON", "POLICY IMPLICATIONS"). When the instructions have named sections or questions, kickers and headings use THEIR plain words (e.g. "MARKET STRUCTURE", "Strong Dollar: Positive & Negative Effects") so the grader can find each part. No corporate buzzwords ("Operational Architecture", "Strategic Synthesis", "Enterprise Foundation").
 - Use SIX visual layouts and deliberately VARY them — NEVER five plain bullet slides in a row. "layout" values: "metrics", "process", "two-column", "table", "callout", "bullets". Across the deck include AT LEAST one "process" slide, one "table" slide, and one-to-two "two-column"/"callout" slides. Use a "metrics" slide ONLY when <course_materials> (or figures you are certain are real and can cite to their true original source) supply the exact numbers — otherwise choose another layout rather than inventing data.
 - Provide DYNAMIC, slide-specific headings — NEVER generic template labels. For "two-column" set "leftHeading" and "rightHeading"; for "callout" set "calloutHeading". Each heading must name the actual actor, mechanism, or finding the slide covers, not "Core Analysis" or "Evidence & Implications".
 - "metrics": provide 2-3 "metrics" cards { value, label, detail } — a verified statistic, a short label, and in "detail" the exact real source the figure came from; put 2-3 synthesized takeaways tying the numbers to the thesis in "bullets".
@@ -3377,7 +3445,9 @@ export async function refineDeliverableFromFeedback(params: {
   // The student's own refine request counts as evidence (they may name a source to cite).
   const checkedBlueprint = applyReferenceCheck(refinedBlueprint, {
     texts: [refineInstruction, courseContextBlock || ''],
-    sourceTitles: (courseSources || []).map((s) => s.title)
+    sourceTitles: (courseSources || []).map((s) => s.title),
+    courseSources,
+    courseName: effectiveCourse
   })
   return writeDeliverableFiles(checkedBlueprint, effectiveCourse, undefined, {
     exactFolderPath: folderPath

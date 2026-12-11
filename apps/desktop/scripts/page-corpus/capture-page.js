@@ -3,6 +3,11 @@
 // types, or changes the page: it serializes the DOM — including open shadow roots as declarative
 // shadow DOM, so web-component LMSs (e.g. D2L) replay faithfully — plus same-origin iframes and the
 // live state of form controls (checked / value), which HTML attributes alone don't carry.
+// Stylesheets don't travel with the DOM (often on a CDN), so what the live layout HID is recorded
+// on the copy: data-af-h="n" (display:none), "v" (visibility:hidden), "s" (screen-reader-only
+// 1px box). The marks are set on the live elements only while serializing and removed right after
+// (in-page attributes, nothing sent anywhere); replays restyle them so text extraction sees what the
+// student's browser showed.
 (() => {
   const roots = []
   const walk = (root) => {
@@ -14,12 +19,57 @@
     })
   }
   walk(document)
+  const marked = []
+  const markHidden = (rootList, win) => {
+    const hiddenAncestor = (el) => {
+      for (let p = el.parentElement; p; p = p.parentElement) if (p.hasAttribute('data-af-h')) return true
+      return false
+    }
+    rootList.forEach((r) =>
+      r.querySelectorAll('body *').forEach((el) => {
+        if (marked.length > 20000 || hiddenAncestor(el)) return
+        let cs
+        try {
+          cs = win.getComputedStyle(el)
+        } catch (e) {
+          return
+        }
+        let mark = ''
+        if (cs.display === 'none') mark = 'n'
+        else if (cs.visibility === 'hidden') mark = 'v'
+        // Text the page holds but never draws (a web component's unslotted children, content of a
+        // closed shadow host): no box at all. Form options and display:contents wrappers have no box
+        // either but do show, so they are left alone.
+        else if (
+          cs.display !== 'contents' &&
+          !/^(OPTION|OPTGROUP|BR|WBR|SLOT|TEMPLATE|STYLE|SCRIPT|AREA|MAP)$/.test(el.tagName) &&
+          !el.closest('select, svg') &&
+          el.getClientRects().length === 0 &&
+          (el.textContent || '').trim()
+        )
+          mark = 'n'
+        else if (cs.position === 'absolute' || cs.position === 'fixed') {
+          const rect = el.getBoundingClientRect()
+          if (rect.width <= 2 && rect.height <= 2 && (cs.overflow === 'hidden' || cs.clip !== 'auto' || cs.clipPath !== 'none')) mark = 's'
+        }
+        if (mark) {
+          el.setAttribute('data-af-h', mark)
+          marked.push(el)
+        }
+      })
+    )
+  }
   const serialize = (doc, shadowRoots) => {
     try {
       return `<!DOCTYPE html><html>${doc.documentElement.getHTML({ serializableShadowRoots: true, shadowRoots })}</html>`
     } catch (e) {
       return `<!DOCTYPE html>${doc.documentElement.outerHTML}`
     }
+  }
+  try {
+    markHidden([document, ...roots], window)
+  } catch (e) {
+    // a page we can't measure is saved unmarked
   }
   const controls = []
   const collectControls = (root, scope) => {
@@ -58,6 +108,11 @@
         const fr = []
         d.querySelectorAll('*').forEach((el) => el.shadowRoot && fr.push(el.shadowRoot))
         entry.url = d.location.href
+        try {
+          markHidden([d, ...fr], d.defaultView || window)
+        } catch (e) {
+          // unmarked frame
+        }
         entry.html = serialize(d, fr).slice(0, 4000000)
       } else {
         entry.html = null
@@ -69,12 +124,15 @@
     }
     frames.push(entry)
   })
+  const html = serialize(document, roots)
+  marked.forEach((el) => el.removeAttribute('data-af-h'))
   return JSON.stringify({
     url: location.href,
     title: document.title,
     capturedAt: new Date().toISOString(),
     shadowRootCount: roots.length,
-    html: serialize(document, roots),
+    hiddenMarks: marked.length,
+    html,
     controls,
     frames
   })

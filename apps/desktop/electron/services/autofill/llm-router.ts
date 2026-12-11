@@ -91,6 +91,18 @@ export interface LlmJsonRequest {
   /** Optional base URL override for local tests */
   endpointOverride?: Partial<Record<LlmProvider, string>>
   onFailover?: (from: LlmProvider, to: LlmProvider, reason: string) => void
+  /**
+   * Gemini only: let the model run Google searches (built-in search tool). The reply is plain text
+   * (no JSON schema) and `webSources` lists the pages it actually retrieved. Other providers
+   * ignore it and return no `webSources`, so callers must treat a missing list as "no research".
+   */
+  webSearch?: boolean
+}
+
+/** A page Google Search returned to the model (uri is Google's redirect link to the page). */
+export interface LlmWebSource {
+  uri: string
+  title: string
 }
 
 export interface LlmJsonResponse {
@@ -100,6 +112,10 @@ export interface LlmJsonResponse {
   finishReason?: string
   usedBackup: boolean
   usage?: LlmUsageStats
+  /** Pages retrieved by the search tool (only when `webSearch` was set and the provider is Gemini). */
+  webSources?: LlmWebSource[]
+  /** The search queries the model ran. */
+  searchQueries?: string[]
 }
 
 /**
@@ -208,8 +224,12 @@ async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): P
       systemInstruction: req.systemInstruction,
       temperature: 0,
       maxOutputTokens: req.maxOutputTokens ?? 16384,
-      responseMimeType: 'application/json',
-      ...(req.geminiSchema ? { responseSchema: req.geminiSchema } : {}),
+      ...(req.webSearch
+        ? { tools: [{ googleSearch: {} }] }
+        : {
+            responseMimeType: 'application/json',
+            ...(req.geminiSchema ? { responseSchema: req.geminiSchema } : {})
+          }),
       ...(/gemini-(?:[3-9]|\d{2,})/.test(model) || /-latest$/.test(model)
         ? { thinkingConfig: { thinkingLevel: level } }
         : {}),
@@ -229,7 +249,15 @@ async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): P
         completionTokens: Number(meta.candidatesTokenCount || 0) + Number(meta.thoughtsTokenCount || 0)
       }
     : undefined
-  return { text, provider: 'gemini', model, finishReason, usedBackup: false, usage }
+  if (!req.webSearch) return { text, provider: 'gemini', model, finishReason, usedBackup: false, usage }
+  const grounding = response.candidates?.[0]?.groundingMetadata
+  const webSources: LlmWebSource[] = []
+  for (const chunk of grounding?.groundingChunks ?? []) {
+    const uri = String(chunk.web?.uri || '').trim()
+    if (uri && !webSources.some((s) => s.uri === uri)) webSources.push({ uri, title: String(chunk.web?.title || '').trim() })
+  }
+  const searchQueries = (grounding?.webSearchQueries ?? []).map((q) => String(q)).filter(Boolean)
+  return { text, provider: 'gemini', model, finishReason, usedBackup: false, usage, webSources, searchQueries }
 }
 
 async function callOpenAiCompatible(
@@ -424,7 +452,9 @@ async function dispatchSingleProvider(
         lastErr = err
         const msg = err instanceof Error ? err.message : String(err)
         const kind = classifyLlmError(err)
-        if (kind === 'daily-cap') {
+        // A search-tool call has its own quota: its refusal must not mark the model used up for
+        // the ordinary calls that share it.
+        if (kind === 'daily-cap' && !req.webSearch) {
           const resetAt = markModelDailyExhausted(provider, apiKey, candidates[i], err)
           earliestReset = earliestReset ? Math.min(earliestReset, resetAt) : resetAt
         }
@@ -491,7 +521,7 @@ export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJs
       const fallbackRes = await dispatchSingleProvider(req, backupKey, false)
       return { ...fallbackRes, usedBackup: true }
     } catch (backupErr) {
-      if (isRateLimitError(backupErr) && !isDailyQuotaError(backupErr)) {
+      if (isRateLimitError(backupErr) && !isDailyQuotaError(backupErr) && !req.webSearch) {
         recordProviderRateLimit(backupProvider, backupKey, computeRateLimitWaitMs(backupErr, 0))
       }
       throw backupErr
@@ -521,7 +551,8 @@ export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJs
     return await dispatchSingleProvider(req, primaryKey, true)
   } catch (err) {
     // A daily cap is tracked per model (see dispatchSingleProvider), not as a whole-key cooldown.
-    if (isRateLimitError(err) && !isDailyQuotaError(err)) {
+    // A refused search-tool call says nothing about the key's ordinary quota: no cooldown.
+    if (isRateLimitError(err) && !isDailyQuotaError(err) && !req.webSearch) {
       recordProviderRateLimit(primaryProvider, primaryKey, computeRateLimitWaitMs(err, 0))
     }
 

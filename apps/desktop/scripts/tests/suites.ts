@@ -16,6 +16,12 @@ import { suite as courseSpanSuite } from './course-span.test'
 import { suite as pageDialogSuite } from './page-dialog.test'
 import { suite as relevanceSuite } from './relevance.test'
 import { suite as autosaveGuardSuite } from './autosave-guard.test'
+import { suite as coverageRepairSuite } from './coverage-repair.test'
+import { suite as outsideResearchSuite } from './outside-research.test'
+import { suite as openResearchSuite } from './open-research.test'
+import { suite as groundingLookupSuite } from './grounding-lookup.test'
+import { suite as courseBenchSuite } from './course-bench.test'
+import { suite as groundingJudgeSuite } from './grounding-judge.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -41,4 +47,10 @@ export const SUITES: TestSuite[] = [
   pageDialogSuite,
   relevanceSuite,
   autosaveGuardSuite,
+  coverageRepairSuite,
+  outsideResearchSuite,
+  openResearchSuite,
+  groundingLookupSuite,
+  courseBenchSuite,
+  groundingJudgeSuite,
 ]

@@ -647,6 +647,51 @@ function checkCountRequirement(
 const COVERED_UNIT_FRACTION = 0.6
 const MISSING_DOC_FRACTION = 0.34
 
+/** Contrast pairs an instructor asks for together: each side must be answered, not just one. */
+const CONTRAST_PAIRS: Array<[RegExp, string[]]> = [
+  [/\bpositive\b[^.]{0,40}\bnegative\b|\bnegative\b[^.]{0,40}\bpositive\b/i, ['positive', 'negative']],
+  [/\badvantages?\b[^.]{0,40}\bdisadvantages?\b/i, ['advantage', 'disadvantage']],
+  [/\bpros\b[^.]{0,20}\bcons\b/i, ['pro', 'con']],
+  [/\bstrengths?\b[^.]{0,40}\bweakness/i, ['strength', 'weakness']],
+  [/\bsimilarit(?:y|ies)\b[^.]{0,40}\bdifferences?\b/i, ['similarity', 'difference']],
+  [/\bbenefits?\b[^.]{0,30}\b(?:drawbacks?|risks?|costs?|harms?)\b/i, ['benefit', '$2']],
+  [/\bshort[- ](?:run|term)\b[^.]{0,40}\blong[- ](?:run|term)\b/i, ['short', 'long']]
+]
+
+/** "direct, indirect, and induced effects", "economic and social impacts": every listed kind counts. */
+const LISTED_KINDS_RE =
+  /\b([a-z][a-z-]{2,}),\s+([a-z][a-z-]{2,}),?\s+and\s+([a-z][a-z-]{2,})\s+(?:effects?|impacts?|consequences?|outcomes?|costs?|benefits?|factors?|risks?|implications?|perspectives?|dimensions?)\b|\b([a-z][a-z-]{2,})\s+and\s+([a-z][a-z-]{2,})\s+(?:effects?|impacts?|consequences?|outcomes?|implications?|perspectives?|dimensions?)\b/i
+
+/**
+ * The parts a multi-part requirement asks for, as key terms that must ALL appear where it is
+ * answered ("positive and negative effects" → positive, negative). Empty for single-part items.
+ */
+export function requirementParts(text: string): string[] {
+  const parts = new Set<string>()
+  for (const [re, words] of CONTRAST_PAIRS) {
+    const m = text.match(re)
+    if (!m) continue
+    for (const w of words) {
+      const word = w === '$2' ? (m[0].match(/\b(drawbacks?|risks?|costs?|harms?)\b/i)?.[1] ?? '') : w
+      if (word) parts.add(stem(word.toLowerCase()))
+    }
+  }
+  const listed = text.match(LISTED_KINDS_RE)
+  if (listed) {
+    for (const w of listed.slice(1)) {
+      if (w && !STOPWORDS.has(w.toLowerCase())) parts.add(stem(w.toLowerCase()))
+    }
+  }
+  return [...parts]
+}
+
+/** Asks for a judgement (an overall verdict, a recommendation): word overlap can't confirm one. */
+export function asksForVerdict(text: string): boolean {
+  return /\b(?:overall\s+(?:assessment|evaluation|judg(?:e)?ment|verdict|conclusion)|verdict|whether\b[^.]{0,80}\bor\b|more\s+(?:beneficial|harmful|effective|important)\b)/i.test(
+    text
+  )
+}
+
 interface RuleDecision {
   req: SpecRequirement
   status: CoverageStatus | 'uncertain'
@@ -677,15 +722,21 @@ export function checkCoverageDeterministic(
     const terms = [...(termSets.get(req.id) ?? [])]
     if (terms.length === 0) return { req, status: 'uncertain' }
     const totalWeight = terms.reduce((acc, t) => acc + weight(t), 0)
-    let best = { where: '', hits: 0, weight: 0 }
+    let best = { where: '', hits: 0, weight: 0, terms: new Set<string>() }
     for (const u of units) {
       const hit = terms.filter((t) => u.terms.has(t))
       const w = hit.reduce((acc, t) => acc + weight(t), 0)
-      if (w > best.weight) best = { where: u.where, hits: hit.length, weight: w }
+      if (w > best.weight) best = { where: u.where, hits: hit.length, weight: w, terms: u.terms }
     }
     const unitFraction = best.weight / totalWeight
     const docFraction = terms.filter((t) => all.has(t)).reduce((acc, t) => acc + weight(t), 0) / totalWeight
     if (unitFraction >= COVERED_UNIT_FRACTION && best.hits >= Math.min(2, terms.length)) {
+      // Topic words match, but a multi-part item needs every part and a verdict needs a judgement:
+      // word overlap can't confirm either, so the judge decides.
+      const parts = requirementParts(req.text)
+      if (parts.some((p) => !best.terms.has(p)) || asksForVerdict(req.text)) {
+        return { req, status: 'uncertain', where: best.where }
+      }
       return { req, status: 'covered', where: best.where }
     }
     if (docFraction < MISSING_DOC_FRACTION) return { req, status: 'missing' }
@@ -717,6 +768,8 @@ const JUDGE_SYSTEM = [
   '- "covered": the draft explicitly and substantively addresses the requirement.',
   '- "partial": it is touched on only in passing, or only part of it is done.',
   '- "missing": the draft does not address it.',
+  '- A requirement with several parts (e.g. positive AND negative effects; direct, indirect AND induced effects) is "covered" only if EVERY part is explicitly answered; if any part is absent it is "partial". Softening or mitigating a downside does not count as an upside.',
+  '- A requirement asking for an overall assessment, verdict or recommendation is "covered" only if the draft states the verdict explicitly (e.g. "on balance, more harmful than beneficial because…").',
   '- "where": the slide number or section heading that addresses it (empty if missing).',
   'Judge only the listed requirement ids. Return strict JSON matching the schema.'
 ].join('\n')

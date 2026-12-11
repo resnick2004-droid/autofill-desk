@@ -74,7 +74,7 @@ export function buildRelevancePrompt(req: RelevanceRequest): {
       : 'The items are course materials already saved. Choose which to give the writer as reference.'
   const scope = req.courseWide
     ? 'This prompt is about the whole course. Choose the items that best let the student answer it, from different parts of the term. Prefer substantive topic lectures and readings over introduction, review, exam or administration items.'
-    : 'Choose the items whose content would directly help complete this assignment.'
+    : "Choose the items whose content would directly help complete this assignment: its own instructions or rubric if present, AND the course lectures/readings whose concepts the work should apply (course concepts make the work specific and citable)."
   const systemInstruction = [
     'You choose which course materials a student needs for one assignment.',
     'Judge by meaning, not by shared words: a lecture titled "Externalities" is relevant to a prompt about pollution even though no word matches.',
@@ -277,6 +277,35 @@ export function spreadAcrossTerm<T>(
   return out.slice(0, want)
 }
 
+// ── Single-assignment package ───────────────────────────────────────────────────────────────────
+
+/**
+ * Package for one assignment: at most 2 framing sources (instructions, rubric, syllabus, to-do) and at
+ * least 2 course-content sources when the course has them. Live 2026-12-10 (ECON 320 final project):
+ * the ranking sent only the three instruction sources, so the deck applied no course concepts, cited
+ * outside sources the reference check then removed, and lost its required References slide.
+ * `ranked` is the model's order; `weight` fills content the model didn't rank. Pure.
+ */
+export function composeAssignmentPackage<T>(
+  ranked: T[],
+  pool: T[],
+  want: number,
+  isFrame: (item: T) => boolean,
+  weight: (item: T) => number
+): T[] {
+  const frame = ranked.filter(isFrame).slice(0, 2)
+  const contentPool = pool.filter((x) => !isFrame(x))
+  const minContent = Math.min(2, contentPool.length)
+  const content = ranked.filter((x) => !isFrame(x)).slice(0, Math.max(minContent, want - frame.length))
+  if (content.length < minContent) {
+    for (const x of [...contentPool].sort((a, b) => weight(b) - weight(a))) {
+      if (content.length >= minContent) break
+      if (!content.includes(x)) content.push(x)
+    }
+  }
+  return [...frame.slice(0, Math.max(0, want - content.length)), ...content].slice(0, Math.max(want, minContent))
+}
+
 // ── Course outline ──────────────────────────────────────────────────────────────────────────────
 
 const OUTLINE_LINE_RE =
@@ -329,7 +358,14 @@ export function packageCandidates<T extends Pick<CourseContextSnippet, 'id' | 't
   saved: T[],
   courseWide: boolean
 ): T[] {
-  if (!courseWide) return [...saved].sort((a, b) => b.fetchedAt - a.fetchedAt).slice(0, MAX_CANDIDATES)
+  if (!courseWide) {
+    // A short lecture page around a deck isn't material once real sources exist (live: the Week 1
+    // page shell went to the deck writer next to the Week 1 deck itself)
+    const recent = [...saved].sort((a, b) => b.fetchedAt - a.fetchedAt)
+    const substantive = recent.filter((s) => isAdministrativeSource(s) || !isThinLectureShell(s))
+    const contentLeft = substantive.filter((s) => !isAdministrativeSource(s)).length
+    return (contentLeft >= 3 ? substantive : recent).slice(0, MAX_CANDIDATES)
+  }
   // Whole-course: one source per week (the most substantial — a deck over the page that links it)
   const content = saved.filter((s) => s.sourceKind !== 'syllabus' && !isAdministrativeSource(s))
   const perUnit = new Map<number, T>()
