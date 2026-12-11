@@ -149,9 +149,9 @@ higher education, so a handful of connectors plus the fallback covers most stude
 
 ## 7. State of the code and data
 
-- **Branch** `refactor/modular-architecture`; **nothing committed since `b2898ef`**. The working tree
-  holds several sessions of work (run `git status`). Ask the owner whether to commit before R1.
-  Keep tags `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09`.
+- **Branch** `refactor/modular-architecture`, clean at handoff. This session's work is in two commits
+  after `b2898ef`: `7208dca` (code and tests) and `076451a` (docs, handoff, agents). Not pushed.
+  Commit only when the owner asks. Keep tags `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09`.
 - **Gate, run at handoff:** `npm run test:autofill` all passed · `npm run typecheck` 0 errors ·
   `npm run quality:replay` 3 cases, no FAIL · `npm run corpus:replay` ran clean.
 - **Grounding judge** (`portal/grounding-judge.ts`): bench only (`"judge":true` on
@@ -214,7 +214,6 @@ Per milestone:
 
 ## 9. Open questions for the owner (ask when you reach them)
 
-1. Commit the current working tree before R1?
-2. How to run the R0 check, given the permission block.
-3. Which second course (and which homework tasks) go into the eval set.
-4. Which expected sheets the owner wants to confirm personally (a sample, or all of them).
+1. How to run the R0 check, given the permission block.
+2. Which second course (and which homework tasks) go into the eval set.
+3. Which expected sheets the owner wants to confirm personally (a sample, or all of them).
