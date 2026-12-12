@@ -1185,6 +1185,20 @@ export function d2lHandedIn(json: unknown): boolean | null {
   })
 }
 
+/** The upload folder an item's addresses open (`d2lFolderUrl`), or '': an item's id can be a content topic's. */
+function uploadFolderIdOf(item: CourseDueItem): string {
+  for (const a of [item.url, ...(item.altUrls ?? [])]) {
+    try {
+      const u = new URL(a || '')
+      const id = u.pathname.toLowerCase().endsWith('/dropbox/user/folder_submit_files.d2l') ? idOf(u.searchParams.get('db')) : ''
+      if (/^\d+$/.test(id)) return id
+    } catch {
+      /* not an address */
+    }
+  }
+  return ''
+}
+
 /**
  * Upload folders the per-student list said nothing about, due from 30 days ago onward: the folder's
  * own record of the student's hand-ins settles them (handed in → done; nothing handed in → open,
@@ -1193,18 +1207,21 @@ export function d2lHandedIn(json: unknown): boolean | null {
  */
 async function settleUploadFolders(items: CourseDueItem[], base: string, r: Reader, ctx: CourseSourceContext, nowMs = Date.now()): Promise<void> {
   const asked = items
-    .filter((i) => i.kind === 'assignment' && i.done === undefined && !i.exempt && /^assignment:\d+$/.test(i.id))
+    .filter((i) => i.kind === 'assignment' && i.done === undefined && !i.exempt && uploadFolderIdOf(i))
     .filter((i) => i.dueAt && Date.parse(i.dueAt) >= nowMs - D2L_OWN_HAND_IN_LOOKBACK_MS)
     .slice(0, D2L_OWN_HAND_IN_MAX)
   let handedIn = 0
   let open = 0
   let unread = 0
+  let unreadStatus = 0
   for (const item of asked) {
     if (ctx.signal.aborted) return
-    const folder = `${base}/dropbox/folders/${item.id.slice('assignment:'.length)}`
-    const own = d2lHandedIn((await r.get(`${folder}/submissions/mysubmissions/`)).json)
+    const folder = `${base}/dropbox/folders/${uploadFolderIdOf(item)}`
+    const got = await r.get(`${folder}/submissions/mysubmissions/`)
+    const own = d2lHandedIn(got.json)
     if (own === null) {
       unread++
+      unreadStatus = got.res.status
       continue
     }
     item.stateFrom = D2L_SOURCE_ID
@@ -1220,7 +1237,7 @@ async function settleUploadFolders(items: CourseDueItem[], base: string, r: Read
     if (closes) item.closesAt = closes
     item.canSubmit = closes ? Date.parse(closes) > nowMs : true
   }
-  if (asked.length > 0) r.log('info', `own hand-ins asked for ${asked.length} upload folder(s): ${handedIn} handed in, ${open} not, ${unread} not readable`)
+  if (asked.length > 0) r.log('info', `own hand-ins asked for ${asked.length} upload folder(s): ${handedIn} handed in, ${open} not, ${unread} not readable${unread ? ` (status ${unreadStatus})` : ''}`)
 }
 
 async function listDue(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, given?: CourseTree): Promise<CourseDueItem[] | null> {
