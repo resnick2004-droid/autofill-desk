@@ -18,7 +18,7 @@
  * Only labels, roles and control kinds are used — never a site's ids, classes or URLs.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { deliverablesRoot } from '../deliver/deliverables-root'
 import { join } from 'node:path'
 import type { PortalDeliverableSummary } from '@copilot/shared'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../../browser/types'
@@ -197,7 +197,7 @@ export function saveWritingDraft(params: {
   baseDir?: string
 }): PortalDeliverableSummary {
   const folderPath = join(
-    params.baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables'),
+    params.baseDir || deliverablesRoot(),
     safeName(`${params.course ? `${params.course} - ` : ''}${params.title}`)
   )
   mkdirSync(folderPath, { recursive: true })

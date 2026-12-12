@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { parseInlineMarkup, parseMarkup, runsPlainText } from '../../format/markup'
 import { docxBlocksXml, docxLinkRelsXml, docxNumberingXml, docxRunsXml, newDocxContext, pptxNotesParasXml, pptxRunsXml, type DocxBodyStyle } from '../../format/markup-office'
-import { homedir } from 'os'
-import { join } from 'path'
+import { deliverablesRoot } from './deliverables-root'
+import { basename, join } from 'path'
 import { deflateRawSync } from 'zlib'
 import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
 import { Type, type Schema } from '@google/genai'
@@ -2241,23 +2241,61 @@ function sanitizeFileName(name: string): string {
   return (lastSpace >= 36 ? head.slice(0, lastSpace) : head).replace(/[\s,;:(–—-]+$/, '') || 'Assignment Deliverable'
 }
 
+/** The file names this module gives a deliverable's files, by the title it writes them under. */
+const DELIVERABLE_FILE_ENDINGS: Array<{ ending: string; kind: PortalDeliverableSummary['files'][number]['kind'] }> = [
+  { ending: 'Teleprompter Script.md', kind: 'script' },
+  { ending: 'Talking Points.docx', kind: 'docx' },
+  { ending: 'Study Guide.docx', kind: 'docx' },
+  { ending: 'Quick-Review Cues.md', kind: 'script' },
+  { ending: 'Slides.pptx', kind: 'pptx' },
+  { ending: 'Speaker Script.md', kind: 'script' },
+  { ending: 'Paper.docx', kind: 'docx' }
+]
+
+/**
+ * The folder a deliverable is written to: the course and the assignment's own title, so every run
+ * of the same assignment writes into the same folder (the model's title changes from run to run).
+ */
+export function deliverableFolderName(courseName: string, assignmentTitle: string): string {
+  return sanitizeFileName(`${courseName ? `${courseName} - ` : ''}${assignmentTitle}`)
+}
+
+/**
+ * The files an earlier run wrote into this folder, as this module recorded them in `.blueprint.json`
+ * (older folders recorded no list: the names this module gives the stored title's files). Bare
+ * names only; nothing else in the folder is ever listed.
+ */
+function previousDeliverableFiles(folderPath: string): Array<{ name: string; kind: string }> {
+  const stored = loadStoredBlueprint(folderPath) as (StoredBlueprint & { files?: unknown }) | null
+  if (!stored) return []
+  const listed = Array.isArray(stored.files)
+    ? (stored.files as unknown[])
+        .map((f) => (f && typeof f === 'object' ? (f as Record<string, unknown>) : null))
+        .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f!.name === 'string' && typeof f!.kind === 'string')
+        .map((f) => ({ name: String(f.name), kind: String(f.kind) }))
+    : typeof stored.blueprint?.title === 'string'
+      ? DELIVERABLE_FILE_ENDINGS.map((e) => ({ name: `${sanitizeFileName(stored.blueprint.title)} - ${e.ending}`, kind: e.kind }))
+      : []
+  return listed.filter((f) => f.name && basename(f.name) === f.name && !f.name.startsWith('.'))
+}
+
 /**
  * Writes ready-to-review deliverables (.pptx, .docx, Teleprompter Speaker Script) to disk
- * and returns a clean UI summary object.
+ * and returns a clean UI summary object. The folder is named after the course and the assignment
+ * (`assignmentTitle`, else the blueprint's title); a second run of the same assignment writes into
+ * the same folder, and its files replace the earlier run's files of the same kind.
  */
 export function writeDeliverableFiles(
   bp: DeliverableBlueprint,
   courseName: string,
   baseDir?: string,
-  opts?: { exactFolderPath?: string; contextFindings?: IntegrityFinding[] }
+  opts?: { exactFolderPath?: string; contextFindings?: IntegrityFinding[]; assignmentTitle?: string }
 ): PortalDeliverableSummary {
   const folderPath =
     opts?.exactFolderPath ||
-    join(
-      baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables'),
-      sanitizeFileName(`${courseName ? `${courseName} - ` : ''}${bp.title}`)
-    )
+    join(baseDir || deliverablesRoot(), deliverableFolderName(courseName, String(opts?.assignmentTitle || '').trim() || bp.title))
   mkdirSync(folderPath, { recursive: true })
+  const predecessors = previousDeliverableFiles(folderPath)
 
   const safeTitle = sanitizeFileName(bp.title)
   const files: PortalDeliverableSummary['files'] = []
@@ -2303,10 +2341,35 @@ export function writeDeliverableFiles(
   // Persist a hidden blueprint so a finished deliverable can be refined in-app later with a
   // one-line tweak (no re-run, no copy-paste). Intentionally NOT added to `files` so that
   // summary.files stays strictly the .pptx/.docx/.md deliverables that tests & UI expect.
+  // The earlier run's files of a kind this run wrote again are replaced: removed unless this run
+  // wrote the same name. Only names this module recorded or gives; never anything else in the folder.
+  const written = new Set(files.map((f) => basename(f.path)))
+  const kindsWritten = new Set(files.map((f) => f.kind))
+  for (const old of predecessors) {
+    if (written.has(old.name) || !kindsWritten.has(old.kind as PortalDeliverableSummary['files'][number]['kind'])) continue
+    try {
+      const p = join(folderPath, old.name)
+      if (statSync(p).isFile()) unlinkSync(p)
+    } catch {
+      // Already gone
+    }
+  }
+  const kept = predecessors.filter((old) => !written.has(old.name) && !kindsWritten.has(old.kind as PortalDeliverableSummary['files'][number]['kind']) && existsSync(join(folderPath, old.name)))
   try {
     writeFileSync(
       join(folderPath, DELIVERABLE_BLUEPRINT_FILE),
-      JSON.stringify({ blueprint: bp, courseName, updatedAt: Date.now() }, null, 2),
+      JSON.stringify(
+        {
+          blueprint: bp,
+          courseName,
+          updatedAt: Date.now(),
+          // What this module wrote here (this run's files and earlier ones it kept), so the next run
+          // replaces exactly these and nothing else
+          files: [...files.map((f) => ({ name: basename(f.path), kind: f.kind })), ...kept]
+        },
+        null,
+        2
+      ),
       'utf8'
     )
   } catch {
@@ -3462,7 +3525,7 @@ export async function generateDeliverableFromPage(params: {
           ? mockObj.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
           : buildDefaultHumanSteps(detection)
     }
-    return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings })
+    return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
   }
 
   // Phase 3 Multi-Stage Grounded Generation for Mixed / Project deliverables
@@ -3664,7 +3727,7 @@ export async function generateDeliverableFromPage(params: {
     }
   }
 
-  return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings })
+  return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
 }
 
 /**

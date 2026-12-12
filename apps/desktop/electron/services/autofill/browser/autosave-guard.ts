@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { deliverablesRoot } from '../portal/deliver/deliverables-root'
 import { join } from 'node:path'
 import type { PortalDeliverableSummary } from '@copilot/shared'
 import { safeName } from '../portal/writing/open-writing'
@@ -127,7 +127,7 @@ export function savePreparedAnswers(params: {
   cause?: PreparedCause
 }): PortalDeliverableSummary {
   const folderPath = join(
-    params.baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables'),
+    params.baseDir || deliverablesRoot(),
     safeName(`${params.course ? `${params.course} - ` : ''}${params.title}`)
   )
   mkdirSync(folderPath, { recursive: true })

@@ -1510,6 +1510,12 @@ app.on('window-all-closed', () => {})
 
 const SUITE_TIMEOUT_MS = 180_000
 
+// A test that makes files without its own folder writes into a throwaway root, never the student's
+// Documents (portal/deliver/deliverables-root.ts)
+const testDeliverablesRoot = mkdtempSync(join(tmpdir(), 'af-test-deliverables-'))
+process.env.AUTOFILL_DELIVERABLES_DIR = testDeliverablesRoot
+process.on('exit', () => rmSync(testDeliverablesRoot, { recursive: true, force: true }))
+
 app.whenReady().then(async () => {
   try {
     await runUnitTests()
