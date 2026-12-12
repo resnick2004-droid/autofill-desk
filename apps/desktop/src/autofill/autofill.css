@@ -1138,6 +1138,14 @@ textarea {
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+/* A chip wider than a narrow title column is cut, never drawn over the row's status */
+.task-title-line .chip {
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .task-title {
@@ -1451,6 +1459,168 @@ textarea {
 .deliv-refine {
   display: flex;
   gap: var(--sp-2);
+}
+
+/* Task view: the step list of the running task (components/TaskSteps.tsx) */
+.task-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.task-step {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: var(--sp-2);
+  align-items: start;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.task-step-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong);
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-xs);
+  line-height: 1;
+}
+
+.task-step.is-done {
+  color: var(--text-2);
+}
+
+.task-step.is-done .task-step-mark {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--success) 18%, var(--surface-1));
+  color: var(--success);
+}
+
+.task-step.is-current {
+  color: var(--text-1);
+}
+
+.task-step.is-current .task-step-name {
+  font-weight: var(--fw-bold);
+}
+
+.task-step.is-current .task-step-mark {
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-1));
+}
+
+.task-step.is-skipped .task-step-name {
+  text-decoration: line-through;
+}
+
+.task-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.task-step-now {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-3);
+  row-gap: 2px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.task-step-slow {
+  flex-basis: 100%;
+}
+
+/* Result of a finished task (components/TaskResult.tsx) */
+.task-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  max-width: 760px;
+}
+
+.task-result--closed {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--text-2);
+}
+
+.task-result--closed .af-link-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.task-result-done {
+  font-weight: var(--fw-medium);
+}
+
+.task-result-draft {
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-2);
+}
+
+.task-result-line,
+.task-result-note {
+  color: var(--text-2);
+}
+
+.task-result-line strong,
+.task-result-left strong {
+  color: var(--text-1);
+  font-weight: var(--fw-medium);
+}
+
+.task-result-note {
+  font-size: var(--fs-xs);
+}
+
+.task-result-left {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.task-result-hide {
+  align-self: flex-start;
+}
+
+/* The one confirmation of Fill and Submit (components/ModeConfirm.tsx) */
+.mode-confirm {
+  align-items: flex-start;
+}
+
+.mode-confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.mode-confirm-list {
+  padding-left: var(--sp-4);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .ap-question-ask {

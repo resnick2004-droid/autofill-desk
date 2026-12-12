@@ -48,6 +48,7 @@ import { suite as ocrResponsivenessSuite } from './ocr-responsiveness.test'
 import { suite as progressWhereSuite } from './progress-where.test'
 import { suite as courseDueSuite } from './course-due.test'
 import { suite as firstRunSuite } from './first-run.test'
+import { suite as taskModesSuite } from './task-modes.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -104,5 +105,6 @@ export const SUITES: TestSuite[] = [
   ocrResponsivenessSuite,
   progressWhereSuite,
   courseDueSuite,
-  firstRunSuite
+  firstRunSuite,
+  taskModesSuite
 ]

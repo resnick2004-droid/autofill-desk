@@ -29,6 +29,10 @@ import {
 } from '../today-model'
 import { Chip, Segmented } from '../components/UiPrimitives'
 import { TodayProblems } from '../components/ProblemNotice'
+import { TaskSteps } from '../components/TaskSteps'
+import { TaskResult, hasTaskResult } from '../components/TaskResult'
+import { ModeConfirm } from '../components/ModeConfirm'
+import { fileToolsApply, sendSentence } from '../task-view-model'
 
 export interface TodayTabProps {
   state: AutoFillState
@@ -110,6 +114,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const [dismissedDeliverableAt, setDismissedDeliverableAt] = useState<number | null>(null)
   const [dismissedPerms, setDismissedPerms] = useState(false)
   const [undoToast, setUndoToast] = useState<{ message: string; snapshot: PortalMissionPlan } | null>(null)
+  const [confirmSubmit, setConfirmSubmit] = useState(false)
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const isMissionRunning = mission?.status === 'running' || mission?.status === 'paused'
@@ -416,54 +421,31 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
 
   // ---------------------------------------------------------------- pieces
 
-  const renderDeliverable = (keyPrefix: string, title: string, deliverable: PortalDeliverableSummary, course = ''): React.JSX.Element => {
+  /** `toolsOnly`: just a file's own tools (teleprompter, ask for a change), under a task's result block */
+  const renderDeliverable = (
+    keyPrefix: string,
+    title: string,
+    deliverable: PortalDeliverableSummary,
+    course = '',
+    toolsOnly = false
+  ): React.JSX.Element => {
     const scriptFile = deliverable.files.find((f) => f.kind === 'script')
     const otherFiles = deliverable.files.filter((f) => f.kind !== 'script')
     const tpKey = `${keyPrefix}:${scriptFile?.path ?? 'script'}`
     const rKey = `${keyPrefix}:refine`
     const rBusy = refineBusy[rKey] === true
-    return (
-      <div className="deliv-block">
-        <div className="deliv-actions">
-          {otherFiles.map((f) => (
-            <button key={f.path} type="button" className="af-btn af-btn--sm" onClick={() => void api.openLocalPath(f.path)}>
-              Open {f.label}
-            </button>
-          ))}
-          {scriptFile && (
-            <>
-              <button
-                type="button"
-                className="af-btn af-btn--sm"
-                title="Load speaker notes directly into the Stealth Bookmark Teleprompter"
-                onClick={() => void loadTeleprompter(tpKey, title, scriptFile.path)}
-              >
-                {teleprompterFeedback[tpKey] || 'Load in Teleprompter'}
-              </button>
-              <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => void api.openLocalPath(scriptFile.path)}>
-                Script (.md)
-              </button>
-            </>
-          )}
-          <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => void api.openLocalPath(deliverable.folderPath)}>
-            Show in folder
-          </button>
-        </div>
-        {deliverable.groundedSources && deliverable.groundedSources.length > 0 && (
-          <div className="deliv-line">
-            <strong>Sources used:</strong> {deliverable.groundedSources.map((s) => s.title).join(' · ')}
-          </div>
-        )}
-        {deliverable.humanSteps.length > 0 && (
-          <div className="deliv-line">
-            <strong>Left for you</strong>
-            <ul className="deliv-steps">
-              {deliverable.humanSteps.map((s, i) => (
-                <li key={i}>{s}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+    const teleprompterBtn = scriptFile ? (
+      <button
+        type="button"
+        className="af-btn af-btn--sm"
+        title="Load speaker notes directly into the Stealth Bookmark Teleprompter"
+        onClick={() => void loadTeleprompter(tpKey, title, scriptFile.path)}
+      >
+        {teleprompterFeedback[tpKey] || 'Load in Teleprompter'}
+      </button>
+    ) : null
+    const refineBox = (
+      <>
         <div className="deliv-refine">
           <input
             type="text"
@@ -490,9 +472,57 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           </button>
         </div>
         {refineFeedback[rKey] && <div className="deliv-line">{refineFeedback[rKey]}</div>}
+      </>
+    )
+    if (toolsOnly) {
+      return (
+        <>
+          {teleprompterBtn && <div className="deliv-actions">{teleprompterBtn}</div>}
+          {refineBox}
+        </>
+      )
+    }
+    return (
+      <div className="deliv-block">
+        <div className="deliv-actions">
+          {otherFiles.map((f) => (
+            <button key={f.path} type="button" className="af-btn af-btn--sm" onClick={() => void api.openLocalPath(f.path)}>
+              Open {f.label}
+            </button>
+          ))}
+          {scriptFile && (
+            <>
+              {teleprompterBtn}
+              <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => void api.openLocalPath(scriptFile.path)}>
+                Script (.md)
+              </button>
+            </>
+          )}
+          <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => void api.openLocalPath(deliverable.folderPath)}>
+            Show in folder
+          </button>
+        </div>
+        {deliverable.groundedSources && deliverable.groundedSources.length > 0 && (
+          <div className="deliv-line">
+            <strong>Sources used:</strong> {deliverable.groundedSources.map((s) => s.title).join(' · ')}
+          </div>
+        )}
+        {deliverable.humanSteps.length > 0 && (
+          <div className="deliv-line">
+            <strong>Left for you</strong>
+            <ul className="deliv-steps">
+              {deliverable.humanSteps.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {refineBox}
       </div>
     )
   }
+  const renderDeliverableTools = (keyPrefix: string, title: string, deliverable: PortalDeliverableSummary, course = ''): React.JSX.Element =>
+    renderDeliverable(keyPrefix, title, deliverable, course, true)
 
   const importanceChip = (item: PortalMissionItem): React.JSX.Element | null => {
     if (item.importance !== 'critical' && item.importance !== 'high') return null
@@ -514,12 +544,14 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     const lockRow = isMissionRunning && isCurrent
     const hasSummary = Boolean(item.summary && item.summary.toLowerCase() !== item.title.toLowerCase() && item.summary !== item.importanceReason)
     const showTopic = lane === 'copilot-prep' && canRun && (item.status === 'pending' || item.status === 'error')
+    // A task that ran to an end opens to its result block (TaskResult); the note sits inside it
+    const showResult = hasTaskResult(item) && item.status !== 'pending' && item.status !== 'running'
     const extraOpen =
       (isOpen && (hasSummary || showTopic || item.appPartHint || item.studentPartHint)) ||
       Boolean(item.note) ||
       Boolean(item.questionNeeded) ||
       Boolean(item.studentQuestion) ||
-      Boolean(item.deliverable && item.deliverable.files.length > 0)
+      showResult
     const modeMeta = PORTAL_COMPLETION_MODES.find((m) => m.value === item.completionMode)
 
     return (
@@ -646,7 +678,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 }}
               />
             )}
-            {item.note && <div className="task-status-line">{item.note}</div>}
+            {item.note && !showResult && <div className="task-status-line">{item.note}</div>}
             {item.questionNeeded && (
               <QuestionAskBox
                 key={`${item.id}:${item.questionNeeded.where}`}
@@ -661,8 +693,14 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 <strong>Your question:</strong> {item.studentQuestion}
               </div>
             )}
-            {item.deliverable && item.deliverable.files.length > 0 &&
-              renderDeliverable(item.id, item.title, item.deliverable, item.course)}
+            {showResult && (
+              <TaskResult
+                item={item}
+                onOpenFile={(p) => void api.openLocalPath(p)}
+                onOpenPage={(u) => void api.openPortalUrl(u)}
+                extra={item.deliverable && fileToolsApply(item) ? renderDeliverableTools(item.id, item.title, item.deliverable, item.course) : null}
+              />
+            )}
           </div>
         )}
       </div>
@@ -683,16 +721,22 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     const fraction = w?.fraction ?? (progress.total > 0 ? Math.min(1, progress.completed / progress.total) : null)
     const since = w?.since ?? null
     const runPos = w?.taskCount || (progress.total > 0 && !w ? `${progress.completed} of ${progress.total}` : '')
+    // A task of a run shows its step list (TaskSteps), which carries the current step's detail
+    const steps = where && w && where.task && where.step !== 'finding-work' ? (
+      <TaskSteps where={where} words={w} item={runningItem} now={now} paused={mission?.status === 'paused'} />
+    ) : null
     return (
       <section className="progress-panel" role="status" aria-live="polite">
         <div className="progress-top">
           <div className="progress-copy">
             {heading && <span className="progress-where">{heading}</span>}
-            <span className="progress-step">
-              {mission?.status === 'paused' ? 'Paused' : step}
-              {detail ? <span className="progress-detail"> — {detail}</span> : null}
-            </span>
-            {w?.slow && <span className="progress-slow">{w.slow}</span>}
+            {!steps && (
+              <span className="progress-step">
+                {mission?.status === 'paused' ? 'Paused' : step}
+                {detail ? <span className="progress-detail"> — {detail}</span> : null}
+              </span>
+            )}
+            {!steps && w?.slow && <span className="progress-slow">{w.slow}</span>}
           </div>
           <div className="page-actions">
             {isMissionRunning && (
@@ -710,6 +754,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             </button>
           </div>
         </div>
+        {steps}
         <div className="progress-foot">
           <div
             className="progress-track"
@@ -724,7 +769,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             />
           </div>
           {runPos && <span className="progress-time">{runPos}</span>}
-          {since && <span className="progress-time">{formatElapsed(now - since)} so far</span>}
+          {since && !steps && <span className="progress-time">{formatElapsed(now - since)} so far</span>}
         </div>
       </section>
     )
@@ -833,13 +878,22 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             </section>
           ))}
         </div>
+        {!isMissionRunning && hasTasks && confirmSubmit && willSubmit.length > 0 && (
+          <ModeConfirm
+            tasks={willSubmit}
+            submitOff={state.submitOff}
+            onCancel={() => setConfirmSubmit(false)}
+            onConfirm={() => {
+              setConfirmSubmit(false)
+              void api.runMission()
+            }}
+          />
+        )}
         {!isMissionRunning && hasTasks && (
           <div className="run-bar">
             <div className="list-tools">
               <span className="run-bar-copy">
-                {selectedRunnable.length} of {activeTasks.length} checked
-                {selectedRunnable.length > 0 &&
-                  (willSubmit.length > 0 ? ` · ${willSubmit.length} will be submitted` : ' · nothing will be submitted')}
+                {selectedRunnable.length} of {activeTasks.length} checked · {sendSentence(willSubmit.length, state.submitOff)}
               </span>
               <button
                 type="button"
@@ -880,8 +934,8 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             <button
               type="button"
               className="af-btn af-btn--primary"
-              disabled={selectedRunnable.length === 0 || running}
-              onClick={() => void api.runMission()}
+              disabled={selectedRunnable.length === 0 || running || confirmSubmit}
+              onClick={() => (willSubmit.length > 0 ? setConfirmSubmit(true) : void api.runMission())}
             >
               Start{selectedRunnable.length > 0 ? ` ${selectedRunnable.length} task${selectedRunnable.length === 1 ? '' : 's'}` : ''}
             </button>
@@ -1093,8 +1147,20 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                     ×
                   </button>
                 </div>
-                {item.deliverable && item.deliverable.files.length > 0 && (
-                  <div className="task-extra">{renderDeliverable(`done-${item.id}`, item.title, item.deliverable, item.course)}</div>
+                {hasTaskResult(item) && (
+                  <div className="task-extra">
+                    <TaskResult
+                      item={item}
+                      defaultOpen={false}
+                      onOpenFile={(p) => void api.openLocalPath(p)}
+                      onOpenPage={(u) => void api.openPortalUrl(u)}
+                      extra={
+                        item.deliverable && fileToolsApply(item)
+                          ? renderDeliverableTools(`done-${item.id}`, item.title, item.deliverable, item.course)
+                          : null
+                      }
+                    />
+                  </div>
                 )}
               </div>
             )

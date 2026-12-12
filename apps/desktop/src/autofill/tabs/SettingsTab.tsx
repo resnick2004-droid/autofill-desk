@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type React from 'react'
 import {
+  DEFAULT_COMPLETION_MODE_CHOICES,
   PORTAL_COMPLETION_MODES,
   type AppOperatingMode,
   type AutoFillAnswerStyle,
@@ -12,7 +13,7 @@ import {
   type AutoFillSpeed,
   type AutoFillState,
   type AutoFillTheme,
-  type PortalCompletionMode,
+  type DefaultCompletionMode,
   type PortalMissionPlan,
   type PortalPacingMode
 } from '@copilot/shared'
@@ -71,8 +72,7 @@ export interface SettingsTabProps {
 }
 
 /** The three ways the app can go, as the student chooses them (Step-by-Step stays a per-task choice on Today) */
-const MODE_CHOICES: PortalCompletionMode[] = ['prepare-only', 'fill-and-review', 'fill-and-submit']
-const MODE_LABEL: Partial<Record<PortalCompletionMode, string>> = { 'fill-and-submit': 'Fill and Submit' }
+const MODE_CHOICES: readonly DefaultCompletionMode[] = DEFAULT_COMPLETION_MODE_CHOICES
 
 const THEMES: Array<{ id: AutoFillTheme; label: string; desc: string; bg: string; card: string; side: string }> = [
   { id: 'dark', label: 'Dark', desc: 'Soft dark', bg: '#101217', card: '#1f232c', side: '#171a21' },
@@ -125,7 +125,6 @@ export function SettingsTab({
   const [backupDraft, setBackupDraft] = useState('')
   const [backupBusy, setBackupBusy] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [confirmSubmit, setConfirmSubmit] = useState(false)
 
   useEffect(() => {
     if (!focus) return
@@ -163,16 +162,15 @@ export function SettingsTab({
     }
   }
 
-  // How far the app goes: the mode every fill-in task on the list shares
+  // How far the app goes: the saved choice new work starts in, also given to the fill-in tasks on the list
   const fillTasks = (mission?.items ?? []).filter(
     (i) => i.bucket === 'task' && !isItemDone(i) && Boolean(i.url) && laneOf(i) === 'fillable'
   )
-  const modesInUse = new Set(fillTasks.map((i) => i.completionMode))
-  const currentMode: PortalCompletionMode | null =
-    fillTasks.length === 0 ? 'fill-and-review' : modesInUse.size === 1 ? [...modesInUse][0] : null
+  const currentMode: DefaultCompletionMode = state.defaultCompletionMode
+  const differing = fillTasks.filter((i) => i.completionMode !== currentMode).length
   const runActive = mission?.status === 'running' || mission?.status === 'paused'
-  const applyMode = async (mode: PortalCompletionMode): Promise<void> => {
-    setConfirmSubmit(false)
+  const applyMode = async (mode: DefaultCompletionMode): Promise<void> => {
+    await patchOptions({ defaultCompletionMode: mode })
     if (fillTasks.length === 0) return
     setMission(await api.bulkUpdateMissionItems(fillTasks.map((i) => i.id), { completionMode: mode }))
   }
@@ -241,9 +239,9 @@ export function SettingsTab({
           <div>
             <h2>How far the app goes</h2>
             <p>
-              {fillTasks.length > 0
-                ? `Applies to the ${fillTasks.length} fill-in task${fillTasks.length === 1 ? '' : 's'} on your list. You can still change one task at a time on Today.`
-                : 'Your choice applies to the tasks on your list once the app has found them. New work starts as Review First.'}
+              For everything the app finds from now on
+              {fillTasks.length > 0 ? ` and the ${fillTasks.length} fill-in task${fillTasks.length === 1 ? '' : 's'} on your list` : ''}.
+              You can still change one task at a time on Today.
             </p>
           </div>
         </div>
@@ -257,35 +255,30 @@ export function SettingsTab({
                 type="button"
                 role="radio"
                 aria-checked={active}
-                disabled={fillTasks.length === 0 || runActive}
+                disabled={runActive}
                 className={`mode-option ${active ? 'is-active' : ''}`}
-                onClick={() => (mode === 'fill-and-submit' && !active ? setConfirmSubmit(true) : void applyMode(mode))}
+                onClick={() => void applyMode(mode)}
               >
                 <strong>
-                  {MODE_LABEL[mode] ?? meta.label}
-                  {mode === 'fill-and-review' && <Chip>Default</Chip>}
+                  {meta.label}
+                  {mode === 'fill-and-review' && <Chip>Recommended</Chip>}
                 </strong>
                 <span>{meta.description}</span>
               </button>
             )
           })}
         </div>
-        {currentMode === null && <p className="af-hint">Your tasks use different settings right now.</p>}
-        {confirmSubmit && (
-          <div className="notice notice--warn" role="alert">
-            <span>
-              Fill and Submit sends {fillTasks.length} assignment{fillTasks.length === 1 ? '' : 's'} for you without asking
-              first.
-            </span>
-            <div className="af-inline-compact">
-              <button type="button" className="af-btn af-btn--sm" onClick={() => void applyMode('fill-and-submit')}>
-                Yes, submit for me
-              </button>
-              <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => setConfirmSubmit(false)}>
-                Cancel
-              </button>
-            </div>
-          </div>
+        {currentMode === 'fill-and-submit' && (
+          <p className="af-hint">
+            {state.submitOff
+              ? 'This is a test build: nothing is ever sent. Fill and Submit tasks run as Review First.'
+              : 'When you press Start, the app asks once before it submits anything, and names the tasks.'}
+          </p>
+        )}
+        {differing > 0 && (
+          <p className="af-hint">
+            {differing} task{differing === 1 ? '' : 's'} on your list {differing === 1 ? 'uses' : 'use'} a different setting, chosen on Today.
+          </p>
         )}
 
         <div className="row-list">
