@@ -8,7 +8,8 @@ import {
   type AutoFillProgressPayload,
   type AutoFillRunRecord,
   type AutoFillStatusPayload,
-  type PortalMissionPlan
+  type PortalMissionPlan,
+  type SchoolSignInPayload
 } from '@copilot/shared/autofill'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -94,6 +95,10 @@ const autofillApi: AutoFillBridgeApi = {
   toggleStealthLock: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_TOGGLE_LOCK),
   loadTeleprompterScript: (input) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_LOAD_SCRIPT, input),
+  signInToSchool: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN),
+  checkSchoolSignIn: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_CHECK),
+  onSchoolSignIn: (callback) =>
+    subscribe<SchoolSignInPayload>(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_STATE, callback),
   onStatus: (callback) => subscribe<AutoFillStatusPayload>(AUTOFILL_CHANNELS.STATUS, callback),
   onProgress: (callback) =>
     subscribe<AutoFillProgressPayload>(AUTOFILL_CHANNELS.PROGRESS, callback),

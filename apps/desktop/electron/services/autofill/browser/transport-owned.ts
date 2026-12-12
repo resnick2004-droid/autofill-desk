@@ -19,7 +19,11 @@
  *    ends the session on its side.
  *  - Page pop-ups (alert, confirm, prompt, leave-page) arrive as debugger events. They are REPORTED
  *    through browser/page-dialog.ts (the tab is marked frozen, calls to it fail fast with
- *    PageDialogBlockedError) and NEVER answered here. Other windows keep working meanwhile.
+ *    PageDialogBlockedError) and NEVER answered by the app. Other windows keep working meanwhile.
+ *    An alert, confirm or prompt is relayed to the student (browser/page-popup-relay.ts shows it on
+ *    the status bar); the student's click is the only answer, passed on through the one function
+ *    `claimStudentPopupAnswer()` hands out, once, to the status bar's IPC handler. While the student
+ *    can answer, a call to that tab waits for the answer (bounded) instead of failing at once.
  *  - Never navigate away from text the app filled and the student hasn't sent (same rule as the
  *    AppleScript transport: a new tab instead, or skip).
  *  - Offline eval runs never drive it (`isEvalMode()`, same guard as AppleScript).
@@ -114,12 +118,18 @@ function getHost(): OwnedBrowserHost {
 export interface OwnedTransportOptions {
   /** How often session-only cookies are given an expiry and written out. Default 30 s. */
   keepCookiesEveryMs?: number
+  /**
+   * How long a call to a tab waits for the student to answer that tab's pop-up (only while the
+   * status bar can show it). Then the call fails as a frozen tab. Default 5 min.
+   */
+  popupAnswerWaitMs?: number
   /** Folder downloads are saved to; default the host's downloads folder. */
   downloadDir?: string
 }
 
-const options: Required<Pick<OwnedTransportOptions, 'keepCookiesEveryMs'>> & OwnedTransportOptions = {
-  keepCookiesEveryMs: 30_000
+const options: Required<Pick<OwnedTransportOptions, 'keepCookiesEveryMs' | 'popupAnswerWaitMs'>> & OwnedTransportOptions = {
+  keepCookiesEveryMs: 30_000,
+  popupAnswerWaitMs: 5 * 60_000
 }
 
 /** Set before first use (the self-test points downloads at a temp folder and shortens the timer). */
@@ -223,6 +233,16 @@ export async function keepSessionCookies(): Promise<number> {
 let keeperTimer: ReturnType<typeof setInterval> | null = null
 let quitHookInstalled = false
 
+/**
+ * Tests that drive this module with a fake host: stop the cookie timer and forget the fake's tabs,
+ * so nothing later reaches a real session through the default host.
+ */
+export function stopOwnedTransportForTest(): void {
+  if (keeperTimer) clearInterval(keeperTimer)
+  keeperTimer = null
+  tabs.clear()
+}
+
 function startCookieKeeper(): void {
   if (keeperTimer) return
   keeperTimer = setInterval(() => void keepSessionCookies().catch(() => undefined), options.keepCookiesEveryMs)
@@ -258,20 +278,131 @@ interface OwnedTab {
   createdAt: number
   lastActive: number
   /** A page pop-up waiting for the student (never answered by the app). */
-  dialog: { type: string } | null
+  dialog: OwnedDialog | null
   /** When the page last raised a leave-page prompt (0 = never). */
   leavePromptAt: number
 }
 
+interface OwnedDialog {
+  type: string
+  /** Identifies this pop-up: an answer meant for an earlier one never reaches a later one */
+  popupId: string
+  /** The page's own message, as the page wrote it */
+  message: string
+  /** The address of the page (or frame) that asks */
+  url: string
+  /** A prompt's own default text (the only text ever passed back, on the student's OK) */
+  defaultPrompt: string
+}
+
 const tabs = new Map<string, OwnedTab>()
 const childListeners = new Set<(child: OwnedTab) => void>()
+let nextPopupId = 1
 
-export type OwnedPageDialogListener = (info: { tabTitle: string; type: string; target: BrowserTabTarget }) => void
+export interface OwnedPageDialogInfo {
+  tabTitle: string
+  type: string
+  target: BrowserTabTarget
+  popupId: string
+  message: string
+  /** The asking page's address */
+  url: string
+}
+export type OwnedPageDialogListener = (info: OwnedPageDialogInfo) => void
 let dialogListener: OwnedPageDialogListener | null = null
+let dialogClosedListener: ((info: { popupId: string; target: BrowserTabTarget }) => void) | null = null
 
 /** Called when a page in the app browser opens a pop-up (it is left open for the student). */
 export function onOwnedPageDialog(listener: OwnedPageDialogListener | null): void {
   dialogListener = listener
+}
+
+/** Called when a page's pop-up has closed (the student answered it, or its window went away). */
+export function onOwnedPageDialogClosed(listener: ((info: { popupId: string; target: BrowserTabTarget }) => void) | null): void {
+  dialogClosedListener = listener
+}
+
+/** The pop-up kinds the student can answer through the app (a leave-page prompt is kept as before). */
+export function isStudentAnswerablePopup(type: string): type is 'alert' | 'confirm' | 'prompt' {
+  return type === 'alert' || type === 'confirm' || type === 'prompt'
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The student's answer to a page pop-up: the ONLY way a pop-up in the app browser is answered
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export type StudentPopupAnswerOutcome = 'answered' | 'gone' | 'not-answerable'
+export type StudentPopupAnswer = (popupId: string, choice: 'ok' | 'cancel') => Promise<StudentPopupAnswerOutcome>
+
+let studentAnswerClaimed = false
+
+/**
+ * Hands out, ONCE per run of the app, the function that passes the student's click on a page
+ * pop-up's button to the page. The status bar's IPC handler (electron/ipc/page-popup-ipc.ts) claims
+ * it when the handlers are registered; any later claim throws, so no other code can answer a
+ * pop-up. The app itself never decides an answer: no timer, default or mode calls it
+ * (`executionPolicy(...).answerPagePopups` is false for every mode).
+ *  - alert: its only button is OK.
+ *  - confirm: OK or Cancel, as clicked.
+ *  - prompt: Cancel, or OK with the page's own default text (the app never types an answer).
+ *  - a leave-page prompt is not answerable here (the page is kept, as before).
+ */
+export function claimStudentPopupAnswer(): StudentPopupAnswer {
+  if (studentAnswerClaimed) throw new Error('The answer to page pop-ups is already held by the status bar')
+  studentAnswerClaimed = true
+  return passStudentPopupAnswer
+}
+
+/** Whether the status bar can answer pop-ups (its handler is registered). */
+export function studentCanAnswerPopups(): boolean {
+  return studentAnswerClaimed
+}
+
+async function passStudentPopupAnswer(popupId: string, choice: 'ok' | 'cancel'): Promise<StudentPopupAnswerOutcome> {
+  if (isEvalMode()) return 'gone'
+  const tab = [...tabs.values()].find((t) => t.dialog?.popupId === popupId)
+  if (!tab || !liveTab(tab) || !tab.dialog) return 'gone'
+  const d = tab.dialog
+  if (!isStudentAnswerablePopup(d.type)) return 'not-answerable'
+  const accept = d.type === 'alert' ? true : choice === 'ok'
+  try {
+    await tab.wc.debugger.sendCommand('Page.handleJavaScriptDialog', {
+      accept,
+      ...(d.type === 'prompt' && accept ? { promptText: d.defaultPrompt } : {})
+    })
+  } catch {
+    return 'gone'
+  }
+  console.log(`[AppBrowser] the student answered a page pop-up (${d.type}: ${accept ? 'OK' : 'Cancel'})`)
+  return 'answered'
+}
+
+let popupWaitGeneration = 0
+
+/** Ends every wait for a pop-up answer now (the student stopped or skipped the work). Answers nothing. */
+export function releasePopupWaits(): void {
+  popupWaitGeneration++
+}
+
+/**
+ * While the student can answer this tab's pop-up, wait for them (the pop-up closes), up to
+ * `popupAnswerWaitMs`, the tab closing, or `releasePopupWaits()`. Returns whether it closed.
+ */
+async function waitForStudentAnswer(tab: OwnedTab): Promise<boolean> {
+  if (!tab.dialog || !studentAnswerClaimed || !isStudentAnswerablePopup(tab.dialog.type)) return !tab.dialog
+  const gen = popupWaitGeneration
+  const until = Date.now() + options.popupAnswerWaitMs
+  while (tab.dialog && liveTab(tab) && gen === popupWaitGeneration && Date.now() < until) {
+    await new Promise<void>((r) => setTimeout(r, 200))
+  }
+  return !tab.dialog && Boolean(liveTab(tab))
+}
+
+/** A frozen-tab error for this tab: names the status bar when the student can answer there. */
+function dialogBlocked(tab: OwnedTab | null, title: string): PageDialogBlockedError {
+  return tab?.dialog && studentAnswerClaimed && isStudentAnswerablePopup(tab.dialog.type)
+    ? new PageDialogBlockedError(title, 'status-bar')
+    : new PageDialogBlockedError(title)
 }
 
 /**
@@ -349,34 +480,64 @@ function track(win: BrowserWindow, openerTabId: string | null): OwnedTab {
   win.on('closed', () => {
     tabs.delete(tab.tabId)
     clearFrozenTab(key)
+    const gone = tab.dialog
+    tab.dialog = null
+    if (gone) {
+      try {
+        dialogClosedListener?.({
+          popupId: gone.popupId,
+          target: { appName: APP_BROWSER_NAME, engine: APP_BROWSER_ENGINE, windowId: tab.windowId, tabId: tab.tabId, url: '', title: '' }
+        })
+      } catch {
+        // reporting only
+      }
+    }
   })
 
   // A page's own pop-up: with the debugger attached it arrives as an event instead of freezing the
   // app. It is reported (frozen-tab path) and never answered.
   try {
     wc.debugger.attach('1.3')
-    wc.debugger.on('message', (_e: unknown, method: string, params: { type?: string }) => {
-      if (method === 'Page.javascriptDialogOpening') {
-        const type = String(params?.type || 'dialog')
-        tab.dialog = { type }
-        if (type === 'beforeunload') tab.leavePromptAt = Date.now()
-        const t = targetOf(tab)
-        markTabFrozen(key, t.title)
-        console.warn(
-          type === 'beforeunload'
-            ? `[AppBrowser] leave-page prompt in "${t.title}" — the page is kept, never left`
-            : `[AppBrowser] page pop-up (${type}) in "${t.title}" — left for the student to answer`
-        )
-        try {
-          dialogListener?.({ tabTitle: t.title, type, target: t })
-        } catch {
-          // reporting only
+    wc.debugger.on(
+      'message',
+      (_e: unknown, method: string, params: { type?: string; message?: string; url?: string; defaultPrompt?: string }) => {
+        if (method === 'Page.javascriptDialogOpening') {
+          const type = String(params?.type || 'dialog')
+          const d: OwnedDialog = {
+            type,
+            popupId: `p${nextPopupId++}`,
+            message: String(params?.message ?? ''),
+            url: String(params?.url ?? ''),
+            defaultPrompt: String(params?.defaultPrompt ?? '')
+          }
+          tab.dialog = d
+          if (type === 'beforeunload') tab.leavePromptAt = Date.now()
+          const t = targetOf(tab)
+          markTabFrozen(key, t.title)
+          console.warn(
+            type === 'beforeunload'
+              ? `[AppBrowser] leave-page prompt in "${t.title}" — the page is kept, never left`
+              : `[AppBrowser] page pop-up (${type}) in "${t.title}" — left for the student to answer`
+          )
+          try {
+            dialogListener?.({ tabTitle: t.title, type, target: t, popupId: d.popupId, message: d.message, url: d.url || t.url })
+          } catch {
+            // reporting only
+          }
+        } else if (method === 'Page.javascriptDialogClosed') {
+          const closed = tab.dialog
+          tab.dialog = null
+          clearFrozenTab(key)
+          if (closed) {
+            try {
+              dialogClosedListener?.({ popupId: closed.popupId, target: targetOf(tab) })
+            } catch {
+              // reporting only
+            }
+          }
         }
-      } else if (method === 'Page.javascriptDialogClosed') {
-        tab.dialog = null
-        clearFrozenTab(key)
       }
-    })
+    )
     void wc.debugger.sendCommand('Page.enable').catch(() => undefined)
   } catch {
     // no debugger (e.g. developer tools open): pop-ups fall back to the browser's own box
@@ -423,7 +584,7 @@ function openWindow(url: string, show: boolean, openerTabId: string | null = nul
  * Opens a VISIBLE window of the app browser at `url` (https only) for the student to sign in by hand,
  * in the same session every other app-browser tab uses. Returns the tab, or null.
  */
-export function openPortalSignInWindow(url: string): BrowserTabTarget | null {
+export function openPortalSignInWindow(url: string, onClosed?: () => void): BrowserTabTarget | null {
   if (isEvalMode()) return null
   let parsed: URL
   try {
@@ -434,6 +595,15 @@ export function openPortalSignInWindow(url: string): BrowserTabTarget | null {
   if (parsed.protocol !== 'https:') return null
   const tab = openWindow(parsed.href, true)
   tab.lastActive = Date.now()
+  if (onClosed) {
+    tab.win.on('closed', () => {
+      try {
+        onClosed()
+      } catch {
+        // the caller's own failure
+      }
+    })
+  }
   console.log(`[AppBrowser] sign-in window opened at ${redactUrlForTrace(parsed.href)}`)
   return { ...targetOf(tab), url: targetOf(tab).url || parsed.href }
 }
@@ -498,10 +668,12 @@ export async function executeInLockedTab(target: BrowserTabTarget, jsSource: str
   const tab = liveTab(target)
   if (!tab) throw new Error('That app browser tab is closed')
   const key = tabKey(target)
+  // A pop-up the student can answer on the status bar: work on this tab pauses until they do
+  if (tab.dialog) await waitForStudentAnswer(tab)
   if (tab.dialog) {
     const title = targetOf(tab).title || target.title
     markTabFrozen(key, title)
-    throw new PageDialogBlockedError(title)
+    throw dialogBlocked(tab, title)
   }
   const frozen = frozenTabTitle(key)
   if (frozen !== null) throw new PageDialogBlockedError(frozen || target.title)
@@ -515,7 +687,7 @@ export async function executeInLockedTab(target: BrowserTabTarget, jsSource: str
     if (tab.dialog || classifyFrozenTab(probe) === 'dialog') {
       const title = probe.title || target.title
       markTabFrozen(key, title)
-      throw new PageDialogBlockedError(title)
+      throw dialogBlocked(tab, title)
     }
     throw err
   }
@@ -724,6 +896,16 @@ export async function detectActiveBrowserTab(): Promise<BrowserTabTarget | null>
       ? focused
       : live.filter((t) => isLoadableAddress(t.wc.getURL())).sort((a, b) => b.lastActive - a.lastActive)[0]
   return pick ? targetOf(pick) : null
+}
+
+/** Open app-browser tabs on a web address, the one used most recently first. */
+export async function listOwnedTabsByRecentUse(): Promise<BrowserTabTarget[]> {
+  if (isEvalMode()) return []
+  return [...tabs.values()]
+    .map((t) => liveTab(t))
+    .filter((t): t is OwnedTab => Boolean(t) && isLoadableAddress((t as OwnedTab).wc.getURL()))
+    .sort((a, b) => b.lastActive - a.lastActive)
+    .map(targetOf)
 }
 
 /** Every open app-browser tab (all its windows count as one browser window). */
@@ -951,6 +1133,15 @@ export async function closeBrowserTab(target: BrowserTabTarget): Promise<void> {
   if (isEvalMode()) return
   const tab = liveTab(target)
   if (!tab) return
+  if (tab.dialog) {
+    // a pop-up still waits for the student: the tab stays (shown), nothing is answered
+    try {
+      tab.win.show()
+    } catch {
+      // gone
+    }
+    return
+  }
   let unsaved = 0
   let frozen = false
   try {

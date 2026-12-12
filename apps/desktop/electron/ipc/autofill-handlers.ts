@@ -19,6 +19,7 @@ import {
 } from '@copilot/shared'
 import type { AutoFillController } from '../services/autofill/controller'
 import type { AssignmentOverlayManager } from '../services/autofill/overlay-window'
+import { createStudentPopupAnswerHandler } from './page-popup-ipc'
 
 export function registerAutoFillIpcHandlers(
   controller: AutoFillController,
@@ -239,6 +240,12 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, (_event, mission: unknown) =>
     controller.restoreMission(mission as PortalMissionPlan)
   )
+  // AutoFill Desk's own browser: the student signs in to their school by hand, in its window
+  ipcMain.handle(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN, () => controller.openSchoolSignIn())
+  ipcMain.handle(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_CHECK, async () => {
+    await controller.checkSchoolSignIn()
+    return controller.getSchoolSignIn()
+  })
   ipcMain.handle(AUTOFILL_CHANNELS.STEALTH_SET_THEME, (_event, theme: unknown) =>
     controller.setStealthTheme(theme as StealthBookmarkTheme)
   )
@@ -279,4 +286,18 @@ export function registerAutoFillIpcHandlers(
     }
   })
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.DISMISS, () => overlay.dismiss())
+  ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.SIGN_IN, () => {
+    controller.openSchoolSignIn()
+  })
+  // A page's pop-up shown on the status bar: the student's click on OK/Cancel is the ONLY answer.
+  // This handler holds the one function that passes it to the page (claimed once, here).
+  ipcMain.handle(
+    AUTOFILL_OVERLAY_CHANNELS.ANSWER_PAGE_POPUP,
+    createStudentPopupAnswerHandler({
+      isStatusBar: (sender) => {
+        const own = overlay.getWebContents()
+        return Boolean(own) && sender === own
+      }
+    })
+  )
 }

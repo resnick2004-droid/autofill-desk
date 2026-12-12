@@ -15,10 +15,13 @@
 
 export class PageDialogBlockedError extends Error {
   readonly tabTitle: string
-  constructor(tabTitle: string) {
-    super(pageDialogMessage(tabTitle))
+  /** 'browser': the pop-up is in the student's own browser; 'status-bar': AutoFill Desk shows it */
+  readonly answeredOn: 'browser' | 'status-bar'
+  constructor(tabTitle: string, answeredOn: 'browser' | 'status-bar' = 'browser') {
+    super(answeredOn === 'status-bar' ? statusBarPopupMessage(tabTitle) : pageDialogMessage(tabTitle))
     this.name = 'PageDialogBlockedError'
     this.tabTitle = tabTitle
+    this.answeredOn = answeredOn
   }
 }
 
@@ -43,6 +46,11 @@ function shortTitle(title: string): string {
 /** Plain status text for a frozen tab: what happened and what the student clicks. Pure. */
 export function pageDialogMessage(tabTitle: string): string {
   return `The "${shortTitle(tabTitle)}" tab is showing a pop-up (for example "Leave site?") and is paused until it's answered. Click Leave or Cancel there yourself, then run the task again — AutoFill never answers these for you.`
+}
+
+/** Plain status text when a page in AutoFill Desk's browser asks something and nobody answered yet. Pure. */
+export function statusBarPopupMessage(tabTitle: string): string {
+  return `The "${shortTitle(tabTitle)}" page is asking you something (shown on the status bar) and is paused until you answer. Answer it there, then run the task again — AutoFill never answers these for you.`
 }
 
 /** True when an osascript call was killed by our timeout or hit an AppleEvent timeout. Pure. */

@@ -18,6 +18,7 @@ import {
   type KeybindMeta,
   type SettingsSubTab
 } from '../constants'
+import { SchoolSignInCard } from '../components/SchoolSignInCard'
 import { ToggleSwitch } from '../components/UiPrimitives'
 
 export interface SettingsTabProps {
@@ -329,6 +330,8 @@ export function SettingsTab({
               )}
             </details>
           </section>
+
+          <SchoolSignInCard state={state} patchOptions={patchOptions} />
 
           <section className="af-card">
             <div className="af-card-head">

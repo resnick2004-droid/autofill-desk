@@ -35,21 +35,44 @@ the owner lifts that, by starting the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
 ### Browser transport (app's own browser vs. the student's browser)
 
 ```bash
-curl -s http://127.0.0.1:17923/browser/transport                       # {"transport":"student-browser"}
+curl -s http://127.0.0.1:17923/browser/transport     # {"transport":"student-browser","portalHomeUrl":"…","signIn":{"state":"not-set-up","checking":false}}
 curl -s -X POST http://127.0.0.1:17923/browser/transport -H 'Content-Type: application/json' \
-  -d '{"transport":"app-browser"}'                                      # or "student-browser" (default)
+  -d '{"transport":"app-browser"}'                    # or "student-browser" (default)
+curl -s -X POST http://127.0.0.1:17923/browser/transport -H 'Content-Type: application/json' \
+  -d '{"portalHomeUrl":"https://…"}'                  # the school portal's address: https only ("" clears it)
+curl -s http://127.0.0.1:17923/browser/sign-in        # last known signed-in state (no page opened)
+curl -s 'http://127.0.0.1:17923/browser/sign-in?check=1'  # check again: opens the portal home in a tab never shown
 curl -s -X POST http://127.0.0.1:17923/browser/sign-in -H 'Content-Type: application/json' \
-  -d '{"url":"https://…"}'                                              # visible sign-in window (https only)
+  -d '{}'                                             # visible sign-in window at the saved portal address
+curl -s -X POST http://127.0.0.1:17923/browser/sign-in -H 'Content-Type: application/json' \
+  -d '{"url":"https://…"}'                            # visible sign-in window at that address (https only)
 ```
 
-- `browserTransport` is saved in `config.json`. It decides only calls that name no tab (finding the
-  active tab, a scout with no tab); a tab of the app's browser always goes to the app's browser and a
-  tab of the student's browser always to AppleScript (`browser/transport.ts`).
+- `browserTransport` and `portalHomeUrl` are saved in `config.json` and are also set from Settings →
+  General → *Your School* ("Use my own browser" / "Use AutoFill Desk's browser", the portal address,
+  "Sign in to your school"). `browserTransport` decides only calls that name no tab; a tab of the
+  app's browser always goes to the app's browser and a tab of the student's browser always to
+  AppleScript (`browser/transport.ts`). A sweep in the student's-browser mode may still fill
+  `portalHomeUrl` from the portal tab, as before.
+- Signed in or not (`signIn.state`: `not-set-up` · `signed-out` · `signed-in`) is decided from what
+  opening the portal home does, never from the site's markup: the page that settles on another
+  registrable site, or presenting a password field, is signed out (`browser/app-browser-start.ts`).
+- With the app's browser chosen, Daily Sweep, Run, Find/Map classes, a class check, a sources scan and
+  Quick-Fill's course lookup start from the most recently used app tab on the portal's site, else a
+  new tab never shown at `portalHomeUrl`. Signed out: nothing starts, the status bar says "Sign in to
+  your school to continue" with a **Sign in** button; the sign-in window is never opened by itself.
 - The sign-in window opens in the app's own session (`persist:portal`). The student signs in by hand;
   the app never types, reads or stores a password. Every other app-browser window is never shown.
+  **An agent never signs in for the owner**: opening the window is fine, the signing in is the owner's.
+- A page pop-up (alert / confirm / prompt) in an app-browser tab shows on the status bar with the
+  page's site, its message and its buttons; work on that tab waits for the answer (5 min at most,
+  then the task is flagged). **Only the student's click answers it**: no harness endpoint answers a
+  pop-up, and `POST /student/ui` on the `overlay` target is refused (409) while one waits.
 - Local check of the app browser itself, no app and no outside site:
   `npm run test:transport` (its own throwaway profile under the OS temp folder, two phases with a
-  restart in between).
+  restart in between). It includes a local portal and a local sign-in page on another origin
+  (signed out → the test posts its own local form → signed in), a start with no tab, a GET through
+  the session, and a `confirm()` answered only through the status bar's own handler.
 
 ## 3. Watch the run
 

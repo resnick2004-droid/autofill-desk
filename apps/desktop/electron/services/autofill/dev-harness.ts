@@ -140,21 +140,55 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         return sendJson(200, { ok: true, target: mockBrowser.getTarget() })
       }
 
-      // Browser transport (roadmap A4): which browser target-less calls drive — read or set
+      // Browser transport (roadmap A4): which browser target-less calls drive, the school portal's
+      // address and the signed-in state — read, or set (transport and/or portalHomeUrl, https only)
       if (urlPath === '/browser/transport' && (req.method === 'GET' || req.method === 'POST')) {
         if (req.method === 'POST') {
-          const payload = await readJsonBody<{ transport?: string }>(req)
-          if (payload.transport !== 'student-browser' && payload.transport !== 'app-browser') {
+          const payload = await readJsonBody<{ transport?: string; portalHomeUrl?: string }>(req)
+          if (payload.transport === undefined && payload.portalHomeUrl === undefined) {
+            return sendJson(400, { ok: false, error: 'send "transport" and/or "portalHomeUrl"' })
+          }
+          if (payload.transport !== undefined && payload.transport !== 'student-browser' && payload.transport !== 'app-browser') {
             return sendJson(400, { ok: false, error: 'transport must be "student-browser" or "app-browser"' })
           }
-          autofill.setBrowserTransport(payload.transport)
+          if (payload.portalHomeUrl !== undefined) {
+            const raw = typeof payload.portalHomeUrl === 'string' ? payload.portalHomeUrl.trim() : null
+            if (raw === null || (raw && !/^https:\/\//i.test(raw)) || !autofill.setPortalHomeUrl(raw)) {
+              return sendJson(400, { ok: false, error: 'portalHomeUrl must be an https url (or "" to clear it)' })
+            }
+          }
+          if (payload.transport === 'student-browser' || payload.transport === 'app-browser') autofill.setBrowserTransport(payload.transport)
         }
-        return sendJson(200, { ok: true, transport: autofill.getBrowserTransport() })
+        const st = autofill.getState()
+        return sendJson(200, {
+          ok: true,
+          transport: autofill.getBrowserTransport(),
+          portalHomeUrl: st.portalHomeUrl ? redactUrlForTrace(st.portalHomeUrl) : '',
+          signIn: autofill.getSchoolSignIn()
+        })
       }
 
-      // The app browser's visible sign-in window (the student signs in by hand; nothing is typed)
+      // Signed in to the school in the app's own browser: the last known state, or ?check=1 to open
+      // the portal's home address in a tab that is not shown and decide again (reads only)
+      if (req.method === 'GET' && urlPath === '/browser/sign-in') {
+        const check = /(?:^|&)check=1(?:&|$)/.test((req.url || '').split('?')[1] || '')
+        if (check) await autofill.checkSchoolSignIn()
+        const st = autofill.getState()
+        return sendJson(200, {
+          ok: true,
+          portalHomeUrl: st.portalHomeUrl ? redactUrlForTrace(st.portalHomeUrl) : '',
+          signIn: autofill.getSchoolSignIn()
+        })
+      }
+
+      // The app browser's visible sign-in window (the student signs in by hand; nothing is typed).
+      // No url: the saved school portal address, as the Settings button does.
       if (req.method === 'POST' && urlPath === '/browser/sign-in') {
         const payload = await readJsonBody<{ url?: string }>(req)
+        if (payload.url === undefined) {
+          const opened = autofill.openSchoolSignIn()
+          return sendJson(opened.ok ? 200 : 400, opened)
+        }
         if (!payload.url || !/^https:\/\//i.test(payload.url)) {
           return sendJson(400, { ok: false, error: 'An https url is required' })
         }
@@ -172,6 +206,10 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           script?: string
         }>(req)
         const target = payload.target || 'desk'
+        // A page's pop-up waits on the status bar for the STUDENT's click: no script runs there meanwhile
+        if (target === 'overlay' && assignmentOverlay?.getState().pagePopup) {
+          return sendJson(409, { ok: false, error: 'A page pop-up is waiting for the student on the status bar; only their click answers it.' })
+        }
         const wc = resolveWebContents(target)
         if (!wc) {
           return sendJson(404, { ok: false, error: `Window "${target}" is not open` })

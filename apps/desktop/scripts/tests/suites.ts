@@ -39,6 +39,7 @@ import { suite as markupSuite } from './markup.test'
 import { suite as courseSoFarSuite } from './course-so-far.test'
 import { suite as browserTransportSuite } from './browser-transport.test'
 import { suite as executionPolicySuite } from './execution-policy.test'
+import { suite as appBrowserStartSuite } from './app-browser-start.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -87,4 +88,5 @@ export const SUITES: TestSuite[] = [
   courseSoFarSuite,
   browserTransportSuite,
   executionPolicySuite,
+  appBrowserStartSuite
 ]

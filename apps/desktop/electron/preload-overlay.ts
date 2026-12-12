@@ -10,6 +10,8 @@ const CH = {
   OPEN_DASHBOARD: 'af-overlay:open-dashboard',
   OPEN_LOCAL_PATH: 'af-overlay:open-local-path',
   DISMISS: 'af-overlay:dismiss',
+  SIGN_IN: 'af-overlay:sign-in',
+  ANSWER_PAGE_POPUP: 'af-overlay:answer-page-popup',
   STATE: 'af-overlay:state'
 } as const
 
@@ -21,6 +23,8 @@ const autofillOverlayApi: AutoFillOverlayBridgeApi = {
   openDashboard: () => ipcRenderer.invoke(CH.OPEN_DASHBOARD),
   openLocalPath: (filePath) => ipcRenderer.invoke(CH.OPEN_LOCAL_PATH, filePath),
   dismiss: () => ipcRenderer.invoke(CH.DISMISS),
+  signIn: () => ipcRenderer.invoke(CH.SIGN_IN),
+  answerPagePopup: (popupId, choice) => ipcRenderer.invoke(CH.ANSWER_PAGE_POPUP, popupId, choice),
   onState: (callback) => {
     const listener = (_event: IpcRendererEvent, state: AutoFillOverlayState): void =>
       callback(state)

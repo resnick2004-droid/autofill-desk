@@ -190,3 +190,41 @@ export function openNewBrowserTab(
 /** The app browser's sign-in window (https only; the student signs in by hand). */
 export const openPortalSignInWindow = owned.openPortalSignInWindow
 export const APP_BROWSER_NAME = owned.APP_BROWSER_NAME
+
+/**
+ * The student's answer to a page pop-up: claimable ONCE, by the status bar's IPC handler
+ * (electron/ipc/page-popup-ipc.ts). See browser/transport-owned.ts.
+ */
+export const claimStudentPopupAnswer = owned.claimStudentPopupAnswer
+export const releasePopupWaits = owned.releasePopupWaits
+export const onAppBrowserPageDialog = owned.onOwnedPageDialog
+export const onAppBrowserPageDialogClosed = owned.onOwnedPageDialogClosed
+
+/** A base target naming the app browser (to open a new app-browser tab from when none is open). */
+export const APP_BROWSER_ANCHOR: BrowserTabTarget = Object.freeze({
+  appName: owned.APP_BROWSER_NAME,
+  engine: owned.APP_BROWSER_ENGINE,
+  windowId: '0',
+  tabId: '0',
+  url: '',
+  title: ''
+})
+
+/** Whether a tab belongs to the app's own browser (pure). */
+export function isAppBrowserTab(t: { engine?: string } | null | undefined): boolean {
+  return isAppTarget(t)
+}
+
+/** The app browser's open tabs, the one used most recently first (app-browser start, A4). */
+export function listAppBrowserTabsByRecentUse(): Promise<BrowserTabTarget[]> {
+  return backends.owned === owned ? owned.listOwnedTabsByRecentUse() : Promise.resolve([])
+}
+
+/** Runs a one-expression script in every frame of an app-browser tab, other origins included. */
+export function executeInAppBrowserFrames(
+  target: BrowserTabTarget,
+  jsSource: string
+): Promise<Array<{ url: string; top: boolean; result: string | null; error?: string }>> {
+  if (!isAppTarget(target)) return Promise.reject(new Error('Not a tab of the app browser'))
+  return owned.executeInOwnedFrames(target, jsSource)
+}

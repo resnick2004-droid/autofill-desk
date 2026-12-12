@@ -10,6 +10,13 @@
  * frame of another origin (an empty window, then the form) becomes a new app tab, found by
  * clickAndFollowNewTab and by listing; a session fetch of a local JSON address and of a 5 MB file;
  * a leave-page prompt and a busy page are reported through the frozen-tab path, never answered.
+ *
+ * A4 part 2 (at the end of phase 1): a local "portal" that sends a signed-out visitor to a local
+ * "identity provider" on another origin with a password field is decided signed out; after the TEST
+ * posts that local page's form (invented values, its own page) the portal sets a session cookie and
+ * is decided signed in; a sweep-style start opens a tab, not shown, at the portal address; a
+ * connector-style GET reads through the session with the cookie and no tab; a confirm() is shown,
+ * stays unanswered until the test calls the status bar's own handler, and the page then sees that answer.
  */
 import { app, BrowserWindow, webContents } from 'electron'
 import http from 'node:http'
@@ -28,6 +35,16 @@ import {
 import { PageDialogBlockedError } from '../../electron/services/autofill/browser/page-dialog'
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
 import { createSessionPortalFetch } from '../../electron/services/autofill/portal/portal-fetch-session'
+import { createStudentPopupAnswerHandler } from '../../electron/ipc/page-popup-ipc'
+import {
+  checkPortalSignIn,
+  chooseAppBrowserStartTab,
+  SIGN_IN_TO_CONTINUE
+} from '../../electron/services/autofill/browser/app-browser-start'
+import { createAppBrowserStartHost } from '../../electron/services/autofill/browser/app-browser-start-host'
+import { createPagePopupRelay } from '../../electron/services/autofill/browser/page-popup-relay'
+import { onOwnedPageDialogClosed } from '../../electron/services/autofill/browser/transport-owned'
+import { portalFetchForTab } from '../../electron/services/autofill/portal/course-context'
 
 const args = process.argv.slice(2)
 const value = (name: string): string | undefined => {
@@ -319,6 +336,110 @@ async function phase1(A: string, B: string): Promise<void> {
   await routed.navigateBrowserTabAndWait(form, `${A}/setlate`, live(), 8000)
   const late = (await ses.cookies.get({ name: 'late_signin' }))[0]
   check('a late session-only cookie is set (kept only by the quit hook)', Boolean(late && late.session))
+
+  await schoolSignInAndPopups(A)
+}
+
+/** Closes every app-browser tab (a clean start for the sign-in checks). */
+async function closeAllAppTabs(): Promise<void> {
+  for (const t of await routed.listBrowserWindowTabs('AutoFill Desk', 'app')) destroy(t)
+  await sleep(100)
+}
+
+/** A4 part 2: signed out → signed in from outcomes, a start with no tab, a GET with no tab, the pop-up relay. */
+async function schoolSignInAndPopups(A: string): Promise<void> {
+  const PORTAL = `${A}/portal/home`
+  const host = createAppBrowserStartHost({ openTimeoutMs: 14_000 })
+  await closeAllAppTabs()
+
+  // 19. signed out: the portal sends the visitor to an identity provider on another origin with a password field
+  const out = await checkPortalSignIn(host, PORTAL, live())
+  check('signed out is decided from the outcome (another site, a password field)', out.state === 'signed-out', out.state)
+  const blocked = await chooseAppBrowserStartTab(host, PORTAL, live())
+  check(
+    'signed out: a sweep does not start and says to sign in',
+    !blocked.ok && blocked.state === 'signed-out' && blocked.message === SIGN_IN_TO_CONTINUE,
+    blocked.ok ? 'started' : blocked.message
+  )
+  check('signed out: the tabs opened for the check are closed again', (await routed.listBrowserWindowTabs('AutoFill Desk', 'app')).length === 0)
+
+  // 20. the TEST posts the local sign-in page's form (invented values, its own local page)
+  const login = await open(PORTAL)
+  const onIdp = new URL(login.url).host !== new URL(A).host
+  await routed.executeInLockedTab(
+    login,
+    `(function(){document.getElementById('user').value='student-test';document.getElementById('pass').value='invented';document.getElementById('f').submit();return 'ok'})()`
+  )
+  const lwc = wcOf(login)!
+  for (let i = 0; i < 40 && !/\/portal\/home$/.test(lwc.getURL()); i++) await sleep(100)
+  destroy(login)
+  const signedIn = await checkPortalSignIn(host, PORTAL, live())
+  check('after the local sign-in post, signed in is decided', onIdp && signedIn.state === 'signed-in', `${onIdp ? 'landed on the provider' : 'no provider'}, then ${signedIn.state}`)
+
+  // 21. a sweep-style start with no app tab open: a new tab, not shown, at the portal address
+  await closeAllAppTabs()
+  const start = await chooseAppBrowserStartTab(host, PORTAL, live())
+  const startWin = start.ok ? winOf(start.tab) : null
+  check(
+    'a sweep-style start opens a tab, not shown, at the portal address',
+    start.ok && start.opened && /\/portal\/home$/.test(start.tab.url) && startWin?.isVisible() === false,
+    start.ok ? `${new URL(start.tab.url).pathname}, shown ${startWin?.isVisible()}` : start.message
+  )
+  const again = await chooseAppBrowserStartTab(host, PORTAL, live())
+  check('the next start reuses that tab (the most recent on the portal’s site)', again.ok && start.ok && !again.opened && again.tab.tabId === start.tab.tabId)
+
+  // 22. a connector-style GET through the session: with the sign-in cookie, no tab
+  const tabsBefore = (await routed.listBrowserWindowTabs('AutoFill Desk', 'app')).length
+  let tabReads = 0
+  const pf = portalFetchForTab(start.ok ? start.tab : ANCHOR, async () => {
+    tabReads++
+    return ''
+  })
+  const me = await pf.get(`${A}/portal/api/me`, live())
+  const meBody = me.bytes ? (JSON.parse(me.bytes.toString('utf8')) as { signedIn?: boolean }) : {}
+  const tabsAfter = (await routed.listBrowserWindowTabs('AutoFill Desk', 'app')).length
+  check(
+    'a connector GET from an app tab goes through the session with the cookie, no tab',
+    me.ok && meBody.signedIn === true && tabReads === 0 && tabsAfter === tabsBefore,
+    `status ${me.status}, signed in ${meBody.signedIn}, tab reads ${tabReads}, tabs ${tabsBefore} → ${tabsAfter}`
+  )
+  if (start.ok) destroy(start.tab)
+
+  // 23. a confirm(): shown (relayed), unanswered until the status bar's own handler is called
+  const shown: Array<{ id: string } | null> = []
+  const relay = createPagePopupRelay({ show: (p) => shown.push(p) })
+  onOwnedPageDialog((info) => relay.opened(info))
+  onOwnedPageDialogClosed((info) => relay.closed(info.popupId))
+  const statusBarPage = { name: 'the status bar page' }
+  const answer = createStudentPopupAnswerHandler({ isStatusBar: (sender) => sender === statusBarPage })
+  const asks = await open(`${A}/asks`)
+  for (let i = 0; i < 30 && !relay.current(); i++) await sleep(100)
+  const popup = relay.current()
+  check(
+    'a confirm() is shown with its site and message',
+    Boolean(popup && popup.kind === 'confirm' && popup.message === 'Submit the practice set?' && popup.site === new URL(A).hostname),
+    popup ? `${popup.kind} · ${popup.site} · ${popup.message}` : 'nothing shown'
+  )
+  // work on that tab waits: a read started now goes on only after the answer
+  let readDone = false
+  const pendingRead = routed.executeInLockedTab(asks, `document.getElementById('s').textContent`).then((v) => {
+    readDone = true
+    return v
+  })
+  await sleep(1500)
+  const wrongSender = await answer({ sender: { name: 'some other page' } }, popup?.id, 'ok')
+  check('it stays unanswered: nothing answers by itself, another sender is refused', ownedTabHasDialog(asks) && !readDone && wrongSender === false)
+  const answered = await answer({ sender: statusBarPage }, popup?.id, 'ok')
+  const seen = await Promise.race([pendingRead, sleep(5000).then(() => 'timed out')])
+  check(
+    'the student’s OK, through the status bar’s handler, reaches the page',
+    answered && seen === 'answered:true' && !ownedTabHasDialog(asks),
+    `${answered}, page says ${seen}`
+  )
+  check('the status bar no longer shows it', relay.current() === null && shown[shown.length - 1] === null)
+  destroy(asks)
+  onOwnedPageDialog(null)
+  onOwnedPageDialogClosed(null)
 }
 
 async function phase2(A: string): Promise<void> {
@@ -394,6 +515,32 @@ app.whenReady().then(async () => {
       res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'late_signin=1; Path=/; HttpOnly' })
       res.end(`<p>late session cookie set (no expiry)</p>${FILLER}`)
     },
+    // A4 part 2: a portal that sends a signed-out visitor to an identity provider on another origin
+    '/portal/home': (req, res) => {
+      if (/portal_auth=ok/.test(req.headers.cookie || '')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(`<!doctype html><title>My courses</title><h1>My courses</h1><p>Invented 101 · Invented 202</p>${FILLER}`)
+        return
+      }
+      res.writeHead(302, { location: `${B}/idp/login` })
+      res.end()
+    },
+    '/portal/signin': (req, res) => {
+      // the local sign-in post: a session-only cookie, then back to the portal home
+      req.resume()
+      req.on('end', () => {
+        res.writeHead(303, { location: `${A}/portal/home`, 'set-cookie': 'portal_auth=ok; Path=/; HttpOnly' })
+        res.end()
+      })
+    },
+    '/portal/api/me': (req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ signedIn: /portal_auth=ok/.test(req.headers.cookie || '') }))
+    },
+    '/asks': html(
+      `${FILLER}<p id="s">before</p><script>setTimeout(function(){var r=confirm('Submit the practice set?');document.getElementById('s').textContent='answered:'+r},50)</script>`,
+      'Practice set'
+    ),
     '/hascookie': (req, res) => {
       const c = req.headers.cookie || ''
       res.writeHead(200, { 'content-type': 'text/html' })
@@ -410,6 +557,14 @@ app.whenReady().then(async () => {
        <script>var w=window.open('', 'toolwin'); if(w){document.getElementById('f').submit()}else{document.body.insertAdjacentHTML('beforeend','<a href="#">Click here to open</a>')}</script>`
     ),
     '/landed': html(`<h1>Tool home</h1><p>Signed in through the launch.</p>${FILLER}`),
+    // A4 part 2: the local identity provider (another origin): a password field, a form to the portal
+    '/idp/login': (q: http.IncomingMessage, res: http.ServerResponse, u: URL) =>
+      html(
+        `<h1>Sign in</h1>${FILLER}<form id="f" method="post" action="${A}/portal/signin">
+         <label>User <input id="user" name="user"></label><label>Password <input id="pass" type="password" name="pass"></label>
+         <button type="submit">Sign in</button></form>`,
+        'Sign in'
+      )(q, res, u),
     '/tool': (req: http.IncomingMessage, res: http.ServerResponse) => {
       const had = /tool_session=1/.test(req.headers.cookie || '')
       res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'tool_session=1; Max-Age=600; Path=/; SameSite=None; Secure' })

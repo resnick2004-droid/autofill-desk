@@ -39,10 +39,32 @@ hand in a visible window; session-only sign-in cookies kept two weeks; page pop-
 events and are reported through `browser/page-dialog.ts`, never answered); any other tab goes to
 **the student's own browser** through AppleScript (`browser/transport-applescript.ts`, unchanged).
 Calls that name no tab follow the `browserTransport` setting (`config.json`, default
-`'student-browser'`); the mock browser and offline eval runs always take the AppleScript module, which
-serves the mock and refuses AppleScript in eval mode. `portal/portal-fetch-session.ts` is the
-connectors' GET-only reader through the app browser's session, with no tab (not wired in yet).
+`'student-browser'`; Settings → General → *Your School*); the mock browser and offline eval runs always
+take the AppleScript module, which serves the mock and refuses AppleScript in eval mode.
 AppleScript is removed only once the whole eval set is at parity on the app browser.
+
+With the app browser chosen (A4 part 2):
+- **Signed in or not** — `browser/app-browser-start.ts` `decidePortalSignIn`, one pure function fed
+  by a probe read in every frame: opening `portalHomeUrl` (https, `config.json`) in a tab never shown,
+  the page that settles is signed out when it is on another registrable site (an identity provider)
+  or presents a drawn `input[type=password]`; otherwise signed in. No per-site patterns. The
+  student-facing state is *not set up · signed out · signed in*.
+- **Where work starts** — every start that used `detectActiveBrowserTab()` (Daily Sweep, Run, Find/Map
+  classes, a class check, a sources scan, Quick-Fill's course lookup, the bench capture) asks
+  `chooseAppBrowserStartTab` (over `browser/app-browser-start-host.ts`): the most recently used app tab
+  on the portal's site, else a new tab never shown at `portalHomeUrl`. Signed out → nothing starts, the
+  status bar says to sign in and offers the button; the sign-in window is never forced open. Nothing in
+  the student's own browser is touched in this mode.
+- **Connectors read through the session** — `portal/course-context.ts` `portalFetchForTab`: a lookup
+  running on an app-browser tab gets `createSessionPortalFetch({ origin })` (that tab's site, GET only,
+  no tab); any other tab gets `createTabPortalFetch`, as before. Offline eval runs reach neither.
+- **Page pop-ups answered by the student** — the transport reports alert/confirm/prompt;
+  `browser/page-popup-relay.ts` shows the site, the page's message and its buttons on the status bar;
+  the student's click goes through the status bar's IPC handler (`electron/ipc/page-popup-ipc.ts`),
+  which alone holds the answering function (`claimStudentPopupAnswer`, claimable once). The app never
+  answers (`answerPagePopups` false in every mode). While a pop-up waits, calls to that tab wait for
+  the answer (bounded; Stop/Skip end the wait); other tabs keep working. Leave-page prompts are kept
+  as before (the page stays).
 
 ### Execution policy (what each mode may do on a page)
 

@@ -5,8 +5,9 @@
  * the course (no connector for the portal, the course could not be read) — the caller then uses the
  * click-navigation lookup (portal/reactive-grounding.ts), unchanged.
  *
- * Read-only throughout: GET requests through the tab, pages opened in new background tabs and
- * closed again, nothing typed or clicked on any page.
+ * Read-only throughout: GET requests through the tab (or, for a tab of the app's own browser, through
+ * that browser's signed-in session with no tab), pages opened in new background tabs and closed
+ * again, nothing typed or clicked on any page.
  */
 import type { BrowserTabTarget } from '../browser/types'
 import { canvasCourseSource } from './connectors/canvas'
@@ -18,6 +19,7 @@ import { toDirectDocumentUrl } from './document-extractor'
 import { readDocument } from './document-reader'
 import type { GroundingBrowser } from './grounding-browser'
 import { createOutsidePageReader, type OutsidePageText } from './outside-page-reader'
+import { createSessionPortalFetch } from './portal-fetch-session'
 import { createTabPortalFetch } from './portal-fetch-tab'
 
 /** Every connector the app has. The first whose `canServe` accepts the course address is used. */
@@ -167,6 +169,39 @@ function originOf(url: string | undefined): string {
   }
 }
 
+/** How a connector's read-only GET is made (replaceable in tests only). */
+export interface PortalFetchFactories {
+  /** Through the app browser's own signed-in session, no tab (portal/portal-fetch-session.ts) */
+  session: (opts: { origin: string }) => PortalFetch
+  /** Through a tab of the student's browser (portal/portal-fetch-tab.ts) */
+  tab: (read: (js: string) => Promise<string>) => PortalFetch
+}
+
+const REAL_FETCH_FACTORIES: PortalFetchFactories = {
+  session: (opts) => createSessionPortalFetch(opts),
+  tab: (read) => createTabPortalFetch(read)
+}
+let fetchFactories: PortalFetchFactories = REAL_FETCH_FACTORIES
+
+/** Tests: replace the fetch factories (null restores the real ones). */
+export function setPortalFetchFactoriesForTest(next: PortalFetchFactories | null): void {
+  fetchFactories = next ?? REAL_FETCH_FACTORIES
+}
+
+/**
+ * The connector's `PortalFetch` for the tab the lookup runs on: a tab of the app's own browser reads
+ * through that browser's signed-in session, limited to the tab's own site (no tab, no 32 MB limit);
+ * any other tab reads through the tab, exactly as before. `fallbackUrl` gives the site when the
+ * tab's own address is not known.
+ */
+export function portalFetchForTab(tab: BrowserTabTarget, read: (js: string) => Promise<string>, fallbackUrl?: string): PortalFetch {
+  if (tab.engine === 'app') {
+    const origin = originOf(tab.url) || originOf(fallbackUrl)
+    if (origin) return fetchFactories.session({ origin })
+  }
+  return fetchFactories.tab(read)
+}
+
 /** An outside address that is a document (a file, a shared-document link): fetched and read whole. */
 function documentLinkReader(browser: GroundingBrowser) {
   return async (link: CourseLink, signal: AbortSignal): Promise<{ title: string; text: string } | null> => {
@@ -211,7 +246,7 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
       return null
     }
     const on = tab
-    fetch = createTabPortalFetch((js) => browser.read(on, js))
+    fetch = portalFetchForTab(on, (js) => browser.read(on, js), req.courseUrl)
   }
 
   const readOutside = createOutsidePageReader<BrowserTabTarget>({

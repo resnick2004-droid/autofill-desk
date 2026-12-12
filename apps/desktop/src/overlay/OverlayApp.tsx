@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AutoFillOverlayState } from '@copilot/shared'
+import type { AutoFillOverlayState, PagePopupChoice, PagePopupPrompt } from '@copilot/shared'
 
 const INITIAL: AutoFillOverlayState = {
   visible: false,
@@ -50,6 +50,20 @@ export default function OverlayApp(): React.JSX.Element {
   }, [state.visible, state.running, state.stage, state.title])
 
   if (!state.visible) return <div className="ov-stage" />
+
+  if (state.pagePopup) {
+    return (
+      <div className="ov-stage">
+        <PagePopupBox
+          popup={state.pagePopup}
+          theme={state.theme}
+          accent={state.accent}
+          onAnswer={(choice) => void api?.answerPagePopup(state.pagePopup!.id, choice)}
+          onDismiss={() => void api?.dismiss()}
+        />
+      </div>
+    )
+  }
 
   const hasProgress = state.total > 0
   const pct = hasProgress ? Math.min(100, Math.round((state.completed / state.total) * 100)) : 0
@@ -116,6 +130,11 @@ export default function OverlayApp(): React.JSX.Element {
               </>
             ) : (
               <>
+                {state.signInAction && (
+                  <button className="ov-btn ov-btn--primary" onClick={() => void api?.signIn()}>
+                    Sign in
+                  </button>
+                )}
                 {state.actionLabel && state.actionPath && (
                   <button
                     className="ov-btn ov-btn--primary"
@@ -147,6 +166,70 @@ export default function OverlayApp(): React.JSX.Element {
             {!hasProgress && !isWorking && <div className="ov-bar-fill" />}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A page's own pop-up (alert / confirm / prompt) in AutoFill Desk's browser, waiting for the student:
+ * which site asks, its message, and the buttons that kind of pop-up has. Only a real click by the
+ * student answers it — a click made by a script (not trusted) is ignored, and nothing answers it on
+ * a timer or by default.
+ */
+function PagePopupBox({
+  popup,
+  theme,
+  accent,
+  onAnswer,
+  onDismiss
+}: {
+  popup: PagePopupPrompt
+  theme: AutoFillOverlayState['theme']
+  accent: AutoFillOverlayState['accent']
+  onAnswer: (choice: PagePopupChoice) => void
+  onDismiss: () => void
+}): React.JSX.Element {
+  const [sent, setSent] = useState(false)
+  useEffect(() => setSent(false), [popup.id])
+  const click =
+    (choice: PagePopupChoice) =>
+    (e: React.MouseEvent<HTMLButtonElement>): void => {
+      if (!e.isTrusted || sent) return
+      setSent(true)
+      onAnswer(choice)
+    }
+  const site = popup.site || 'A page'
+  return (
+    <div className={`ov-pill ov-theme--${theme} ov-accent--${accent} ov-stage--retrying`}>
+      <div className="ov-top">
+        <div className="ov-left">
+          <span className="ov-dot ov-dot--pulse" />
+          <div className="ov-text">
+            <div className="ov-title-row">
+              <span className="ov-stage-tag">PAUSED</span>
+              <span className="ov-title" title={`${site} is asking you`}>
+                {site} is asking you{popup.more > 0 ? ` (+${popup.more} more)` : ''}
+              </span>
+            </div>
+            <div className="ov-detail" title={popup.message}>
+              {popup.message ? `“${popup.message}”` : 'The page shows a pop-up without a message.'}
+            </div>
+          </div>
+        </div>
+        <div className="ov-right">
+          <button className="ov-btn ov-btn--primary" disabled={sent} onClick={click('ok')}>
+            OK
+          </button>
+          {popup.kind !== 'alert' && (
+            <button className="ov-btn" disabled={sent} onClick={click('cancel')}>
+              Cancel
+            </button>
+          )}
+          <button className="ov-close" title="Close status bar" aria-label="Close status bar" onClick={onDismiss}>
+            ×
+          </button>
+        </div>
       </div>
     </div>
   )

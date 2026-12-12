@@ -6,7 +6,8 @@ import {
   type AutoFillAccent,
   type AutoFillOverlayPosition,
   type AutoFillOverlayState,
-  type AutoFillTheme
+  type AutoFillTheme,
+  type PagePopupPrompt
 } from '@copilot/shared'
 
 const OVERLAY_WIDTH = 476
@@ -196,12 +197,14 @@ export class AssignmentOverlayManager {
       return
     }
 
+    // A page's pop-up waiting for the student stays on the bar whatever the progress line says
+    const pagePopup = this.state.pagePopup ?? null
     if (this.dismissed) {
-      this.state = { ...next, visible: false }
+      this.state = { ...next, pagePopup, visible: false }
       return
     }
 
-    this.state = { ...next, visible: true }
+    this.state = { ...next, pagePopup, visible: true }
     const win = this.ensure()
     this.reposition(win)
     this.raiseAboveAll(win)
@@ -225,11 +228,26 @@ export class AssignmentOverlayManager {
           total: 0,
           running: false,
           actionLabel: undefined,
-          actionPath: undefined
+          actionPath: undefined,
+          signInAction: undefined
         }
         this.sendState()
       }, revertToIdleAfterMs)
     }
+  }
+
+  /**
+   * Shows (or clears) a page's pop-up waiting for the student. It brings the bar back if the student
+   * had closed it — the pop-up needs their answer — unless the bar is turned off in this mode.
+   * Showing it answers nothing: only the student's click on its buttons does.
+   */
+  setPagePopup(prompt: PagePopupPrompt | null): void {
+    this.state = { ...this.state, pagePopup: prompt }
+    if (prompt && !this.isVisible() && this.enabled) {
+      this.restore()
+      return
+    }
+    if (this.win && !this.win.isDestroyed()) this.sendState()
   }
 
   hide(): void {

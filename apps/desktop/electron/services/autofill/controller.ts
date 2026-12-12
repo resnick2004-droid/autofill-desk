@@ -73,6 +73,8 @@ import {
   DEFAULT_KEYBINDS,
   type AppOperatingMode,
   type BrowserTransport,
+  type SchoolSignInPayload,
+  type SchoolSignInState,
   type AutoFillAccent,
   type AutoFillAnswerStyle,
   type AutoFillLogEntry,
@@ -139,7 +141,26 @@ import {
   type DomPageSnapshot,
   type DomVisualConfig
 } from './browser-dom'
-import { getActiveBrowserTransport, setActiveBrowserTransport } from './browser/transport'
+import {
+  getActiveBrowserTransport,
+  onAppBrowserPageDialog,
+  onAppBrowserPageDialogClosed,
+  openPortalSignInWindow,
+  releasePopupWaits,
+  setActiveBrowserTransport
+} from './browser/transport'
+import {
+  ADD_SCHOOL_ADDRESS_FIRST,
+  checkPortalSignIn,
+  chooseAppBrowserStartTab,
+  normalizePortalHomeUrl,
+  registrableSite,
+  signInStateOfTab,
+  SIGN_IN_TO_CONTINUE,
+  type AppBrowserStartHost
+} from './browser/app-browser-start'
+import { createAppBrowserStartHost } from './browser/app-browser-start-host'
+import { createPagePopupRelay, type PagePopupRelay } from './browser/page-popup-relay'
 import { onUnsavedWorkProtected, PageDialogBlockedError } from './browser/page-dialog'
 import {
   autosaveHoldNote,
@@ -313,6 +334,13 @@ export class AutoFillController {
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
   private missionTabTarget: BrowserTabTarget | null = null
+  /** Signed in to the school in the app's own browser (browser/app-browser-start.ts) */
+  private schoolSignIn: SchoolSignInPayload = { state: 'not-set-up', checking: false }
+  private schoolSignInCheck: Promise<SchoolSignInState> | null = null
+  /** The sign-in window the student signs in by hand (watched until it closes) */
+  private signInWindowTab: BrowserTabTarget | null = null
+  /** Page pop-ups in the app's own browser, shown on the status bar (never answered by the app) */
+  private popupRelay: PagePopupRelay | null = null
   private nextMissionId = 1
   private missionPaused = false
   private skipCurrentTask = false
@@ -400,6 +428,9 @@ export class AutoFillController {
   init(): void {
     const settings = this.store.getSettings()
     setActiveBrowserTransport(settings.browserTransport)
+    this.schoolSignIn = { state: settings.portalHomeUrl ? 'signed-out' : 'not-set-up', checking: false }
+    this.startPagePopupRelay()
+    if (this.appBrowserSelected()) void this.checkSchoolSignIn()
     setLlmAttemptObserver((e) => this.onLlmAttempt(e))
     this.loadPersistedMission()
     this.overlay.setVisibilityListener(() => {
@@ -436,12 +467,193 @@ export class AutoFillController {
     return getActiveBrowserTransport()
   }
 
-  /** Persists and applies the `browserTransport` setting (dev harness only for now; no UI yet). */
+  /** Persists and applies the `browserTransport` setting (Settings → General, or the dev harness). */
   setBrowserTransport(next: BrowserTransport): BrowserTransport {
+    const before = getActiveBrowserTransport()
     const saved = this.store.update({ browserTransport: next }).browserTransport
     setActiveBrowserTransport(saved)
+    // A tab remembered from the other browser is never reused across the switch
+    if (saved !== before) this.missionTabTarget = null
     this.log('info', `Browser transport: ${saved === 'app-browser' ? "the app's own browser" : "the student's browser"}`)
+    if (saved === 'app-browser' && saved !== before) void this.checkSchoolSignIn()
     return saved
+  }
+
+  /**
+   * Saves the school portal's address (https only; '' clears it). Returns false and changes nothing
+   * for anything else. In the app's own browser the sign-in is checked again at the new address.
+   */
+  setPortalHomeUrl(raw: string): boolean {
+    const next = normalizePortalHomeUrl(raw)
+    if (next === null) return false
+    const before = this.store.getSettings().portalHomeUrl
+    this.store.update({ portalHomeUrl: next })
+    if (next !== before) {
+      this.log('info', next ? `School portal address saved (${this.getHostname(next)}).` : 'School portal address cleared.')
+      if (!next) this.setSchoolSignIn('not-set-up')
+      else if (this.appBrowserSelected()) void this.checkSchoolSignIn()
+      else this.setSchoolSignIn('signed-out')
+    }
+    return true
+  }
+
+  // ---------------------------------------------------------------------------
+  // The app's own browser: school sign-in, the tab work starts from, page pop-ups (A4 part 2)
+  // ---------------------------------------------------------------------------
+
+  /** The app's own browser is chosen and actually drives untargeted work (not the mock, not an eval). */
+  private appBrowserSelected(): boolean {
+    return getActiveBrowserTransport() === 'app-browser' && !isMockBrowserEnabled() && !isEvalMode()
+  }
+
+  getSchoolSignIn(): SchoolSignInPayload {
+    return { ...this.schoolSignIn }
+  }
+
+  private setSchoolSignIn(state: SchoolSignInState, checking = false): void {
+    if (this.schoolSignIn.state === state && this.schoolSignIn.checking === checking) return
+    this.schoolSignIn = { state, checking }
+    this.window.send(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_STATE, { ...this.schoolSignIn })
+  }
+
+  private appStartHost(): AppBrowserStartHost {
+    return createAppBrowserStartHost()
+  }
+
+  /**
+   * Opens the portal's home address in a tab that is not shown and decides signed in or not from
+   * what settles (browser/app-browser-start.ts). One check at a time; the state is pushed to the window.
+   */
+  checkSchoolSignIn(): Promise<SchoolSignInState> {
+    if (this.schoolSignInCheck) return this.schoolSignInCheck
+    const home = this.store.getSettings().portalHomeUrl
+    if (!home) {
+      this.setSchoolSignIn('not-set-up')
+      return Promise.resolve('not-set-up')
+    }
+    if (isEvalMode() || isMockBrowserEnabled()) return Promise.resolve(this.schoolSignIn.state)
+    this.setSchoolSignIn(this.schoolSignIn.state, true)
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 45_000)
+    const run = checkPortalSignIn(this.appStartHost(), home, ctl.signal)
+      .then((r) => r.state)
+      .catch(() => 'signed-out' as SchoolSignInState)
+      .then((state) => {
+        clearTimeout(timer)
+        this.schoolSignInCheck = null
+        this.setSchoolSignIn(state)
+        this.flightRecorder.record('school_sign_in_checked', { state, site: registrableSite(home) })
+        return state
+      })
+    this.schoolSignInCheck = run
+    return run
+  }
+
+  /**
+   * Opens the app browser's sign-in window at the school portal for the student to sign in by hand
+   * (only ever on the student's click). While it is open its page is checked for the sign-in now and
+   * then; when it closes, the portal is checked once more.
+   */
+  openSchoolSignIn(): { ok: boolean; error?: string } {
+    if (isEvalMode()) return { ok: false, error: 'Not available during an offline eval run.' }
+    const home = this.store.getSettings().portalHomeUrl
+    if (!home) return { ok: false, error: ADD_SCHOOL_ADDRESS_FIRST }
+    if (normalizePortalHomeUrl(home) === null) {
+      return { ok: false, error: "Your school portal's address must start with https:// — fix it in Settings." }
+    }
+    if (this.signInWindowTab) {
+      void bringBrowserTabToFront(this.signInWindowTab)
+      return { ok: true }
+    }
+    const tab = openPortalSignInWindow(home, () => {
+      this.signInWindowTab = null
+      void this.checkSchoolSignIn()
+    })
+    if (!tab) return { ok: false, error: 'The sign-in window could not be opened.' }
+    this.signInWindowTab = tab
+    this.log('info', `Sign-in window opened for ${this.getHostname(home)} — you sign in there yourself; AutoFill never sees your password.`)
+    void this.watchSignInWindow(tab, home)
+    return { ok: true }
+  }
+
+  /** While the sign-in window is open, reads its page every few seconds (reads only) and updates the state. */
+  private async watchSignInWindow(tab: BrowserTabTarget, home: string): Promise<void> {
+    const ctl = new AbortController()
+    for (let i = 0; i < 600 && this.signInWindowTab?.tabId === tab.tabId; i++) {
+      await delay(2500)
+      if (this.signInWindowTab?.tabId !== tab.tabId) break
+      const state = await signInStateOfTab(this.appStartHost(), home, tab, ctl.signal).catch(() => null)
+      if (state && this.signInWindowTab?.tabId === tab.tabId) this.setSchoolSignIn(state)
+    }
+  }
+
+  /**
+   * App-browser mode only: the tab a sweep or run starts from (browser/app-browser-start.ts), or why
+   * it cannot start. Null in the student's-browser mode (and for the mock and offline eval runs),
+   * where callers keep today's path unchanged. A signed-out start does not open the sign-in window:
+   * the status bar says to sign in and offers the button.
+   */
+  private async appBrowserStart(
+    signal: AbortSignal,
+    what: string,
+    quiet = false
+  ): Promise<{ tab: BrowserTabTarget } | { error: string; state: SchoolSignInState | 'stopped' } | null> {
+    if (!this.appBrowserSelected()) return null
+    const home = this.store.getSettings().portalHomeUrl
+    this.setSchoolSignIn(this.schoolSignIn.state, true)
+    const start = await chooseAppBrowserStartTab(this.appStartHost(), home, signal)
+    if (signal.aborted) {
+      this.setSchoolSignIn(this.schoolSignIn.state)
+      return { error: 'Stopped.', state: 'stopped' }
+    }
+    if (start.ok) {
+      this.setSchoolSignIn('signed-in')
+      this.log('info', `[${what}] Starting in AutoFill Desk's browser (${start.opened ? 'opened your school portal in the background' : 'your open school tab'}).`)
+      this.flightRecorder.record('app_browser_start', { what, opened: start.opened, site: registrableSite(home) })
+      return { tab: start.tab }
+    }
+    this.setSchoolSignIn(start.state)
+    this.log('warn', `[${what}] ${start.message}.`)
+    this.flightRecorder.record('app_browser_start_blocked', { what, state: start.state })
+    if (!quiet) this.offerSchoolSignIn(start.state === 'signed-out' ? SIGN_IN_TO_CONTINUE : ADD_SCHOOL_ADDRESS_FIRST, what, start.state === 'signed-out')
+    return { error: start.message, state: start.state }
+  }
+
+  /** Status bar: says what the student needs to do; a "Sign in" button when signing in is the step. */
+  private offerSchoolSignIn(title: string, what: string, withButton: boolean): void {
+    this.emitHud(title, 'warn', 6000)
+    const settings = this.store.getSettings()
+    if (settings.operatingMode === 'stealth') return
+    this.overlay.clearDismissed()
+    this.overlay.update({
+      stage: 'error',
+      title,
+      detail: withButton ? `${what} starts once you're signed in to your school portal.` : `${what} needs your school portal's address first.`,
+      completed: 0,
+      total: 0,
+      accent: settings.accent,
+      theme: settings.theme,
+      running: false,
+      signInAction: withButton
+    })
+  }
+
+  /** Page pop-ups in the app's own browser go to the status bar; the app never answers them. */
+  private startPagePopupRelay(): void {
+    if (isEvalMode() || this.popupRelay) return
+    const relay = createPagePopupRelay({
+      show: (prompt) => this.overlay.setPagePopup(prompt),
+      onLog: (lvl, msg) => this.log(lvl, msg)
+    })
+    this.popupRelay = relay
+    onAppBrowserPageDialog((info) => {
+      relay.opened(info)
+      if (info.type !== 'beforeunload') {
+        this.emitHud('A page is asking you something — answer it on the status bar', 'warn')
+        this.flightRecorder.record('page_popup_shown', { type: info.type })
+      }
+    })
+    onAppBrowserPageDialogClosed((info) => relay.closed(info.popupId))
   }
 
   dispose(): void {
@@ -496,6 +708,8 @@ export class AutoFillController {
       stealthBookmarkTheme: this.stealthBridge?.getTheme() ?? 'chrome-black',
       stealthBookmarkLocked: this.stealthBridge?.isLocked() ?? false,
       portalHomeUrl: settings.portalHomeUrl,
+      browserTransport: getActiveBrowserTransport(),
+      schoolSignIn: { ...this.schoolSignIn },
       progress: { ...this.progress },
       lastDeliverable: this.lastDeliverable,
       writingVoice: this.voiceStore.getProfile(),
@@ -1305,6 +1519,15 @@ export class AutoFillController {
 
     const updated = this.store.update(next)
 
+    if (typeof patch.portalHomeUrl === 'string') {
+      if (!this.setPortalHomeUrl(patch.portalHomeUrl)) {
+        this.log('warn', "That school portal address wasn't saved — it must be an https:// address.")
+      }
+    }
+    if (patch.browserTransport === 'student-browser' || patch.browserTransport === 'app-browser') {
+      this.setBrowserTransport(patch.browserTransport)
+    }
+
     if (typeof patch.stealthBookmarkLabel === 'string' || 'stealthBookmarkIcon' in patch) {
       this.onStealthBookmarkChanged?.({
         label: updated.stealthBookmarkLabel,
@@ -1575,7 +1798,10 @@ export class AutoFillController {
     const serializePath = join(app.getAppPath(), 'scripts', 'page-corpus', 'capture-page.js')
     if (!existsSync(serializePath)) throw new Error('page serializer (scripts/page-corpus/capture-page.js) not found')
     const serializeJs = readFileSync(serializePath, 'utf8')
-    const fromTab = await detectActiveBrowserTab()
+    // App-browser mode: the app's own tab on the portal (or a new one), never the student's browser
+    const appStart = await this.appBrowserStart(new AbortController().signal, 'Bench')
+    if (appStart && 'error' in appStart) throw new Error(appStart.error)
+    const fromTab = appStart ? appStart.tab : await detectActiveBrowserTab()
     if (!fromTab) throw new Error('no Chrome window to open background tabs in')
     const capture = new CourseCaptureStore(dir, { course, courseUrl, assignments })
     const browser = createRecordingBrowser(liveGroundingBrowser, capture, serializeJs, (m) => this.log('warn', `[Bench] ${m}`))
@@ -2245,6 +2471,7 @@ export class AutoFillController {
   skipCurrentMissionItem(): void {
     if (!this.mission || this.mission.status !== 'running') return
     this.skipCurrentTask = true
+    releasePopupWaits()
     this.currentTaskAbort?.abort()
   }
 
@@ -3455,7 +3682,9 @@ export class AutoFillController {
         true
       )
 
-      const captured = await captureExternalPortalScout()
+      const appStart = await this.appBrowserStart(run.signal, 'Finding classes')
+      if (appStart && 'error' in appStart) return { ok: false, candidates: [], error: appStart.error }
+      const captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
       if (!captured) {
         const msg = 'Open your school portal home screen in Chrome, Safari, Brave, Edge, or Arc first.'
         this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
@@ -3563,7 +3792,11 @@ export class AutoFillController {
         true
       )
 
-      const captured = await captureExternalPortalScout()
+      const appStart = await this.appBrowserStart(run.signal, 'Mapping classes')
+      if (appStart && 'error' in appStart) {
+        return { ok: false, state: this.getState(), mission: this.mission, error: appStart.error }
+      }
+      const captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
       if (!captured) {
         const msg =
           'Open your school portal dashboard in Chrome, Safari, Brave, Edge, or Arc first.'
@@ -3892,7 +4125,12 @@ export class AutoFillController {
         true
       )
 
-      let activeTab = this.missionTabTarget ?? (await detectActiveBrowserTab())
+      // App-browser mode: the app's own tab on the portal (or a new one, not shown); signed out → no start
+      const appStart = await this.appBrowserStart(run.signal, `Checking ${courseName}`)
+      if (appStart && 'error' in appStart) {
+        return { ok: false, state: this.getState(), mission: this.mission, error: appStart.error }
+      }
+      let activeTab = appStart ? appStart.tab : this.missionTabTarget ?? (await detectActiveBrowserTab())
       if (!activeTab) {
         void shell.openExternal(targetUrl)
         await delay(1400, run.signal)
@@ -3993,8 +4231,11 @@ export class AutoFillController {
       this.emitOverlay('reading', 'Daily Sweep · Reading dashboard', 'Checking your portal & mapped classes', 0, 1, true)
 
       const savedHomeUrl = settings.portalHomeUrl
-      let captured = await captureExternalPortalScout()
-      if (!captured && savedHomeUrl && !run.signal.aborted) {
+      // App-browser mode: start from the app's own tab on the portal (or a new one, not shown)
+      const appStart = await this.appBrowserStart(run.signal, 'Daily Sweep')
+      if (appStart && 'error' in appStart) return { ok: false, mission: this.mission, error: appStart.error }
+      let captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
+      if (!captured && !appStart && savedHomeUrl && !run.signal.aborted) {
         this.log('info', `[Daily Sweep] Opening saved portal home (${this.getHostname(savedHomeUrl)})…`)
         void shell.openExternal(savedHomeUrl)
         await delay(1500, run.signal)
@@ -4517,7 +4758,21 @@ export class AutoFillController {
         true
       )
 
-      const captured = preCaptured ?? (await captureExternalPortalScout())
+      // App-browser mode (no tab handed in): the app's own tab on the portal, or a new one not shown
+      let appStartTab: BrowserTabTarget | null = null
+      if (!preCaptured) {
+        const appStart = await this.appBrowserStart(run.signal, 'Scanning your portal')
+        if (appStart && 'error' in appStart) {
+          if (!previousMission && this.mission) {
+            this.mission = { ...this.mission, status: 'error', error: appStart.error }
+            this.broadcastMission()
+          }
+          return { ok: false, mission: this.mission, error: appStart.error }
+        }
+        appStartTab = appStart ? appStart.tab : null
+      }
+      const captured =
+        preCaptured ?? (appStartTab ? await captureExternalPortalScout(appStartTab) : await captureExternalPortalScout())
       if (!captured) {
         const msg =
           'Open your school dashboard, email inbox, or homework site in Chrome, Safari, Brave, Edge, or Arc first (with Allow JavaScript from Apple Events enabled).'
@@ -4682,7 +4937,14 @@ export class AutoFillController {
     this.broadcastMission()
 
     try {
-      let activeTab = this.missionTabTarget ?? (await detectActiveBrowserTab())
+      // App-browser mode: the app's own tab on the portal (or a new one, not shown); signed out → no start
+      const appStart = await this.appBrowserStart(run.signal, 'Scanning your sources')
+      if (appStart && 'error' in appStart) {
+        this.mission = { ...this.mission!, status: 'error', error: appStart.error }
+        this.broadcastMission()
+        return { ok: false, mission: this.mission, error: appStart.error }
+      }
+      let activeTab = appStart ? appStart.tab : this.missionTabTarget ?? (await detectActiveBrowserTab())
       if (!activeTab) {
         void shell.openExternal(sources[0].url)
         await delay(1400, run.signal)
@@ -4924,7 +5186,16 @@ export class AutoFillController {
     const totalTasks = queue.length
 
     try {
-      const baseTab = this.missionTabTarget ?? (await detectActiveBrowserTab())
+      // App-browser mode: the app's own tab on the portal (or a new one, not shown). Signed out → the
+      // run does not start; the status bar offers the sign-in (never opened by itself mid-run).
+      const appStart = await this.appBrowserStart(run.signal, 'Run')
+      if (appStart && 'error' in appStart) {
+        this.fail(appStart.error, appStart.state === 'signed-out' ? 'Sign in needed' : 'Not started')
+        if (appStart.state === 'signed-out') this.offerSchoolSignIn(SIGN_IN_TO_CONTINUE, 'Run', true)
+        else if (appStart.state === 'not-set-up') this.offerSchoolSignIn(ADD_SCHOOL_ADDRESS_FIRST, 'Run', false)
+        return
+      }
+      const baseTab = appStart ? appStart.tab : this.missionTabTarget ?? (await detectActiveBrowserTab())
       let anchorTab = baseTab
       // eval seam (docs/quality/process.md §0): an eval run never opens the system browser
       if (!anchorTab && !isEvalMode()) {
@@ -6566,6 +6837,8 @@ export class AutoFillController {
 
   private abort(reason: string): void {
     if (!this.run) return
+    // A call waiting for the student's answer to a page pop-up stops waiting (nothing is answered)
+    releasePopupWaits()
     this.log('warn', `Aborted — ${reason}.`)
     this.emitHud('Stopped', 'warn', 2000)
     this.emitOverlay('stopped', 'Stopped', reason, 0, 0, false, 2400)
@@ -7037,7 +7310,15 @@ export class AutoFillController {
         1,
         true
       )
-      const quickTab = await detectActiveBrowserTab().catch(() => null)
+      // App-browser mode: the app's own tab on the portal (never the student's browser); signed out →
+      // the files are still built, without course material
+      const quickStart = await this.appBrowserStart(run.signal, 'Building files', true).catch(() => null)
+      const quickTab =
+        quickStart && 'tab' in quickStart
+          ? quickStart.tab
+          : quickStart
+            ? null
+            : await detectActiveBrowserTab().catch(() => null)
       const quickScout = quickTab ? await captureExternalPortalScout(quickTab).catch(() => null) : null
       const quickGrounding = quickTab
         ? await this.gatherCourseContext({

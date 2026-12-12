@@ -58,6 +58,12 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_OPEN_LOCAL_PATH: 'autofill:portal-open-local-path',
   PORTAL_REFINE_DELIVERABLE: 'autofill:portal-refine-deliverable',
   PORTAL_RESTORE_MISSION: 'autofill:portal-restore-mission',
+  /** Opens AutoFill Desk's own browser window at the school portal for the student to sign in by hand */
+  SCHOOL_SIGN_IN: 'autofill:school-sign-in',
+  /** Checks again whether the student is signed in to their school in AutoFill Desk's browser */
+  SCHOOL_SIGN_IN_CHECK: 'autofill:school-sign-in-check',
+  /** Pushed: the school sign-in state changed (SchoolSignInPayload) */
+  SCHOOL_SIGN_IN_STATE: 'autofill:school-sign-in-state',
   STEALTH_SET_THEME: 'autofill:stealth-set-theme',
   STEALTH_TOGGLE_LOCK: 'autofill:stealth-toggle-lock',
   STEALTH_LOAD_SCRIPT: 'autofill:stealth-load-script',
@@ -77,6 +83,10 @@ export const AUTOFILL_OVERLAY_CHANNELS = {
   OPEN_DASHBOARD: 'af-overlay:open-dashboard',
   OPEN_LOCAL_PATH: 'af-overlay:open-local-path',
   DISMISS: 'af-overlay:dismiss',
+  /** The student clicked "Sign in" on the status bar */
+  SIGN_IN: 'af-overlay:sign-in',
+  /** The student clicked a button of a page's pop-up shown on the status bar (their answer, passed to the page) */
+  ANSWER_PAGE_POPUP: 'af-overlay:answer-page-popup',
   STATE: 'af-overlay:state'
 } as const
 
@@ -117,6 +127,36 @@ export type AppOperatingMode = 'assignment' | 'stealth' | 'both'
  * AppleScript (default), or the app's own browser windows on a persistent session (roadmap A4).
  */
 export type BrowserTransport = 'student-browser' | 'app-browser'
+/**
+ * Whether the student is signed in to their school in AutoFill Desk's own browser: no portal address
+ * yet, signed out (the portal sends them to a sign-in page), or signed in. Decided from what the
+ * portal's home page does when opened, never from a site's own markup.
+ */
+export type SchoolSignInState = 'not-set-up' | 'signed-out' | 'signed-in'
+
+export interface SchoolSignInPayload {
+  state: SchoolSignInState
+  /** A check is running now */
+  checking: boolean
+}
+
+/**
+ * A page's own pop-up (alert, confirm, prompt) in AutoFill Desk's browser, waiting for the student.
+ * Shown on the status bar with the buttons that kind of pop-up has; only the student's click answers it.
+ */
+export interface PagePopupPrompt {
+  /** Identifies this one pop-up (an answer to an older one is ignored) */
+  id: string
+  kind: 'alert' | 'confirm' | 'prompt'
+  /** The site of the page that is asking (host name only) */
+  site: string
+  /** The page's own message, plain text, clipped */
+  message: string
+  /** How many other pop-ups wait after this one */
+  more: number
+}
+
+export type PagePopupChoice = 'ok' | 'cancel'
 export type AutoFillAnswerStyle = 'concise' | 'match-page' | 'detailed'
 export type AutoFillSpeed = 'smooth' | 'fast' | 'instant'
 export type AutoFillTheme = 'dark' | 'midnight' | 'light'
@@ -459,6 +499,10 @@ export interface AutoFillOverlayState {
   running: boolean
   actionLabel?: string
   actionPath?: string
+  /** Shows a "Sign in" button (a sweep or run needs the student signed in to their school) */
+  signInAction?: boolean
+  /** A page's pop-up waiting for the student's answer (shown in place of the progress line) */
+  pagePopup?: PagePopupPrompt | null
 }
 
 export interface AutoFillProgressPayload {
@@ -531,6 +575,10 @@ export interface AutoFillState {
   stealthBookmarkTheme: StealthBookmarkTheme
   stealthBookmarkLocked: boolean
   portalHomeUrl: string
+  /** Which browser the app works in: the student's own, or AutoFill Desk's (signed in once) */
+  browserTransport: BrowserTransport
+  /** Signed in to the school in AutoFill Desk's browser (meaningful with browserTransport 'app-browser') */
+  schoolSignIn: SchoolSignInPayload
   progress: AutoFillProgressPayload
   lastDeliverable: QuickDeliverableRecord | null
   writingVoice: WritingVoiceProfile
@@ -565,6 +613,9 @@ export interface AutoFillOptionsPatch {
   stealthBookmarkLabel?: string
   stealthBookmarkIcon?: string | null
   hideWindowWhileFilling?: boolean
+  browserTransport?: BrowserTransport
+  /** The school portal's address: https only (an empty string clears it) */
+  portalHomeUrl?: string
 }
 
 export interface AutoFillResult {
@@ -688,6 +739,10 @@ export interface AutoFillBridgeApi {
     filePath?: string
     text?: string
   }) => Promise<AutoFillResult>
+  /** Opens AutoFill Desk's sign-in window at the school portal (the student signs in by hand) */
+  signInToSchool: () => Promise<AutoFillResult>
+  checkSchoolSignIn: () => Promise<SchoolSignInPayload>
+  onSchoolSignIn: (callback: (payload: SchoolSignInPayload) => void) => AutoFillUnsubscribe
   onStatus: (callback: (payload: AutoFillStatusPayload) => void) => AutoFillUnsubscribe
   onProgress: (callback: (payload: AutoFillProgressPayload) => void) => AutoFillUnsubscribe
   onLog: (callback: (entry: AutoFillLogEntry) => void) => AutoFillUnsubscribe
@@ -704,5 +759,8 @@ export interface AutoFillOverlayBridgeApi {
   openDashboard: () => Promise<void>
   openLocalPath: (filePath: string) => Promise<void>
   dismiss: () => Promise<void>
+  signIn: () => Promise<void>
+  /** The student's own click on a page pop-up's button; the app never calls this by itself */
+  answerPagePopup: (popupId: string, choice: PagePopupChoice) => Promise<boolean>
   onState: (callback: (state: AutoFillOverlayState) => void) => AutoFillUnsubscribe
 }
