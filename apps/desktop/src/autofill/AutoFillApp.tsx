@@ -22,6 +22,7 @@ import {
   type WritingVoiceTestResult
 } from '@copilot/shared'
 import { acceleratorFromEvent, acceleratorParts } from './hotkey'
+import { QuestionAskBox } from './QuestionAskBox'
 import {
   KEYBIND_ROWS,
   PACING_META,
@@ -1354,10 +1355,29 @@ export default function AutoFillApp(): React.JSX.Element {
                             ? `Deliverable Ready (${item.deliverable.files.length} file${item.deliverable.files.length === 1 ? '' : 's'})`
                             : `Ready to Review (${item.filledCount} filled)`
                           : item.status === 'flagged'
-                            ? 'Flagged — Manual Review'
+                            ? item.questionNeeded
+                              ? 'Needs the question'
+                              : 'Flagged — Manual Review'
                             : item.status}
                     </span>
                     {item.note && <span className="af-muted">{item.note}</span>}
+                  </div>
+                )}
+
+                {item.questionNeeded && (
+                  <QuestionAskBox
+                    key={`${item.id}:${item.questionNeeded.where}`}
+                    title={item.title}
+                    initial={item.studentQuestion || ''}
+                    disabled={isMissionRunning && mission?.currentItemId === item.id}
+                    onSave={(question) =>
+                      api.updateMissionItem(item.id, { studentQuestion: question }).then(setMission)
+                    }
+                  />
+                )}
+                {!item.questionNeeded && item.studentQuestion && (
+                  <div className="ap-question-given" title={item.studentQuestion}>
+                    <strong>Your question:</strong> {item.studentQuestion}
                   </div>
                 )}
 

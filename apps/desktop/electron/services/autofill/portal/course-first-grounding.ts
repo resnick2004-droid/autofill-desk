@@ -55,6 +55,7 @@ import {
   resolveListShare,
   resolveStudentShare,
   shareOfText, OTHERS_SHARE_MARK, OWN_SHARE_MARK, STUDENT_SHARE_NOTE_TITLE } from './student-share'
+import { cleanStudentQuestion, STUDENT_QUESTION_TITLE, studentQuestionInstructionsLine } from './question-ask'
 
 type Role = CoursePickRole | 'outside'
 
@@ -99,6 +100,8 @@ interface Candidate {
   host?: string
   /** Set when the course splits the class and this source is one student's part (student-share.ts). */
   share?: 'own' | 'others'
+  /** The question the student typed for this task (question-ask.ts): not read from the course. */
+  given?: boolean
 }
 
 /** Sources of the student's own part come right after the instructions; other students' parts last. */
@@ -380,6 +383,12 @@ export async function gatherCourseFirstContext(p: {
   readOutside?: OutsidePageReader
   now?: () => number
   budgetChars?: number
+  /**
+   * The question this task answers, given by the student after an earlier run could not read it
+   * (portal/question-ask.ts). Packed first, marked as the student's; never part of the instructions
+   * the missing-question decision reads, so that decision is the same with or without it.
+   */
+  studentQuestion?: string
 }): Promise<CourseFirstResult | null> {
   const log = (level: 'info' | 'warn', msg: string): void => {
     try {
@@ -694,6 +703,14 @@ async function gather(
     )
   }
 
+  // ── 5c. The question the student gave for this task (an earlier run could not read it): first of
+  //        all, marked as theirs
+  const givenQuestion = cleanStudentQuestion(p.studentQuestion)
+  if (givenQuestion) {
+    candidates.push({ title: STUDENT_QUESTION_TITLE, role: 'instructions', kind: 'instructions', text: sanitizeBody(givenQuestion), order: -2, given: true })
+    log('info', `the question the student gave (${givenQuestion.length} chars) goes first`)
+  }
+
   // ── 6. Budget: instruction roles first, then pick order. Sources of one rank that do not all fit
   //       share what is left (each whole or as a spread of its start, middle and end); then stop
   const ordered = [...candidates].sort((a, b) => shareRank(a) - shareRank(b) || a.order - b.order)
@@ -880,7 +897,7 @@ async function gather(
   // ── 8. A question that lives elsewhere and could not be read
   const instructionsText = [
     p.assignment.pageText || '',
-    ...candidates.filter((c) => c.role === 'instructions' || c.role === 'unit-instructions').map((c) => c.text)
+    ...candidates.filter((c) => !c.given && (c.role === 'instructions' || c.role === 'unit-instructions')).map((c) => c.text)
   ].join('\n')
   const missing = detectMissingQuestion({ instructionsText, linkOrigins, outsideReadOk })
   if (missing) log('warn', `the instructions point at a question in ${missing.where} that could not be read; ask the student for it`)
@@ -909,10 +926,10 @@ async function gather(
     sources: packed.map((s) => ({ title: s.title, sourceKind: s.sourceKind })),
     fetchedCount,
     placement: selection.placement,
-    instructionsText: candidates
-      .filter((c) => c.role === 'instructions' || c.role === 'unit-instructions' || c.role === 'series-instructions')
-      .map((c) => c.text)
-      .join('\n\n'),
+    instructionsText: [
+      ...(givenQuestion ? [studentQuestionInstructionsLine(givenQuestion)] : []),
+      ...candidates.filter((c) => !c.given && (c.role === 'instructions' || c.role === 'unit-instructions' || c.role === 'series-instructions')).map((c) => c.text)
+    ].join('\n\n'),
     packed,
     left,
     named,

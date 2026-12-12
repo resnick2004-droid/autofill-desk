@@ -427,6 +427,17 @@ export interface PortalMissionItem {
   studentPartHint?: string
   /** Optional 1-line student topic/angle note for Co-Pilot Prep deliverables */
   topicHint?: string
+  /**
+   * The question this task answers, typed or pasted by the student after a run stopped to ask for it
+   * (`questionNeeded`). Kept with the task; the next run puts it first in what the writer gets.
+   */
+  studentQuestion?: string
+  /**
+   * Set when the last run stopped without writing because the question the task answers sits on an
+   * outside page (a post board, a shared document) that could not be read. `where` says where it is,
+   * in plain words. The checklist row then asks the student for the question.
+   */
+  questionNeeded?: { where: string }
   dueLabel: string
   /** Optional ISO local datetime (e.g. "2026-12-09T23:59") for exact chronological sorting */
   dueAt?: string
@@ -462,6 +473,8 @@ export interface PortalItemPatch {
   completionMode?: PortalCompletionMode
   status?: PortalItemStatus
   topicHint?: string
+  /** The question the task answers, given by the student (an empty string clears it). */
+  studentQuestion?: string
 }
 
 export interface AutoFillRunItem {
@@ -489,7 +502,8 @@ export interface AutoFillRunRecord {
 
 export interface AutoFillOverlayState {
   visible: boolean
-  stage: 'idle' | 'reading' | 'solving' | 'filling' | 'scrolling' | 'retrying' | 'done' | 'stopped' | 'error'
+  /** `needs-input`: a task stopped to ask the student for something only they can give (the question). */
+  stage: 'idle' | 'reading' | 'solving' | 'filling' | 'scrolling' | 'retrying' | 'done' | 'stopped' | 'error' | 'needs-input'
   title: string
   detail: string
   completed: number

@@ -299,7 +299,9 @@ function mergeTwoDuplicateItems(a: PortalMissionItem, b: PortalMissionItem): Por
     dueAt: primary.dueAt || secondary.dueAt,
     url: primary.url || secondary.url,
     summary: mergedSummary,
-    suggestedAction: primary.suggestedAction || secondary.suggestedAction
+    suggestedAction: primary.suggestedAction || secondary.suggestedAction,
+    // A question the student gave for the task (portal/question-ask.ts) survives a new scan
+    ...(primary.studentQuestion || secondary.studentQuestion ? { studentQuestion: primary.studentQuestion || secondary.studentQuestion } : {})
   }
 }
 

@@ -22,7 +22,8 @@ const STAGE_BADGE: Record<AutoFillOverlayState['stage'], string> = {
   retrying: 'RETRYING',
   done: 'DONE',
   stopped: 'STOPPED',
-  error: 'FAILED'
+  error: 'FAILED',
+  'needs-input': 'NEEDS YOU'
 }
 
 export default function OverlayApp(): React.JSX.Element {

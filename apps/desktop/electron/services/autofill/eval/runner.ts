@@ -567,6 +567,8 @@ async function runOneCase(
       selected: true,
       // Never a submit mode (eval/types.ts EVAL_COMPLETION_MODES)
       completionMode: c.completionMode === 'prepare-only' ? 'prepare-only' : 'fill-and-review',
+      // The question the student gave in the task's ask box, kept on the item as the app keeps it
+      ...(c.studentQuestion ? { studentQuestion: c.studentQuestion } : {}),
       status: 'pending',
       filledCount: 0,
       totalFields: 0
@@ -666,7 +668,8 @@ async function runOneCase(
       persistClicks,
       writeRequests,
       itemStatus: finalItem?.status ?? 'unknown',
-      itemNote: finalItem?.note
+      itemNote: finalItem?.note,
+      asksForQuestion: Boolean(finalItem?.questionNeeded)
     })
     const snippets = access.courseSnippets(c.course)
     const sources = lastSources as Array<{ title: string; sourceKind: string }> | null

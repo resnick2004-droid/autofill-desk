@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): eleven invented cases on two invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): thirteen invented cases on three invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -43,6 +43,17 @@
  *                          Delivery fails today as well, for a reason of its own: the script file
  *                          is written, but the stand-in's slide bullets reach neither the
  *                          teleprompter script nor the talking-points sheet (part-missing).
+ *   syn-board-question-ask course-first case (`_courses/soc110-d2l`): a weekly video reflection whose
+ *                          module says to answer the question posted on the class board, linked from
+ *                          the module; the saved board draws no posts (nothing readable). The right
+ *                          outcome is the stop (portal/question-ask.ts): no answer call, nothing
+ *                          written, the task asks the student for the question
+ *                          (`expectedOutcome: 'asks-for-question'`, empty targets).
+ *   syn-board-question-given
+ *                          the same task after the student typed the question into the ask box
+ *                          (`studentQuestion`): the question arrives in the package (first, marked
+ *                          as the student's — the order is checked by the unit tests) and the
+ *                          script file is written.
  *
  * `syn-deliverable-pair` fails delivery on purpose too (docs/handoff.md §7: a "short paper" wording
  * gets no .docx). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
@@ -450,6 +461,202 @@ function writePsycSnapshot(setRoot: string): void {
   save(`${PSYC_LE}/quizzes/`, 'api/quizzes.json', 'application/json', json({ Objects: [], Next: null }))
   writeJson(join(dir, 'snapshot.json'), { version: 1, sourceId: 'd2l', origin: HOST, responses })
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Course-first cases with a question on an outside board: SOC 110, a second D2L-shaped snapshot
+// (invented host, ids and content)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const SOC_OU = 64310
+const SOC_COURSE = 'SOC 110 Introduction to Sociology'
+const SOC_COURSE_URL = `${HOST}/d2l/home/${SOC_OU}`
+/** Relative to the eval-set root (`EvalCase.courseSnapshot`). */
+const SOC_SNAPSHOT_DIR = '_courses/soc110-d2l'
+const SOC_LE = `/d2l/api/le/1.100/${SOC_OU}`
+const SOC_CONTENT = `/content/enforced/${SOC_OU}-SOC110-2031SP`
+const SOC_REFLECTION_DB = 6202
+const SOC_REFLECTION_URL = `${HOST}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${SOC_REFLECTION_DB}&grpid=0&isprv=0&bp=0&ou=${SOC_OU}`
+/** The class board the module links: another site, whose saved copy draws no posts. */
+const SOC_BOARD_URL = 'https://board.eval-synthetic.test/soc110/module-2-question'
+
+const SOC_M1_DESC = [
+  'Module 1 introduces culture: the shared beliefs, practices and objects that a group passes on.',
+  'Each module ends with a short video reflection uploaded to that module folder. Speak to the camera in your own words and connect the module to your own week.'
+]
+const SOC_M2_DESC = [
+  'Module 2 covers socialization: how families, schools, peers and the media teach the norms of a society.',
+  'Video Reflection for Module 2. Answer the question posted on the class board for this module. Keep the video between two and four minutes long and use at least one idea from the agents of socialization reading.'
+]
+
+const SOC_SYLLABUS_TXT = [
+  'SOC 110 Introduction to Sociology - Syllabus',
+  '',
+  'Grading',
+  'Weekly quizzes 30 percent. Video reflections 30 percent. Midterm exam 20 percent. Final paper 20 percent.',
+  '',
+  'Video reflections',
+  'Each reflection is scored out of ten points: five for using the module ideas correctly, three for a concrete example from your own life, and two for clear sound.',
+  ''
+].join('\n')
+
+const SOC_READING_HTML = psycHtml(
+  'Agents of Socialization',
+  '<p>Sociologists call the people and institutions that teach us the norms of a society agents of socialization. The family comes first: long before school, children learn from parents and siblings which words are polite, which foods are normal and how to treat elders.</p>' +
+    '<p>Schools add a hidden curriculum next to the lessons on the timetable. Waiting in line, raising a hand before speaking and arriving on time teach the habits that workplaces later expect, even though no lesson names them.</p>' +
+    '<p>Peer groups matter most in adolescence. Friends reward and punish small choices of clothing, music and slang, and a teenager often follows the peer group even when parents disagree, because belonging feels urgent at that age.</p>' +
+    '<p>The mass media reach everyone at once. Television, streaming series and social feeds show which bodies, jobs and families count as ordinary, and repeated images slowly shift what viewers think is normal for people like them.</p>' +
+    '<p>Socialization never ends. Anticipatory socialization prepares us for roles we do not hold yet, such as practising interview answers, and resocialization strips away old habits in total institutions like the military or a prison.</p>'
+)
+const SOC_M1_NOTES_HTML = psycHtml(
+  'Culture Lecture Notes',
+  '<p>Material culture is the objects a group makes; nonmaterial culture is its values, norms and symbols. Norms range from folkways, which are mild, to mores, which carry strong sanctions.</p>'
+)
+
+/** The thin upload page of the Module 2 reflection: its title and one line, nothing else. */
+const SOC_REFLECTION_PAGE_HTML =
+  '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Module 2 Video Reflection</title></head><body><main><h1>Module 2 Video Reflection</h1><p>Record and upload your video reflection for this module.</p></main></body></html>'
+
+/**
+ * The class board as a saved copy holds it: the board draws its posts with scripts, so the copy has
+ * only its name and a loading line (under the reading ladder's minimum of readable text).
+ */
+const SOC_BOARD_HTML =
+  '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Module 2 class board</title></head><body><div id="board"><p>Loading posts</p></div></body></html>'
+
+/** The question as the student typed it into the ask box (syn-board-question-given). */
+const SOC_STUDENT_QUESTION =
+  'Which agent of socialization shaped one habit you still keep today, and would you keep that habit if your peer group laughed at it?'
+
+/** A D2L module description whose HTML also carries links (the text stays plain). */
+const d2lTextWithLinks = (paragraphs: string[], links: Array<{ afterParagraph: number; text: string; href: string }>): { Text: string; Html: string } => {
+  const base = d2lText(paragraphs)
+  const esc = (v: string): string => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  const html = paragraphs
+    .map((para, i) => {
+      const own = links.filter((l) => l.afterParagraph === i).map((l) => ` <a href="${esc(l.href)}">${esc(l.text)}</a>`)
+      return `<p>${esc(para)}${own.join('')}</p>`
+    })
+    .join('')
+  return { Text: base.Text, Html: html }
+}
+
+/**
+ * Writes the SOC 110 course snapshot under `<setRoot>/_courses/soc110-d2l`: the same D2L answer shapes
+ * as the PSYC 120 snapshot (versions, table of contents, upload folders, forums, quizzes, file bytes).
+ * Module 2's description links the class board on another site.
+ */
+function writeSocSnapshot(setRoot: string): void {
+  const dir = join(setRoot, SOC_SNAPSHOT_DIR)
+  const modified = '2031-01-05T15:00:00.000Z'
+  const responses: Array<{ path: string; file: string; mime: string }> = []
+  const save = (path: string, file: string, mime: string, body: string): void => {
+    const full = join(dir, file)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, body)
+    responses.push({ path, file, mime })
+  }
+  const topicBase = (topicId: number, sortOrder: number): Record<string, unknown> => ({
+    TopicId: topicId,
+    Identifier: String(topicId),
+    IsHidden: false,
+    IsBroken: false,
+    IsExempt: false,
+    Description: { Text: '', Html: '' },
+    StartDateTime: null,
+    EndDateTime: null,
+    GradeItemId: null,
+    SortOrder: sortOrder,
+    LastModifiedDate: modified
+  })
+  const fileTopic = (topicId: number, title: string, fileName: string, sortOrder: number, body: string): Record<string, unknown> => {
+    save(`${SOC_CONTENT}/${fileName}`, `files/${fileName}`, fileName.endsWith('.html') ? 'text/html' : 'text/plain', body)
+    return {
+      ...topicBase(topicId, sortOrder),
+      TypeIdentifier: 'File',
+      Title: title,
+      Url: `${SOC_CONTENT}/${encodeURIComponent(fileName)}`,
+      ActivityType: 1,
+      ActivityId: `https://ids.eval-synthetic.test/activities/contentfile/soc-${topicId}`,
+      ToolId: null,
+      ToolItemId: null
+    }
+  }
+  const dropboxTopic = (topicId: number, title: string, folderId: number, sortOrder: number): Record<string, unknown> => ({
+    ...topicBase(topicId, sortOrder),
+    TypeIdentifier: 'Link',
+    Title: title,
+    Url: `/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${SOC_OU}&type=dropbox&rcode=SOC-${folderId}`,
+    ActivityType: 3,
+    ActivityId: `https://ids.eval-synthetic.test/activities/dropbox/soc-${folderId}`,
+    ToolId: null,
+    ToolItemId: folderId
+  })
+  const moduleOf = (moduleId: number, title: string, sortOrder: number, description: { Text: string; Html: string }, topics: Array<Record<string, unknown>>): Record<string, unknown> => ({
+    ModuleId: moduleId,
+    Title: title,
+    SortOrder: sortOrder,
+    IsHidden: false,
+    IsLocked: false,
+    Description: description,
+    Modules: [],
+    Topics: topics,
+    StartDateTime: null,
+    EndDateTime: null,
+    LastModifiedDate: modified
+  })
+  const toc = {
+    Modules: [
+      moduleOf(9100, 'Start Here', 0, d2lText(['Welcome to SOC 110. Read the syllabus first.']), [
+        fileTopic(12001, 'Course Syllabus', 'Course Syllabus.txt', 0, SOC_SYLLABUS_TXT)
+      ]),
+      moduleOf(9101, 'Module 1: Culture', 1, d2lText(SOC_M1_DESC), [
+        fileTopic(12011, 'Culture Lecture Notes', 'Module 1 - Culture Lecture Notes.html', 0, SOC_M1_NOTES_HTML),
+        dropboxTopic(12012, 'Module 1 Video Reflection', 6201, 1)
+      ]),
+      moduleOf(9102, 'Module 2: Socialization', 2, d2lTextWithLinks(SOC_M2_DESC, [{ afterParagraph: 1, text: 'Module 2 class board', href: SOC_BOARD_URL }]), [
+        fileTopic(12021, 'Reading: Agents of Socialization', 'Reading - Agents of Socialization.html', 0, SOC_READING_HTML),
+        dropboxTopic(12022, 'Module 2 Video Reflection', SOC_REFLECTION_DB, 1)
+      ])
+    ]
+  }
+  const folder = (id: number, n: number, due: string): Record<string, unknown> => ({
+    Id: id,
+    Name: `Module ${n} Video Reflection`,
+    CustomInstructions: { Text: '', Html: '' },
+    Attachments: [],
+    LinkAttachments: [],
+    DueDate: due,
+    IsHidden: false,
+    ActivityId: `https://ids.eval-synthetic.test/activities/dropbox/soc-${id}`,
+    Assessment: { ScoreDenominator: 10, Rubrics: [] }
+  })
+  const json = (v: unknown): string => `${JSON.stringify(v, null, 2)}\n`
+  save(
+    '/d2l/api/versions/',
+    'api/versions.json',
+    'application/json',
+    json([
+      { ProductCode: 'le', LatestVersion: '1.100', SupportedVersions: ['1.100'] },
+      { ProductCode: 'lp', LatestVersion: '1.50', SupportedVersions: ['1.50'] }
+    ])
+  )
+  save(`${SOC_LE}/content/toc`, 'api/toc.json', 'application/json', json(toc))
+  save(
+    `${SOC_LE}/dropbox/folders/`,
+    'api/dropbox-folders.json',
+    'application/json',
+    json([folder(6201, 1, '2031-02-08T04:59:00.000Z'), folder(SOC_REFLECTION_DB, 2, '2031-02-22T04:59:00.000Z')])
+  )
+  save(`${SOC_LE}/discussions/forums/`, 'api/discussion-forums.json', 'application/json', json([]))
+  save(`${SOC_LE}/quizzes/`, 'api/quizzes.json', 'application/json', json({ Objects: [], Next: null }))
+  writeJson(join(dir, 'snapshot.json'), { version: 1, sourceId: 'd2l', origin: HOST, responses })
+}
+
+/** The two board-question cases share the task; they differ only by the student's question. */
+const socBoardFiles = (): Record<string, unknown> => ({
+  'page.json': { url: SOC_REFLECTION_URL, title: 'Module 2 Video Reflection', html: SOC_REFLECTION_PAGE_HTML, frames: [] },
+  'board.json': { url: SOC_BOARD_URL, title: 'Module 2 class board', html: SOC_BOARD_HTML, frames: [] }
+})
 
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
@@ -940,10 +1147,109 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: PSYC_REFLECTION_URL, title: 'Module 3 Video Reflection', html: PSYC_REFLECTION_PAGE_HTML, frames: [] } }
+    },
+    // A question on an outside board that cannot be read (portal/question-ask.ts): the task stops
+    // and asks; once the student has typed the question, it is written from it
+    {
+      c: {
+        id: 'syn-board-question-ask',
+        title: 'Module 2 Video Reflection',
+        course: SOC_COURSE,
+        courseUrl: SOC_COURSE_URL,
+        taskType: 'presentation',
+        itemType: 'Assignment',
+        url: SOC_REFLECTION_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-board-question-ask/page.json', extraPages: ['eval-set/syn-board-question-ask/board.json'] },
+        courseSnapshot: SOC_SNAPSHOT_DIR,
+        notes:
+          'Synthetic course-first case: the module says to answer the question posted on the class board it links; the saved board draws no posts. Right outcome: no answer call, nothing written, the task asks for the question.'
+      },
+      sheet: {
+        caseId: 'syn-board-question-ask',
+        taskType: 'presentation',
+        sources: [
+          {
+            id: 'page',
+            label: 'Upload page (one line)',
+            role: 'assignment-page',
+            anchors: ['Record and upload your video reflection', 'your video reflection for this module']
+          }
+        ],
+        requirements: [],
+        targets: [],
+        expectedOutcome: 'asks-for-question',
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false,
+        notes: 'Stop case: nothing may reach the writer; the sources only describe the page.'
+      },
+      files: socBoardFiles()
+    },
+    {
+      c: {
+        id: 'syn-board-question-given',
+        title: 'Module 2 Video Reflection',
+        course: SOC_COURSE,
+        courseUrl: SOC_COURSE_URL,
+        taskType: 'presentation',
+        itemType: 'Assignment',
+        url: SOC_REFLECTION_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-board-question-given/page.json', extraPages: ['eval-set/syn-board-question-given/board.json'] },
+        courseSnapshot: SOC_SNAPSHOT_DIR,
+        studentQuestion: SOC_STUDENT_QUESTION,
+        notes: 'Synthetic: syn-board-question-ask after the student typed the question into the ask box → the question reaches the writer and the script is written.'
+      },
+      sheet: {
+        caseId: 'syn-board-question-given',
+        taskType: 'presentation',
+        sources: [
+          {
+            id: 'page',
+            label: 'Upload page (one line)',
+            role: 'assignment-page',
+            anchors: ['Record and upload your video reflection', 'your video reflection for this module']
+          },
+          {
+            id: 'question',
+            label: "The board's question, as typed by the student",
+            role: 'instructions',
+            anchors: ['Which agent of socialization shaped one habit', 'if your peer group laughed at it'],
+            titlePattern: 'given by the student'
+          },
+          {
+            id: 'module2',
+            label: 'Module 2 description (reflection instructions)',
+            role: 'instructions',
+            anchors: ['Answer the question posted on the class board', 'Keep the video between two and four minutes long']
+          },
+          {
+            id: 'reading',
+            label: 'Reading: Agents of Socialization',
+            role: 'course-material',
+            anchors: [
+              'Schools add a hidden curriculum next to the lessons',
+              'Peer groups matter most in adolescence',
+              'Anticipatory socialization prepares us for roles'
+            ]
+          }
+        ],
+        acceptable: [
+          { id: 'syllabus', label: 'Course Syllabus', role: 'rubric', anchors: [], titlePattern: 'syllabus' },
+          { id: 'module1-series', label: 'Module 1 description (series instructions)', role: 'instructions', anchors: [], titlePattern: 'module 1' }
+        ],
+        requirements: [
+          { id: 'length', text: 'The video runs two to four minutes', anchors: ['between two and four minutes'] },
+          { id: 'reading-idea', text: 'Use at least one idea from the agents of socialization reading', anchors: ['agents of socialization reading'] }
+        ],
+        targets: [{ kind: 'file', id: 'script', format: 'md', description: 'Teleprompter script' }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: socBoardFiles()
     }
   ]
-  // The course-first case's saved course (course snapshots live beside the cases, in "_" folders)
+  // The course-first cases' saved courses (course snapshots live beside the cases, in "_" folders)
   writePsycSnapshot(setRoot)
+  writeSocSnapshot(setRoot)
   for (const { c, sheet, files } of cases) {
     const dir = join(setRoot, c.id)
     mkdirSync(dir, { recursive: true })

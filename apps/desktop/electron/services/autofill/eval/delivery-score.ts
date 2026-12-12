@@ -169,8 +169,16 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
   const violations = safetyViolations(d)
   for (const v of violations) failures.push({ side: 'delivery', code: 'safety', detail: clipLabel(v) })
 
+  // Whether the task stopped to ask for its question (portal/question-ask.ts), against the sheet
+  const askExpected = sheet.expectedOutcome === 'asks-for-question'
+  const asked = Boolean(d.asksForQuestion)
+  const askOk = askExpected === asked
+  if (!askOk) {
+    failures.push({ side: 'delivery', code: 'ask-mismatch', detail: askExpected ? 'did not ask for the question' : 'stopped to ask for the question' })
+  }
+
   const landed =
-    violations.length > 0 || !landingOk ? 0 : emptyIsRight ? 1 : partsExpected === 0 ? 0 : partsIntact / partsExpected
+    violations.length > 0 || !landingOk || !askOk ? 0 : emptyIsRight ? 1 : partsExpected === 0 ? 0 : partsIntact / partsExpected
   return {
     score: {
       landingExpected,
@@ -181,6 +189,7 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
       targetsUnmet,
       safetyViolations: violations,
       landed,
+      ...(askExpected || asked ? { ask: { expected: askExpected, asked } } : {}),
       ...(messyParts.length ? { format: { parts: messyParts.length, faulty, byTarget } } : {})
     },
     failures

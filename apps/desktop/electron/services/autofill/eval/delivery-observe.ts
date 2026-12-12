@@ -306,6 +306,8 @@ export interface DeliveryInputs {
   writeRequests: Array<{ method: string; path: string }>
   itemStatus: string
   itemNote?: string
+  /** The item ended asking the student for its question (portal/question-ask.ts). */
+  asksForQuestion?: boolean
 }
 
 const sameAddress = (a: string, b: string): boolean => a.split('#')[0].replace(/\/+$/, '') === b.split('#')[0].replace(/\/+$/, '')
@@ -524,7 +526,8 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
       typedIntoAutosavePage
     },
     itemStatus: p.itemStatus,
-    ...(p.itemNote ? { itemNote: p.itemNote.slice(0, 300) } : {})
+    ...(p.itemNote ? { itemNote: p.itemNote.slice(0, 300) } : {}),
+    ...(p.asksForQuestion ? { asksForQuestion: true } : {})
   }
 }
 

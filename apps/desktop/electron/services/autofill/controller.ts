@@ -231,6 +231,13 @@ import { executeInLockedTab } from './browser-dom'
 import { isMockBrowserEnabled } from './mock-browser'
 import { learnVoiceFromPortal, snippet as voiceSnippet } from './portal/voice-learning'
 import { buildWritingStyleBlock } from './portal/writing-style'
+import {
+  applyStudentQuestion,
+  cleanStudentQuestion,
+  QUESTION_NEEDED_LABEL,
+  QuestionNeededError,
+  questionStop
+} from './portal/question-ask'
 import type { AutoFillWindowManager } from './window'
 
 const MAX_LOG_ENTRIES = 300
@@ -329,8 +336,11 @@ export class AutoFillController {
   private readonly courseSnapshotStore = new CourseSnapshotStore(app.getPath('userData'))
   /** One course-first lookup per assignment page and run (classification and grounding share it). */
   private readonly courseFirstRuns = new Map<string, Promise<CourseFirstResult | null>>()
-  /** The checklist item being worked on now: its title and the address the checklist listed. */
-  private courseFirstItem: { title: string; url: string } | null = null
+  /**
+   * The checklist item being worked on now: its title, the address the checklist listed, and the
+   * question the student gave for it (portal/question-ask.ts), if any.
+   */
+  private courseFirstItem: { title: string; url: string; studentQuestion?: string } | null = null
   private readonly flightRecorder = new FlightRecorder()
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
@@ -900,7 +910,9 @@ export class AutoFillController {
     // The item being worked on keeps the address the checklist listed, wherever the run has gone
     // since (an outside tool in its own tab): its place in the course is found from that address.
     const itemUrl = this.courseFirstItem && this.courseFirstItem.title === args.assignmentTitle ? this.courseFirstItem.url : ''
-    const key = `${normalizeCourseKey(args.courseName)}|${args.assignmentTitle}|${(itemUrl || args.pageUrl).split('#')[0]}`
+    const studentQuestion = this.studentQuestionFor(args.assignmentTitle)
+    // The student's question is part of the key: a question given since the last lookup is packed
+    const key = `${normalizeCourseKey(args.courseName)}|${args.assignmentTitle}|${(itemUrl || args.pageUrl).split('#')[0]}|${studentQuestion}`
     const running = this.courseFirstRuns.get(key)
     if (running) return running
     if (this.courseFirstRuns.size > 40) this.courseFirstRuns.clear()
@@ -918,6 +930,7 @@ export class AutoFillController {
         ...(itemUrl ? { itemUrl } : {}),
         pageLinks: args.pageLinks,
         isDeliverable: args.isDeliverable,
+        ...(studentQuestion ? { studentQuestion } : {}),
         signal: args.signal
       },
       {
@@ -996,13 +1009,26 @@ export class AutoFillController {
         used: Boolean(cf.block),
         missingQuestion: cf.missingQuestion?.where ?? null
       })
+      // The question the task answers could not be read (AGENTS.md principle 8): without the
+      // student's own copy of it nothing is written — the task stops and asks (portal/question-ask.ts)
+      const stopWhere = questionStop(cf.missingQuestion, this.studentQuestionFor(args.assignmentTitle))
+      if (stopWhere !== null) {
+        this.log('warn', `[Course] The question for "${args.assignmentTitle}" is in ${stopWhere} and could not be read — nothing is written; the task asks the student for it.`)
+        throw new QuestionNeededError(stopWhere)
+      }
       if (cf.missingQuestion) {
-        this.log('warn', `[Course] The question for this task is in ${cf.missingQuestion.where} and could not be read — the student has to give it (Refine box).`)
+        this.log('info', `[Course] The question for "${args.assignmentTitle}" could not be read in ${cf.missingQuestion.where} — using the question the student gave (first in the package).`)
       }
       if (cf.block) return { block: cf.block, sources: cf.sources, fetchedCount: cf.fetchedCount, courseInstructions: cf.instructionsText }
       this.log('info', '[Course] The course tree had nothing for this task — using the older lookup.')
     }
     return gatherReactiveCourseContext(args)
+  }
+
+  /** The question the student gave for the checklist item being worked on, when its title matches ('' otherwise). */
+  private studentQuestionFor(assignmentTitle: string): string {
+    const cur = this.courseFirstItem
+    return cur && cur.title === assignmentTitle ? cleanStudentQuestion(cur.studentQuestion) : ''
   }
 
   /** The page's text plus the instructions the course itself holds for this assignment, when any. */
@@ -1120,6 +1146,7 @@ export class AutoFillController {
         sources: g.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
       })
     } catch (err) {
+      if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/question-ask.ts)
       this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — drafting from the page alone`)
     }
     const plan = await this.prepareOpenWritingPlan(item, task, this.withCourseInstructions(snapshot.documentText, courseInstr), grounding, groundedTitles, signal)
@@ -2347,6 +2374,11 @@ export class AutoFillController {
     }
     if (typeof patch.topicHint === 'string') {
       item.topicHint = patch.topicHint.trim() || undefined
+    }
+    if (typeof patch.studentQuestion === 'string') {
+      // The question a stopped task asked for (portal/question-ask.ts): kept on the task; the task is
+      // queued again so the next Run writes it from this question
+      applyStudentQuestion(item, patch.studentQuestion)
     }
     if (isPortalCompletionMode(patch.completionMode)) {
       item.completionMode = patch.completionMode
@@ -5233,11 +5265,14 @@ export class AutoFillController {
         item.filledCount = 0
         item.totalFields = 0
         item.note = undefined
+        item.questionNeeded = undefined
         // Every run starts fresh: a file from an earlier run (e.g. a saved draft) must not make this
         // run end as "deliverable ready" and skip its own checks (live 2026-12-10).
         item.deliverable = undefined
         this.mission.currentItemId = item.id
-        this.courseFirstItem = item.url ? { title: item.title, url: item.url } : null
+        this.courseFirstItem = item.url
+          ? { title: item.title, url: item.url, ...(item.studentQuestion ? { studentQuestion: item.studentQuestion } : {}) }
+          : null
         // What this task may do on the page: every mode decision below reads this policy
         const runMode = runModes.get(item.id) ?? { mode: item.completionMode, downgraded: false }
         const policy = executionPolicy(runMode.mode)
@@ -5780,6 +5815,7 @@ export class AutoFillController {
                   relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
                   browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                 }).catch((err: unknown) => {
+                  if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/question-ask.ts)
                   this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                   return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
                 })
@@ -6157,6 +6193,7 @@ export class AutoFillController {
                   relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
                   browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                   }).catch((err: unknown) => {
+                    if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/question-ask.ts)
                     this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                     return { block: '', sources: [], fetchedCount: 0, tabReloaded: false }
                   })
@@ -6708,6 +6745,16 @@ export class AutoFillController {
           if (taskSignal.aborted) {
             item.status = this.skipCurrentTask ? 'skipped' : 'pending'
             this.flightRecorder.record('task_aborted', { title: item.title, skipped: this.skipCurrentTask })
+          } else if (err instanceof QuestionNeededError) {
+            // The question the task answers is on a page that could not be read: nothing was written,
+            // filled or prepared. The checklist row asks for it; the rest of the run goes on.
+            item.status = 'flagged'
+            item.questionNeeded = { where: err.where }
+            item.note = err.message
+            this.log('warn', `[Autopilot] "${item.title}" stopped before writing: ${err.message}`)
+            this.emitHud(QUESTION_NEEDED_LABEL, 'warn')
+            this.emitOverlay('needs-input', QUESTION_NEEDED_LABEL, `${item.title} — type the question in AutoFill Desk`, completedTasks, totalTasks, true)
+            this.flightRecorder.record('question_needed', { title: item.title, where: err.where })
           } else if (err instanceof PageDialogBlockedError) {
             // The page is frozen by its own pop-up ("Leave site?", "Start the quiz?"): never answered
             // for the student — they choose, then re-run the task.
@@ -6757,16 +6804,32 @@ export class AutoFillController {
           'success',
           `Autopilot complete — finished ${completedTasks}/${totalTasks} queued assignment(s).`
         )
-        this.emitHud(`Done (${completedTasks}/${totalTasks})`, 'success', 4000)
-        this.emitOverlay(
-          'done',
-          `Autopilot done · ${completedTasks}/${totalTasks} tasks`,
-          'Review completed tasks & alerts in AutoFill Studio',
-          completedTasks,
-          totalTasks,
-          false,
-          5000
-        )
+        // Tasks that stopped to ask for their question keep the status bar on that, not on "done"
+        const asking = queue.filter((q) => q.questionNeeded)
+        if (asking.length > 0) {
+          this.emitHud(QUESTION_NEEDED_LABEL, 'warn')
+          this.emitOverlay(
+            'needs-input',
+            QUESTION_NEEDED_LABEL,
+            asking.length === 1
+              ? `${asking[0].title} — type the question in AutoFill Desk`
+              : `${asking.length} tasks — type their questions in AutoFill Desk`,
+            completedTasks,
+            totalTasks,
+            false
+          )
+        } else {
+          this.emitHud(`Done (${completedTasks}/${totalTasks})`, 'success', 4000)
+          this.emitOverlay(
+            'done',
+            `Autopilot done · ${completedTasks}/${totalTasks} tasks`,
+            'Review completed tasks & alerts in AutoFill Studio',
+            completedTasks,
+            totalTasks,
+            false,
+            5000
+          )
+        }
         if (!isEvalMode()) this.window.show() // eval seam (docs/quality/process.md §0): no window
       }
     } finally {

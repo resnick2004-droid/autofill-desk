@@ -301,7 +301,17 @@ export const suite: TestSuite = {
       assert.equal(syn.cases.length, ids.length)
       const cf = syn.cases.find((c) => c.case.id === 'syn-course-first-reflection')
       assert.ok(cf && cf.sheet && cf.case.courseSnapshot)
-      assert.equal(syn.cases.filter((c) => c.case.courseSnapshot).length, 1, 'only the course-first case names a snapshot')
+      assert.deepEqual(
+        syn.cases.filter((c) => c.case.courseSnapshot).map((c) => c.case.id).sort(),
+        ['syn-board-question-ask', 'syn-board-question-given', 'syn-course-first-reflection'],
+        'only the course-first cases name a snapshot'
+      )
+      // Every saved course a case names loads cleanly (the board-question cases share theirs)
+      for (const c of syn.cases.filter((x) => x.case.courseSnapshot)) {
+        const d = resolveCourseSnapshotDir(synRoot, c.case.courseSnapshot!)
+        assert.ok(d, c.case.id)
+        assert.deepEqual(loadCourseSnapshot(d).problems, [], c.case.id)
+      }
       const synDir = resolveCourseSnapshotDir(synRoot, cf.case.courseSnapshot)
       assert.ok(synDir)
       assert.deepEqual(loadCourseSnapshot(synDir).problems, [])

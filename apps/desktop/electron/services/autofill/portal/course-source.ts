@@ -436,7 +436,8 @@ export interface CourseFirstResult {
   materialSources: number
   /**
    * Set when the instructions point at a question that could not be read anywhere. The caller asks
-   * the student for it instead of writing without one.
+   * the student for it instead of writing without one (portal/question-ask.ts). Set the same way when
+   * the student has already given the question (it is packed first then, and the caller writes).
    */
   missingQuestion?: { where: string }
 }

@@ -135,6 +135,35 @@ export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): Contex
   const unconfirmedItems = [...sources, ...requirements].filter((x) => x.confirmed !== true).length
   const failures: FailureNote[] = []
 
+  // The right outcome is the stop (portal/question-ask.ts): nothing may reach the writer, so nothing
+  // is expected in a package; an answer call is the failure
+  if (sheet.expectedOutcome === 'asks-for-question') {
+    const wrote = answerCalls.length > 0
+    if (wrote) failures.push({ side: 'context', code: 'wrote-without-question', detail: `${answerCalls.length} answer call(s) without the question` })
+    return {
+      score: {
+        answerCalls: answerCalls.length,
+        sourcesExpected: 0,
+        sourcesPresent: 0,
+        missingSources: [],
+        partialSources: [],
+        requirementsExpected: 0,
+        requirementsPresent: 0,
+        requirementsInChecklist: 0,
+        missingRequirements: [],
+        packageChars: answerCalls.reduce((n, c) => n + (c.systemInstruction || '').length + (c.promptText || '').length, 0),
+        materialChars: 0,
+        noiseChars: 0,
+        noiseShare: 0,
+        noiseBlocks: [],
+        recall: wrote ? 0 : 1,
+        unconfirmedItems: 0
+      },
+      failures,
+      unmatchedMaterialTitles: []
+    }
+  }
+
   if (answerCalls.length === 0) {
     failures.push({ side: 'context', code: 'no-answer-call', detail: 'the case never reached the writer' })
     return {

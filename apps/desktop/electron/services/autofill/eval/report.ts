@@ -214,6 +214,23 @@ function groupTable(head: string, groups: Record<string, EvalGroupScore>, overal
   ]
 }
 
+/**
+ * Cases whose right outcome is the stop (`ExpectedSheet.expectedOutcome` 'asks-for-question'): how
+ * many asked and wrote nothing (both passes), and how many other cases stopped to ask. No line when
+ * neither happened.
+ */
+function askLine(summary: EvalSummary): string[] {
+  const expected = summary.results.filter((r) => r.delivery?.ask?.expected)
+  const unexpected = summary.results.filter((r) => r.delivery?.ask && !r.delivery.ask.expected && r.delivery.ask.asked)
+  if (expected.length === 0 && unexpected.length === 0) return []
+  const right = expected.filter((r) => r.contextPass && r.deliveryPass).length
+  return [
+    `Stop-and-ask cases (the question cannot be read): ${right}/${expected.length} asked the student and wrote nothing` +
+      (unexpected.length ? ` · ${unexpected.length} other case(s) stopped to ask when an answer was expected` : '') +
+      '.'
+  ]
+}
+
 /** Plain-text / markdown report of a run. */
 export function formatEvalReport(summary: EvalSummary): string {
   const o = summary.overall
@@ -225,6 +242,7 @@ export function formatEvalReport(summary: EvalSummary): string {
     `Overall: ${o.cases} cases · context pass ${o.contextPass}/${o.cases} (mean recall ${pct(o.contextRecall)}, mean noise share ${pct(o.noiseShare)}) · delivery pass ${o.deliveryPass}/${o.cases} (mean landed ${pct(o.deliveryLanded)})`,
     `Context by kind, whole set: sources ${part(o.sourcesPresent, o.sourcesExpected)} · requirement lines ${part(o.requirementsPresent, o.requirementsExpected)}. Recall pools the two per case.`,
     `A case passes context at recall 100% with noise share ≤ ${pct(EVAL_NOISE_LIMIT)}, and delivery at landed 100% with every expected target met.`,
+    ...askLine(summary),
     '',
     '## By task type',
     '',

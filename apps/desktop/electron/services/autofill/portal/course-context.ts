@@ -158,6 +158,8 @@ export interface CourseContextRequest {
   itemUrl?: string
   pageLinks?: Array<{ text: string; href: string }>
   isDeliverable?: boolean
+  /** The question the student gave for this task (portal/question-ask.ts), packed first. */
+  studentQuestion?: string
   signal: AbortSignal
 }
 
@@ -291,7 +293,8 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
       sources: COURSE_SOURCES,
       ctx: { fetch, readDocument, signal: req.signal, onLog: (lvl, msg) => log?.(lvl, `[Course] ${msg}`) },
       store: deps.store,
-      readOutside
+      readOutside,
+      ...(req.studentQuestion ? { studentQuestion: req.studentQuestion } : {})
     })
   } finally {
     if (ownTab) await browser.close(ownTab).catch(() => undefined)

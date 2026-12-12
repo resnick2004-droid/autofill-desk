@@ -62,6 +62,7 @@ export function validateEvalCase(raw: unknown): Validation<EvalCase> {
   if (!TASK_TYPES.includes(raw.taskType as TaskType)) errors.push(`taskType must be one of: ${TASK_TYPES.join(', ')}`)
   checkOptStr(raw.itemType, 'itemType', errors)
   checkOptStr(raw.notes, 'notes', errors)
+  checkOptStr(raw.studentQuestion, 'studentQuestion', errors)
   if (raw.completionMode !== undefined && !(EVAL_COMPLETION_MODES as readonly unknown[]).includes(raw.completionMode)) {
     errors.push(`completionMode must be one of: ${EVAL_COMPLETION_MODES.join(', ')} (the eval never runs a submit mode)`)
   }
@@ -256,6 +257,10 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
   }
 
   if (raw.untouchedControls !== undefined && !isWhole(raw.untouchedControls)) errors.push('untouchedControls must be a whole number')
+  if (raw.expectedOutcome !== undefined) {
+    if (raw.expectedOutcome !== 'asks-for-question') errors.push('expectedOutcome must be "asks-for-question"')
+    else if (Array.isArray(raw.targets) && raw.targets.length > 0) errors.push('expectedOutcome "asks-for-question" needs an empty targets list (nothing may land)')
+  }
   checkBool(raw.ownerConfirmed, 'ownerConfirmed', errors)
   checkOptStr(raw.draftedBy, 'draftedBy', errors)
   checkOptStr(raw.notes, 'notes', errors)

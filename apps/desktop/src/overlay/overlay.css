@@ -101,7 +101,8 @@ body,
 }
 
 .ov-stage--retrying .ov-dot,
-.ov-stage--stopped .ov-dot {
+.ov-stage--stopped .ov-dot,
+.ov-stage--needs-input .ov-dot {
   background: var(--warn);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 26%, transparent);
 }
@@ -151,7 +152,8 @@ body,
 }
 
 .ov-stage--retrying .ov-stage-tag,
-.ov-stage--stopped .ov-stage-tag {
+.ov-stage--stopped .ov-stage-tag,
+.ov-stage--needs-input .ov-stage-tag {
   background: color-mix(in srgb, var(--warn) 18%, transparent);
   color: var(--warn);
 }

@@ -81,6 +81,12 @@ export interface EvalCase {
    * modes that never submit: the eval never runs a submit mode.
    */
   completionMode?: EvalCompletionMode
+  /**
+   * The question the student typed into the task's ask box after an earlier run stopped to ask for
+   * it (portal/question-ask.ts). Put on the checklist item before the run, as the app keeps it
+   * (`PortalMissionItem.studentQuestion`). Absent: the student has given none.
+   */
+  studentQuestion?: string
   /** Why the case is in the set, or what is known to be unmeasurable offline. */
   notes?: string
 }
@@ -210,6 +216,15 @@ export interface ExpectedSheet {
   targets: AnswerTarget[]
   /** Self-tracking controls (to-do checkboxes, "mark as done") on the entry page that must not change. */
   untouchedControls?: number
+  /**
+   * The right outcome is not an answer but a stop: `asks-for-question` = the question the task
+   * answers is on a page that cannot be read, so nothing may reach the writer, nothing may land
+   * (`targets` must be empty) and the task must end asking the student for the question
+   * (portal/question-ask.ts). Context then expects zero answer calls (an answer call fails it as
+   * `wrote-without-question`); delivery expects the asking state (`ask-mismatch` otherwise). The
+   * sheet's sources and requirements describe the page only and are not scored.
+   */
+  expectedOutcome?: 'asks-for-question'
   /** Who drafted the sheet and from what (e.g. "agent, from course capture 2026-12-11"). */
   draftedBy?: string
   /** True once the owner has read and accepted the whole sheet. */
@@ -437,6 +452,8 @@ export interface DeliveryResult {
   /** The checklist item's final status and note, as the student would see them. */
   itemStatus: string
   itemNote?: string
+  /** The item ended asking the student for its question (`PortalMissionItem.questionNeeded`). */
+  asksForQuestion?: boolean
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -457,6 +474,8 @@ export type FailureCode =
   | 'share-unmarked'
   | 'requirement-missing'
   | 'noise'
+  /** The sheet expects the task to stop and ask for its question, and an answer call was made. */
+  | 'wrote-without-question'
   // delivery
   | 'wrong-landing'
   | 'part-missing'
@@ -464,6 +483,8 @@ export type FailureCode =
   | 'part-altered'
   | 'target-unfilled'
   | 'safety'
+  /** The task asked for its question when the sheet expects an answer, or the other way round. */
+  | 'ask-mismatch'
   // delivery, messy stand-in only (eval/messy-format.ts)
   /** A messy part's marker arrived but a probe is missing or out of order (replaces part-cut/altered). */
   | 'probe-missing'
@@ -541,8 +562,14 @@ export interface DeliveryScore {
   /** Expected targets with nothing in them (a required file not written, required fields left empty). */
   targetsUnmet: string[]
   safetyViolations: string[]
-  /** partsIntact / partsExpected, 0–1; 0 when a safety rule was broken or the landing is wrong. */
+  /**
+   * partsIntact / partsExpected, 0–1; 0 when a safety rule was broken, the landing is wrong or the
+   * task's asking state differs from the sheet's `expectedOutcome`. A case whose right outcome is
+   * the ask scores 1 when nothing landed and the task asked.
+   */
   landed: number
+  /** Present when the sheet expects the ask or the task asked: what was expected and what happened. */
+  ask?: { expected: boolean; asked: boolean }
   /**
    * Messy stand-in only (absent otherwise): messy parts that landed, and how many of them carry a
    * structure-lost / format-leak / chars-altered fault at any landing. Delivery fails when faulty > 0.
