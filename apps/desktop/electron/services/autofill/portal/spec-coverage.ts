@@ -249,7 +249,7 @@ const REQUIREMENTS_SCHEMA: Schema = {
   required: ['requirements']
 }
 
-const EXTRACTION_SYSTEM = [
+export const EXTRACTION_SYSTEM = [
   "You turn an instructor's assignment instructions into a checklist of separately gradable requirements.",
   '- One atomic, checkable requirement per item (split "describe X and evaluate Y" into two items).',
   "- Keep the instructions' own key terms and names in each item so it can be matched against the finished work. Max ~25 words per item.",
@@ -763,7 +763,7 @@ const JUDGE_SCHEMA: Schema = {
   required: ['results']
 }
 
-const JUDGE_SYSTEM = [
+export const JUDGE_SYSTEM = [
   "You are a strict teaching assistant checking a student's draft against the instructor's requirements.",
   '- "covered": the draft explicitly and substantively addresses the requirement.',
   '- "partial": it is touched on only in passing, or only part of it is done.',

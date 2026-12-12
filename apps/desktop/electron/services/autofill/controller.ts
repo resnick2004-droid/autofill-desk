@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
@@ -31,19 +31,22 @@ import { createScannedDocumentReader, type ScannedDocumentReader } from './porta
 import { createAiCourseNavigator, type AiCourseNavigator } from './portal/ai-course-navigator'
 import { createRelevanceRanker, type RelevanceRanker } from './portal/relevance-ranker'
 import { createGroundingJudge, type GroundingJudge } from './portal/grounding-judge'
-import { liveGroundingBrowser } from './portal/grounding-browser'
-import { CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ReplayMiss } from './bench/course-capture'
+import { liveGroundingBrowser, type GroundingBrowser } from './portal/grounding-browser'
+import { evalIsolationProblem, isEvalMode } from './eval/eval-mode'
+import type { EvalControllerAccess, EvalOverrides } from './eval/controller-access'
+import { buildDescribeNavControlScript, CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ItemActControl, type ReplayMiss } from './bench/course-capture'
 import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
-import { gateControlClick } from './portal/persist-gate'
+import { classifyControl, gateControlClick } from './portal/persist-gate'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
   buildDraftOnlySnapshot,
   buildWritingSolverContext,
   detectOpenWritingTask,
+  findWritingEditor,
   restrictToWritingFields,
   revealWritingEditor,
   saveWritingDraft,
@@ -293,6 +296,11 @@ export class AutoFillController {
   private missionPaused = false
   private skipCurrentTask = false
   private currentTaskAbort: AbortController | null = null
+  /**
+   * eval seam (docs/quality/process.md §0): set only by the offline eval runner (eval/runner.ts)
+   * through `evalAccess()`, which returns null outside eval mode. Always null in the product.
+   */
+  private evalOverrides: EvalOverrides | null = null
 
   constructor(
     private readonly store: AutoFillConfigStore,
@@ -696,8 +704,10 @@ export class AutoFillController {
         onLog: (lvl, msg) => this.log(lvl, msg),
         readScannedDocument: createScannedDocumentReader(p.apiKey, this.getBackupKey()),
         aiNavigator: createAiCourseNavigator(p.apiKey, this.getBackupKey()),
-        relevanceRanker: createRelevanceRanker(p.apiKey, this.getBackupKey())
+        relevanceRanker: createRelevanceRanker(p.apiKey, this.getBackupKey()),
+        browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
       })
+      this.evalOverrides?.onGrounding?.(g.sources) // eval seam (docs/quality/process.md §0)
       grounding = g.block
       groundedTitles = g.sources.map((src) => src.title)
       this.flightRecorder.record('grounding', {
@@ -744,7 +754,8 @@ export class AutoFillController {
     }
     if (signal.aborted) return
     if (body.trim()) {
-      item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject, body, task })
+      // eval seam (docs/quality/process.md §0): baseDir is undefined outside eval (~/Documents default)
+      item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject, body, task, baseDir: this.evalOverrides?.outDir })
     }
     item.status = 'flagged'
     item.note = writingNoEditorNote(task, p.why, Boolean(body.trim()))
@@ -1327,6 +1338,8 @@ export class AutoFillController {
     ids?: string[]
     /** Replay: share one store across assignments in list order (as the app does over a term) */
     sequential?: boolean
+    /** Capture: 'item-acts' = only the saved after-click states of open-writing pages (no grounding run) */
+    only?: 'item-acts'
   }): { ok: boolean; error?: string; dir?: string } {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     const courseEntry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
@@ -1338,7 +1351,7 @@ export class AutoFillController {
     this.courseBenchRunning = true
     const judge = input.ai !== false && Boolean(input.judge)
     const run = input.mode === 'capture'
-      ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge)
+      ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge, input.only)
       : this.replayCourseGrounding(dir, input.ai !== false, input.ids, Boolean(input.sequential), judge)
     run
       .catch((err: unknown) => this.log('warn', `[Bench] ${input.mode} failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
@@ -1367,7 +1380,7 @@ export class AutoFillController {
     return !ai ? 'rules' : judge ? 'judged' : 'ai'
   }
 
-  private async captureCourseForBench(dir: string, course: string, courseUrl: string, assignments: CapturedAssignment[], ai: boolean, judge = false): Promise<void> {
+  private async captureCourseForBench(dir: string, course: string, courseUrl: string, assignments: CapturedAssignment[], ai: boolean, judge = false, only?: 'item-acts'): Promise<void> {
     const serializePath = join(app.getAppPath(), 'scripts', 'page-corpus', 'capture-page.js')
     if (!existsSync(serializePath)) throw new Error('page serializer (scripts/page-corpus/capture-page.js) not found')
     const serializeJs = readFileSync(serializePath, 'utf8')
@@ -1376,11 +1389,16 @@ export class AutoFillController {
     const capture = new CourseCaptureStore(dir, { course, courseUrl, assignments })
     const browser = createRecordingBrowser(liveGroundingBrowser, capture, serializeJs, (m) => this.log('warn', `[Bench] ${m}`))
     const ctl = new AbortController()
-    this.log('info', `[Bench] Capturing ${assignments.length} assignment(s) of ${course} (read-only, background tabs)`)
+    this.log('info', `[Bench] Capturing ${assignments.length} assignment(s) of ${course} (read-only, background tabs${only === 'item-acts' ? ', editor states only' : ''})`)
     for (const [i, a] of assignments.entries()) {
       this.log('info', `[Bench] ${i + 1}/${assignments.length} "${a.title.slice(0, 70)}"`)
       const mode = this.benchMode(ai, judge)
       capture.scope = `${mode}:${a.id}`
+      if (only === 'item-acts') {
+        await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal })
+        capture.save()
+        continue
+      }
       const res = await runGroundingCase({
         browser,
         fromTab,
@@ -1407,9 +1425,124 @@ export class AutoFillController {
         this.log('info', `[Bench]   live (${mode}): ${res.verdict} — ${res.reasons.join('; ')} (${res.sources.length} source(s), ${Math.round(res.ms / 1000)}s)`)
       }
       capture.save()
+      // Open writing: also save the page after the product's own reveal click (eval item tab)
+      await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal })
+      capture.save()
     }
     capture.save()
     this.log('success', `[Bench] Capture saved: ${Object.keys(capture.index.pages).length} page state(s), ${Object.keys(capture.index.fetchInTab).length + Object.keys(capture.index.fetchPublic).length} document(s)`)
+  }
+
+  /**
+   * Item acts (bench/course-capture.ts; docs/quality/process.md §0) for one assignment, live. Only
+   * for a page the product treats as open writing (`detectOpenWritingTask` on its own read of the
+   * page). In a background tab it runs the PRODUCT's own `revealWritingEditor`, so exactly the
+   * control the product would click in Review First is clicked: before the click the control must be
+   * reveal-class (`classifyControl`) and allowed by the Review First gate (`gateControlClick`), else
+   * nothing is clicked and the capture stops. After the click the page (frames included) is saved
+   * as an item act. Nothing is ever typed. If no editor appears in the background, the tab is
+   * brought to the front once, the reveal is retried once, and the tab the student had active is
+   * restored. A tab that stays open after closing (a page pop-up asked first) is left as it is —
+   * never answered (browser/page-dialog.ts) — and reported.
+   */
+  private async captureItemActs(p: {
+    capture: CourseCaptureStore
+    browser: GroundingBrowser
+    fromTab: BrowserTabTarget
+    a: CapturedAssignment
+    serializeJs: string
+    signal: AbortSignal
+  }): Promise<void> {
+    const { capture, a, signal } = p
+    let clicks = 0
+    let saved = false
+    let leftOpen = 0
+    const attempt = async (inFront: boolean): Promise<'revealed' | 'not-writing' | 'has-editor' | 'no-control' | 'gate-stop' | 'not-found' | 'no-tab'> => {
+      const tab = await p.browser.open(p.fromTab, a.url, signal, 30_000)
+      if (!tab) return 'no-tab'
+      const opened: BrowserTabTarget[] = [tab]
+      let tabNow: BrowserTabTarget = tab
+      try {
+        if (inFront) await bringBrowserTabToFront(tab)
+        const snap = await recaptureBrowserDomSnapshot(tab)
+        const task = detectOpenWritingTask({ title: a.title, itemType: a.itemType, pageText: snap?.documentText })
+        if (!task.isWriting) return 'not-writing'
+        // The product reveals only when no editor is on the page yet
+        if (snap && findWritingEditor(snap.fields)) return 'has-editor'
+        let lastMap: Awaited<ReturnType<typeof captureBrowserUniversalActionMap>> = null
+        let gateStop = false
+        let clicked: ItemActControl | null = null
+        const rev = await revealWritingEditor({
+          captureActionMap: async () => (lastMap = await captureBrowserUniversalActionMap(tabNow)),
+          click: async (id) => {
+            const el = lastMap?.elements.find((e) => e.id === id)
+            const desc = { label: el?.label ?? '', role: el?.role, href: el?.href, context: el?.context }
+            if (!el || classifyControl(desc).effect !== 'reveal' || !gateControlClick(desc, 'fill-and-review').allowed) {
+              gateStop = true
+              return { ok: false }
+            }
+            let d: { found?: boolean; label?: string; role?: string; tag?: string } = {}
+            try {
+              d = JSON.parse((await executeInLockedTab(tabNow, buildDescribeNavControlScript(id))) || '{}')
+            } catch {
+              d = {}
+            }
+            if (!d.found || !d.label) {
+              gateStop = true
+              return { ok: false }
+            }
+            const c = await clickAndFollowNewTab(tabNow, id, signal)
+            if (c.ok) {
+              clicks += 1
+              clicked = { label: d.label, ...(d.role ? { role: d.role } : {}), ...(d.tag ? { tag: d.tag } : {}) }
+              if (c.openedNewTab) opened.push(c.target)
+              tabNow = c.target
+            }
+            return c
+          },
+          recapture: () => recaptureBrowserDomSnapshot(tabNow),
+          wait: (ms) => delay(ms, signal),
+          signal
+        })
+        if (gateStop) return 'gate-stop'
+        if (rev.outcome === 'no-reveal-control') return 'no-control'
+        const control = clicked as ItemActControl | null
+        if (control) {
+          const raw = await executeInLockedTab(tabNow, p.serializeJs).catch(() => '')
+          // Keyed by the address the student's tab showed and the one the checklist links to
+          const keys = [...new Set([tab.url, a.url])]
+          for (const k of keys) if (raw && capture.putItemAct(k, control, raw)) saved = true
+        }
+        return rev.outcome === 'revealed' ? 'revealed' : 'not-found'
+      } finally {
+        for (const t of opened.reverse()) {
+          await p.browser.close(t).catch(() => undefined)
+          const still = await listBrowserWindowTabs(t.appName, t.engine, t.windowId).catch(() => [] as BrowserTabTarget[])
+          if (still.some((x) => String(x.tabId) === String(t.tabId))) leftOpen += 1
+        }
+      }
+    }
+    let outcome = await attempt(false)
+    let inFront = false
+    if (outcome === 'not-found' && !signal.aborted) {
+      inFront = true
+      outcome = await attempt(true)
+      await bringBrowserTabToFront(p.fromTab).catch(() => 'unknown')
+    }
+    const WHAT: Record<typeof outcome, string> = {
+      revealed: `editor captured: yes${inFront ? ' (tab in front)' : ''}`,
+      'not-writing': 'not open writing — skipped',
+      'has-editor': 'editor already on the page — nothing to click',
+      'no-control': 'editor captured: no (no compose / new-post control)',
+      'gate-stop': 'editor captured: no (next control is not a reveal control — stopped, nothing clicked)',
+      'no-tab': 'editor captured: no (page did not open)',
+      'not-found': 'editor captured: no (no editor appeared)'
+    }
+    const what = WHAT[outcome]
+    this.log(outcome === 'revealed' || outcome === 'not-writing' || outcome === 'has-editor' ? 'info' : 'warn', `[Bench]   item acts: ${what}; ${clicks} click(s)${saved ? ', state saved' : ''}`)
+    if (leftOpen) {
+      this.log('warn', `[Bench]   ${leftOpen} capture tab(s) stayed open — the page may be asking before it closes (a pop-up). AutoFill never answers it: close that tab yourself.`)
+    }
   }
 
   private async replayCourseGrounding(dir: string, ai: boolean, ids: string[] | undefined, sequential: boolean, judge = false): Promise<void> {
@@ -1964,6 +2097,69 @@ export class AutoFillController {
     this.onModeOrListenerChanged?.('assignment', this.listening)
     this.notifyStealthStateChanged()
     return this.getState()
+  }
+
+  /**
+   * eval seam (docs/quality/process.md §0): what the offline eval runner (eval/runner.ts) may do with
+   * the controller to run one saved case through the real runMission(). Null outside eval mode
+   * (AUTOFILL_EVAL=1 in a dev build), so the product can never reach it.
+   */
+  evalAccess(): EvalControllerAccess | null {
+    // Eval mode AND an isolated temp app data folder (eval/eval-mode.ts): a case run resets the
+    // course map, saved course material and history, so it must never touch the real ones
+    if (!isEvalMode() || evalIsolationProblem() !== null) return null
+    return {
+      setOverrides: (o) => {
+        this.evalOverrides = o
+      },
+      resetForCase: () => {
+        this.stopActiveRun()
+        this.mission = null
+        this.missionTabTarget = null
+        this.lastDeliverable = null
+        this.courseMap.clear()
+        this.courseContextStore.clear()
+        this.campusMemory.clear()
+        this.clearHistory()
+        try {
+          rmSync(join(app.getPath('userData'), 'spec-requirements-cache.json'), { force: true })
+        } catch {
+          // nothing cached
+        }
+        if (this.listening) this.setListening(false)
+        // Fastest visual settings the product supports; no status bar window
+        this.store.update({
+          operatingMode: 'assignment',
+          overlayPosition: 'off',
+          listenerEnabled: false,
+          showFieldGlow: false,
+          autoScrollToField: false,
+          autoScrollFullPage: false,
+          fillSpeed: 'instant'
+        })
+        this.syncOverlayConfig()
+      },
+      seedCourse: ({ name, courseUrl }) => {
+        this.courseMap.upsert({ name, portalDomain: this.getHostname(courseUrl), courseUrl, location: 'course-page' })
+      },
+      setMission: (plan, tab) => {
+        this.mission = plan
+        this.missionTabTarget = tab
+      },
+      runMission: async () => {
+        // A run still active (or no key) would make runMission() return at once: say so instead of
+        // scoring an empty case
+        if (this.run) throw new Error('a previous run is still active')
+        if (!this.mission) throw new Error('no checklist item was set')
+        if (!this.store.getApiKey().key) throw new Error('the eval app has no API key placeholder')
+        await this.runMission()
+      },
+      isRunning: () => this.run !== null,
+      getMission: () => this.mission,
+      stop: () => this.stopActiveRun(),
+      recentEvents: (limit) => this.flightRecorder.getRecentEvents(limit),
+      courseSnippets: (course) => this.courseContextStore.listForCourse(course)
+    }
   }
 
   async exportCalendarInvite(itemId: string): Promise<{ ok: boolean; error?: string }> {
@@ -4516,7 +4712,8 @@ export class AutoFillController {
     try {
       const baseTab = this.missionTabTarget ?? (await detectActiveBrowserTab())
       let anchorTab = baseTab
-      if (!anchorTab) {
+      // eval seam (docs/quality/process.md §0): an eval run never opens the system browser
+      if (!anchorTab && !isEvalMode()) {
         void shell.openExternal(queue[0].url)
         await delay(1400, run.signal)
         anchorTab = await detectActiveBrowserTab()
@@ -5024,11 +5221,13 @@ export class AutoFillController {
                   onLog: (lvl, msg) => this.log(lvl, msg),
                   readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
                   aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
-                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey())
+                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
+                  browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                 }).catch((err: unknown) => {
                   this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                   return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
                 })
+                this.evalOverrides?.onGrounding?.(grounding.sources) // eval seam (docs/quality/process.md §0)
                 // Spec coverage (M2): requirement list from the instructions steers the writer
                 const specPlan = isStudyGuide ? null : await prepareSpecPlan({
                   ...this.specCoverageDeps(taskSignal, `Task ${tIdx + 1}/${totalTasks}`),
@@ -5061,6 +5260,7 @@ export class AutoFillController {
                   topicHint: item.topicHint,
                   requirementsChecklist: specPlan?.checklistBlock,
                   signal: taskSignal,
+                  baseDir: this.evalOverrides?.outDir, // eval seam (docs/quality/process.md §0)
                   onRateLimitWait: (sec) => {
                     this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
                     this.emitOverlay(
@@ -5397,11 +5597,13 @@ export class AutoFillController {
                     onLog: (lvl, msg) => this.log(lvl, msg),
                     readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
                   aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
-                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey())
+                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
+                  browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                   }).catch((err: unknown) => {
                     this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                     return { block: '', sources: [], fetchedCount: 0, tabReloaded: false }
                   })
+                  this.evalOverrides?.onGrounding?.(formGrounding.sources) // eval seam (docs/quality/process.md §0)
                   reactiveFormContext = formGrounding.block
                   // Scorecard "ground" line for form / writing tasks (deliverables carry groundedSources).
                   this.flightRecorder.record('grounding', {
@@ -5818,13 +6020,15 @@ export class AutoFillController {
             if (writingTask.isWriting) {
               const post = splitWrittenPost(preparedAnswers)
               if (!post.subject && writingExistingSubject) post.subject = writingExistingSubject
-              item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject: post.subject, body: post.body, task: writingTask })
+              // eval seam (docs/quality/process.md §0): baseDir is undefined outside eval
+              item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject: post.subject, body: post.body, task: writingTask, baseDir: this.evalOverrides?.outDir })
             } else if (preparedAnswers.length > 0) {
               item.deliverable = savePreparedAnswers({
                 course: item.course,
                 title: item.title,
                 answers: preparedAnswers,
-                signals: autosaveHold.signals
+                signals: autosaveHold.signals,
+                baseDir: this.evalOverrides?.outDir // eval seam (docs/quality/process.md §0)
               })
             }
             item.status = 'flagged'
@@ -5968,7 +6172,7 @@ export class AutoFillController {
           false,
           5000
         )
-        this.window.show()
+        if (!isEvalMode()) this.window.show() // eval seam (docs/quality/process.md §0): no window
       }
     } finally {
       this.currentTaskAbort = null
@@ -6024,6 +6228,8 @@ export class AutoFillController {
   }
 
   private registerAbortKey(): void {
+    // eval seam (docs/quality/process.md §0): a background eval run never takes the global Esc key
+    if (isEvalMode()) return
     try {
       globalShortcut.register(ABORT_ACCELERATOR, () => this.abort('Esc pressed'))
     } catch {

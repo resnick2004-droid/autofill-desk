@@ -113,7 +113,7 @@ function parseJsonObject<T>(raw: string): T | null {
   return parsed && typeof parsed === 'object' ? (parsed as T) : null
 }
 
-const COURSE_INVENTORY_SYSTEM_INSTRUCTION =
+export const COURSE_INVENTORY_SYSTEM_INSTRUCTION =
   'You are a universal academic portal course inventory extractor. Return ONLY a JSON object with keys: "courses" (array of { "name": string, "courseUrl": string, "elementId"?: string, "termLabel"?: string, "termStatus": "active" | "past" | "future" }), optional "coursesMenuUrl" (string), and optional "coursesMenuElementId" (string). Never invent URLs or elementIds.'
 
 /**
@@ -372,7 +372,7 @@ export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
   return false
 }
 
-const COURSE_WORKSPACE_SYSTEM_INSTRUCTION =
+export const COURSE_WORKSPACE_SYSTEM_INSTRUCTION =
   'You are a universal course workspace analyzer. Return ONLY a JSON object with keys: "location" ("course-page" | "external" | "dashboard" | "email" | "in-person" | "unknown"), "workUrl" (string), optional "secondaryWorkUrl" (string), optional "syllabusUrl" (string), "workLabel" (string), optional "nextClickElementId" (string), "notes" (string), and "needsFollowUp" (boolean). Never invent URLs or elementIds.'
 
 /**
@@ -572,7 +572,7 @@ const EXTERNAL_LAUNCH_SCHEMA: Schema = {
   required: ['action', 'reason']
 }
 
-const EXTERNAL_LAUNCH_SYSTEM_INSTRUCTION =
+export const EXTERNAL_LAUNCH_SYSTEM_INSTRUCTION =
   'You are a universal external courseware launch navigator. Return ONLY a JSON object with keys: "action" ("click" | "open-url" | "ready" | "login-needed" | "stop"), optional "elementId" (string), optional "url" (string), and "reason" (string). Never invent URLs or elementIds.'
 
 /**
@@ -745,7 +745,7 @@ const SYLLABUS_RADAR_SCHEMA: Schema = {
   required: ['hasExternalTool', 'platformName', 'note']
 }
 
-const SYLLABUS_RADAR_SYSTEM_INSTRUCTION =
+export const SYLLABUS_RADAR_SYSTEM_INSTRUCTION =
   'You are a syllabus external-platform detector. Return ONLY a JSON object with keys: "hasExternalTool" (boolean), "platformName" (string), optional "externalUrl" (string), and "note" (string). Never invent URLs and never extract static due dates.'
 
 const SYLLABUS_EXTERNAL_CUE_RE =

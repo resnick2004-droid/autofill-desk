@@ -1,0 +1,247 @@
+/**
+ * `npm run eval` — the eval set, one command (docs/quality/process.md §0, roadmap R1).
+ *
+ * Launches the app as a child process in offline eval mode (isolated temp app data, mock browser
+ * window that serves only saved pages, no MOCK_SOLVER, its own harness port), asks it to run every
+ * case through the real per-assignment pipeline with a stand-in answer in place of the model, and
+ * prints the report. Exit code is non-zero only when the run itself fails.
+ *
+ *   npm run eval                          the private set (app data/eval-set → app data/eval-runs)
+ *   npm run eval -- --case <part-of-id>   only matching cases (repeatable)
+ *   npm run eval -- --root <dir> --runs <dir>
+ *   npm run eval -- --record[=requirements,material-reader]
+ *                                          record helper answers once with the app's own key
+ *                                          (bare --record = requirements); answers stay stand-ins
+ *   npm run eval -- --synthetic           five invented cases in a temp folder (regression guard);
+ *                                          the temp folder (set + run) is deleted afterwards unless
+ *                                          --keep is given (with --runs, only the set is deleted)
+ *
+ * Output carries case ids, counts and short labels only — never page text, student text, keys or
+ * URL query strings. The app's own log goes to <runs>/<run-id>/app.log (private).
+ */
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
+import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { formatEvalReport } from '../../electron/services/autofill/eval/report'
+import type { EvalSummary, LlmCallPurpose } from '../../electron/services/autofill/eval/types'
+import { writeSyntheticSet } from './synthetic-set'
+
+const PORT = Number(process.env.EVAL_HARNESS_PORT || 17931)
+const BASE = `http://127.0.0.1:${PORT}`
+const APP_DATA = join(homedir(), 'Library', 'Application Support', '@copilot', 'desktop')
+const RECORDABLE: LlmCallPurpose[] = ['requirements', 'coverage-judge', 'navigation', 'ranking', 'material-reader', 'research', 'voice-polish', 'other']
+const PLACEHOLDER_KEY = 'AIzaEVAL-placeholder-not-a-real-key'
+
+interface Args {
+  root?: string
+  runs?: string
+  cases: string[]
+  record: LlmCallPurpose[] | null
+  synthetic: boolean
+  keep: boolean
+}
+
+function parseArgs(argv: string[]): Args {
+  const a: Args = { cases: [], record: null, synthetic: false, keep: false }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    const next = (): string => {
+      const v = argv[++i]
+      if (!v) throw new Error(`${arg} needs a value`)
+      return v
+    }
+    if (arg === '--root') a.root = resolve(next())
+    else if (arg === '--runs') a.runs = resolve(next())
+    else if (arg === '--case') a.cases.push(next())
+    else if (arg === '--synthetic') a.synthetic = true
+    else if (arg === '--keep') a.keep = true
+    else if (arg === '--record') a.record = ['requirements']
+    else if (arg.startsWith('--record=')) {
+      const list = arg.slice('--record='.length).split(',').map((s) => s.trim()).filter(Boolean)
+      const bad = list.filter((p) => !RECORDABLE.includes(p as LlmCallPurpose))
+      if (bad.length) throw new Error(`--record: unknown purpose(s) ${bad.join(', ')} (one of ${RECORDABLE.join(', ')})`)
+      a.record = list.length ? (list as LlmCallPurpose[]) : ['requirements']
+    } else throw new Error(`unknown argument ${arg}`)
+  }
+  return a
+}
+
+function codeRev(): string {
+  try {
+    const rev = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+    const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim().length > 0
+    return `${rev}${dirty ? '+dirty' : ''}`
+  } catch {
+    return 'unknown'
+  }
+}
+
+async function harness<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10_000)
+  })
+  return (await res.json()) as T
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+async function portInUse(): Promise<boolean> {
+  try {
+    await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(1500) })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function launchApp(userData: string, logPath: string): ChildProcess {
+  const electronBin = resolve(process.cwd(), 'node_modules/.bin/electron')
+  const appDir = resolve(process.cwd(), 'apps/desktop')
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const k of ['ELECTRON_RUN_AS_NODE', 'MOCK_SOLVER', 'BACKUP_API_KEY', 'OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ELECTRON_RENDERER_URL']) delete env[k]
+  Object.assign(env, {
+    AUTOFILL_EVAL: '1',
+    MOCK_BROWSER: '1',
+    MOCK_BROWSER_HEADLESS: '1',
+    DEV_HARNESS: '1',
+    DEV_HARNESS_PORT: String(PORT),
+    AUTOFILL_DEV_USER_DATA: userData,
+    // Placeholder so the app takes its normal keyed path; the model tap answers before any call
+    GEMINI_API_KEY: PLACEHOLDER_KEY
+  })
+  const log = createWriteStream(logPath, { flags: 'a', mode: 0o600 })
+  log.on('open', () => {
+    try {
+      chmodSync(logPath, 0o600)
+    } catch {
+      // created with 0600 above
+    }
+  })
+  const child = spawn(electronBin, [appDir], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  child.stdout?.pipe(log)
+  child.stderr?.pipe(log)
+  return child
+}
+
+interface Status {
+  ok: boolean
+  running: boolean
+  runId?: string
+  runDir?: string
+  total: number
+  done: number
+  current?: string
+  summaryPath?: string
+  error?: string
+  problems: string[]
+}
+
+async function main(): Promise<number> {
+  const args = parseArgs(process.argv.slice(2))
+  let tempSet: string | null = null
+  let root = args.root ?? join(APP_DATA, 'eval-set')
+  let runs = args.runs ?? join(APP_DATA, 'eval-runs')
+  if (args.synthetic) {
+    tempSet = mkdtempSync(join(tmpdir(), 'af-eval-synthetic-'))
+    root = join(tempSet, 'eval-set')
+    const ids = writeSyntheticSet(root)
+    runs = args.runs ?? join(tempSet, 'eval-runs')
+    console.log(`[eval] synthetic set: ${ids.length} case(s)`)
+  }
+  if (!existsSync(root)) {
+    console.error('[eval] eval set folder not found (use --root or --synthetic)')
+    return 1
+  }
+  if (await portInUse()) {
+    console.error(`[eval] port ${PORT} already answers — another app instance is running there; stop it or set EVAL_HARNESS_PORT`)
+    return 1
+  }
+  const runId = new Date().toISOString().replace(/[:.]/g, '-')
+  mkdirSync(join(runs, runId), { recursive: true, mode: 0o700 })
+  chmodSync(join(runs, runId), 0o700)
+  const userData = mkdtempSync(join(tmpdir(), 'af-eval-app-'))
+  const child = launchApp(userData, join(runs, runId, 'app.log'))
+  let exited = false
+  child.on('exit', () => {
+    exited = true
+  })
+  const started = Date.now()
+  try {
+    // Wait for the harness
+    for (;;) {
+      if (exited) throw new Error('the app exited during start-up (see app.log in the run folder)')
+      if (Date.now() - started > 60_000) throw new Error('the app did not start within 60 s')
+      try {
+        const h = await harness<{ ok: boolean }>('GET', '/health')
+        if (h.ok) break
+      } catch {
+        // not up yet
+      }
+      await sleep(400)
+    }
+    const startRes = await harness<{ ok: boolean; runId?: string; error?: string }>('POST', '/eval/run', {
+      root,
+      runsRoot: runs,
+      ids: args.cases,
+      llmMode: args.record ? 'record' : 'replay',
+      recordPurposes: args.record ?? undefined,
+      runId,
+      codeRev: codeRev()
+    })
+    if (!startRes.ok) throw new Error(startRes.error || 'the app refused the run')
+    let last = ''
+    let status: Status | null = null
+    for (;;) {
+      if (exited) throw new Error('the app exited during the run (see app.log in the run folder)')
+      await sleep(1000)
+      status = await harness<Status>('GET', '/eval/status').catch(() => null)
+      if (!status) continue
+      const line = status.current ? `[eval] ${status.done}/${status.total} — ${status.current}` : ''
+      if (line && line !== last) {
+        console.log(line)
+        last = line
+      }
+      if (!status.running) break
+    }
+    for (const p of status?.problems ?? []) console.log(`[eval] set problem: ${p}`)
+    if (status?.error) throw new Error(status.error)
+    if (!status?.summaryPath || !existsSync(status.summaryPath)) throw new Error('no summary was written')
+    const summary = JSON.parse(readFileSync(status.summaryPath, 'utf8')) as EvalSummary
+    console.log('')
+    console.log(formatEvalReport(summary))
+    console.log('')
+    console.log(`[eval] run folder: ${status.runDir} (${Math.round((Date.now() - started) / 1000)} s)`)
+    return 0
+  } catch (err) {
+    console.error(`[eval] run error: ${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)}`)
+    return 1
+  } finally {
+    if (!exited) {
+      child.kill('SIGTERM')
+      for (let i = 0; i < 30 && !exited; i++) await sleep(100)
+      if (!exited) child.kill('SIGKILL')
+    }
+    rmSync(userData, { recursive: true, force: true })
+    // Synthetic set: invented pages only, but temp folders shouldn't pile up. Kept with --keep; with
+    // --runs (outside the temp folder) the run folder survives and only the set goes.
+    if (tempSet) {
+      if (args.keep) console.log(`[eval] synthetic set kept: ${tempSet}`)
+      else {
+        rmSync(tempSet, { recursive: true, force: true })
+        console.log(`[eval] synthetic temp folder removed${args.runs ? '' : ' (use --keep to keep the run folder)'}`)
+      }
+    }
+  }
+}
+
+main().then(
+  (code) => process.exit(code),
+  (err) => {
+    console.error(`[eval] run error: ${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)}`)
+    process.exit(1)
+  }
+)

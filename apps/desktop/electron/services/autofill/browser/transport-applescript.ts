@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
+import { isEvalMode } from '../eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
 import {
   buildClickNavElementScript,
@@ -41,6 +42,8 @@ function escapeAppleScriptString(value: string): string {
 }
 
 async function runAppleScript(script: string, timeoutMs = 12_000): Promise<string> {
+  // eval seam (docs/quality/process.md §0): an offline eval run never drives the real browser
+  if (isEvalMode()) throw new Error('AppleScript is disabled during an offline eval run')
   const { stdout } = await execFileAsync('osascript', ['-e', script], {
     timeout: timeoutMs,
     maxBuffer: 32 * 1024 * 1024

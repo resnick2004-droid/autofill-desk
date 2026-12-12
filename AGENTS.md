@@ -118,6 +118,17 @@ improvements.
 
 ## How to work
 
+- **Work autonomously (owner, 2026-12-11).** Go through the roadmap without stopping to ask whether
+  to continue, start the next task, run a read-only capture, install a free dev dependency, use
+  subagents or commit. Report at the end of each milestone instead of asking. **Two hard limits, never
+  crossed unless the owner types an instruction naming the exact item:**
+  1. **Never submit the owner's real assignments** — no submit, post, send, quiz attempt, or anything
+     else that saves on the real account (principle 7).
+  2. **Never do anything that costs money** — no paid keys, credits, plans, purchases or paid services.
+  Stop and tell the owner only when: an action would cross a hard limit; the owner has to act (sign
+  in, approve a code); a tool permission is refused (never work around a refusal); or the action
+  destroys something that can't be restored (the private data folder, `/student/reset`, the revert
+  tags, rewriting or force-pushing history).
 - **The harness is the work, not the model's writing (owner, 2026-12-11).** Development uses a cheap
   model whose output quality is not ours to tune. Only two questions count: did the harness get the
   right information to the model (bucket A), and did it take the model's answer and fill the
@@ -127,13 +138,22 @@ improvements.
   what it exposed and re-running again does not raise overall quality and is not how work proceeds.
   A change is judged on the whole eval set (many assignments, several courses/platforms) by its
   context and delivery scores; if the set's result doesn't move, the change isn't an improvement.
+- **Course-first, and what the eval set must hold (owner, 2026-12-11).** Course material is found
+  from the course itself, read once as data (a tree of weeks/modules), then by the assignment's place
+  in it and what its instructions name; click-navigation lookup is the fallback for portals without a
+  connector. For the eval set: (1) expected sheets are drafted before a build is judged against them
+  and the owner confirms a sample; (2) the cases captured through click-navigation stay as the
+  fallback regression set; (3) every case has a delivery check, not only a source list; (4) the set
+  spans courses and platforms (not mostly one course); (5) package size is measured against the free
+  key's real limits, never assumed to fit.
 - **Close the loop yourself.** Run the app, run the test, read the logs, fix, re-run. Don't make the
   owner relay errors. Use subagents/worktrees for independent work when it helps.
-- **Explain before driving the owner's screen** (real browser, real portal) and get an OK first.
+- **Say what you're about to do on the owner's screen, then do it.** One line (what opens, what is
+  read), no waiting for an OK. Prefer background tabs and offline replay; close your own tabs.
 - **Report plainly:** what was verified live vs. only in tests, what's still broken, which bucket.
 - **Keep this file current.** When the owner states a durable requirement, add it here and log it in
   docs/decisions.md in the same change.
-- Commit only when asked. Keep the revert tags (`snapshot/pre-audit-2026-12-09`,
+- Commit locally when a milestone or coherent change passes the gate; push only when asked. Keep the revert tags (`snapshot/pre-audit-2026-12-09`,
   `snapshot/post-audit-2026-12-09`) intact.
 
 ## Commands (repo root)
@@ -149,10 +169,16 @@ npm run sim:student          # simulated-student end-to-end run against the mock
 npm run bench:models         # wrapper audit / same-payload model comparison
 npm run quality:replay       # per-stage scorecard for saved real cases, offline (0 API calls)
 npm run corpus:replay        # replay captured real portal pages through the extractors, offline
+npm run eval                 # THE MEASURE: context + delivery scores on the whole private eval set,
+                             # offline (saved pages, stand-in answers, 0 network). Options after `--`:
+                             # --synthetic (built-in set, ~10 s, part of the gate) · --case <id> ·
+                             # --record (one-time: save helper-call replies with the app's free key)
 ```
 
 Verification gate before calling a change done: `npm run test:autofill && npm run typecheck`
-(+ `npm run build:desktop` for anything touching build/config). Add a regression test for every bug
+(+ `npm run eval -- --synthetic` for anything touching `eval/` or its seams, + `npm run build:desktop`
+for anything touching build/config). A product change is *kept* only if `npm run eval` on the whole
+set says so (docs/quality/process.md §0). Add a regression test for every bug
 fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regression checks.
 
 ## Gotchas

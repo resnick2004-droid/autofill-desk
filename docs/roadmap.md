@@ -16,6 +16,10 @@ of contents (`/d2l/api/le/{version}/{orgUnitId}/content/toc`). Report counts onl
 **Exit:** recorded in decisions.md: works (R2 starts with a D2L connector) or refused (R2 starts with
 "read the course once through the existing navigation").
 
+**Done 2026-12-11: works.** The signed-in tab's session cookie returns the whole ECON 320 tree as
+JSON (20 modules, 58 topics). R2 starts with a D2L connector. Details in
+[decisions.md](decisions.md), entry 2026-12-11.
+
 ## R1 — Eval set, one command, today's two harness scores
 
 Build the measure before changing the product. The measure is the harness, not the cheap model's

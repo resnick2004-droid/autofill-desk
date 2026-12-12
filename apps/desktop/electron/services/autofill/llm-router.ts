@@ -496,11 +496,39 @@ async function dispatchSingleProvider(
   return callOpenAiCompatible(req, provider, apiKey, model)
 }
 
+// eval seam (docs/quality/process.md §0): the offline eval runner (eval/llm-tap.ts) sees every model
+// request first and may answer it. Dev builds only: ignored in a packaged app, and null when unset.
+let llmInterceptor: ((req: LlmJsonRequest) => Promise<LlmJsonResponse | null>) | null = null
+
+export function setLlmInterceptor(fn: ((req: LlmJsonRequest) => Promise<LlmJsonResponse | null>) | null): void {
+  llmInterceptor = fn
+}
+
+function isPackagedApp(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as { app?: { isPackaged?: boolean } }
+    return Boolean(electron?.app?.isPackaged)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Provider-agnostic JSON generation with automatic Primary -> Backup failover on 429/503,
  * adaptive RPM pacing, and active cooldown direct-to-backup routing.
  */
 export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJsonResponse> {
+  // eval seam (docs/quality/process.md §0)
+  if (llmInterceptor && !isPackagedApp()) {
+    const intercepted = await llmInterceptor(req)
+    if (intercepted) return intercepted
+  }
+  return routeStructuredJson(req)
+}
+
+/** The router itself (mock solver or real providers), without the eval interceptor. */
+export async function routeStructuredJson(req: LlmJsonRequest): Promise<LlmJsonResponse> {
   if (isMockSolverEnabled()) {
     return mockGenerateStructuredJson(req)
   }

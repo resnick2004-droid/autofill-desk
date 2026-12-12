@@ -158,10 +158,17 @@ export class AutoFillConfigStore {
   private cachedApiKey: string | null = null
   private cachedBackupApiKey: string | null = null
 
-  constructor(private readonly envApiKey: string) {}
+  /**
+   * `filePath` is an eval seam (docs/quality/process.md §0): eval record mode reads the student's
+   * real key from the real config file through this store. The app itself never passes it.
+   */
+  constructor(
+    private readonly envApiKey: string,
+    private readonly filePath?: string
+  ) {}
 
   getFilePath(): string {
-    return join(app.getPath('userData'), 'config.json')
+    return this.filePath || join(app.getPath('userData'), 'config.json')
   }
 
   private load(): AutoFillConfigFile {

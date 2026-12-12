@@ -5,6 +5,8 @@ import { app } from 'electron'
 import type { PortalCompletionMode } from '@copilot/shared'
 import type { HudWindowManager } from '../window'
 import type { AutoFillController } from './controller'
+import { getEvalStatus, startEvalRun, type EvalRunRequest } from './eval/runner'
+import { evalIsolationProblem } from './eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from './mock-browser'
 import type { AssignmentOverlayManager } from './overlay-window'
 import type { AutoFillWindowManager } from './window'
@@ -199,6 +201,8 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           judge?: boolean
           ids?: string[]
           sequential?: boolean
+          /** capture only: 'item-acts' = saved editor states of open-writing pages, no grounding run */
+          only?: 'item-acts'
         }>(req)
         if (payload.mode !== 'capture' && payload.mode !== 'replay') return sendJson(400, { ok: false, error: 'mode must be capture or replay' })
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
@@ -212,9 +216,24 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           ai: payload.ai,
           judge: payload.judge,
           ids: payload.ids,
-          sequential: payload.sequential
+          sequential: payload.sequential,
+          only: payload.only === 'item-acts' ? 'item-acts' : undefined
         })
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
+      }
+
+      // Offline eval run (docs/quality/process.md §0): only in an app started with AUTOFILL_EVAL=1
+      if (req.method === 'POST' && urlPath === '/eval/run') {
+        const access = autofill.evalAccess()
+        // Refused unless eval mode is on AND the app data folder is an isolated temp folder
+        if (!access) return sendJson(400, { ok: false, error: evalIsolationProblem() ?? 'eval access unavailable' })
+        const payload = await readJsonBody<EvalRunRequest>(req)
+        const res = startEvalRun(access, payload)
+        return sendJson(res.ok ? 200 : 409, res)
+      }
+
+      if (req.method === 'GET' && urlPath === '/eval/status') {
+        return sendJson(200, { ok: true, ...getEvalStatus() })
       }
 
       if (req.method === 'POST' && urlPath === '/student/screenshot') {

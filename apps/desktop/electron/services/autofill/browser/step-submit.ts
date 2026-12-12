@@ -15,6 +15,7 @@ import {
   type DomVisualConfig
 } from './types'
 import { buildExtractorScript } from './dom-extractor'
+import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
 import { stripSelfTrackingControls } from '../portal/self-tracking'
 import { stripNonAnswerControls } from '../portal/non-answer-controls'
 import {
@@ -205,6 +206,12 @@ export async function clickBrowserNavElement(
     return { ok: false, navigated: false, url: target.url, reason: 'Unavailable' }
   }
   const prevUrl = target.url
+  // eval seam (docs/quality/process.md §0): in the dev mock browser an offline eval run may replay a
+  // saved after-click state for this click (mock-browser.ts MockClickInterceptor); never in the product
+  if (isMockBrowserEnabled()) {
+    const taken = await mockBrowser.interceptClick(elementId)
+    if (taken) return { ok: true, label: taken.label || undefined, navigated: true, url: taken.url }
+  }
   try {
     const raw = await executeInLockedTab(target, buildClickNavElementScript(elementId))
     const parsed = raw

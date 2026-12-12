@@ -1,5 +1,6 @@
 import { join } from 'path'
 import { app, BrowserWindow, powerMonitor, screen } from 'electron'
+import { isEvalMode } from './eval/eval-mode'
 import {
   AUTOFILL_OVERLAY_CHANNELS,
   type AutoFillAccent,
@@ -43,7 +44,7 @@ export class AssignmentOverlayManager {
   private systemSleeping = false
   private lastDisplayId: number | null = null
   private position: AutoFillOverlayPosition = 'bottom-center'
-  private enabled = true
+  private enabled = !isEvalMode() // eval seam (docs/quality/process.md §0): never shown in eval
   private dismissed = false
   private onVisibilityChanged?: (visible: boolean) => void
 
@@ -140,7 +141,8 @@ export class AssignmentOverlayManager {
     theme: AutoFillTheme
     hotkeyHint?: string
   }): void {
-    this.enabled = opts.enabled
+    // eval seam (docs/quality/process.md §0): an offline eval app never shows the always-on-top bar
+    this.enabled = opts.enabled && !isEvalMode()
     this.position = opts.position
     this.state = {
       ...this.state,

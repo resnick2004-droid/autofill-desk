@@ -4,6 +4,29 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — Course-first plan (owner approved, five conditions)
+
+- **Owner's question:** would it be easier to "replicate exact student tasks — go week by week,
+  syllabus through everything" than to "start from an assignment then reverse engineer what is
+  needed"? Answer given: yes for finding material. The first measured run of today's app (8 real
+  cases, offline) had context pass 0/8, and the losses were all on the reverse-engineering side:
+  material found by title match then cut to a few thousand characters, named weeks not pulled, the
+  instructor's prompt missing from long discussion pages. A course read once as a tree (module per
+  week, the assignment's siblings) gives the location of what an assignment needs instead of a guess.
+- **Owner: "Switch to the course-first plan."** The app reads the course once as data (R0/R2), places
+  each assignment in the course tree, and builds the package from its position plus what its
+  instructions name. Today's click-navigation lookup becomes the fallback for portals with no
+  connector. A large capture of the old lookup for more assignments is dropped.
+- **Conditions (owner, same message) — requirements for the eval set and for R2:**
+  1. Expected sheets are drafted **before** R2 is built, and the owner confirms a few.
+  2. The 8 captured cases are baselined first and kept as the **fallback-navigation regression set**.
+  3. Every new case has a **delivery check** (its own saved assignment page or file target), not
+     only a source list.
+  4. The set must include **ECON 321 (WebAssign)** and **ECON/WGSS 361** cases, not mostly ECON 320.
+  5. **Package size is measured** against the free key's real limits (tokens per call, per minute,
+     requests per day); never assume a whole course fits in one call.
+- Rules added to AGENTS.md ("How to work": eval-set rules) and roadmap R1/R2 rewritten to match.
+
 ## 2026-12-11 — Workflow overhaul: stop single-assignment test/re-run loops
 
 - **Owner:** "We are currently in a phase of 'test, re-run, test, re-run' for a singular assignment.
@@ -18,6 +41,31 @@ add an entry here whenever a durable requirement is stated.
   navigation as fallback (amends principle 2); (2) reading a course's material once on first use
   (amends principle 4); (3) one read-only request on Lamaku to confirm the course table of contents
   comes back as data — not run yet (blocked by the session's permission check).
+- **R0 result (same day, next session): works.** One synchronous same-origin GET pair run in the
+  owner's already-open, signed-in Lamaku tab (no navigation, no new tab, nothing written):
+  `/d2l/api/versions/` → 200 (14 products; `le` 1.100, `lp` 1.64), then
+  `/d2l/api/le/1.100/{orgUnitId}/content/toc` for ECON 320 → 200, JSON, about 139 KB. The session
+  cookie alone was enough; no OAuth token, no extra sign-in. Counts only: 20 modules (flat, depth 1,
+  19 with a description), 58 topics, none hidden or locked. By D2L's `CONTENTACTIVITYTYPE_T` codes:
+  23 File (22 `.html`, 1 `.docx`, all under `/content/enforced/`), 15 DiscussionTopic, 15 Checklist,
+  2 Dropbox, 2 Quiz, 1 LTI. Every topic carries `Title`, `Url`, `TypeIdentifier`, `ActivityType`,
+  `ToolItemId`, `GradeItemId`, `StartDateTime`/`EndDateTime` and `LastModifiedDate` keys (whether the
+  dates are filled was not counted).
+  **Consequences:** R2 starts with a D2L connector. Two things the connector must handle, both seen
+  here: (1) course files are mostly HTML pages, so slide decks and readings are linked or embedded
+  *inside* those pages, not listed as topics — reading an item means reading the page and the
+  documents it points to; (2) 35 of 58 topics are links to portal tools (discussions, checklists,
+  dropboxes, quizzes), which gives the assignment list of the course as data as a side effect.
+  Cookie auth is undocumented by D2L (official auth is OAuth, scopes `content:toc:read` /
+  `content:file:read`), so a school could turn it off: the generic navigation stays as the fallback.
+- **Owner, same day — work autonomously:** the next sessions should "autonomously run through these
+  tasks rather than asking me for my permission to continue a task, the only things it is not
+  allowed to do is submit my real assignments, or do anything that requires payment." AGENTS.md "How
+  to work" now says: no asking to continue, to run read-only captures or to commit locally; report at
+  milestone ends. Replaces "explain and get an OK first" (now: say it in one line, then do it) and
+  "commit only when asked" (now: commit locally at milestone ends, push only when asked). Kept as
+  stops because they can't be undone: deleting the private data folder, `/student/reset`, the revert
+  tags, rewriting pushed history; and a refused tool permission is never worked around.
 - New workflow: one frozen eval set (20–30 real assignments, 2–3 courses) → one command → fix the
   most common failure type → rerun the whole set. Live portal runs only confirm a milestone.
 - **Owner, same day — the harness is the work, not the model:** "when we do an API call it's to a

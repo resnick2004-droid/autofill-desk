@@ -16,6 +16,7 @@ import { AuthService } from './services/auth'
 import { AutoFillConfigStore } from './services/autofill/config-store'
 import { AutoFillController } from './services/autofill/controller'
 import { startDevHarnessServer } from './services/autofill/dev-harness'
+import { isEvalMode } from './services/autofill/eval/eval-mode'
 import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
 import { AutoFillWindowManager } from './services/autofill/window'
@@ -47,7 +48,8 @@ let devHarnessServer: ReturnType<typeof startDevHarnessServer> = null
 let shortcutHandlers: ShortcutHandlers | null = null
 
 function applyAppShortcuts(keybinds: KeybindMap): void {
-  if (!shortcutHandlers) return
+  // eval seam (docs/quality/process.md §0): an offline eval run takes no global shortcut
+  if (!shortcutHandlers || isEvalMode()) return
   registerGlobalShortcuts(shortcutHandlers, keybinds)
   trayManager?.refresh()
 }
@@ -242,7 +244,10 @@ app.whenReady().then(() => {
     getStealthBookmark: () => autofill.getStealthBookmark(),
     onThemeChanged: () => autofill.notifyStealthStateChanged()
   })
-  windowManager.create()
+  // eval seam (docs/quality/process.md §0): an offline eval run shows no window (no HUD, tray or
+  // desk); it is driven only through the dev harness
+  const evalRun = isEvalMode()
+  if (!evalRun) windowManager.create()
 
   shortcutHandlers = {
     onCapture: () => void triggerScreenCapture(),
@@ -300,9 +305,10 @@ app.whenReady().then(() => {
     onToggleListening: () => autofill.setListening(!autofill.isListening()),
     onQuit: () => app.quit()
   })
-  trayManager.init()
-
-  autofillWindow.show()
+  if (!evalRun) {
+    trayManager.init()
+    autofillWindow.show()
+  }
 
   const clampWindow = (): void => windowManager.clampToDisplays()
   screen.on('display-metrics-changed', clampWindow)

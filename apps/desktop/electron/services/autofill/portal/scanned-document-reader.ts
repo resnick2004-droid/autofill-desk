@@ -28,7 +28,7 @@ const NOTES_SCHEMA: Schema = {
   required: ['notes']
 }
 
-const SYSTEM_INSTRUCTION = `You write study notes on an assigned course reading so a student can understand and cite it.
+export const SYSTEM_INSTRUCTION = `You write study notes on an assigned course reading so a student can understand and cite it.
 Rules:
 - Write entirely IN YOUR OWN WORDS. Do NOT copy or quote sentences or passages from the document; paraphrase everything. Individual key terms (a few words) may appear in quotes.
 - Use ONLY ideas from the document. Never add outside facts, examples, or statistics.
@@ -39,7 +39,7 @@ Rules:
 - Plain text, compact, at most ~1500 words.
 Return JSON: {"notes": "..."}`
 
-const BRIEF_INSTRUCTION = `Summarize this course reading in your own words (no quotations, no copied sentences): one APA-style reference line, then the central argument, 5-8 key concepts with one-line definitions, and the main supporting points. At most ~600 words. Use only ideas from the document.
+export const BRIEF_INSTRUCTION = `Summarize this course reading in your own words (no quotations, no copied sentences): one APA-style reference line, then the central argument, 5-8 key concepts with one-line definitions, and the main supporting points. At most ~600 words. Use only ideas from the document.
 Return JSON: {"notes": "..."}`
 
 export function createScannedDocumentReader(

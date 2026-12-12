@@ -11,6 +11,13 @@
  * Read scripts run on the saved pages, so extractor/scout fixes count; a page the capture never saw
  * is reported as a miss (capture coverage), never fetched.
  *
+ * Item acts (eval item tab, docs/quality/process.md §0): for an open-writing assignment the capture
+ * also keeps the assignment page AFTER each reveal click the product makes in Review First (the
+ * compose / new-thread control that only opens an editor), so an offline run can reach the saved
+ * editor. Keyed by run scope + page address; matched by the clicked control's visible label
+ * (normalised text equality: case and whitespace), never by selectors. Frames without an http
+ * address (srcdoc / script-written editors) are kept by their position and put back as srcdoc.
+ *
  * Captures hold the student's course pages and classmates' posts: they live under the app's private
  * data folder (benchmark/course-capture/<course>/) and are never committed.
  */
@@ -35,6 +42,36 @@ interface PageEntry {
   title: string
   finalUrl: string
   frames: Array<{ url: string; file: string }>
+  /**
+   * Frames with no http address (srcdoc, about:blank written by script), by their position in the
+   * serializer's frame order (capture-page.js: document frames, then each open shadow root's).
+   * Absent in captures made before 2026-12-11.
+   */
+  inlineFrames?: Array<{ i: number; file: string }>
+}
+
+/** The control a reveal click was made on, as its visible label reads (buildDescribeNavControlScript). */
+export interface ItemActControl {
+  label: string
+  role?: string
+  tag?: string
+}
+
+/**
+ * One saved "after click" state of an assignment page. `from` is the state the click was made on:
+ * absent = the page as opened; else the `after` file of an earlier act on the same page (a chain).
+ */
+export interface ItemAct {
+  control: ItemActControl
+  from?: string
+  /** File holding the serialized page after the click (inert HTML, like every saved page). */
+  after: string
+  /** Address the page showed after the click (normalized; often the same as the page's). */
+  url: string
+  title: string
+  /** Every frame that had a readable document: http ones are served by address, others as srcdoc. */
+  frames: Array<{ i: number; url: string; file: string }>
+  capturedAt: string
 }
 
 export interface CaptureIndex {
@@ -55,6 +92,106 @@ export interface CaptureIndex {
   fetchPublic: Record<string, string>
   /** What grounding gave the writer LIVE, per mode ('ai' | 'rules') and assignment id: replay fidelity */
   live?: Record<string, Record<string, { verdict: string; sources: string[]; log?: string[] }>>
+  /** `${scope}::${normalized page url}` → saved after-click states of that page (eval item tab) */
+  itemActs?: Record<string, ItemAct[]>
+}
+
+/** Label comparison for item acts: Unicode-normalised, case- and whitespace-insensitive equality. */
+export function normalizeItemActLabel(label: string): string {
+  return String(label || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/**
+ * Read-only description of the control the app is about to click (`data-af-nav` id from the
+ * universal action map; searched through open shadow roots and same-origin frames): its visible
+ * label (aria-label, aria-labelledby, text, title/value, image alt), role and tag. Used the same way
+ * when an item act is captured and when it is replayed, so both read the same label.
+ */
+export function buildDescribeNavControlScript(elementId: string): string {
+  return `(function(){
+  var id = ${JSON.stringify(elementId)};
+  function findIn(root){
+    if (!root || !root.querySelector) return null;
+    var hit = root.querySelector('[data-af-nav="' + CSS.escape(id) + '"]');
+    if (hit) return hit;
+    var all = root.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.shadowRoot) { var sh = findIn(el.shadowRoot); if (sh) return sh; }
+      if (el.tagName === 'IFRAME') { try { if (el.contentDocument) { var fh = findIn(el.contentDocument); if (fh) return fh; } } catch (e) {} }
+    }
+    return null;
+  }
+  function clean(t){ return String(t || '').replace(/\\s+/g, ' ').trim(); }
+  var el = findIn(document);
+  if (!el) return JSON.stringify({ found: false });
+  var label = clean(el.getAttribute('aria-label'));
+  if (!label && el.getAttribute('aria-labelledby')) {
+    var d = el.ownerDocument;
+    label = clean(el.getAttribute('aria-labelledby').split(/\\s+/).map(function(x){ var n = d.getElementById(x); return n ? n.textContent : ''; }).join(' '));
+  }
+  if (!label) label = clean(el.textContent);
+  if (!label) label = clean(el.getAttribute('title') || el.getAttribute('value'));
+  if (!label && el.querySelector) { var img = el.querySelector('img[alt]'); if (img) label = clean(img.getAttribute('alt')); }
+  return JSON.stringify({ found: true, label: label.slice(0, 160), role: el.getAttribute('role') || '', tag: String(el.tagName || '').toLowerCase() });
+})()`
+}
+
+/** Elements whose content is raw text (no tags inside): skipped when looking for frame tags. */
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext'])
+
+/**
+ * Puts saved frame documents back into a saved page as `srcdoc` (frames that had no http address).
+ * Frame positions follow the serializer (capture-page.js): the document's iframe/frame elements in
+ * document order, then those of each open shadow root in the order the roots were found — which is
+ * the order their declarative `<template shadowrootmode>` elements open in the saved HTML. Tags
+ * inside ordinary <template> content, comments and raw-text elements are not frames. `sandbox` is
+ * dropped from an injected frame (its scripts are inert anyway) so the app can read inside it.
+ */
+export function injectInlineFrames(html: string, frames: Array<{ i: number; html: string }>): string {
+  if (!frames.length) return html
+  const lower = html.toLowerCase()
+  const found: Array<{ start: number; end: number; root: number; attrs: string; tag: string }> = []
+  const stack: Array<{ shadow: boolean; root: number }> = []
+  let roots = 0
+  const re = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html))) {
+    if (m[0].startsWith('<!--')) continue
+    const closing = m[1] === '/'
+    const tag = m[2].toLowerCase()
+    if (tag === 'template') {
+      if (closing) stack.pop()
+      else {
+        const inOrdinary = stack.some((t) => !t.shadow)
+        const shadow = !inOrdinary && /\sshadowrootmode\s*=/i.test(m[3])
+        stack.push({ shadow, root: shadow ? ++roots : -1 })
+      }
+      continue
+    }
+    if (closing) continue
+    if ((tag === 'iframe' || tag === 'frame') && !stack.some((t) => !t.shadow)) {
+      const inner = [...stack].reverse().find((t) => t.shadow)
+      found.push({ start: m.index, end: m.index + m[0].length, root: inner ? inner.root : 0, attrs: m[3], tag: m[2] })
+    }
+    if (RAW_TEXT_TAGS.has(tag) && !/\/\s*$/.test(m[3])) {
+      const close = lower.indexOf(`</${tag}`, re.lastIndex)
+      re.lastIndex = close < 0 ? html.length : close
+    }
+  }
+  const ordered = [...found].sort((a, b) => a.root - b.root || a.start - b.start)
+  const edits: Array<{ start: number; end: number; text: string }> = []
+  const want = new Map(frames.map((f) => [f.i, f.html]))
+  ordered.forEach((f, i) => {
+    const doc = want.get(i)
+    if (doc == null) return
+    const attrs = f.attrs.replace(/\s(?:sandbox|srcdoc)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '').replace(/\s*\/\s*$/, '')
+    const esc = doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    edits.push({ start: f.start, end: f.end, text: `<${f.tag}${attrs} srcdoc="${esc}">` })
+  })
+  let out = html
+  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end)
+  return out
 }
 
 export const normalizeCaptureUrl = (u: string): string => (u || '').split('#')[0].replace(/\/+$/, '')
@@ -93,19 +230,22 @@ export class CourseCaptureStore {
     if (init) {
       mkdirSync(join(dir, 'files'), { recursive: true, mode: 0o700 })
       const prev = existsSync(indexPath) ? (JSON.parse(readFileSync(indexPath, 'utf8')) as CaptureIndex) : null
-      // Re-capturing adds to what's there (more coverage); assignments are replaced by the new list
+      // Re-capturing adds to what's there (more coverage); assignments are merged by id (a listed
+      // assignment replaces its old entry, the others stay)
+      const listed = new Set(init.assignments.map((a) => a.id))
       this.index = {
         version: 1,
         course: init.course,
         courseUrl: init.courseUrl,
         createdAt: new Date().toISOString(),
-        assignments: init.assignments,
+        assignments: [...(prev?.assignments ?? []).filter((a) => !listed.has(a.id)), ...init.assignments],
         pages: prev?.pages ?? {},
         aliases: prev?.aliases ?? {},
         acts: prev?.acts ?? {},
         fetchInTab: prev?.fetchInTab ?? {},
         fetchPublic: prev?.fetchPublic ?? {},
-        live: prev?.live ?? {}
+        live: prev?.live ?? {},
+        itemActs: prev?.itemActs ?? {}
       }
     } else {
       this.index = JSON.parse(readFileSync(indexPath, 'utf8')) as CaptureIndex
@@ -141,7 +281,7 @@ export class CourseCaptureStore {
           ? Object.values(v as Record<string, unknown>).flatMap(filesOf)
           : []
     const dropped: string[] = []
-    for (const map of [this.index.pages, this.index.aliases, this.index.acts] as Array<Record<string, unknown>>) {
+    for (const map of [this.index.pages, this.index.aliases, this.index.acts, this.index.itemActs ?? {}] as Array<Record<string, unknown>>) {
       for (const k of Object.keys(map)) {
         if (!k.startsWith(prefix)) continue
         dropped.push(...filesOf(map[k]))
@@ -166,7 +306,7 @@ export class CourseCaptureStore {
 
   /** Saves a serialized page (capture-page.js output) under its final URL and the requested one. */
   putPage(requestedUrl: string, serialized: string, stateKey?: string): string | null {
-    let page: { url?: string; title?: string; html?: string; frames?: Array<{ url?: string; html?: string | null }> }
+    let page: { url?: string; title?: string; html?: string; frames?: Array<{ i?: number; url?: string; html?: string | null }> }
     try {
       page = JSON.parse(serialized)
     } catch {
@@ -178,9 +318,63 @@ export class CourseCaptureStore {
     const frames = (page.frames || [])
       .filter((f) => f.url && f.html && /^https?:/i.test(f.url))
       .map((f) => ({ url: normalizeCaptureUrl(f.url as string), file: this.writeFile(f.html as string) }))
-    this.index.pages[key] = { file: this.writeFile(page.html), title: page.title || '', finalUrl, frames }
+    const inlineFrames = (page.frames || [])
+      .filter((f) => typeof f.i === 'number' && f.html && !/^https?:/i.test(f.url || ''))
+      .map((f) => ({ i: f.i as number, file: this.writeFile(f.html as string) }))
+    this.index.pages[key] = { file: this.writeFile(page.html), title: page.title || '', finalUrl, frames, ...(inlineFrames.length ? { inlineFrames } : {}) }
     if (!stateKey) this.index.aliases[this.scoped(normalizeCaptureUrl(requestedUrl))] = key
     return key
+  }
+
+  /**
+   * Saves the page after a reveal click on `pageUrl` (the page as opened, or the state `from`). A
+   * second capture of the same click (same state, same label) replaces the first.
+   */
+  putItemAct(pageUrl: string, control: ItemActControl, serialized: string, from?: string): ItemAct | null {
+    let page: { url?: string; title?: string; html?: string; frames?: Array<{ i?: number; url?: string; html?: string | null }> }
+    try {
+      page = JSON.parse(serialized)
+    } catch {
+      return null
+    }
+    if (!page.html || !normalizeItemActLabel(control.label)) return null
+    const act: ItemAct = {
+      control: { label: control.label.slice(0, 160), ...(control.role ? { role: control.role } : {}), ...(control.tag ? { tag: control.tag } : {}) },
+      ...(from ? { from } : {}),
+      after: this.writeFile(page.html),
+      url: normalizeCaptureUrl(page.url || pageUrl),
+      title: page.title || '',
+      frames: (page.frames || [])
+        .filter((f) => typeof f.i === 'number' && f.html)
+        .map((f) => ({ i: f.i as number, url: /^https?:/i.test(f.url || '') ? normalizeCaptureUrl(f.url as string) : '', file: this.writeFile(f.html as string) })),
+      capturedAt: new Date().toISOString()
+    }
+    const key = this.scoped(normalizeCaptureUrl(pageUrl))
+    const acts = (this.index.itemActs ??= {})
+    const label = normalizeItemActLabel(control.label)
+    acts[key] = [...(acts[key] ?? []).filter((a) => !((a.from ?? '') === (from ?? '') && normalizeItemActLabel(a.control.label) === label)), act]
+    return act
+  }
+
+  /**
+   * The saved after-click state for a click on `control` while `pageUrl` shows `from` (absent = the
+   * page as opened): this run scope's first, then any scope's. Label equality after normalisation;
+   * role and tag only break ties.
+   */
+  findItemAct(pageUrl: string, from: string | undefined, control: ItemActControl): ItemAct | null {
+    const acts = this.index.itemActs
+    if (!acts) return null
+    const n = normalizeCaptureUrl(pageUrl)
+    const label = normalizeItemActLabel(control.label)
+    if (!label) return null
+    const keys = [this.scoped(n), n, ...Object.keys(acts).filter((k) => k.endsWith(`::${n}`))]
+    for (const k of [...new Set(keys)]) {
+      const hits = (acts[k] ?? []).filter((a) => (a.from ?? '') === (from ?? '') && normalizeItemActLabel(a.control.label) === label)
+      if (!hits.length) continue
+      const exact = hits.find((a) => (a.control.role ?? '') === (control.role ?? '') && (a.control.tag ?? '') === (control.tag ?? ''))
+      return exact ?? hits[hits.length - 1]
+    }
+    return null
   }
 
   /** Pages as opened (not click states), this run's first, then the same mode's, then any. */

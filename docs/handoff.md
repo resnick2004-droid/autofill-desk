@@ -89,13 +89,18 @@ Full capability list with evidence levels: [product/capabilities.md](product/cap
   navigation as the fallback for every other site. The generic path still takes no per-site patches.
 - **Reading a course once is allowed** (amends principle 4): the first time the app works on a
   course it may read that course's material (read-only) and save it. Never every class up front.
-- **One read-only request on Lamaku is approved** to confirm the course table of contents comes back
-  as data. **Not run yet**: the session's permission check blocked the command (an AppleScript that
-  ran a same-origin GET in the signed-in tab). Do not work around a block; ask the owner how they
-  want it run (allow the command, or run it as the first step of the connector work).
+- **One read-only request on Lamaku was approved** to confirm the course table of contents comes back
+  as data. **Run later the same day: it works** (section 5, R0). Further
+  read-only requests (a topic's file, a second course) are covered by the standing authorization below.
+
+- **Work autonomously** (AGENTS.md "How to work"): go through R1 → R3 without asking permission to
+  continue, to run read-only captures, to use subagents or to commit locally. Report at the end of
+  each milestone. Two hard limits: **never submit the owner's real assignments** (nothing that saves
+  on the real account) and **never do anything that costs money**. Stop only for a hard limit, a
+  step the owner must do (sign in), a refused tool permission, or an irreversible deletion.
 
 Everything else in AGENTS.md still holds, in particular: **submit nothing and change nothing that
-persists on the owner's real account**, explain before driving the owner's screen, never call
+persists on the owner's real account**, say what you're about to do on the owner's screen, never call
 `/student/reset`, never print keys or URL query strings, keep captured pages and student text out of
 the repo and out of the conversation (snippets of 60 characters at most), close your own tabs.
 
@@ -105,6 +110,11 @@ the repo and out of the conversation (snippets of 60 characters at most), close 
 `GET /d2l/api/le/{version}/{orgUnitId}/content/toc` from the signed-in tab. Report counts only
 (modules, topics, topic types). If it works, R2 starts with a D2L connector. If it returns 401/403,
 R2 starts with "read the course once through the existing navigation" and connectors wait.
+**Done: works.** Both GETs returned 200 from the signed-in tab on the session cookie alone (`le`
+1.100). ECON 320: 20 flat modules, 58 topics — 23 files (22 HTML pages, 1 DOCX), 15 discussion
+topics, 15 checklists, 2 dropboxes, 2 quizzes, 1 LTI link. So **R2 starts with a D2L connector**.
+Note for R2: decks and readings are not topics of their own; they sit inside the HTML pages, so
+"read one item" must follow the documents a page embeds or links. Full record in decisions.md.
 
 **R1 — Eval set, one command, today's two scores.** Build this before changing the product.
 - Cases: extend the existing case files (`npm run quality:replay`, 3 cases; process.md §3) to 20–30.
@@ -180,7 +190,7 @@ bounded work to subagents and keeps the judgment calls.
 
 | Role | Runs on | Does | Never does |
 |---|---|---|---|
-| Orchestrator (main chat) | Fable | Plans; writes the contracts (eval case format, `CourseSource` interface) before any parallel work; talks to the owner; everything that touches the real portal; groups failure notes into types; decides keep/drop; commits when asked | Grade outputs itself (it knows which arm is which) |
+| Orchestrator (main chat) | Fable | Plans; writes the contracts (eval case format, `CourseSource` interface) before any parallel work; talks to the owner; everything that touches the real portal; groups failure notes into types; decides keep/drop; commits locally at milestone ends | Grade outputs itself (it knows which arm is which) |
 | Builder (general-purpose agent, `isolation: "worktree"`) | Opus | One module against a written contract, with its tests, passing `npm run test:autofill && npm run typecheck` | Touch the real portal or the owner's data folder; change the contract |
 | Reviewer (`/code-review high`, or a fresh agent given only the diff) | Fable or Opus | Independent read of each builder's diff before it is merged | See the builder's reasoning first |
 | `context-auditor` | Opus (pinned) | Reads the package sent to the model for one case and says whether a strong writer could do the assignment from it alone: what is missing, what is noise | Judge the model's output |
@@ -214,6 +224,6 @@ Per milestone:
 
 ## 9. Open questions for the owner (ask when you reach them)
 
-1. How to run the R0 check, given the permission block.
+1. ~~How to run the R0 check, given the permission block.~~ Resolved: run on 2026-12-11, passed.
 2. Which second course (and which homework tasks) go into the eval set.
 3. Which expected sheets the owner wants to confirm personally (a sample, or all of them).

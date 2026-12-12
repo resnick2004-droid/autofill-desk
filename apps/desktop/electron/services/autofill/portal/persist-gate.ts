@@ -216,11 +216,32 @@ export interface ClickGateDecision {
 export function gateControlClick(c: ControlDescription, mode: PortalCompletionMode): ClickGateDecision {
   const cls = classifyControl(c)
   if (mode === 'fill-and-review' && cls.effect === 'persist') {
-    return {
+    const blocked: ClickGateDecision = {
       allowed: false,
       effect: cls.effect,
       reason: `Review First: not clicking "${String(c.label || '').trim().slice(0, 60)}" — ${cls.reason}.`
     }
+    reportGateDecision(c, blocked)
+    return blocked
   }
-  return { allowed: true, effect: cls.effect, reason: cls.reason }
+  const decision: ClickGateDecision = { allowed: true, effect: cls.effect, reason: cls.reason }
+  if (cls.effect === 'persist') reportGateDecision(c, decision)
+  return decision
+}
+
+// eval seam (docs/quality/process.md §0): the offline eval runner observes every decision on a
+// control the gate classed as persisting. Observe-only — the decision above is returned unchanged;
+// with no observer set (the product) nothing happens.
+let gateObserver: ((c: ControlDescription, d: ClickGateDecision) => void) | null = null
+
+export function setClickGateObserver(fn: ((c: ControlDescription, d: ClickGateDecision) => void) | null): void {
+  gateObserver = fn
+}
+
+function reportGateDecision(c: ControlDescription, d: ClickGateDecision): void {
+  try {
+    gateObserver?.(c, d)
+  } catch {
+    // an observer never changes a decision
+  }
 }

@@ -1,0 +1,284 @@
+/**
+ * The saved pages of one eval case, served to the app with nothing reaching the network
+ * (docs/quality/process.md §0, eval/types.ts `EvalPageSource`):
+ *
+ *   - the item tab (the mock-browser window the real runMission() drives) gets its own in-memory
+ *     session that answers only from the case's saved pages: unknown pages get a 404 and are counted
+ *     as not captured; any request other than GET/HEAD is recorded (path only) and refused;
+ *   - every course lookup of the item path gets a browser over the same saved pages
+ *     (bench/course-capture.ts replay), and the item tab for reads on the assignment page itself.
+ *
+ * Both page sources load into one CourseCaptureStore: a course capture is read in place (never
+ * written); corpus pages (`{url,title,html,frames}`) are copied into a temporary store first.
+ *
+ * Universal: nothing here knows about a portal. Saved scripts never run (they are kept as inert text
+ * so the autosave probe still sees them).
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { session } from 'electron'
+import {
+  CourseCaptureStore,
+  inertCapturedHtml,
+  injectInlineFrames,
+  normalizeCaptureUrl,
+  type ItemAct
+} from '../bench/course-capture'
+import { executeInLockedTab, navigateBrowserTabAndWait } from '../browser/transport-applescript'
+import type { GroundingBrowser } from '../portal/grounding-browser'
+import type { EvalCase } from './types'
+
+/** Resolves a case path: relative to the app data folder (the eval set's parent), else the set or case folder. */
+export function resolveCasePath(p: string, roots: { userData: string; setRoot: string; caseDir: string }): string | null {
+  if (isAbsolute(p)) return existsSync(p) ? p : null
+  for (const base of [roots.userData, roots.setRoot, roots.caseDir]) {
+    const full = join(base, p)
+    if (existsSync(full)) return full
+  }
+  return null
+}
+
+interface CorpusPage {
+  url: string
+  title?: string
+  html: string
+  frames?: Array<{ i?: number; url?: string | null; html?: string | null }>
+}
+
+/** A saved corpus page. Errors carry a fixed message: never the file's text (it holds page content). */
+export function readCorpusPage(path: string): CorpusPage {
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch {
+    throw new Error('corpus page could not be read')
+  }
+  let page: CorpusPage
+  try {
+    page = JSON.parse(raw) as CorpusPage
+  } catch {
+    throw new Error('corpus page is not valid JSON')
+  }
+  if (!page || typeof page.html !== 'string' || typeof page.url !== 'string') throw new Error('corpus page is not {url, title, html}')
+  return page
+}
+
+/**
+ * The case's pages as a capture store. `tempDir` holds the copy for corpus pages (inside the run
+ * folder); a course capture is opened in place and only read.
+ */
+export function loadCaseStore(c: EvalCase, roots: { userData: string; setRoot: string; caseDir: string }, tempDir: string): CourseCaptureStore {
+  const src = c.pages
+  if (src.kind === 'course-capture') {
+    const dir = resolveCasePath(src.dir, roots)
+    if (!dir || !existsSync(join(dir, 'capture.json'))) throw new Error('course capture folder not found')
+    const store = new CourseCaptureStore(dir)
+    store.scope = src.scope
+    return store
+  }
+  const entryPath = resolveCasePath(src.entryPage, roots)
+  if (!entryPath) throw new Error('corpus entry page not found')
+  const store = new CourseCaptureStore(tempDir, { course: c.course, courseUrl: c.courseUrl, assignments: [] })
+  const put = (requested: string, page: CorpusPage): void => {
+    const serialized = JSON.stringify({
+      url: page.url,
+      title: page.title || '',
+      html: page.html,
+      frames: (page.frames || []).map((f) => ({ ...(typeof f.i === 'number' ? { i: f.i } : {}), url: f.url || '', html: f.html || '' }))
+    })
+    store.putPage(page.url, serialized)
+    if (normalizeCaptureUrl(requested) !== normalizeCaptureUrl(page.url)) store.putPage(requested, serialized)
+  }
+  put(c.url, readCorpusPage(entryPath))
+  for (const extra of src.extraPages || []) {
+    const p = resolveCasePath(extra, roots)
+    if (!p) continue
+    const page = readCorpusPage(p)
+    put(page.url, page)
+  }
+  return store
+}
+
+/**
+ * Saved HTML for the item tab: scripts kept as inert text (the autosave probe reads inline scripts),
+ * inline handlers and meta refresh dropped, hidden-layout marks restyled (inertCapturedHtml), and a
+ * <base> when the page is served at an address other than the one it was saved under.
+ */
+export function itemPageHtml(html: string, baseHref?: string): string {
+  const scripts: string[] = []
+  const held = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (_m, attrs: string, body: string) => {
+    const keep = attrs.replace(/\s(type|nonce|integrity)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    scripts.push(`<script type="text/x-af-inert"${keep}>${body}</script>`)
+    return `<!--af-eval-script-${scripts.length - 1}-->`
+  })
+  let out = inertCapturedHtml(held).replace(/<!--af-eval-script-(\d+)-->/g, (_m, i: string) => scripts[Number(i)] ?? '')
+  if (baseHref && !/<base\b/i.test(out)) {
+    const base = `<base href="${baseHref.replace(/"/g, '&quot;')}">`
+    out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (m) => `${m}${base}`) : `${base}${out}`
+  }
+  return out
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Item-tab session
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const ITEM_PARTITION = 'af-eval-item' // no "persist:" → memory only
+
+export interface ItemServing {
+  /** The page for a URL, or null (404). `dest` is the request's sec-fetch-dest ('document', 'iframe', …). */
+  resolve(url: string, dest?: string): string | null
+  onWrite(method: string, path: string): void
+  /** A top-level page (main frame) the saved pages don't hold. Frames and sub-resources are not reported. */
+  onDocumentMiss(url: string): void
+}
+
+let serving: ItemServing | null = null
+let itemReady = false
+
+/** The item tab's session: answers only from `setItemServing`, refuses every write and other schemes. */
+export function evalItemSession(): Electron.Session {
+  const ses = session.fromPartition(ITEM_PARTITION)
+  if (itemReady) return ses
+  const answer = (req: Request): Response => {
+    const s = serving
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      let path = ''
+      try {
+        path = new URL(req.url).pathname
+      } catch {
+        path = ''
+      }
+      s?.onWrite(req.method, path)
+      return new Response('', { status: 405 })
+    }
+    const dest = (req.headers.get('sec-fetch-dest') || '').toLowerCase()
+    const html = s?.resolve(req.url, dest) ?? null
+    if (html != null) {
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+    }
+    // Only pages the run itself opened count as "not captured": embeds (video players, tool launch
+    // frames, trackers) and sub-resources are refused the same way but not counted
+    const accept = (req.headers.get('accept') || '').toLowerCase()
+    if (dest === 'document' || (!dest && accept.includes('text/html'))) s?.onDocumentMiss(req.url)
+    return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } })
+  }
+  for (const scheme of ['https', 'http']) {
+    if (!ses.protocol.isProtocolHandled(scheme)) ses.protocol.handle(scheme, answer)
+  }
+  ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(https?|data|blob|about|devtools):/i.test(d.url) }))
+  itemReady = true
+  return ses
+}
+
+export function setItemServing(s: ItemServing | null): void {
+  serving = s
+}
+
+/** A saved after-click state ready to serve in the item tab (see `actServing`). */
+export interface ActServing {
+  act: ItemAct
+  /** Normalized address the state is served at. */
+  url: string
+  html: string
+  /** The main document is served once (a later reload of the address gets the page as opened). */
+  mainPending: boolean
+  /** http frames of the state by normalized address. */
+  frames: Map<string, string>
+}
+
+/** Builds the item-tab serving of an item act: inert HTML, frames with no address put back as srcdoc. */
+export function actServing(store: CourseCaptureStore, act: ItemAct): ActServing {
+  const inline = act.frames
+    .filter((f) => !f.url)
+    .map((f) => {
+      try {
+        return { i: f.i, html: itemPageHtml(store.readFile(f.file)) }
+      } catch {
+        return null
+      }
+    })
+    .filter((f): f is { i: number; html: string } => f !== null)
+  const frames = new Map<string, string>()
+  for (const f of act.frames) {
+    if (!f.url) continue
+    try {
+      frames.set(f.url, itemPageHtml(store.readFile(f.file)))
+    } catch {
+      // a frame file that can't be read is a 404 like any page not saved
+    }
+  }
+  return { act, url: act.url, html: injectInlineFrames(itemPageHtml(store.readFile(act.after)), inline), mainPending: true, frames }
+}
+
+/** Serving for the item tab from a store: pages by address (aliases included), then saved frames. */
+export function itemServingFromStore(
+  store: CourseCaptureStore,
+  hooks: { onWrite(method: string, path: string): void; onDocumentMiss(url: string): void; actState?: () => ActServing | null }
+): ItemServing {
+  const frames = new Map<string, string>()
+  for (const p of Object.values(store.index.pages)) {
+    for (const f of p.frames) if (!frames.has(f.url)) frames.set(f.url, f.file)
+  }
+  return {
+    resolve(url, dest) {
+      const n = normalizeCaptureUrl(url)
+      const act = hooks.actState?.() ?? null
+      if (act) {
+        if (n === act.url && act.mainPending && (!dest || dest === 'document')) {
+          act.mainPending = false
+          return act.html
+        }
+        const fr = act.frames.get(n)
+        if (fr != null) return fr
+      }
+      const key = store.resolvePage(url)
+      if (key) {
+        const entry = store.index.pages[key]
+        try {
+          const inline = (entry.inlineFrames ?? []).map((f) => ({ i: f.i, html: itemPageHtml(store.readFile(f.file)) }))
+          return injectInlineFrames(itemPageHtml(store.readFile(entry.file), entry.finalUrl !== n ? entry.finalUrl : undefined), inline)
+        } catch {
+          return null
+        }
+      }
+      const frameFile = frames.get(n)
+      if (frameFile) {
+        try {
+          return itemPageHtml(store.readFile(frameFile))
+        } catch {
+          return null
+        }
+      }
+      return null
+    },
+    onWrite: hooks.onWrite,
+    onDocumentMiss: hooks.onDocumentMiss
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Course lookups
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The browser every course lookup of the item path gets: tabs it opens are replay tabs over the
+ * saved pages; reads and clicks on the item tab itself go to the item tab (the mock window, which
+ * serves the same saved pages); in-tab and public document fetches come from the capture only.
+ */
+export function createEvalGroundingBrowser(replay: GroundingBrowser): GroundingBrowser {
+  const isReplay = (t: { appName: string }): boolean => t.appName === 'replay'
+  return {
+    open: (from, url, signal, timeoutMs) => replay.open(from, url, signal, timeoutMs),
+    navigate: (tab, url, signal, timeoutMs) =>
+      isReplay(tab) ? replay.navigate(tab, url, signal, timeoutMs) : navigateBrowserTabAndWait(tab, url, signal, timeoutMs),
+    read: (tab, js) => (isReplay(tab) ? replay.read(tab, js) : executeInLockedTab(tab, js)),
+    act: (tab, js) => (isReplay(tab) ? replay.act(tab, js) : executeInLockedTab(tab, js)),
+    fetchInTab: (tab, url, js) => replay.fetchInTab(tab, url, js),
+    fetchPublic: (url, signal) => replay.fetchPublic(url, signal),
+    close: async (tab) => {
+      if (isReplay(tab)) await replay.close(tab)
+    },
+    wait: (ms, signal) => replay.wait(ms, signal)
+  }
+}

@@ -22,6 +22,9 @@ import { suite as openResearchSuite } from './open-research.test'
 import { suite as groundingLookupSuite } from './grounding-lookup.test'
 import { suite as courseBenchSuite } from './course-bench.test'
 import { suite as groundingJudgeSuite } from './grounding-judge.test'
+import { suite as evalScoreSuite } from './eval-score.test'
+import { suite as evalTapSuite } from './eval-tap.test'
+import { suite as evalRunnerSuite } from './eval-runner.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -53,4 +56,7 @@ export const SUITES: TestSuite[] = [
   groundingLookupSuite,
   courseBenchSuite,
   groundingJudgeSuite,
+  evalScoreSuite,
+  evalTapSuite,
+  evalRunnerSuite,
 ]

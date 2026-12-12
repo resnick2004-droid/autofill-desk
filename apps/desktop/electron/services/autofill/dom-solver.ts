@@ -78,7 +78,7 @@ const ANSWER_STYLE_RULES: Record<AutoFillAnswerStyle, string> = {
     'Answer style "detailed": For text/numeric inputs, still output only the exact value. For multi-line textareas, write a thorough, clear plain-text answer.'
 }
 
-const DOM_SYSTEM_INSTRUCTION = `You are the webpage DOM solver of AutoFill Desk. You receive cleaned webpage text extracted directly from the live HTML (including tables, math/LaTeX formulas, and already-filled answers marked [ALREADY FILLED: ...] or [ALREADY SELECTED: ...]) with inline placeholders for every unanswered control:
+export const DOM_SYSTEM_INSTRUCTION = `You are the webpage DOM solver of AutoFill Desk. You receive cleaned webpage text extracted directly from the live HTML (including tables, math/LaTeX formulas, and already-filled answers marked [ALREADY FILLED: ...] or [ALREADY SELECTED: ...]) with inline placeholders for every unanswered control:
 
 - [[INPUT id="af_1" ...]] — single-line text or numeric input → action "fill", value = exact plain-text answer.
 - [[TEXTAREA id="af_2"]] — multi-line text or rich-text box → action "fill", value = plain-text answer.

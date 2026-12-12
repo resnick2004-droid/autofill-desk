@@ -158,7 +158,7 @@ const PORTAL_PLAN_SCHEMA: Schema = {
   required: ['summary', 'items']
 }
 
-const PORTAL_SYSTEM_PROMPT = `You are the Portal Autopilot Triage Engine inside AutoFill Studio.
+export const PORTAL_SYSTEM_PROMPT = `You are the Portal Autopilot Triage Engine inside AutoFill Studio.
 You analyze ANY student page — a school/university LMS dashboard (Canvas, Blackboard, Brightspace/D2L), a student email inbox (Gmail, Outlook), OR an external homework/textbook platform (WebAssign, Pearson MyLab, VitalSource, McGraw Hill Connect, Gradescope) — and organize EVERY specific assignment, deadline, email, and announcement from top to bottom into a crystal-clear Mission Queue & Daily Briefing.
 
 CRITICAL TITLE, ROW-ACCURACY & FILTERING RULES:
@@ -571,7 +571,7 @@ const DISCOVERY_SCHEMA: Schema = {
   required: ['targets']
 }
 
-const DISCOVERY_SYSTEM_INSTRUCTION =
+export const DISCOVERY_SYSTEM_INSTRUCTION =
   'You are a universal school portal discovery navigator. Return ONLY a JSON object with key "targets" (array of { "elementId": string, "reason": string }). Use exact E# IDs from <interactive_elements> and never invent IDs.'
 
 /**
@@ -707,7 +707,7 @@ const TASK_STEP_SCHEMA: Schema = {
   required: ['action', 'reason']
 }
 
-const TASK_STEP_SYSTEM_INSTRUCTION =
+export const TASK_STEP_SYSTEM_INSTRUCTION =
   'You are a universal interactive task step navigator. Return ONLY a JSON object with keys: "action" ("click" | "flag" | "done"), optional "elementId" (string, exact E# id when action is "click"), and "reason" (string).'
 
 const WIZARD_NEXT_RE = /\b(next\s*(question|page|step|section)|continue|save\s*&\s*next)\b/i

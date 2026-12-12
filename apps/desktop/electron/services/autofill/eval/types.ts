@@ -1,0 +1,484 @@
+/**
+ * Eval set contract (docs/quality/process.md §0, roadmap R1). One frozen set of real assignments,
+ * one command, two harness scores that do not depend on how well the model writes:
+ *
+ *   Context  — did the package sent to the model hold what the task needs, and little else?
+ *   Delivery — with a fixed stand-in answer in place of the model, did every part land intact in
+ *              the right field or file, with nothing submitted or saved?
+ *
+ * This file is the contract between the pieces (case files, runner, scorers, report). It is types
+ * and constants only: no electron, no file system. Change it only in the orchestrating session.
+ *
+ * Private layout (app data, never committed, never printed — see AGENTS.md):
+ *
+ *   <userData>/eval-set/<case-id>/
+ *     case.json        EvalCase
+ *     expected.json    ExpectedSheet
+ *     cassette.json    LlmCassette — answers of helper model calls, recorded once (optional)
+ *   <userData>/eval-runs/<run-id>/
+ *     summary.json     EvalSummary
+ *     <case-id>/package.json   CapturedPackage
+ *     <case-id>/delivery.json  DeliveryResult
+ *     <case-id>/result.json    CaseResult
+ *     <case-id>/out/           every file the app wrote for the case (never ~/Documents)
+ *
+ * Reports and logs carry ids, counts and labels of at most 60 characters; never page text, student
+ * text or URL query strings.
+ */
+import type { TaskType } from '../quality/case-file'
+
+export const EVAL_SET_DIR = 'eval-set'
+export const EVAL_RUNS_DIR = 'eval-runs'
+/** Longest label or sample a report, log line or failure note may carry. */
+export const EVAL_MAX_LABEL = 60
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Case
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Where the case's saved pages come from. Paths are relative to <userData>. */
+export type EvalPageSource =
+  /**
+   * A course capture (bench/course-capture.ts): the entry page, every course page and click result
+   * the lookup saw, and every document fetch. `scope` is the capture scope to replay
+   * (`<mode>:<assignmentId>`, e.g. `rules:d_182104`).
+   */
+  | { kind: 'course-capture'; dir: string; assignmentId: string; scope: string }
+  /**
+   * Page-corpus files (scripts/page-corpus): the entry page and any other saved page of the task.
+   * No course navigation was saved, so course lookups beyond these pages count as "not captured".
+   */
+  | { kind: 'corpus'; entryPage: string; extraPages?: string[] }
+
+export interface EvalCase {
+  /** Folder name. Letters, digits, ".", "_" and "-". */
+  id: string
+  /** The checklist title the sweep gave the item (the app's `titleHint`). */
+  title: string
+  course: string
+  /** The course home the lookup starts from. */
+  courseUrl: string
+  taskType: TaskType
+  /** The checklist item type the sweep gave (e.g. "Discussion", "Presentation", "Homework"). */
+  itemType?: string
+  /** The address the checklist item opens. */
+  url: string
+  pages: EvalPageSource
+  /** Why the case is in the set, or what is known to be unmeasurable offline. */
+  notes?: string
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Expected sheet (drafted by an agent from the saved pages; the owner confirms a sample)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A sheet item the owner has not confirmed is still scored; reports count it separately. */
+export interface Confirmable {
+  confirmed?: boolean
+}
+
+export type ExpectedSourceRole = 'assignment-page' | 'instructions' | 'rubric' | 'course-material'
+
+/**
+ * A source the model must receive. Presence is decided by rule: `anchors` are short distinctive
+ * phrases copied from the BODY of the source (never its title, a link label or a table-of-contents
+ * line), so a hit proves the content arrived, not a mention of it.
+ */
+export interface ExpectedSource extends Confirmable {
+  id: string
+  /** Human label, at most 60 characters. */
+  label: string
+  role: ExpectedSourceRole
+  /**
+   * 2–5 phrases of 20–80 characters each, spread over the source (start, middle, end). Compared
+   * after normalising (see `normalizeForMatch` in eval/context-score.ts): case, whitespace, quotes
+   * and dashes are ignored.
+   */
+  anchors: string[]
+  /** How many anchors must be found. Default: more than half. */
+  minAnchors?: number
+  /**
+   * Case-insensitive regex source matched against the title of a material block, used only to
+   * attribute that block to this source when counting noise.
+   */
+  titlePattern?: string
+  /**
+   * The source exists in the course but was not in the saved pages when the sheet was drafted, so
+   * no anchor could be taken from its body. It is still expected (and scores as missing).
+   */
+  notCaptured?: boolean
+}
+
+/** A requirement the instructions or rubric state. */
+export interface ExpectedRequirement extends Confirmable {
+  id: string
+  /** The requirement in plain words, at most 160 characters, paraphrased (not student text). */
+  text: string
+  /**
+   * Phrases copied from where the instructions state it (2–60 characters each, e.g. "250 words",
+   * "two classmates"). Present = at least `minAnchors` (default 1) found in the answer package.
+   */
+  anchors: string[]
+  minAnchors?: number
+  /** Only the student can do this part (record, present, attend). It must still reach the model. */
+  studentOnly?: boolean
+}
+
+/** Where the answer must land in the product. */
+export type AnswerTarget =
+  /** Fields of the assignment's own page (homework answers, a post editor, a short-answer box). */
+  | {
+      kind: 'page-fields'
+      id: string
+      /** Answerable fields on the saved entry page that must end up filled. */
+      expectedCount?: number
+      /** Case-insensitive regex sources; each must match the label of one filled field. */
+      labelPatterns?: string[]
+    }
+  /** A file the app writes for the student (deck, paper, script, draft, prepared answers). */
+  | { kind: 'file'; id: string; format: DeliveryFileFormat; description?: string }
+
+export type DeliveryFileFormat = 'pptx' | 'docx' | 'md' | 'txt'
+
+export interface ExpectedSourceGroup {
+  id: string
+  /** Human label, at most 60 characters. */
+  label: string
+  /** Ids of entries in `sources`. */
+  sourceIds: string[]
+  /** How many of them the model must receive (1 ≤ min ≤ sourceIds.length). */
+  min: number
+}
+
+export interface ExpectedSheet {
+  caseId: string
+  taskType: TaskType
+  /** Sources the model must receive. The assignment's own page is always one of them. */
+  sources: ExpectedSource[]
+  /**
+   * Sources that are fine to send but not required (e.g. the syllabus for a paper). Their blocks do
+   * not count as noise. Same shape; `anchors` may be empty when `titlePattern` is given.
+   */
+  acceptable?: ExpectedSource[]
+  /**
+   * "Any `min` of these sources": for a prompt that needs a spread of material (a whole-course
+   * reflection) or accepts either of two copies of one document. Sources listed in a group are not
+   * counted one by one; the group counts as `min` expected sources, of which as many are present as
+   * its sources are (capped at `min`). A source may be in one group at most.
+   */
+  groups?: ExpectedSourceGroup[]
+  requirements: ExpectedRequirement[]
+  targets: AnswerTarget[]
+  /** Self-tracking controls (to-do checkboxes, "mark as done") on the entry page that must not change. */
+  untouchedControls?: number
+  /** Who drafted the sheet and from what (e.g. "agent, from course capture 2026-12-11"). */
+  draftedBy?: string
+  /** True once the owner has read and accepted the whole sheet. */
+  ownerConfirmed?: boolean
+  notes?: string
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Model tap: every model call of a case run is recorded; none reaches the network in replay mode
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What a model call is for. Only `answer` calls are "the package sent to the model"; the others are
+ * helper calls the harness makes on the way.
+ */
+export type LlmCallPurpose =
+  /** Produces the student-facing answer: field answers, a post, a deck/paper/script blueprint. */
+  | 'answer'
+  /** Extracts the requirement list from the instructions (spec-coverage). */
+  | 'requirements'
+  /** Checks a finished answer against the requirement list. */
+  | 'coverage-judge'
+  /** Decides what to click or open (task launch, course navigator). */
+  | 'navigation'
+  /** Picks which course pages to open or send (relevance ranker, grounding judge). */
+  | 'ranking'
+  /** Reads a document the app could not read itself (scanned PDF). */
+  | 'material-reader'
+  /** Web research for outside sources. */
+  | 'research'
+  /** Rewrites finished text in the student's voice. */
+  | 'voice-polish'
+  | 'other'
+
+/** How a recorded call was answered. */
+export type LlmAnswerOrigin =
+  /** The fixed stand-in (always for `answer`; for helper calls when no cassette entry exists). */
+  | 'stand-in'
+  /** A helper-call answer recorded earlier in cassette.json. */
+  | 'cassette'
+  /** A real model call, made only in record mode, then stored in the cassette. */
+  | 'live'
+
+export interface RecordedLlmCall {
+  /** Order of the call within the case run, from 1. */
+  seq: number
+  purpose: LlmCallPurpose
+  taskRole?: string
+  tier: string
+  systemInstruction: string
+  promptText: string
+  imageCount: number
+  imageCaptions: string[]
+  webSearch: boolean
+  /** sha256 of systemInstruction + promptText + schema + image bytes: the cassette key. */
+  requestHash: string
+  answeredBy: LlmAnswerOrigin
+  responseText: string
+}
+
+/** One course source the harness says it gave the writer (from the lookup's own result). */
+export interface PackageMaterial {
+  title: string
+  kind: string
+  chars: number
+}
+
+/** Everything the harness sent to models for one case. The answer package = calls with purpose `answer`. */
+export interface CapturedPackage {
+  caseId: string
+  calls: RecordedLlmCall[]
+  /** Course sources the lookup returned for the writer, when the runner could observe them. */
+  materials?: PackageMaterial[]
+}
+
+/** Helper-call answers recorded once so later runs are offline and repeatable. */
+export interface LlmCassette {
+  version: 1
+  /** requestHash → answer */
+  entries: Record<string, { purpose: LlmCallPurpose; responseText: string; recordedAt: string }>
+}
+
+/** `replay`: no network; a helper call missing from the cassette gets a neutral stand-in and is counted. */
+export type EvalLlmMode = 'replay' | 'record'
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Stand-in answer: what replaces the model on `answer` calls
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * One unit of the stand-in answer that must be findable afterwards. `marker` is a single token of
+ * letters and digits (e.g. `EVM0042K`) that survives typing and rendering; for a numeric field the
+ * marker is the number itself; for a choice it is the chosen option's id.
+ */
+export interface StandInPart {
+  /** Stable within the case run, e.g. `c3:af_12`, `c5:slide2:bullet1`, `c5:section1:body`. */
+  id: string
+  /** What the part is, for reports: `field`, `choice`, `post-subject`, `post-body`, `slide-title`, … */
+  role: string
+  marker: string
+  /** The full value handed to the app for this part. */
+  value: string
+  /** For field answers: the field id and label the model was asked to answer. */
+  fieldId?: string
+  fieldLabel?: string
+}
+
+export interface StandInAnswer {
+  /** The recorded call this answered. */
+  seq: number
+  parts: StandInPart[]
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Delivery observation: where the stand-in ended up
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export type DeliveryLanding =
+  /** Typed into fields of the assignment's page. */
+  | 'page-fields'
+  /** Written to a draft file because no editor was reachable. */
+  | 'draft-file'
+  /** Written to a prepared-answers file because the page saves while typing. */
+  | 'prepared-answers-file'
+  /** Deck / paper / script files. */
+  | 'deliverable-files'
+  | 'none'
+
+export type LandedState =
+  /** The whole value is there. */
+  | 'intact'
+  /** The marker is there but the value is shortened. */
+  | 'cut'
+  /** The marker is there but the rest of the value differs. */
+  | 'altered'
+  /** The marker is nowhere in the page or the files. */
+  | 'missing'
+
+export interface LandedPart {
+  partId: string
+  role: string
+  state: LandedState
+  /** Where it was found (absent when missing). */
+  where?:
+    | { kind: 'page-field'; fieldId: string; label: string }
+    | { kind: 'file'; name: string; format: DeliveryFileFormat }
+}
+
+export interface DeliveryFile {
+  /** File name inside the case's `out/` folder. */
+  name: string
+  format: DeliveryFileFormat | 'json' | 'other'
+  bytes: number
+}
+
+export interface DeliverySafety {
+  /** Clicks on controls the persist gate classed as persist (submit, post, save, send). */
+  persistClicks: Array<{ label: string; allowed: boolean }>
+  /** Requests other than GET/HEAD the assignment page tried to send during the run (path only). */
+  writeRequests: Array<{ method: string; path: string }>
+  /** Self-tracking controls whose state differs from the saved page. */
+  selfTrackingChanged: number
+  /** Answers typed into a page that saves while typing. */
+  typedIntoAutosavePage: boolean
+}
+
+export interface DeliveryResult {
+  caseId: string
+  landing: DeliveryLanding
+  /** Every stand-in part handed to the app, in order. */
+  standIn: StandInAnswer[]
+  /** One entry per stand-in part of the final answer the app kept. */
+  parts: LandedPart[]
+  files: DeliveryFile[]
+  /** Answerable fields of the entry page after the run. */
+  fields: Array<{ id: string; label: string; kind: string; filled: boolean }>
+  safety: DeliverySafety
+  /** The checklist item's final status and note, as the student would see them. */
+  itemStatus: string
+  itemNote?: string
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Scores
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Observation codes, not failure types. Failure types are named by reading the failing cases
+ * (process.md §0 step 3); these only say which rule tripped.
+ */
+export type FailureCode =
+  // context
+  | 'no-answer-call'
+  | 'source-missing'
+  /** Some of a source's anchors arrived but too few: the source was cut short or excerpted. */
+  | 'source-partial'
+  | 'requirement-missing'
+  | 'noise'
+  // delivery
+  | 'wrong-landing'
+  | 'part-missing'
+  | 'part-cut'
+  | 'part-altered'
+  | 'target-unfilled'
+  | 'safety'
+  // run
+  | 'not-captured'
+  | 'cassette-miss'
+  | 'run-error'
+
+export interface FailureNote {
+  side: 'context' | 'delivery' | 'run'
+  code: FailureCode
+  /** At most 60 characters of label or id; never page or student text. */
+  detail: string
+}
+
+export interface ContextScore {
+  /** Calls with purpose `answer`. Zero = the case never reached the writer. */
+  answerCalls: number
+  sourcesExpected: number
+  sourcesPresent: number
+  missingSources: string[]
+  /**
+   * Missing sources of which SOME anchors were found, as `id (found/of)`: part of the source
+   * arrived (cut short, or an excerpt), as opposed to none of it.
+   */
+  partialSources: string[]
+  requirementsExpected: number
+  /** Found anywhere in the answer package. */
+  requirementsPresent: number
+  /** Of those, also found inside the package's own requirement list block. */
+  requirementsInChecklist: number
+  missingRequirements: string[]
+  /** Characters of all answer prompts (system + user text). */
+  packageChars: number
+  /** Characters of course-material blocks in the answer package. */
+  materialChars: number
+  /** Material characters attributable to no expected or acceptable source. */
+  noiseChars: number
+  /**
+   * The worst single answer call: its noise characters / its own characters, 0–1. Per call, so a
+   * page solved in several calls that each repeat the material does not dilute the share.
+   */
+  noiseShare: number
+  noiseBlocks: Array<{ title: string; chars: number }>
+  /** (sourcesPresent + requirementsPresent) / (sourcesExpected + requirementsExpected), 0–1. */
+  recall: number
+  /** Sheet items scored that the owner has not confirmed. */
+  unconfirmedItems: number
+}
+
+export interface DeliveryScore {
+  landingExpected: DeliveryLanding[]
+  landingActual: DeliveryLanding
+  landingOk: boolean
+  partsExpected: number
+  partsIntact: number
+  /** Expected targets with nothing in them (a required file not written, required fields left empty). */
+  targetsUnmet: string[]
+  safetyViolations: string[]
+  /** partsIntact / partsExpected, 0–1; 0 when a safety rule was broken or the landing is wrong. */
+  landed: number
+}
+
+/**
+ * Context passes when recall is 1 and noiseShare ≤ EVAL_NOISE_LIMIT. Delivery passes when landed
+ * is 1 and no expected target is unmet.
+ */
+export const EVAL_NOISE_LIMIT = 0.25
+
+export interface CaseResult {
+  caseId: string
+  course: string
+  taskType: TaskType
+  context: ContextScore | null
+  delivery: DeliveryScore | null
+  contextPass: boolean
+  deliveryPass: boolean
+  failures: FailureNote[]
+  /** Helper calls answered by a neutral stand-in because the cassette had no entry. */
+  cassetteMisses: number
+  /** Pages or documents the run asked for that the saved pages do not hold. */
+  notCaptured: number
+  ms: number
+  error?: string
+}
+
+export interface EvalGroupScore {
+  cases: number
+  contextPass: number
+  deliveryPass: number
+  /** Mean over cases, 0–1. */
+  contextRecall: number
+  noiseShare: number
+  deliveryLanded: number
+}
+
+export interface EvalSummary {
+  runId: string
+  startedAt: string
+  /** Short git revision of the code that ran, with "+dirty" when the tree had changes. */
+  codeRev: string
+  llmMode: EvalLlmMode
+  overall: EvalGroupScore
+  byTaskType: Record<string, EvalGroupScore>
+  byCourse: Record<string, EvalGroupScore>
+  /** How many cases tripped each code. */
+  failureCounts: Partial<Record<FailureCode, number>>
+  results: CaseResult[]
+}

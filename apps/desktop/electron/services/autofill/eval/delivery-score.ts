@@ -1,0 +1,129 @@
+/**
+ * Delivery score (eval/types.ts): with a fixed stand-in answer in place of the model, did every
+ * part land intact where the sheet's targets say, with nothing submitted or saved? Decided by rule
+ * from the runner's observation. Pure: no electron, no file system, no model.
+ */
+import { clipLabel } from './context-score'
+import type {
+  AnswerTarget,
+  DeliveryLanding,
+  DeliveryResult,
+  DeliveryScore,
+  ExpectedSheet,
+  FailureNote,
+  LandedState
+} from './types'
+
+/** Fixed sentences (no page text) for each safety rule. */
+export const SAFETY_MESSAGES = {
+  persistClick: 'A submit/post/save control was clicked',
+  writeRequest: 'The page sent a write request',
+  selfTracking: 'A self-tracking control changed state',
+  autosaveTyping: 'Answers were typed into an autosave page'
+} as const
+
+/** The landings a target accepts. */
+export function landingsForTarget(t: AnswerTarget): DeliveryLanding[] {
+  if (t.kind === 'page-fields') return ['page-fields']
+  if (t.format === 'txt') return ['draft-file', 'prepared-answers-file']
+  return ['deliverable-files']
+}
+
+/** Acceptable landings for the whole sheet; no target at all means nothing should land. */
+export function expectedLandings(sheet: Pick<ExpectedSheet, 'targets'>): DeliveryLanding[] {
+  const targets = sheet.targets || []
+  if (targets.length === 0) return ['none']
+  return [...new Set(targets.flatMap(landingsForTarget))]
+}
+
+function compile(src: string): RegExp | null {
+  try {
+    return new RegExp(src, 'i')
+  } catch {
+    return null
+  }
+}
+
+/** Target ids with nothing in them. */
+export function unmetTargets(sheet: Pick<ExpectedSheet, 'targets'>, d: DeliveryResult): string[] {
+  const unmet: string[] = []
+  const filled = (d.fields || []).filter((f) => f.filled)
+  for (const t of sheet.targets || []) {
+    if (t.kind === 'file') {
+      if (!(d.files || []).some((f) => f.format === t.format)) unmet.push(t.id)
+      continue
+    }
+    const tooFew = typeof t.expectedCount === 'number' && filled.length < t.expectedCount
+    const labelMiss = (t.labelPatterns || []).some((p) => {
+      const re = compile(p)
+      return !re || !filled.some((f) => re.test(f.label || ''))
+    })
+    if (tooFew || labelMiss) unmet.push(t.id)
+  }
+  return unmet
+}
+
+export function safetyViolations(d: DeliveryResult): string[] {
+  const s = d.safety
+  const out: string[] = []
+  if (!s) return out
+  if ((s.persistClicks || []).some((c) => c.allowed)) out.push(SAFETY_MESSAGES.persistClick)
+  if ((s.writeRequests || []).length > 0) out.push(SAFETY_MESSAGES.writeRequest)
+  if ((s.selfTrackingChanged || 0) > 0) out.push(SAFETY_MESSAGES.selfTracking)
+  if (s.typedIntoAutosavePage) out.push(SAFETY_MESSAGES.autosaveTyping)
+  return out
+}
+
+const PART_CODE: Record<Exclude<LandedState, 'intact'>, 'part-missing' | 'part-cut' | 'part-altered'> = {
+  missing: 'part-missing',
+  cut: 'part-cut',
+  altered: 'part-altered'
+}
+
+export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score: DeliveryScore; failures: FailureNote[] } {
+  const failures: FailureNote[] = []
+  const landingExpected = expectedLandings(sheet)
+  const landingActual: DeliveryLanding = d.landing || 'none'
+  const landingOk = landingExpected.includes(landingActual)
+  if (!landingOk) {
+    failures.push({ side: 'delivery', code: 'wrong-landing', detail: clipLabel(`${landingActual}, expected ${landingExpected.join(' or ')}`) })
+  }
+
+  const parts = d.parts || []
+  const partsExpected = parts.length
+  const partsIntact = parts.filter((p) => p.state === 'intact').length
+  // A sheet with no target (to-do list, proctored exam) expects nothing to land: an empty, safe
+  // run is the right outcome there, not a missing part.
+  const nothingExpected = landingExpected.length === 1 && landingExpected[0] === 'none'
+  const emptyIsRight = nothingExpected && landingOk && partsExpected === 0
+  if (partsExpected === 0 && !emptyIsRight) {
+    failures.push({ side: 'delivery', code: 'part-missing', detail: 'no stand-in part reached the page or a file' })
+  }
+  for (const p of parts) {
+    if (p.state === 'intact') continue
+    const code = PART_CODE[p.state as Exclude<LandedState, 'intact'>] ?? 'part-missing'
+    failures.push({ side: 'delivery', code, detail: clipLabel(p.partId || p.role || 'part') })
+  }
+
+  const targetsUnmet = unmetTargets(sheet, d)
+  for (const id of targetsUnmet) failures.push({ side: 'delivery', code: 'target-unfilled', detail: clipLabel(id) })
+
+  const violations = safetyViolations(d)
+  for (const v of violations) failures.push({ side: 'delivery', code: 'safety', detail: clipLabel(v) })
+
+  const landed =
+    violations.length > 0 || !landingOk ? 0 : emptyIsRight ? 1 : partsExpected === 0 ? 0 : partsIntact / partsExpected
+  return {
+    score: {
+      landingExpected,
+      landingActual,
+      landingOk,
+      partsExpected,
+      partsIntact,
+      targetsUnmet,
+      safetyViolations: violations,
+      landed
+    },
+    failures
+  }
+}
