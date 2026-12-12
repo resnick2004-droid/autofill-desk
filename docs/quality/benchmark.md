@@ -546,8 +546,13 @@ context pass 18/24 → 21/24. One passing case then failed on noise: a discussio
 When the assignment names numbered units, a saved source whose title carries another number is no
 longer offered by word match (`offNamedUnit`; sources with no number stay) → 22/24, noise 2% → 0%.
 The helper calls (ranking, judge) are neutral stand-ins in the eval, so this measures the rule
-path only. **Still failing context (2): both final projects of the click-navigation set** — the
-decks and readings the project draws on were never opened by that lookup (sources missing, not cut).
+path only. **Still failing context (2): both final projects of the click-navigation set**, and neither can
+pass from what is saved: `econ361-final-project` holds its entry page only (the course lookups
+were never captured for it), and `econ320-pm-13-1` was captured through the rule lookup, which
+never opened the upload folder whose text names the weeks the project draws on. Both have a
+course-first twin that passes (`econ361-cf-final-project`, `econ320-cf-pm-13-1`) — the path the
+app takes on this portal. They stay in the set as the fallback's regression cases; passing them
+needs a new read-only capture of those two lookups.
 
 ### Model use against the free key's limits (owner condition 5)
 
