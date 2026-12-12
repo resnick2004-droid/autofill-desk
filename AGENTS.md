@@ -324,8 +324,11 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
 - `electron-vite dev` does **not** reload the main process on edits: restart the app after changing
   anything under `apps/desktop/electron/`, and confirm its start time is after your edit.
 - Code that runs inside a web page lives in `apps/desktop/page-scripts/src/` (TypeScript, compiled to
-  `browser/page-bundle.generated.ts`, never edited by hand); a script not yet moved is still a string
-  in its module. No new string scripts: add an entry to the package (ARCHITECTURE.md "Page scripts").
+  `browser/page-bundle.generated.ts`, never edited by hand); only one-line reads (an address, a ready state) are
+  still strings. No new string scripts: add an entry to the package (ARCHITECTURE.md "Page scripts").
+- A saved click in a capture is found by the compiled script's name and arguments, never by its
+  text (`actIdentity`, `bench/course-capture.ts`). Unit checks and the synthetic set cannot see a
+  stale capture: only the whole eval can, so a builder's "gate green" is never the last word.
 - Browser control on macOS is AppleScript (`execute javascript` in Chrome tabs). Scripts must be a
   single expression returning a string; results travel through `osascript` (32 MB buffer, 15 s timeout).
 - Dev harness (dev builds only) on `http://127.0.0.1:17923` — see docs/live-testing.md.

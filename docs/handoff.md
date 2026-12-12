@@ -210,8 +210,12 @@ invented pages only: the 78 saved real pages hold no such answer widget, only ch
 roles, and a check before merging found two pieces of it wrongly read — fixed by structure (a
 link stays a link, a lone toggle is not an answer, command bars, read-only display boxes); the
 writer presses Enter only in an open combobox and a multi-line textbox (decisions.md, top entry).
-**Next unblocked work:** the last small string scripts (`browser/step-submit.ts`, the standalone
-frame scan, eval and bench probes) into the page-script package.
+**Page scripts, step 3 merged 2026-12-12** (`3e23bbe`, `4164069` picked): every string script but
+the one-line reads is in the compiled package (28 new entries; 5,425 parity runs identical). The
+merge first dropped the whole eval to 17/24 with every other check green: saved clicks were keyed
+by the script's text. Now keyed by script name and arguments; the private capture got the new
+keys beside the old (decisions.md). **The working list is now docs/product/polish-plan.md**
+(approved by the owner 2026-12-12).
 **Update 2026-12-12 (earlier): context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier

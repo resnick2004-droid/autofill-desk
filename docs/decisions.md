@@ -4,6 +4,59 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — A saved click is named by what it does, not by the script's text (design record, A6 step 3)
+
+Step 3 of the page-script move (every remaining string script but the one-line reads into the
+compiled package; 28 entries; the builder's parity suite ran 5,425 comparisons, all identical)
+passed the unit suite, the synthetic eval and the transport self-test, and then took the whole eval
+from 22 to 17 of 24 context (sources 105 → 96 of 113). Cause: the click-navigation captures key a
+saved click by a hash of the script that made it, and the move changed that text; replays missed
+every click. Nothing in the product was wrong.
+
+- **Fix:** `actIdentity` (`bench/course-capture.ts`) names a call of a compiled page script by the
+  script's name and its arguments (`PAGE_IN_PAGE_NAV_CLICK.run({"want":"week 3"})`); recompiling
+  the bundle no longer touches the key. A script outside the package is still named by its text.
+- **The private capture:** the new keys were added beside the old ones, 15 by replaying the whole
+  eval once with the old builders at hand (every click the eval makes), 11 more by matching old
+  keys against the saved pages' own entries. 25 old keys belong to paths no current replay takes
+  and stay as they were. A copy of the index from before is kept next to it.
+- **After:** whole eval 22/24 context, 24/24 delivery plain and messy, sources 105/113, requirement
+  lines 219/221 — the numbers from before the move.
+- **Lesson (now in AGENTS.md):** only the whole eval sees a stale capture; a builder's gate without
+  it is not the last word. The builder also listed what the move carried over unchanged and
+  breaks the universal rule: two portal-specific selectors and share-host names in the fallback
+  page reader, and English word lists (busy text, sign-out labels, the voice page). Plan task B8.
+
+## 2026-12-12 — The polished-product plan is approved; the Stealth tab stays (owner)
+
+The owner approved [product/polish-plan.md](product/polish-plan.md) and asked for it to be worked
+through independently, without a self-pacing loop: "I approve anything you suggest as long as it
+doesnt involve submitting my assignmnets, or making pamyents." The plan had proposed removing the
+Stealth tab; the owner keeps it and plans similar features. Those are the owner's to build: agents
+leave the tab as it is and do not work on it or on features like it ("Scope for agent work" in
+AGENTS.md is unchanged). Navigation stays at four tabs (Today · Stealth · My Voice · Settings).
+
+## 2026-12-12 — Course material through the app's own browser equals the offline eval on three courses (A4 parity, part)
+
+Read-only on the real portal, owner signed in once in the app's own browser; the sign-in card read
+"signed in" and held across three restarts. Tool: `POST /bench/course-first` (docs/live-testing.md),
+which runs the build's own `gatherCourseFirst` per assignment with no model call.
+
+- **ECON 320, 3 of 3 cases:** the same sources and characters as the offline eval (33 / 31 / 33
+  sources; 144,153 / 143,201 / 144,153 characters).
+- **ECON 321, 3 of 3:** the course tree read (46 nodes). No package: the item pages are on a
+  homework tool's site and the check never opens those (opening can start an attempt).
+- **ECON/WGSS 361, 8 of 8:** the final project identical (18 of 18 sources, 313,495 characters);
+  the other seven carry the same course files and differ only in outside pages (boards, videos,
+  articles): mostly more text live, two boards somewhat less, two pages unreadable before now read.
+- **Time:** 4–65 s per case, except the whole-course final project on its first read: 995 s, nearly
+  all of it text recognition of scanned readings, run in the app's main process with nothing on
+  screen to say so. Recorded as product work: recognition off the main thread, results kept
+  between runs, progress the student can see (principle 11, docs/product/polish-plan.md B3 and C5).
+- **Not done yet (on hold until the owner says continue):** ANTH 335 (two cases), the
+  click-navigation fallback through the app's browser (needs a capture folder that does not
+  overwrite the eval's saved pages), a Daily Sweep and one Review First run through it.
+
 ## 2026-12-12 — Which portals have to work: the four that hold about 95% of institutions (owner)
 
 The owner gave the market the product has to cover (the owner's figures, not checked here):

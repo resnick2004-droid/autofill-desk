@@ -1,7 +1,8 @@
-# Plan for a polished product — for the owner's approval
+# Plan for a polished product
 
-Status: **proposed 2026-12-12, not approved yet.** Nothing in parts B–G starts until the owner
-approves. Tasks are numbered so single ones can be struck, moved or changed.
+Status: **approved by the owner 2026-12-12**, with one change: the Stealth tab stays in the product
+(section 5). Agents work through the list without stopping to ask; the two hard limits hold
+(nothing from the real portal is submitted, nothing is paid for).
 
 Order asked for by the owner: D2L Brightspace fully working first, then Canvas, then Blackboard
 (Moodle and outside tools after). The interface and workflow redesign is new in this plan.
@@ -25,7 +26,6 @@ Taken from the app's own screens on 2026-12-12 (Workspace, Stealth, My Voice, Se
 | 7 | **Settings is one long page of about 20 controls with equal weight.** Some controls exist twice (the status bar switch is in the sidebar and in Settings). | Settings |
 | 8 | **Visually heavy.** Every group is a bordered card of the same weight, three different tab styles, large type, so one screen holds very little. Nothing tells the eye what matters most. | Whole app |
 | 9 | **No clear end of a task.** After a run there is no single place that says what was filled, where the file is, which sources were used and what is left for the student. | Workspace |
-| 10 | **The Stealth tab.** It disguises the app as a browser bookmark, reads the screen and shows answers inside the disguise. See decision D2 below. | Stealth, Settings |
 
 ## 2. What well-made apps and design guidelines do
 
@@ -68,7 +68,7 @@ Each point is followed by how it applies here. Sources are listed at the end.
   → writing → filling → ready for you), the current document and page, time so far, why a step is
   slow, a Stop button. When done: what was filled, the file, the sources used, what is left for
   the student.
-- **Classes.** Each class, what the app has saved from it, when it was read.
+- **Classes** (a view inside Today). Each class, what the app has saved from it, when it was read.
 - **Settings in four groups:** School and sign-in · How far the app goes (Prepare Only / Review
   First / Fill and Submit) · Writing (voice, style) · Advanced (closed by default).
 - **Status bar on by default,** always saying course, task, step and how much is left.
@@ -98,6 +98,7 @@ Live steps are read-only or Review First. Nothing is submitted. No quiz attempt 
 | B5 | Outside tools reached from D2L (homework platform, video boards) with a safe way to test: saved pages and the publishers' sample material, never an attempt on the real account. | Each tool has eval cases and a rule for what the app does there. | M |
 | B6 | The two eval cases that still fail on context (22 of 24 today). | 24 of 24, or the gap is written down and accepted by the owner. | M |
 | B7 | Modes as real gates: Prepare Only, Review First, Fill and Submit drive what the app may click (the safety floor stays). | Each mode behaves as named on the mock portals and saved pages. | M |
+| B8 | Take the last site-specific pieces out of the generic page reader (two portal-specific selectors, a few English word lists found during the script move) and replace them with structure. | The generic path names no site; the whole eval does not drop. | M |
 
 ### Part C — Interface and workflow redesign
 
@@ -106,7 +107,7 @@ Can run beside Part B: it needs no portal. The order below is the build order.
 | # | Task | Done when | Size |
 |---|---|---|---|
 | C1 | Design foundations: one set of spacings, type sizes, colours and button levels; one style each for tabs, lists, chips and cards; light and dark. | Every screen uses only these; no one-off styles left. | M |
-| C2 | One vocabulary and one navigation: Today · Classes · My Voice · Settings. Duplicate buttons and switches removed. | Each action has one name and one place. | S |
+| C2 | One vocabulary and one navigation: Today · Stealth · My Voice · Settings, with Classes as a view inside Today. Duplicate buttons and switches removed. | Each action has one name and one place. | S |
 | C3 | First-run setup in three steps (section 3). The engine key field leaves the student's view. | A new install reaches a real checklist without opening Settings. | M |
 | C4 | Today screen: grouped list, one main action, truthful empty and error states. | A student can say what is due and what the app will do with each item at a glance. | M |
 | C5 | Live progress (principle 11). The harness reports course, task, step, item N of M and the reason for a slow step; the task view and status bar show it; the status bar is on by default. | At any moment of a run the screen answers: what is it doing, how far along, why is it slow. No "Working…" longer than ten seconds. | L |
@@ -114,7 +115,6 @@ Can run beside Part B: it needs no portal. The order below is the build order.
 | C7 | Mode control: one clear choice of how far the app goes, with a per-task override; a plain confirmation at Submit. | The student always knows whether anything will be sent. | S |
 | C8 | Settings in four groups with Advanced closed; plain wording throughout. | No internal term on any default screen. | S |
 | C9 | Problem states with one next step each: signed out, paused for a rate limit, a page that could not be read, a question the app needs from the student. | Each state reads in one sentence and offers one button. | M |
-| C10 | Stealth tab removed from the product (decision D2). | The tab, its settings and shortcuts are gone from the student's view. | S |
 | C11 | First-time-user check: the owner and two or three friends each install and do five set tasks with no help; note where they stop or ask. Keyboard use and text contrast checked. | Everyone reaches a checklist and starts a task unaided; what they tripped on is fixed. | M |
 
 ### Part D — Prove the quality
@@ -150,17 +150,18 @@ Can run beside Part B: it needs no portal. The order below is the build order.
 
 ---
 
-## 5. Decisions for the owner
+## 5. Decisions taken (owner, 2026-12-12)
 
-- **D1 — Approve this plan and its order** (A → B and C side by side → D → E → F → G), or mark
-  changes by task number.
-- **D2 — Remove the Stealth tab.** Its purpose is to hide the app from someone watching the
-  screen. The project's own scope rule (AGENTS.md, "Scope for agent work") puts features that
-  conceal use from proctors or instructors out of scope, so agents will not extend or polish it
-  whatever is decided. Removing it also frees the fourth tab for Classes. Recommended: remove.
-- **D3 — Navigation becomes Today · Classes · My Voice · Settings.** This keeps the four-tab rule.
-- Later, when reached: the Canvas test bed (E1), the paid quality check (D-1), a named item for
-  the submit test (D-2), signing certificates (G2).
+- **The plan and its order are approved** (A → B and C side by side → D → E → F → G). The owner
+  approves what agents suggest along the way, short of the two hard limits.
+- **The Stealth tab stays in the product**, and the owner plans more features of that kind. They
+  are the owner's to build: agents leave the tab, its settings and its shortcuts as they are and
+  do not extend, polish or add to them (AGENTS.md, "Scope for agent work", unchanged).
+- **Navigation stays at four tabs:** Today · Stealth · My Voice · Settings; Classes is a view
+  inside Today.
+- Still the owner's, when reached: the four sample sheets (A3), the friends test (C11), the paid
+  quality check (D-1), a named item for the submit test (D-2), the Canvas test bed (E1), signing
+  certificates (G2), and signing in again if the portal session ends.
 
 ## Sources
 
