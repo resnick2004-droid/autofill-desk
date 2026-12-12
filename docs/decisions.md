@@ -4,6 +4,23 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — A long step is fine if the student can see what is happening (owner)
+
+The owner watched a read-only check through the app's own browser. One whole-course task (a final
+project) took 995 seconds on a first read, almost all of it local text recognition of scanned
+readings; the other seven tasks of that course took 4 to 65 seconds. The owner's words: the time is
+fine, "we just need UI design to justify it", and "I was essentially clueless on what was
+happening the whole time. A user should be completely in tune throughout the whole process so if
+they want to know what is happening they can visualise what is happening."
+
+Requirement (added to AGENTS.md principle 11): at any moment the student can see what the app is
+doing in terms they can picture — course and task, the step, the document being read, how much is
+done and left, and why it takes time. A generic "working" for minutes is a defect. To schedule:
+progress from the course-first reads and the scan reader to the status bar (document n of m, page
+n of m), and a view of the run the student can open. Also seen in the same check, not yet
+confirmed on screen: text recognition runs in the app's main process and may make the app
+unresponsive while it works.
+
 ## 2026-12-12 — Custom (ARIA) widgets are answer fields; what the saved real pages showed before the merge (design record, A6)
 
 No owner decision. A builder made the capability (`a645519`, picked as `c413b94`): a question

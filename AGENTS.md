@@ -100,6 +100,12 @@ the student's choice, set in the UI (principle 7).
 11. **Always-visible status.** The status bar always shows what's happening (scanning, working,
     answering, paused for rate limit, failed, needs review). Only the status bar is always-on-top; its
     X toggles it, never quits the app.
+    *Added 2026-12-12 (owner):* a step may take long (reading a course's scanned readings took 17
+    minutes on a first whole-course task) **as long as the UI justifies it**. The student must never
+    be left guessing: at any moment they can see what the app is doing in terms they can picture —
+    which course and task, which step (reading the course, reading this document, page N of M,
+    writing, filling), how much is done and how much is left — and why it is taking time.
+    "Working…" for minutes is a defect.
 
 ## Engineering rules (owner, 2026-12-11, after an outside audit)
 
