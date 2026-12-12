@@ -505,7 +505,7 @@ export class AutoFillController {
     return getActiveBrowserTransport()
   }
 
-  /** Persists and applies the `browserTransport` setting (Settings → General, or the dev harness). */
+  /** Persists and applies the `browserTransport` setting (Settings → Advanced, or the dev harness). */
   setBrowserTransport(next: BrowserTransport): BrowserTransport {
     const before = getActiveBrowserTransport()
     const saved = this.store.update({ browserTransport: next }).browserTransport
@@ -2395,7 +2395,7 @@ export class AutoFillController {
       return {
         ok: false,
         state: this.getState(),
-        error: 'Add an API key under Settings → General first to generate your Voice Blueprint.'
+        error: 'Add an API key under Settings → Advanced first to generate your Voice Blueprint.'
       }
     }
     const settings = this.store.getSettings()
@@ -2424,7 +2424,7 @@ export class AutoFillController {
     if (!apiKey) {
       return {
         ok: false,
-        error: 'Add an API key under Settings → General first to preview your writing voice.'
+        error: 'Add an API key under Settings → Advanced first to preview your writing voice.'
       }
     }
     const settings = this.store.getSettings()
@@ -2481,7 +2481,7 @@ export class AutoFillController {
     if (!apiKey) {
       return {
         ok: false,
-        error: 'Add an API key under Settings → General first to refine deliverables.'
+        error: 'Add an API key under Settings → Advanced first to refine deliverables.'
       }
     }
     const settings = this.store.getSettings()
@@ -2779,8 +2779,8 @@ export class AutoFillController {
     this.broadcastMission()
     this.emitOverlay(
       this.missionPaused ? 'stopped' : 'solving',
-      this.missionPaused ? 'Autopilot paused' : 'Resuming Autopilot…',
-      this.missionPaused ? 'Click Resume in AutoFill Studio to continue' : this.mission.portalTitle,
+      this.missionPaused ? 'Paused' : 'Resuming…',
+      this.missionPaused ? 'Click Resume in AutoFill Desk to continue' : this.mission.portalTitle,
       0,
       0,
       !this.missionPaused
@@ -3576,7 +3576,7 @@ export class AutoFillController {
         workLabel: this.getHostname(firstCap.scout.url) || 'External Login',
         enabled: true,
         needsSignIn: true,
-        notes: 'Sign in once on this site in Chrome/Safari so Daily Sweep can read assignments.'
+        notes: 'Sign in once on this site in Chrome/Safari so the app can read your assignments.'
       })
       return { tabTarget: activeTarget, entry, plan: null }
     }
@@ -3743,7 +3743,7 @@ export class AutoFillController {
         workLabel: extLabel,
         enabled: true,
         notes: extRes.loginNeeded
-          ? `Sign in once on ${extLabel} in Chrome/Safari — Daily Sweep will read it automatically.`
+          ? `Sign in once on ${extLabel} in Chrome/Safari — the app will read it the next time it checks for new work.`
           : extRes.fromOpenTab
             ? `Synced directly from your open ${extLabel} tab.`
             : analysis.notes,
@@ -4061,7 +4061,7 @@ export class AutoFillController {
       this.emitOverlay(
         'done',
         `Found ${candidates.filter((c) => c.selected).length} active class(es)`,
-        'Confirm your classes in AutoFill Studio',
+        'Confirm your classes in AutoFill Desk',
         1,
         1,
         false,
@@ -4114,7 +4114,7 @@ export class AutoFillController {
       this.emitHud('Mapping classes…', 'working')
       this.emitOverlay(
         'reading',
-        'Map My Classes · Scanning dashboard',
+        'Setting up your classes · Reading your portal’s home page',
         'Checking where each active class hosts its homework',
         0,
         0,
@@ -4153,7 +4153,7 @@ export class AutoFillController {
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `Map My Classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `Setting up your classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -4300,7 +4300,7 @@ export class AutoFillController {
       }
 
       // The course-data items of every class its data answers for, annotated by one call
-      const mapDuePlan = run.signal.aborted ? null : await this.courseDuePlanFor(mapDue, combined, apiKey, settings.model, run.signal, 'Map My Classes')
+      const mapDuePlan = run.signal.aborted ? null : await this.courseDuePlanFor(mapDue, combined, apiKey, settings.model, run.signal, 'Setting up your classes')
       if (mapDuePlan) {
         combined = mergeMissionPlans(combined, mapDuePlan)
         this.mission = { ...combined, status: 'scanning', silentCourses: [] }
@@ -4396,7 +4396,7 @@ export class AutoFillController {
       this.emitOverlay(
         'done',
         `Mapped ${mappedCount} class${mappedCount === 1 ? '' : 'es'} · ${taskCount} task${taskCount === 1 ? '' : 's'}`,
-        'Review your Course Map & organized queue in AutoFill Studio',
+        'Your classes and what is due are on Today',
         maxCourses || 1,
         maxCourses || 1,
         false,
@@ -4434,7 +4434,7 @@ export class AutoFillController {
     }
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Settings → General first.' }
+      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Settings → Advanced first.' }
     }
 
     const existing = input.courseId
@@ -4560,7 +4560,7 @@ export class AutoFillController {
     }
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → General first.' }
+      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → Advanced first.' }
     }
 
     const settings = this.store.getSettings()
@@ -4571,16 +4571,16 @@ export class AutoFillController {
 
     try {
       this.setStatus('capturing')
-      this.emitHud('Daily Sweep…', 'working')
+      this.emitHud('Checking for new work…', 'working')
       this.position.startSweep()
-      this.emitOverlay('reading', 'Daily Sweep · Reading your portal’s home page', 'Finding what is due in your classes', 0, 1, true, undefined, undefined, {
+      this.emitOverlay('reading', 'Checking for new work · Reading your portal’s home page', 'Finding what is due in your classes', 0, 1, true, undefined, undefined, {
         step: 'finding-work',
         item: 'Your portal’s home page'
       })
 
       const savedHomeUrl = settings.portalHomeUrl
       // App-browser mode: start from the app's own tab on the portal (or a new one, not shown)
-      const appStart = await this.appBrowserStart(run.signal, 'Daily Sweep')
+      const appStart = await this.appBrowserStart(run.signal, 'Checking for new work')
       if (appStart && 'error' in appStart) return { ok: false, mission: this.mission, error: appStart.error }
       let captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
       if (!captured && !appStart && savedHomeUrl && !run.signal.aborted) {
@@ -4655,7 +4655,7 @@ export class AutoFillController {
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -4713,7 +4713,7 @@ export class AutoFillController {
         if (run.signal.aborted) break
         this.emitOverlay(
           'reading',
-          'Daily Sweep · Reading what your classes list as due',
+          'Checking for new work · Reading what your classes list as due',
           `${c.name} · class ${n + 1} of ${dataClasses.length}`,
           n,
           dataClasses.length,
@@ -4727,7 +4727,7 @@ export class AutoFillController {
         dueClasses.push(due)
         if (due.served) dueServed.set(c.id, due)
       }
-      const duePlan = await this.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Daily Sweep')
+      const duePlan = await this.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Checking for new work')
       if (duePlan) combined = mergeMissionPlans(combined, duePlan)
 
       // A class its course data answers for is done: its course page is not a stop (an outside tool
@@ -4758,7 +4758,7 @@ export class AutoFillController {
         this.emitHud(`Sweep ${i + 2}/${totalSteps}`, 'working')
         this.emitOverlay(
           'reading',
-          `Daily Sweep · ${i + 2} of ${totalSteps}`,
+          `Checking for new work · ${i + 2} of ${totalSteps}`,
           dest.courseName ? `Finding what is due in ${dest.courseName}` : `Checking ${dest.label}…`,
           i + 1,
           totalSteps,
@@ -4790,7 +4790,7 @@ export class AutoFillController {
             model: settings.model,
             pacingMode: combined.pacingMode,
             signal: run.signal,
-            progressLabel: `Daily Sweep (${i + 2}/${totalSteps})`
+            progressLabel: `Checking for new work (${i + 2}/${totalSteps})`
           })
           activeTab = extRes.baseTab
 
@@ -4816,7 +4816,7 @@ export class AutoFillController {
               model: settings.model,
               pacingMode: combined.pacingMode,
               signal: run.signal,
-              progressLabel: `Daily Sweep (${i + 2}/${totalSteps})`
+              progressLabel: `Checking for new work (${i + 2}/${totalSteps})`
             })
             activeTab = extRes.baseTab
           }
@@ -4833,7 +4833,7 @@ export class AutoFillController {
               model: settings.model,
               pacingMode: combined.pacingMode,
               signal: run.signal,
-              progressLabel: `Daily Sweep (${i + 2}/${totalSteps})`
+              progressLabel: `Checking for new work (${i + 2}/${totalSteps})`
             })
             activeTab = extRes.baseTab
             if (extRes.loadFailed && !extRes.loginNeeded && !run.signal.aborted) {
@@ -4912,7 +4912,7 @@ export class AutoFillController {
             signal: run.signal,
             onRateLimitWait: (sec) => {
               this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-              this.emitPause(sec, `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
+              this.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
             }
           })
         }
@@ -4970,8 +4970,8 @@ export class AutoFillController {
       this.emitHud(`Sweep (${taskCount})`, 'success', 3500)
       this.emitOverlay(
         'done',
-        `Daily Sweep ready · ${taskCount} task${taskCount === 1 ? '' : 's'}`,
-        `Checked ${totalSteps} mapped location${totalSteps === 1 ? '' : 's'}`,
+        `Checked · ${taskCount} task${taskCount === 1 ? '' : 's'} to do`,
+        'Your list is on Today',
         totalSteps,
         totalSteps,
         false,
@@ -4981,7 +4981,7 @@ export class AutoFillController {
       return { ok: true, mission: combined }
     } catch (error) {
       if (run.signal.aborted) {
-        return { ok: false, mission: this.mission, error: 'Daily Sweep stopped.' }
+        return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
       }
       const errMsg = describeError(error, settings.model)
       this.fail(errMsg, shortHudError(error))
@@ -5152,7 +5152,7 @@ export class AutoFillController {
       return {
         ok: false,
         mission: this.mission,
-        error: 'Add an API key under Settings → General first.'
+        error: 'Add an API key under Settings → Advanced first.'
       }
     }
 
@@ -5295,8 +5295,8 @@ export class AutoFillController {
       this.emitHud(`Queue ready (${taskCount})`, 'success', 3500)
       this.emitOverlay(
         'done',
-        `Mission Queue ready · ${taskCount} task${taskCount === 1 ? '' : 's'}`,
-        'Review & approve in AutoFill Studio',
+        `Found ${taskCount} task${taskCount === 1 ? '' : 's'}`,
+        'Your list is on Today',
         taskCount,
         taskCount,
         false,
@@ -5344,7 +5344,7 @@ export class AutoFillController {
     }
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → General first.' }
+      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → Advanced first.' }
     }
 
     const settings = this.store.getSettings()
@@ -5480,7 +5480,7 @@ export class AutoFillController {
       this.emitOverlay(
         'done',
         `Scanned ${sources.length} source${sources.length === 1 ? '' : 's'} · ${taskCount} task(s)`,
-        'Review & approve your unified queue in AutoFill Studio',
+        'Your list is on Today',
         sources.length,
         sources.length,
         false,
@@ -5561,7 +5561,7 @@ export class AutoFillController {
 
     const { key: apiKey } = this.store.getApiKey()
     if (!apiKey) {
-      this.fail('No API key configured — add one under Settings → General.', 'No API key')
+      this.fail('No API key configured — add one under Settings → Advanced.', 'No API key')
       return
     }
 
@@ -7262,8 +7262,8 @@ export class AutoFillController {
           this.emitHud(`Done (${completedTasks}/${totalTasks})`, 'success', 4000)
           this.emitOverlay(
             'done',
-            `Autopilot done · ${completedTasks}/${totalTasks} tasks`,
-            'Review completed tasks & alerts in AutoFill Studio',
+            `Finished · ${completedTasks} of ${totalTasks} tasks`,
+            'See what is ready for you on Today',
             completedTasks,
             totalTasks,
             false,
@@ -7369,7 +7369,7 @@ export class AutoFillController {
     const settings = this.store.getSettings()
 
     if (!apiKey) {
-      this.fail('No API key configured — add one under Settings → General.', 'No API key')
+      this.fail('No API key configured — add one under Settings → Advanced.', 'No API key')
       return
     }
 
@@ -8647,13 +8647,13 @@ function describeError(error: unknown, model: string): string {
   const raw = error instanceof Error ? error.message : String(error)
   const lower = raw.toLowerCase()
   if ((error instanceof Error && error.name === 'TimeoutError') || lower.includes('timed out') || lower.includes('timeout')) {
-    return `${tier} timed out — retry or switch solver profile under Settings → General.`
+    return `${tier} timed out — retry or switch solver profile under Settings → Advanced.`
   }
   if (lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
-    return 'API key was rejected — check your key under Settings → General.'
+    return 'API key was rejected — check your key under Settings → Advanced.'
   }
   if (lower.includes('404') || (lower.includes('model') && lower.includes('not found'))) {
-    return `${tier} isn't available right now — switch solver profile under Settings → General.`
+    return `${tier} isn't available right now — switch solver profile under Settings → Advanced.`
   }
   if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand')) {
     return `${tier} is overloaded right now — wait a moment and try again.`

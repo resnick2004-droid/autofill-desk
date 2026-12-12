@@ -137,7 +137,7 @@ function withLane(item: PortalMissionItem): PortalMissionItem {
     // Never preselect student-only work (proctored / in-person): Run Selected must not touch it
     selected: item.bucket === 'task' && Boolean(item.url) && !studentOnly,
     status: studentOnly && item.bucket === 'task' ? 'flagged' : 'pending',
-    note: studentOnly ? 'Student-only (proctored / in-person) — unchecked by default so Run Selected never touches it.' : undefined
+    note: studentOnly ? 'Student-only (proctored / in-person) — unchecked by default, so the app leaves it alone.' : undefined
   }
 }
 
@@ -532,7 +532,7 @@ export function uncheckedClassAlert(opts: { courseName: string; label: string; u
     bucket: 'action_needed',
     itemType: UNCHECKED_ITEM_TYPE,
     dueLabel: '',
-    summary: `${opts.why[0]?.toUpperCase() ?? ''}${opts.why.slice(1)} (tried twice), so what is due there is not on this list. Run Daily Sweep again to check it.`,
+    summary: `${opts.why[0]?.toUpperCase() ?? ''}${opts.why.slice(1)} (tried twice), so what is due there is not on this list. Check for new work again to check it.`,
     url: opts.url,
     selected: false,
     completionMode: DEFAULT_COMPLETION_MODE,

@@ -6,7 +6,7 @@ const INITIAL: AutoFillOverlayState = {
   visible: false,
   stage: 'idle',
   title: 'AutoFill Desk',
-  detail: 'Ready to fill webpage',
+  detail: 'Ready',
   completed: 0,
   total: 0,
   accent: 'blue',

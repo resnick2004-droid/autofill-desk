@@ -162,7 +162,7 @@ export class AssignmentOverlayManager {
           ...this.state,
           visible: false,
           title: 'AutoFill Desk',
-          detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage',
+          detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready',
           actionLabel: undefined,
           actionPath: undefined
         }
@@ -175,7 +175,7 @@ export class AssignmentOverlayManager {
         ...this.state,
         visible: true,
         title: 'AutoFill Desk',
-        detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage',
+        detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready',
         actionLabel: undefined,
         actionPath: undefined
       }
@@ -223,7 +223,7 @@ export class AssignmentOverlayManager {
           visible: true,
           stage: 'idle',
           title: 'AutoFill Desk',
-          detail: 'Ready to fill webpage',
+          detail: 'Ready',
           completed: 0,
           total: 0,
           running: false,

@@ -322,7 +322,7 @@ app.whenReady().then(() => {
   screen.on('display-removed', clampWindow)
 
   if (config.mode === 'local' && !autofill.getResolvedApiKeys().primary) {
-    console.warn('[HUD] No API key configured yet. Add one in Settings → General before capturing.')
+    console.warn('[HUD] No API key configured yet. Add one in Settings → Advanced before capturing.')
   }
 })
 

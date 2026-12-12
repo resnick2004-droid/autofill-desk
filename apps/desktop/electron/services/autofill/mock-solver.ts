@@ -985,7 +985,7 @@ export async function mockScoutPortalDashboard(params: {
       filledCount: 0,
       totalFields: 0,
       note: isStudentOnly
-        ? 'Student-only (proctored / LockDown exam) — unchecked by default so Run Selected never touches it.'
+        ? 'Student-only (proctored / LockDown exam) — unchecked by default, so the app leaves it alone.'
         : undefined
     })
   }
