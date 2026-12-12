@@ -1,4 +1,12 @@
 import { liveGroundingBrowser, type GroundingBrowser } from './grounding-browser'
+import {
+  PAGE_IN_PAGE_NAV_CLICK,
+  PAGE_IN_PAGE_NAV_ENTRIES,
+  PAGE_MATERIAL_PAGE,
+  PAGE_PDFJS_EXTRACT_POLL,
+  PAGE_PDFJS_EXTRACT_START
+} from '../../browser/page-bundle.generated'
+import { pageScriptCall } from '../../browser/page-script-call'
 import type { BrowserTabTarget } from '../../browser/types'
 import { redactUrlForTrace } from '../../flight-recorder'
 import {
@@ -751,67 +759,12 @@ async function fetchAttachmentInTab(
  * layer instead of re-downloading a multi-MB binary through the browser bridge. Async work stores
  * its result on window.__afPdfExtract; poll it with buildPdfJsExtractPollScript().
  */
-function buildPdfJsExtractStartScript(documentUrl: string): string {
-  return `(function(){
-  var docUrl = ${JSON.stringify(documentUrl)};
-  var MAX_PAGES = 40, MAX_CHARS = 60000;
-  window.__afPdfExtract = { status: 'running', text: '', pages: 0 };
-  var roots = [document];
-  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
-    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
-  }
-  var app = null, lib = null;
-  roots.forEach(function(root){
-    root.querySelectorAll('iframe').forEach(function(fr){
-      try {
-        var w = fr.contentWindow;
-        if (!app && w && w.PDFViewerApplication) app = w.PDFViewerApplication;
-        if (!lib && w && w.pdfjsLib) lib = w.pdfjsLib;
-      } catch (e) {}
-    });
-  });
-  if (!app && window.PDFViewerApplication) app = window.PDFViewerApplication;
-  if (!lib && window.pdfjsLib) lib = window.pdfjsLib;
-  function waitForDoc(tries){
-    return new Promise(function(resolve){
-      (function check(n){
-        if (app && app.pdfDocument) return resolve(app.pdfDocument);
-        if (n <= 0) return resolve(null);
-        setTimeout(function(){ check(n - 1); }, 500);
-      })(tries);
-    });
-  }
-  waitForDoc(app ? 16 : 0).then(function(doc){
-    if (doc) return doc;
-    if (lib && lib.getDocument) return lib.getDocument(docUrl).promise;
-    return null;
-  }).then(function(doc){
-    if (!doc) { window.__afPdfExtract = { status: 'error', error: app || lib ? 'pdf not loaded' : 'no pdf.js viewer', text: '' }; return; }
-    var total = Math.min(doc.numPages || 0, MAX_PAGES);
-    var parts = [];
-    var len = 0;
-    function page(i){
-      if (i > total || len >= MAX_CHARS) {
-        window.__afPdfExtract = { status: 'done', text: parts.join('\\n\\n').slice(0, MAX_CHARS), pages: doc.numPages || 0 };
-        return;
-      }
-      doc.getPage(i).then(function(p){ return p.getTextContent(); }).then(function(tc){
-        var line = (tc.items || []).map(function(it){ return (it.str || '') + (it.hasEOL ? '\\n' : ' '); }).join('');
-        line = line.replace(/[ \\t]+/g, ' ').replace(/\\n\\s*\\n+/g, '\\n').trim();
-        if (line) { parts.push(line); len += line.length; }
-        page(i + 1);
-      }).catch(function(){ page(i + 1); });
-    }
-    page(1);
-  }).catch(function(err){
-    window.__afPdfExtract = { status: 'error', error: String(err && err.message || err).slice(0, 160), text: '' };
-  });
-  return app || lib ? 'started' : 'no-pdfjs';
-})()`
+export function buildPdfJsExtractStartScript(documentUrl: string): string {
+  return pageScriptCall(PAGE_PDFJS_EXTRACT_START, { docUrl: documentUrl })
 }
 
-function buildPdfJsExtractPollScript(): string {
-  return `(function(){ var r = window.__afPdfExtract || { status: 'missing', text: '' }; return JSON.stringify(r); })()`
+export function buildPdfJsExtractPollScript(): string {
+  return pageScriptCall(PAGE_PDFJS_EXTRACT_POLL)
 }
 
 /** Extracts a viewed PDF's text through the page's own pdf.js viewer. Bounded to ~14s. */
@@ -845,149 +798,7 @@ async function extractPdfViaViewer(
 }
 
 export function buildMaterialPageExtractorScript(): string {
-  return `(function(){
-  function cleanMultiline(s){
-    return String(s || '')
-      .replace(/\\u00a0/g, ' ')
-      .replace(/\\r\\n?/g, '\\n')
-      .split('\\n')
-      .map(function(l){ return l.replace(/[ \\t]+/g, ' ').trim(); })
-      .filter(Boolean)
-      .join('\\n');
-  }
-  var hasPassword = !!document.querySelector('input[type="password"]');
-  var transcriptText = '';
-  var transcriptEls = document.querySelectorAll('[class*="transcript" i], [id*="transcript" i], [aria-label*="transcript" i], [data-testid*="transcript" i], [class*="caption-list" i], [class*="captions-panel" i]');
-  for (var i = 0; i < transcriptEls.length; i++) {
-    var txt = cleanMultiline(transcriptEls[i].innerText || transcriptEls[i].textContent || '');
-    if (txt.length > transcriptText.length) transcriptText = txt;
-  }
-
-  var mainEl = document.querySelector('main, [role="main"], article, .user_content, .d2l-htmlblock, #content, .content-body') || document.body;
-  var bodyText = cleanMultiline(mainEl ? (mainEl.innerText || mainEl.textContent || '') : '');
-
-  var downloadHref = '';
-  var dlCandidates = document.querySelectorAll('a[href*="download" i], a[href$=".pdf" i], a[href$=".docx" i], a[href$=".pptx" i], iframe[src*=".pdf" i], embed[src*=".pdf" i]');
-  for (var j = 0; j < dlCandidates.length; j++) {
-    var el = dlCandidates[j];
-    var candidateUrl = el.href || el.src || '';
-    if (candidateUrl && /^https?:\\/\\//i.test(candidateUrl)) {
-      downloadHref = candidateUrl;
-      break;
-    }
-  }
-
-  // LMS Content viewers (D2L/Canvas/Blackboard) commonly wrap the actual reading/rubric in an
-  // <iframe>: capture a same-origin document iframe's src (prefer file types) and/or its rendered
-  // inner text so embedded readings are extracted cleanly.
-  var iframeSrc = '';
-  var iframeText = '';
-  var frames = document.querySelectorAll('iframe[src], iframe');
-  for (var k = 0; k < frames.length; k++) {
-    var fr = frames[k];
-    var src = fr.src || fr.getAttribute('src') || '';
-    if (!iframeSrc && src && /^https?:\\/\\//i.test(src) && /\\.(pdf|docx|pptx|html?|txt)(?:$|[?#])/i.test(src)) {
-      iframeSrc = src;
-    }
-    try {
-      var fdoc = fr.contentDocument;
-      if (fdoc && fdoc.body) {
-        var ftxt = cleanMultiline(fdoc.body.innerText || fdoc.body.textContent || '');
-        if (ftxt.length > iframeText.length) iframeText = ftxt;
-      }
-    } catch (e) { /* cross-origin iframe — not readable, skip */ }
-    if (iframeSrc && iframeText.length > 400) break;
-  }
-
-  // The actual document behind an LMS file viewer. Viewers (pdf.js, D2L/Canvas/Blackboard file
-  // previewers) render a PDF/DOCX/PPTX inside a relative "viewer.html?file=<encoded doc url>" iframe
-  // and/or expose the raw file on a data-location / data-src attribute — resolve it to an absolute
-  // same-origin URL so the file itself can be fetched and parsed instead of the viewer shell.
-  var DOC_EXT = /\\.(pdf|docx?|pptx?|txt|rtf)(?:$|[?#])/i;
-  function absUrl(u, base){
-    try { return new URL(u, base || window.location.href).href; } catch (e) { return ''; }
-  }
-  function fromViewer(u){
-    if (!u) return '';
-    try {
-      var parsed = new URL(u, window.location.href);
-      var f = parsed.searchParams.get('file') || parsed.searchParams.get('url') || parsed.searchParams.get('src');
-      if (f) {
-        var decoded = f;
-        for (var d = 0; d < 2 && /%[0-9a-f]{2}/i.test(decoded) && !DOC_EXT.test(decoded); d++) {
-          try { decoded = decodeURIComponent(decoded); } catch (e2) { break; }
-        }
-        var resolved = absUrl(decoded, parsed.href);
-        if (resolved && DOC_EXT.test(resolved)) return resolved;
-      }
-    } catch (e) {}
-    return '';
-  }
-  var documentUrl = '';
-  var dataEls = document.querySelectorAll('[data-location], [data-src], [data-file-url], [data-url]');
-  for (var m = 0; m < dataEls.length && !documentUrl; m++) {
-    var dl = dataEls[m];
-    var raw = dl.getAttribute('data-location') || dl.getAttribute('data-src') || dl.getAttribute('data-file-url') || dl.getAttribute('data-url') || '';
-    if (raw && DOC_EXT.test(raw)) documentUrl = absUrl(raw);
-  }
-  if (!documentUrl) {
-    var viewers = document.querySelectorAll('iframe, embed, object');
-    for (var n = 0; n < viewers.length && !documentUrl; n++) {
-      var vEl = viewers[n];
-      var vSrc = vEl.getAttribute('src') || vEl.getAttribute('data') || '';
-      documentUrl = fromViewer(vSrc);
-      if (!documentUrl && vSrc && DOC_EXT.test(vSrc.split('?')[0])) documentUrl = absUrl(vSrc);
-      if (!documentUrl) {
-        try { documentUrl = fromViewer(vEl.contentWindow && vEl.contentWindow.location ? vEl.contentWindow.location.href : ''); } catch (e3) {}
-      }
-    }
-  }
-  if (documentUrl && !/^https?:\\/\\//i.test(documentUrl)) documentUrl = '';
-
-  // Linked documents on the page that hold the work's details: cloud share links (Google Docs/
-  // Drive, Dropbox), document files, and links labelled as instructions / guidelines / rubric.
-  var docLinks = [];
-  var seenDoc = {};
-  var DOC_LABEL = /\\b(instructions?|guidelines?|rubric|prompt|assignment\\s+(?:sheet|details|description)|requirements|grading\\s+criteria|project\\s+(?:description|details|overview))\\b/i;
-  var SHARE_HOST = /^https:\\/\\/(?:docs\\.google\\.com\\/(?:document|presentation)|drive\\.google\\.com\\/(?:file|open)|(?:www\\.)?dropbox\\.com\\/(?:s|scl\\/fi)\\/)/i;
-  var linkRoots = [document];
-  for (var lr = 0; lr < linkRoots.length && lr < 60; lr++) {
-    try {
-      linkRoots[lr].querySelectorAll('*').forEach(function(el){
-        if (el.shadowRoot) linkRoots.push(el.shadowRoot);
-        // Lesson content often lives in a same-origin iframe (LMS content viewers)
-        if (el.tagName === 'IFRAME') { try { if (el.contentDocument) linkRoots.push(el.contentDocument); } catch (e5) {} }
-      });
-    } catch (e4) {}
-  }
-  linkRoots.forEach(function(root){
-    root.querySelectorAll('a[href]').forEach(function(a){
-      if (docLinks.length >= 10) return;
-      var href = a.href || '';
-      if (!/^https?:\\/\\//i.test(href) || seenDoc[href]) return;
-      var text = cleanMultiline(a.innerText || a.textContent || a.getAttribute('aria-label') || a.getAttribute('title') || '').replace(/\\n/g, ' ').slice(0, 140);
-      var isShare = SHARE_HOST.test(href);
-      var isFile = DOC_EXT.test(href.split('#')[0]);
-      var isLabelled = DOC_LABEL.test(text) && !/^javascript:/i.test(href);
-      if (!isShare && !isFile && !isLabelled) return;
-      seenDoc[href] = 1;
-      docLinks.push({ text: text, href: href, share: isShare, labelled: isLabelled });
-    });
-  });
-
-  return JSON.stringify({
-    documentUrl: documentUrl,
-    url: window.location.href,
-    title: document.title || '',
-    hasPassword: hasPassword,
-    transcriptText: transcriptText.slice(0, 18000),
-    bodyText: bodyText.slice(0, 18000),
-    downloadHref: downloadHref,
-    iframeSrc: iframeSrc,
-    iframeText: iframeText.slice(0, 18000),
-    docLinks: docLinks
-  });
-})()`
+  return pageScriptCall(PAGE_MATERIAL_PAGE)
 }
 
 interface LinkedDocCandidate {
@@ -1245,74 +1056,11 @@ export interface InPageNavEntry {
  * collapsible folders) render modules this way, so they are invisible to href-based link scouting.
  */
 export function buildInPageNavEntriesScript(): string {
-  return `(function(){
-  function cleanInline(s){ return String(s || '').replace(/\\u00a0/g, ' ').split('\\n')[0].replace(/\\s+/g, ' ').trim(); }
-  function isHidden(el){
-    try { var r = el.getBoundingClientRect(); var cs = getComputedStyle(el);
-      return (r.width === 0 && r.height === 0) || cs.visibility === 'hidden' || cs.display === 'none'; } catch (e) { return false; }
-  }
-  var roots = [document];
-  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
-    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
-  }
-  var SEL = 'a[href^="javascript" i], a[href="#"], a:not([href])[onclick], [role="treeitem"]';
-  var out = []; var seen = {};
-  roots.forEach(function(root){
-    root.querySelectorAll(SEL).forEach(function(el){
-      if (isHidden(el)) return;
-      var text = cleanInline(el.getAttribute('aria-label') && el.getAttribute('role') === 'treeitem' ? el.getAttribute('aria-label') : (el.innerText || el.textContent || ''));
-      if (!text || text.length < 3 || text.length > 140 || seen[text.toLowerCase()]) return;
-      seen[text.toLowerCase()] = 1;
-      var holder = el.closest('li, [role="treeitem"]') || el.parentElement;
-      var cls = holder && typeof holder.className === 'string' ? holder.className : '';
-      // Open entry: aria-selected/current, a "...Selected..." state class on its item (e.g. D2L
-      // "d2l-le-TreeAccordionItem-SelectedRoot"), or a DISPLAYED screen-reader "selected" marker
-      // (trees ship a hidden display:none marker on every item; only the open one shows it).
-      var selected = !!(el.closest('[aria-selected="true"], [aria-current]:not([aria-current="false"])')) ||
-        cls.split(/\\s+/).some(function(c){ return /selected/i.test(c) && !/(?:un|not)-?selected/i.test(c); });
-      if (!selected && holder && holder.tagName === 'LI') {
-        var marks = holder.querySelectorAll('span, div');
-        for (var mi = 0; mi < marks.length && mi < 80; mi++) {
-          var mk = marks[mi];
-          if (mk.children.length !== 0 || mk.closest('li') !== holder) continue;
-          if (String(mk.textContent || '').trim().toLowerCase() !== 'selected') continue;
-          try { if (getComputedStyle(mk).display === 'none') continue; } catch (e) { continue; }
-          selected = true; break;
-        }
-      }
-      var ctx = holder ? String(holder.innerText || holder.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 220) : '';
-      out.push({ text: text, context: ctx, selected: selected });
-    });
-  });
-  return JSON.stringify(out.slice(0, 200));
-})()`
+  return pageScriptCall(PAGE_IN_PAGE_NAV_ENTRIES)
 }
 
 export function buildClickInPageNavEntryScript(entryText: string): string {
-  return `(function(){
-  var want = ${JSON.stringify(entryText.toLowerCase())};
-  function cleanInline(s){ return String(s || '').replace(/\\u00a0/g, ' ').split('\\n')[0].replace(/\\s+/g, ' ').trim().toLowerCase(); }
-  var roots = [document];
-  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
-    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
-  }
-  // Anchors first (they carry the onclick handler), tree items only as a fallback
-  var PASSES = ['a[href^="javascript" i], a[href="#"], a:not([href])[onclick]', '[role="treeitem"]'];
-  for (var p = 0; p < PASSES.length; p++)
-  for (var r = 0; r < roots.length; r++) {
-    var els = roots[r].querySelectorAll(PASSES[p]);
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      var t = el.getAttribute('role') === 'treeitem' && el.getAttribute('aria-label') ? cleanInline(el.getAttribute('aria-label')) : cleanInline(el.innerText || el.textContent || '');
-      if (t === want) {
-        try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
-        el.click();
-        return 'clicked';
-      }
-    }
-  }
-  return 'missing';
-})()`
+  return pageScriptCall(PAGE_IN_PAGE_NAV_CLICK, { want: entryText.toLowerCase() })
 }
 
 /**

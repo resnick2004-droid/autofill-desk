@@ -17,6 +17,8 @@
  *    app never asks for, reads or stores a password.
  */
 import type { SchoolSignInState } from '@copilot/shared'
+import { PAGE_SIGN_IN_PROBE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 import type { BrowserTabTarget } from './types'
 
 /** What the student sees on the status bar when a sweep or run needs them signed in. */
@@ -116,24 +118,7 @@ export function decidePortalSignIn(portalHomeUrl: string, probe: SignInProbe | n
  * or not (through open shadow roots and same-origin frames; other frames are read on their own),
  * and the paths it links to on its own origin. Never reads a field's value.
  */
-export const SIGN_IN_PROBE_SCRIPT = `(function(){try{
-var found=false;
-function scan(root,depth){
-  if(!root||found||depth>6)return;
-  try{if(root.querySelector('input[type=password]')){found=true;return}}catch(e){}
-  var all=[];try{all=root.querySelectorAll('*')}catch(e){}
-  for(var j=0;j<all.length&&j<20000&&!found;j++){
-    var a=all[j];
-    if(a.shadowRoot)scan(a.shadowRoot,depth+1);
-    if(a.tagName==='IFRAME'||a.tagName==='FRAME'){try{if(a.contentDocument)scan(a.contentDocument,depth+1)}catch(e){}}
-  }
-}
-scan(document,0);
-var links=[],seen={};
-try{var as=document.links;for(var i=0;i<as.length&&links.length<400;i++){var l=as[i];
-  if(l.origin===location.origin&&l.pathname&&!seen[l.pathname]){seen[l.pathname]=1;links.push(l.pathname)}}}catch(e){}
-return JSON.stringify({url:String(location.href),pw:found,links:links})
-}catch(e){return JSON.stringify({url:String(location.href||''),pw:false,links:[]})}})()`
+export const SIGN_IN_PROBE_SCRIPT = pageScriptCall(PAGE_SIGN_IN_PROBE)
 
 /** Builds a probe from the script's result in each frame (top frame first). Pure. */
 export function probeFromFrames(frames: Array<{ top: boolean; result: string | null }>): SignInProbe | null {

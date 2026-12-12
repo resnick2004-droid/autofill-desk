@@ -10,6 +10,8 @@ import { withRateLimitPause } from '../../rate-limit'
 import { redactUrlForTrace } from '../../flight-recorder'
 import type { PortalScoutLink } from '../types'
 import { classifyControl } from '../safety/persist-gate'
+import { PAGE_NAVIGATOR_CLICK, PAGE_NAVIGATOR_SNAPSHOT } from '../../browser/page-bundle.generated'
+import { pageScriptCall } from '../../browser/page-script-call'
 
 /**
  * AI course navigator — the fallback when rule-based grounding finds no readable course material.
@@ -117,77 +119,11 @@ export function isSafeNavigationItem(item: NavItem, courseUrl: string): boolean 
 }
 
 export function buildNavigatorSnapshotScript(): string {
-  return `(function(){
-  var MAX = 140;
-  function clean(s){ return String(s || '').replace(/\\s+/g, ' ').trim(); }
-  function firstLine(el){
-    var lines = String(el.innerText || el.textContent || '').split('\\n');
-    for (var i = 0; i < lines.length; i++) { var t = clean(lines[i]); if (t) return t; }
-    return '';
-  }
-  function visible(el){
-    try { var r = el.getBoundingClientRect(); if (r.width === 0 && r.height === 0) return false;
-      var cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none'; } catch (e) { return false; }
-  }
-  var roots = [document];
-  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
-    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
-  }
-  roots.forEach(function(r){ try { r.querySelectorAll('[data-af-nav]').forEach(function(e){ e.removeAttribute('data-af-nav'); }); } catch (e) {} });
-  var SEL = 'a[href], button, summary, input[type="submit"], input[type="button"], [role="button"], [role="link"], [role="treeitem"], [role="tab"], [role="menuitem"], [aria-expanded], [onclick]';
-  var mainRoot = document.querySelector('main, [role="main"]');
-  var items = []; var seen = {};
-  roots.forEach(function(root){
-    root.querySelectorAll(SEL).forEach(function(el){
-      if (items.length >= 500 || !visible(el)) return;
-      var img = el.querySelector ? el.querySelector('img[alt]') : null;
-      var label = clean(el.getAttribute('aria-label') || '') || firstLine(el) || clean(el.getAttribute('title') || '') || clean(el.value || '') || clean(img ? img.alt : '');
-      if (!label || label.length < 2) return;
-      label = label.slice(0, 100);
-      var rawHref = el.tagName === 'A' ? (el.getAttribute('href') || '') : '';
-      var href = '';
-      if (rawHref && rawHref !== '#' && !/^javascript:/i.test(rawHref)) { try { href = new URL(rawHref, location.href).href; } catch (e) {} }
-      var key = label.toLowerCase() + '|' + href;
-      if (seen[key]) return; seen[key] = 1;
-      var type = (el.getAttribute('type') || '').toLowerCase();
-      var submit = (el.tagName === 'INPUT' && type === 'submit') || (el.tagName === 'BUTTON' && !!el.form && (type === '' || type === 'submit'));
-      var role = el.getAttribute('role') || '';
-      var kind = href ? 'link' : (el.hasAttribute('aria-expanded') || role === 'treeitem' || el.tagName === 'SUMMARY' ? 'expander' : (role === 'tab' ? 'tab' : 'button'));
-      var region = el.closest('header, nav, [role="navigation"], [role="banner"]') ? 'nav' : (mainRoot && mainRoot.contains(el) ? 'main' : 'page');
-      var context = '';
-      var sec = el.closest('details, li, section, [role="region"], [role="group"]');
-      if (sec && sec.parentElement) {
-        var holder = sec.parentElement.closest('details, li, section, [role="region"], [role="group"]') || sec;
-        var h = holder.querySelector('summary, h1, h2, h3, h4, [role="heading"]');
-        if (h && h !== el) context = firstLine(h).slice(0, 60);
-      }
-      items.push({ el: el, label: label, href: href, kind: kind, region: region, submit: submit, expanded: el.getAttribute('aria-expanded') || '', context: context });
-    });
-  });
-  var rank = { main: 0, page: 1, nav: 2 };
-  items = items.map(function(it, i){ it.i = i; return it; }).sort(function(a, b){ return (rank[a.region] - rank[b.region]) || (a.i - b.i); }).slice(0, MAX);
-  var out = items.map(function(it, idx){
-    it.el.setAttribute('data-af-nav', String(idx + 1));
-    return { n: idx + 1, label: it.label, href: it.href, kind: it.kind, region: it.region, submit: it.submit, expanded: it.expanded, context: it.context };
-  });
-  var main = mainRoot || document.body;
-  return JSON.stringify({ url: location.href, title: document.title || '', text: clean(main ? (main.innerText || '') : '').slice(0, 1200), items: out });
-})()`
+  return pageScriptCall(PAGE_NAVIGATOR_SNAPSHOT)
 }
 
 export function buildNavigatorClickScript(n: number): string {
-  return `(function(){
-  var want = ${JSON.stringify(String(n))};
-  var roots = [document];
-  for (var ri = 0; ri < roots.length && ri < 40; ri++) {
-    try { roots[ri].querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) roots.push(el.shadowRoot); }); } catch (e) {}
-  }
-  for (var r = 0; r < roots.length; r++) {
-    var el = roots[r].querySelector('[data-af-nav="' + want + '"]');
-    if (el) { try { el.scrollIntoView({ block: 'center' }); } catch (e) {} el.click(); return 'clicked'; }
-  }
-  return 'missing';
-})()`
+  return pageScriptCall(PAGE_NAVIGATOR_CLICK, { want: String(n) })
 }
 
 export const NAVIGATOR_SYSTEM_INSTRUCTION = `You navigate a student's course website to find the course's own materials for one assignment: the syllabus, the assignment's instructions/rubric, and assigned readings or lecture slides related to it.

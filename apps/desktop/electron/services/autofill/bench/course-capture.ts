@@ -24,6 +24,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { PAGE_DESCRIBE_NAV_CONTROL } from '../browser/page-bundle.generated'
+import { pageScriptCall } from '../browser/page-script-call'
 import type { BrowserTabTarget } from '../browser/types'
 import type { BrowserAttachmentFetchResult } from '../portal/documents/document-extractor'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
@@ -108,33 +110,7 @@ export function normalizeItemActLabel(label: string): string {
  * when an item act is captured and when it is replayed, so both read the same label.
  */
 export function buildDescribeNavControlScript(elementId: string): string {
-  return `(function(){
-  var id = ${JSON.stringify(elementId)};
-  function findIn(root){
-    if (!root || !root.querySelector) return null;
-    var hit = root.querySelector('[data-af-nav="' + CSS.escape(id) + '"]');
-    if (hit) return hit;
-    var all = root.querySelectorAll('*');
-    for (var i = 0; i < all.length; i++) {
-      var el = all[i];
-      if (el.shadowRoot) { var sh = findIn(el.shadowRoot); if (sh) return sh; }
-      if (el.tagName === 'IFRAME') { try { if (el.contentDocument) { var fh = findIn(el.contentDocument); if (fh) return fh; } } catch (e) {} }
-    }
-    return null;
-  }
-  function clean(t){ return String(t || '').replace(/\\s+/g, ' ').trim(); }
-  var el = findIn(document);
-  if (!el) return JSON.stringify({ found: false });
-  var label = clean(el.getAttribute('aria-label'));
-  if (!label && el.getAttribute('aria-labelledby')) {
-    var d = el.ownerDocument;
-    label = clean(el.getAttribute('aria-labelledby').split(/\\s+/).map(function(x){ var n = d.getElementById(x); return n ? n.textContent : ''; }).join(' '));
-  }
-  if (!label) label = clean(el.textContent);
-  if (!label) label = clean(el.getAttribute('title') || el.getAttribute('value'));
-  if (!label && el.querySelector) { var img = el.querySelector('img[alt]'); if (img) label = clean(img.getAttribute('alt')); }
-  return JSON.stringify({ found: true, label: label.slice(0, 160), role: el.getAttribute('role') || '', tag: String(el.tagName || '').toLowerCase() });
-})()`
+  return pageScriptCall(PAGE_DESCRIBE_NAV_CONTROL, { id: elementId })
 }
 
 /** Elements whose content is raw text (no tags inside): their bodies are never read as markup. */

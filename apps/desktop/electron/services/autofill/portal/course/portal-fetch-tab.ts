@@ -12,6 +12,8 @@
  * and a last one that forgets the bytes. The page only ever issues a GET to its own origin; there is
  * no parameter through which a method, a body or a header could be passed.
  */
+import { PAGE_PORTAL_FETCH_CHUNK, PAGE_PORTAL_FETCH_FORGET, PAGE_PORTAL_FETCH_START, PAGE_PORTAL_FETCH_STATUS } from '../../browser/page-bundle.generated'
+import { pageScriptCall } from '../../browser/page-script-call'
 import type { PortalFetch, PortalFetchResult } from './course-source'
 
 /** Runs a single-expression script in a tab on the portal's site and returns its string result. */
@@ -28,48 +30,26 @@ export interface TabPortalFetchOptions {
   wait?: (ms: number) => Promise<void>
 }
 
-const STORE = '__afPortalFetch'
 let nextKey = 0
 
+/**
+ * The four scripts (in-page code: page-scripts/src/course/portal-fetch.ts; requests are kept on
+ * `window.__afPortalFetch` by key). `maxBytes`, `offset` and `size` are finite numbers.
+ */
 export function buildStartScript(url: string, key: string, maxBytes: number): string {
-  return `(function(){try{
-var u=new URL(${JSON.stringify(url)},location.href);
-if(u.protocol!=='http:'&&u.protocol!=='https:')return JSON.stringify({e:'unsupported address'});
-if(u.origin!==location.origin)return JSON.stringify({e:'other site'});
-var S=window.${STORE}||(window.${STORE}={});var k=${JSON.stringify(key)};
-S[k]={done:false};
-fetch(u.href,{method:'GET',credentials:'include',redirect:'follow',cache:'no-store'}).then(function(r){
-if(!(k in S))return;
-var st=r.status,ct=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase(),fu=(r.url||u.href).split('?')[0];
-var len=parseInt(r.headers.get('content-length')||'0',10);
-if(len>${maxBytes}){S[k]={done:true,s:st,ct:ct,u:fu,e:'too large',n:len};return}
-return r.arrayBuffer().then(function(b){
-if(!(k in S))return;
-if(b.byteLength>${maxBytes}){S[k]={done:true,s:st,ct:ct,u:fu,e:'too large',n:b.byteLength};return}
-S[k]={done:true,s:st,ct:ct,u:fu,n:b.byteLength,b:new Uint8Array(b)}})
-}).catch(function(err){if(!(k in S))return;S[k]={done:true,s:0,e:String(err&&err.message?err.message:err).slice(0,120)}});
-return JSON.stringify({started:true})
-}catch(err){return JSON.stringify({e:String(err&&err.message?err.message:err).slice(0,120)})}})()`
+  return pageScriptCall(PAGE_PORTAL_FETCH_START, { url, key, maxBytes })
 }
 
 export function buildStatusScript(key: string): string {
-  return `(function(){try{var S=window.${STORE}||{};var r=S[${JSON.stringify(key)}];
-if(!r)return JSON.stringify({gone:true});
-return JSON.stringify({done:!!r.done,s:r.s||0,ct:r.ct||'',u:r.u||'',n:r.n||0,e:r.e||''})
-}catch(err){return JSON.stringify({gone:true})}})()`
+  return pageScriptCall(PAGE_PORTAL_FETCH_STATUS, { key })
 }
 
 export function buildChunkScript(key: string, offset: number, size: number): string {
-  return `(function(){try{var S=window.${STORE}||{};var r=S[${JSON.stringify(key)}];
-if(!r||!r.b)return '';
-var a=r.b.subarray(${offset},${offset + size}),out=[],C=0x8000;
-for(var i=0;i<a.length;i+=C)out.push(String.fromCharCode.apply(null,a.subarray(i,i+C)));
-return btoa(out.join(''))
-}catch(err){return ''}})()`
+  return pageScriptCall(PAGE_PORTAL_FETCH_CHUNK, { key, from: offset, to: offset + size })
 }
 
 export function buildForgetScript(key: string): string {
-  return `(function(){try{if(window.${STORE})delete window.${STORE}[${JSON.stringify(key)}]}catch(e){}return 'ok'})()`
+  return pageScriptCall(PAGE_PORTAL_FETCH_FORGET, { key })
 }
 
 function parse<T>(raw: string): T | null {

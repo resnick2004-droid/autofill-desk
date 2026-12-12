@@ -15,6 +15,8 @@ import {
   type DomVisualConfig
 } from './types'
 import { buildExtractorScript } from './dom-extractor'
+import { PAGE_QUESTION_SUBMIT_CLICK, PAGE_QUESTION_SUBMIT_PROBE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
 import { stripSelfTrackingControls } from '../portal/safety/self-tracking'
 import { stripNonAnswerControls } from '../portal/safety/non-answer-controls'
@@ -283,6 +285,24 @@ export async function runBrowserStepNavigation(
 }
 
 /**
+ * The click of a question block's own submit control (`[data-af-qsubmit="<group>"]`, searched
+ * through open shadow roots and same-origin frames): outlines it, focuses and clicks it once.
+ * In-page code: page-scripts/src/submit/question-submit.ts. Only `clickBrowserQuestionSubmit` runs it.
+ */
+export function buildQuestionSubmitClickScript(groupId: string): string {
+  return pageScriptCall(PAGE_QUESTION_SUBMIT_CLICK, { gid: groupId })
+}
+
+/**
+ * The page state read while a question submit is answered (ready state, address, controls, text
+ * length, whether the stamped control is still there, a busy page). Reads only. The group id is
+ * matched with its double quotes removed, as the string script did.
+ */
+export function buildQuestionSubmitProbeScript(groupId: string): string {
+  return pageScriptCall(PAGE_QUESTION_SUBMIT_PROBE, { gid: groupId.replace(/"/g, '') })
+}
+
+/**
  * Click a tagged per-question / per-part submit button (`[data-af-qsubmit="Q#"]`, e.g. WebAssign
  * "Submit Answer", Pearson "Check Answer", McGraw Hill "Submit Part") and wait cleanly for
  * EITHER a full-page form POST reload OR an in-place AJAX DOM update (e.g. answer-wall Part B reveal).
@@ -295,51 +315,7 @@ export async function clickBrowserQuestionSubmit(
   if (process.platform !== 'darwin' || signal.aborted) {
     return { ok: false, updatedDom: false, target }
   }
-  const safeGroup = JSON.stringify(groupId)
-  const clickScript = `(function(){
-  var gid = ${safeGroup};
-  function findBtn(root){
-    if(!root || !root.querySelector) return null;
-    var hit = root.querySelector('[data-af-qsubmit="' + gid + '"]');
-    if(hit) return hit;
-    var all = root.querySelectorAll('*');
-    for(var i = 0; i < all.length; i++){
-      if(all[i].shadowRoot){
-        var sh = findBtn(all[i].shadowRoot);
-        if(sh) return sh;
-      }
-      if(all[i].tagName === 'IFRAME'){
-        try {
-          if(all[i].contentDocument){
-            var fh = findBtn(all[i].contentDocument);
-            if(fh) return fh;
-          }
-        } catch(e){}
-      }
-    }
-    return null;
-  }
-  var btn = findBtn(document);
-  if(!btn || btn.disabled) return JSON.stringify({ ok: false });
-  var beforeInputs = document.querySelectorAll('input, textarea, select, [contenteditable="true"]').length;
-  var beforeTextLen = document.body && document.body.innerText ? document.body.innerText.length : 0;
-  var tagOnTopDoc = Boolean(document.querySelector('[data-af-qsubmit="' + gid + '"]'));
-  var label = String(btn.innerText || btn.value || btn.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
-  try { btn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(e){}
-  var prevOutline = btn.style.outline;
-  btn.style.outline = '3px solid #3ecf8e';
-  setTimeout(function(){ try { btn.style.outline = prevOutline; } catch(e){} }, 550);
-  btn.focus && btn.focus();
-  btn.click();
-  return JSON.stringify({
-    ok: true,
-    label: label.slice(0, 80),
-    beforeInputs: beforeInputs,
-    beforeTextLen: beforeTextLen,
-    beforeUrl: window.location.href,
-    tagOnTopDoc: tagOnTopDoc
-  });
-})();`
+  const clickScript = buildQuestionSubmitClickScript(groupId)
 
   let clicked: {
     ok?: boolean
@@ -384,25 +360,7 @@ export async function clickBrowserQuestionSubmit(
     if (signal.aborted) break
 
     try {
-      const probeRaw = await executeInLockedTab(
-        target,
-        `(function(){
-          var btn = document.querySelector('[data-af-qsubmit="${groupId.replace(/"/g, '')}"]');
-          var btnTxt = btn ? String(btn.innerText || btn.value || '').toLowerCase() : '';
-          var busyText = /submitting|saving|grading|loading|please wait/.test(btnTxt);
-          var busyAttr = Boolean(btn && (btn.disabled || btn.getAttribute('aria-busy') === 'true'));
-          var spinner = Boolean(document.querySelector('[aria-busy="true"], .loading:not([hidden]), .spinner:not([hidden]), [class*="submitting" i]'));
-          return JSON.stringify({
-            ready: document.readyState,
-            url: window.location.href,
-            title: document.title || '',
-            inputs: document.querySelectorAll('input, textarea, select, [contenteditable="true"]').length,
-            textLen: document.body && document.body.innerText ? document.body.innerText.length : 0,
-            hasTag: Boolean(btn),
-            isBusy: busyText || busyAttr || spinner
-          });
-        })()`
-      )
+      const probeRaw = await executeInLockedTab(target, buildQuestionSubmitProbeScript(groupId))
       const p = JSON.parse(probeRaw) as {
         ready?: string
         url?: string

@@ -24,7 +24,7 @@ import {
   normalizeCaptureUrl,
   type ItemAct
 } from '../bench/course-capture'
-import { PAGE_EVAL_ARIA_BEHAVIOUR } from '../browser/page-bundle.generated'
+import { PAGE_EVAL_ARIA_BEHAVIOUR, PAGE_EVAL_DEFINE_CUSTOM_ELEMENTS } from '../browser/page-bundle.generated'
 import { executeInLockedTab, navigateBrowserTabAndWait } from '../browser/transport'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 import type { EvalCase } from './types'
@@ -111,12 +111,7 @@ export function loadCaseStore(c: EvalCase, roots: { userData: string; setRoot: s
  * elements. This helper defines each custom element name in the document (and its open shadow roots)
  * as an empty element class: no behaviour, only `:defined` matches as it did live. It removes itself.
  */
-export const DEFINE_CUSTOM_ELEMENTS =
-  '<script data-af-eval-define>(function(){var seen={};function scan(root){var all=root.querySelectorAll("*");' +
-  'for(var i=0;i<all.length;i++){var el=all[i],n=el.localName||"";' +
-  'if(n.indexOf("-")>0&&!seen[n]){seen[n]=1;try{if(!customElements.get(n))customElements.define(n,class extends HTMLElement{});}catch(e){}}' +
-  'if(el.shadowRoot)scan(el.shadowRoot);}}try{scan(document);}catch(e){}' +
-  'var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);})()</script>'
+export const DEFINE_CUSTOM_ELEMENTS = '<script data-af-eval-define>' + PAGE_EVAL_DEFINE_CUSTOM_ELEMENTS + '.run()</script>'
 
 /**
  * In the saved copy no page script runs, so its ARIA widgets (radio, checkbox, option, combobox)

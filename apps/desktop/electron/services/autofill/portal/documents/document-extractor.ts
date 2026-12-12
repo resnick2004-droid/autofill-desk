@@ -1,6 +1,8 @@
 import { closeSync, openSync, readSync, statSync } from 'fs'
 import { extname } from 'path'
 import { inflateRawSync, inflateSync } from 'zlib'
+import { PAGE_ATTACHMENT_FETCH } from '../../browser/page-bundle.generated'
+import { pageScriptCall } from '../../browser/page-script-call'
 
 const MAX_FILE_READ_BYTES = 8 * 1024 * 1024
 const MAX_OUTPUT_CHARS = 35_000
@@ -1094,86 +1096,12 @@ export function extractTextFromFile(filePath: string): ExtractedFileResult {
 }
 
 /**
- * Build a synchronous IIFE script for `executeInLockedTab` (AppleScript `execute javascript`
+ * Build a synchronous script for `executeInLockedTab` (AppleScript `execute javascript`
  * runs synchronously on Chrome/Safari and does not await Promises).
  * Uses synchronous `XMLHttpRequest` with `overrideMimeType('text/plain; charset=x-user-defined')`
  * so same-origin authenticated LMS attachments (PDF/DOCX/PPTX/HTML/TXT) are fetched with full
  * session cookies intact, capped at 12 MB, returning JSON `{ ok, mime, base64?, text?, byteLength?, finalUrl?, error? }`.
  */
 export function buildBrowserAttachmentFetchScript(url: string): string {
-  const safeUrl = JSON.stringify(url)
-  const maxBytes = MAX_BROWSER_FETCH_BYTES
-  return `(function(){
-  try {
-    var target = new URL(${safeUrl}, window.location.href);
-    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-      return JSON.stringify({ ok: false, mime: '', error: 'Unsupported protocol' });
-    }
-    if (target.origin !== window.location.origin) {
-      return JSON.stringify({ ok: false, mime: '', error: 'Cross-origin attachment skipped for sync XHR' });
-    }
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', target.href, false);
-    if (xhr.overrideMimeType) {
-      xhr.overrideMimeType('text/plain; charset=x-user-defined');
-    }
-    xhr.send(null);
-    if (xhr.status < 200 || xhr.status >= 300) {
-      return JSON.stringify({ ok: false, mime: '', error: 'HTTP ' + xhr.status, finalUrl: xhr.responseURL || target.href });
-    }
-    var mime = (xhr.getResponseHeader('content-type') || '').split(';')[0].trim().toLowerCase();
-    var contentLen = parseInt(xhr.getResponseHeader('content-length') || '0', 10);
-    if (contentLen && contentLen > ${maxBytes}) {
-      return JSON.stringify({ ok: false, mime: mime, error: 'Attachment exceeds 12 MB cap', finalUrl: xhr.responseURL || target.href });
-    }
-    var raw = xhr.responseText || '';
-    var len = raw.length;
-    if (len === 0) {
-      return JSON.stringify({ ok: false, mime: mime, error: 'Empty response', finalUrl: xhr.responseURL || target.href });
-    }
-    if (len > ${maxBytes}) {
-      return JSON.stringify({ ok: false, mime: mime, error: 'Attachment exceeds 12 MB cap', byteLength: len, finalUrl: xhr.responseURL || target.href });
-    }
-    var b0 = raw.charCodeAt(0) & 0xff;
-    var b1 = len > 1 ? (raw.charCodeAt(1) & 0xff) : 0;
-    var b2 = len > 2 ? (raw.charCodeAt(2) & 0xff) : 0;
-    var b3 = len > 3 ? (raw.charCodeAt(3) & 0xff) : 0;
-    var isPdfMagic = (b0 === 0x25 && b1 === 0x50 && b2 === 0x44 && b3 === 0x46);
-    var isZipMagic = (b0 === 0x50 && b1 === 0x4b && (b2 === 0x03 || b2 === 0x05));
-    var isTextMime = !isPdfMagic && !isZipMagic && /^(text\\/|application\\/(json|xml|xhtml\\+xml))/.test(mime);
-    if (isTextMime && typeof TextDecoder !== 'undefined') {
-      var bytes = new Uint8Array(len);
-      for (var k = 0; k < len; k++) {
-        bytes[k] = raw.charCodeAt(k) & 0xff;
-      }
-      var decoded = new TextDecoder('utf-8').decode(bytes);
-      return JSON.stringify({
-        ok: true,
-        mime: mime || 'text/plain',
-        text: decoded.slice(0, 400000),
-        byteLength: len,
-        finalUrl: xhr.responseURL || target.href
-      });
-    }
-    var chunks = [];
-    var CHUNK = 0x8000;
-    for (var i = 0; i < len; i += CHUNK) {
-      var end = Math.min(len, i + CHUNK);
-      var arr = new Array(end - i);
-      for (var j = i; j < end; j++) {
-        arr[j - i] = raw.charCodeAt(j) & 0xff;
-      }
-      chunks.push(String.fromCharCode.apply(null, arr));
-    }
-    return JSON.stringify({
-      ok: true,
-      mime: mime || 'application/octet-stream',
-      base64: btoa(chunks.join('')),
-      byteLength: len,
-      finalUrl: xhr.responseURL || target.href
-    });
-  } catch (err) {
-    return JSON.stringify({ ok: false, mime: '', error: String(err && err.message ? err.message : err) });
-  }
-})()`
+  return pageScriptCall(PAGE_ATTACHMENT_FETCH, { url, maxBytes: MAX_BROWSER_FETCH_BYTES })
 }

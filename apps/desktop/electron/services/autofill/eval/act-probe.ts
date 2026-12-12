@@ -10,110 +10,19 @@
  * applies; running it only re-tags fields, which the product's next extraction clears and redoes.
  */
 import { buildExtractorScript } from '../browser/dom-extractor'
+import { PAGE_EVAL_ACT_PROBE } from '../browser/page-bundle.generated'
+import { pageScriptCall } from '../browser/page-script-call'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
 import { stripNonAnswerControls } from '../portal/safety/non-answer-controls'
 import { findWritingEditor } from '../portal/writing/open-writing'
 import { stripSelfTrackingControls } from '../portal/safety/self-tracking'
 import type { ActServing } from './case-pages'
 
-/** In-page probe (single expression returning JSON). Rule names match the extractor's checks. */
-export const ACT_STATE_PROBE = `(function(){
-  var SENSITIVE_RE = /password|passcode|otp|2fa|cvv|cvc|card.?num|credit.?card|ssn|social.?security|captcha|recaptcha|turnstile|hcaptcha/i;
-  var IGNORE = { SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, META:1, LINK:1, HEAD:1 };
-  var frames = [], readable = 0, editableBodies = 0, editableElements = 0, roots = 0;
-  function collect(root){
-    var all = root.querySelectorAll('*');
-    for (var i = 0; i < all.length; i++) {
-      var el = all[i];
-      if (el.shadowRoot) { roots++; collect(el.shadowRoot); }
-      var tag = el.tagName;
-      if (tag === 'IFRAME' || tag === 'FRAME') frames.push(el);
-      else if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) editableElements++;
-    }
-  }
-  collect(document);
-  function size(r){ return r ? Math.round(r.width) + 'x' + Math.round(r.height) : '?'; }
-  function clean(s){ return String(s || '').replace(/\\u00a0/g, ' ').replace(/[ \\t\\r\\n]+/g, ' ').trim(); }
-  function hiddenRule(el){
-    if (el.hidden) return 'hidden attribute';
-    if (el.getAttribute('aria-hidden') === 'true') return 'aria-hidden';
-    var win = el.ownerDocument && el.ownerDocument.defaultView;
-    var cs = win && win.getComputedStyle(el);
-    if (!cs) return '';
-    if (cs.display === 'none') return 'display none';
-    if (cs.visibility === 'hidden') return 'visibility hidden';
-    if (cs.opacity === '0') return 'opacity 0';
-    return '';
-  }
-  function earlyStop(el){
-    var tag = el.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return 'inside a form control';
-    if (el.isContentEditable) return 'inside an editable ancestor';
-    if ((el.getAttribute('role') || '').toLowerCase() === 'textbox') return 'inside a role=textbox ancestor';
-    if (tag === 'IMG' || tag === 'CANVAS') return 'inside an image';
-    if ((el.classList && el.classList.contains('katex')) || tag === 'MATH') return 'inside math';
-    if (el.classList && (el.classList.contains('MathJax') || tag === 'MJX-CONTAINER')) return 'inside math';
-    if (el.classList && el.classList.contains('mq-editable-field')) return 'inside a math input';
-    return '';
-  }
-  function undefinedCustom(el){
-    var n = el.localName || '';
-    try { return n.indexOf('-') > 0 && !(el.ownerDocument.defaultView.customElements.get(n)); } catch (e) { return false; }
-  }
-  var details = [];
-  for (var f = 0; f < frames.length; f++) {
-    var fr = frames[f], d = null;
-    try { d = fr.contentDocument; } catch (e) { d = null; }
-    if (!d || !d.body) continue;
-    readable++;
-    var body = d.body;
-    var editable = body.isContentEditable || String(d.designMode).toLowerCase() === 'on';
-    if (!editable) continue;
-    editableBodies++;
-    if (details.length >= 3) continue;
-    // DOM parent chain from the frame up to the document body (light parents, then shadow hosts)
-    var chain = [], cur = fr, hosts = 0;
-    while (cur && cur.nodeType === 1) {
-      chain.push(cur);
-      if (cur === document.body || cur === document.documentElement) break;
-      var next = cur.parentElement;
-      if (!next && cur.getRootNode) { var rn = cur.getRootNode(); next = rn && rn.host ? rn.host : null; if (next) hosts++; }
-      cur = next;
-    }
-    var top = chain.length && chain[chain.length - 1] === document.documentElement ? chain.length - 1 : chain.length;
-    var undef = 0, marked = 0, stop = null;
-    // The extractor walks top-down from document.body: the first rule hit from the top decides
-    for (var k = top - 1; k >= 0; k--) {
-      var el = chain[k];
-      if (undefinedCustom(el)) undef++;
-      if (el.hasAttribute('data-af-h')) marked++;
-      if (stop) continue;
-      var rule = IGNORE[el.tagName] ? 'ignored tag' : hiddenRule(el);
-      if (!rule && k > 0) rule = earlyStop(el);
-      if (rule) stop = { depth: k, rule: rule, custom: (el.localName || '').indexOf('-') > 0, undef: undefinedCustom(el), marked: el.hasAttribute('data-af-h'), isFrame: k === 0 };
-    }
-    var bodyRule = '';
-    if (!stop) {
-      bodyRule = hiddenRule(body);
-      if (!bodyRule && (body.disabled || body.readOnly)) bodyRule = 'disabled or read-only';
-      if (!bodyRule) {
-        var sig = [body.getAttribute('name'), body.id, body.getAttribute('autocomplete'), body.getAttribute('aria-label')].join(' ');
-        if (SENSITIVE_RE.test(sig)) bodyRule = 'sensitive name';
-      }
-    }
-    var inner = String(body.innerText || ''), whole = String(body.textContent || '');
-    var value = clean(inner || whole);
-    if (!stop && !bodyRule && value) bodyRule = 'body already has text (counted as answered, not a field)';
-    var fcs = fr.ownerDocument.defaultView.getComputedStyle(fr);
-    details.push({
-      frame: size(fr.getBoundingClientRect()), frameDisplay: fcs.display, frameVisibility: fcs.visibility,
-      body: size(body.getBoundingClientRect()), innerChars: clean(inner).length, textChars: clean(whole).length,
-      ancestors: top, hosts: hosts, undefinedCustom: undef, marked: marked,
-      stop: stop, bodyRule: bodyRule
-    });
-  }
-  return JSON.stringify({ frames: frames.length, readable: readable, editableBodies: editableBodies, editableElements: editableElements, roots: roots, details: details });
-})()`
+/**
+ * In-page probe (single expression returning JSON). Rule names match the extractor's checks. In-page
+ * code: page-scripts/src/eval/act-probe.ts (entry `eval-act-probe`).
+ */
+export const ACT_STATE_PROBE = pageScriptCall(PAGE_EVAL_ACT_PROBE)
 
 interface ProbeDetail {
   frame: string

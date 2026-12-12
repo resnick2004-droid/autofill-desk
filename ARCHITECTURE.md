@@ -85,9 +85,23 @@ nothing from `electron/`):
   (checked in, never edited by hand). Today: `field-extractor`; the portal scripts `portal-scout`,
   `portal-scroll-sweep`, `action-map`, `click-nav-element`, `step-navigation`; the writer scripts
   `dom-filler`, `single-field-async`, `single-field-animate`, `single-field-verify`; `autosave-probe`;
-  `embedded-frame-scan` (bound as `EMBEDDED_FRAME_SCAN_FN` in `portal/fallback/embedded-frames.ts` for
-  `buildEmbeddedFrameScanScript()`, still a string script); and, for the eval only,
-  `eval-aria-behaviour` (below).
+  `embedded-frame-scan` (`buildEmbeddedFrameScanScript()` in `portal/fallback/embedded-frames.ts`);
+  the per-question submit `question-submit-click` / `question-submit-probe` (`browser/step-submit.ts`);
+  the transports' and app browser's probes `page-state`, `navigation-state`, `scroll-hydrate`,
+  `scroll-page-down`, `sign-in-probe` (`browser/app-browser-start.ts`), `unsaved-app-work`
+  (`browser/page-dialog.ts`); the tab fetch `portal-fetch-start` / `-status` / `-chunk` / `-forget`
+  (`portal/course/portal-fetch-tab.ts`); `outside-page-text` and `account-menu-text`
+  (`portal/course/course-context.ts`); the fallback readers `pdfjs-extract-start` /
+  `pdfjs-extract-poll`, `material-page`, `in-page-nav-entries`, `in-page-nav-click`
+  (`portal/fallback/reactive-grounding.ts`), `navigator-snapshot` / `navigator-click`
+  (`portal/fallback/ai-course-navigator.ts`); `attachment-fetch` (`portal/documents/document-extractor.ts`);
+  `voice-learning-page` (`portal/writing/voice-learning.ts`); for the bench and replay
+  `describe-nav-control` (`bench/course-capture.ts`) and `replay-inject-frames`
+  (`scripts/quality/case-replay.ts`); and, for the eval only, `eval-aria-behaviour` (below),
+  `eval-control-dump` (`eval/delivery-observe.ts`), `eval-act-probe` (`eval/act-probe.ts`) and
+  `eval-define-custom-elements` (`eval/case-pages.ts`, written into a saved page as a script tag).
+- `submit/`, `browser/`, `course/`, `grounding/`, `writing/`, `eval/`, `bench/`, `quality/` — the
+  logic of those entries, one module per caller area (the entries only call it).
 - `field-extractor/` — the extractor's logic in modules (context, constants, dom, descriptions,
   figures, labels, signals, feedback, controls, aria-widgets, walk, step-groups, instructions,
   extract).
@@ -167,7 +181,32 @@ string script it replaced: extractor ~46,900 (68,300; ~36,000 before ARIA widget
 (10,660); action map 5,439 (8,615); step navigation 3,572 (4,521); click 2,217 (2,724); scroll sweep
 1,543 (1,814); filler with one short answer ~13,100 (11,218; 6,107 before ARIA widgets); one field
 async ~16,500 (14,851; 9,530 before), animated ~16,000 (14,447; 9,180 before), verify ~4,700 (11,797:
-it embedded every writer helper; 1,927 before); autosave probe 2,085 (2,228).
+it embedded every writer helper; 1,927 before); autosave probe 2,085 (2,228). The third move (every
+other string script) keeps each builder's name and signature too; its arguments: question submit
+`{gid}`, tab fetch `{url,key,maxBytes}` / `{key}` / `{key,from,to}`, pdf.js start `{docUrl}`,
+in-page nav click `{want}` (lower-cased in Node), navigator click `{want}` (the number as a string),
+attachment fetch `{url,maxBytes}`, voice page `{known}`, describe `{id}`, frame injection `{frames}`;
+the rest `.run()`. Module sizes (characters, before `.run(...)`; a short script grows by ~470, the
+esbuild export wrapper), against the string script: voice page 13,415 (21,807); material page 4,136
+(6,917); control dump 4,181 (5,816); act probe 3,649 (5,196); navigator snapshot 3,181 (3,856);
+frame scan 3,624; attachment fetch 2,479 (3,164); in-page nav entries 2,096 (2,594); account menu
+2,042 (1,956); pdf.js start 2,037 (2,381); outside page text 1,861 (1,639); question submit click
+1,597 (1,657) and probe 1,172 (991); describe 1,541 (1,435); tab fetch start 1,570 (1,185); in-page
+nav click 1,280 (1,141); sign-in probe 1,213 (883); navigation state 1,108 (790); unsaved work 1,017
+(810); frame injection 1,015 (728); page state 952 (517); navigator click 882 (494); define custom
+elements 859 (464); tab fetch status / chunk / forget 711 / 762 / 589 (251 / 278 / 108); scroll
+hydrate 696 (217); pdf.js poll 580 (109); scroll page down 607 (124).
+
+**What is still a string, and why.** Only one-line reads too small to be worth a module (an entry
+costs ~470 characters of wrapper): `window.location.href` (`browser/step-submit.ts`,
+`browser/transport-applescript.ts`), the AppleScript transport's
+`JSON.stringify({ready, url, title})` load check and `document.visibilityState`, the owned
+transport's `'1'` liveness check and `document.readyState+"|"+…` load check, the controller's
+`window.scrollTo(0,0)` before a screen read. `eval/case-pages.ts` `ARIA_WIDGET_BEHAVIOUR` is a
+`<script>` tag around `PAGE_EVAL_ARIA_BEHAVIOUR`, not a script of its own. Scripts the caller passes
+in are run as given (`mock-browser.ts`, the dev harness (`/student/ui`)). Test code (`scripts/tests/`,
+`scripts/transport-selftest/`, the two one-line probes in `scripts/bench-models.ts`) and the mock
+portal's own page scripts are test fixtures, not app page scripts.
 
 **No build-order trap.** `npm run build:page-scripts` writes the generated module (only when it
 changed); `npm run dev` writes it before launching; `--check` (`npm run check:page-scripts`) fails when
@@ -180,16 +219,15 @@ and a stale module cannot pass the gate.
 script is a new file in `entries/` exporting its function(s), and its caller in `electron/` imports
 `PAGE_<NAME>` and appends the call (`.run(<JSON args>)`). Run `npm run build:page-scripts` and commit
 the sources with the regenerated module; cover the behaviour with a suite under `scripts/tests/`.
-Moving one of the remaining string scripts (`browser/step-submit.ts`, the standalone frame scan,
-the eval and bench probes, …) follows the same path: port it unchanged, keep the old builder as a
-test fixture for the length of the move, and prove the move with a parity suite — two fresh loads
-of the same page, the same arguments, and identical return value, page state (HTML, shadow roots,
-frames, control values, editable text, focus) and event sequence, again after the script's own
-timers. The parity suites and fixtures of the first two moves (extractor; portal scripts, writer,
-autosave probe) were removed once the moves were merged and the whole set confirmed them, because
-they pin the old behaviour and took 19 minutes a run; they are in git at `b96a092`
-(`scripts/tests/extractor-parity.test.ts`, `scripts/tests/page-scripts-parity.test.ts`) as the
-pattern to copy. A library
+No new string scripts. Every move was proven the same way: port it unchanged, keep the old builder
+as a test fixture for the length of the move, and run a parity suite — two fresh loads of the same
+page, the same arguments, and identical return value, page state (HTML, shadow roots, frames,
+control values, editable text, focus) and event sequence, again after the script's own timers. The
+parity suites and fixtures were removed once each move was confirmed, because they pin the old
+behaviour and are slow; the first two (extractor; portal scripts, writer, autosave probe) are in git
+at `b96a092` (`scripts/tests/extractor-parity.test.ts`, `scripts/tests/page-scripts-parity.test.ts`),
+the third (every other string script, with its legacy fixture
+`scripts/tests/fixtures/legacy-page-scripts.ts`) in the commit that moved them. A library
 used inside pages (e.g. accessible-name computation from an open-source package) is imported by the
 module that needs it under `page-scripts/src/` (in `shared/` when several scripts use it); esbuild bundles it into each entry that imports it, so watch that entry's size.
 

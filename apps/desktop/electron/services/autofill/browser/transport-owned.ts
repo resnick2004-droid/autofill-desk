@@ -59,6 +59,8 @@ import {
   tabKey,
   UnsavedAppWorkError
 } from './page-dialog'
+import { PAGE_PAGE_STATE, PAGE_SCROLL_HYDRATE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
 import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
 
@@ -786,17 +788,7 @@ export async function readOwnedAccessibilityRoles(target: BrowserTabTarget): Pro
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Structural state only: ready state, address, text length, a sign-in hand-off form, a busy page. */
-const PAGE_STATE_SCRIPT = `(function(){
-  var b = (document.body && document.body.innerText ? document.body.innerText : '').trim();
-  return JSON.stringify({
-    ready: document.readyState,
-    url: window.location.href,
-    title: document.title || '',
-    textLen: b.length,
-    hasAutoForm: !!document.querySelector('input[name="SAMLResponse"], input[name="id_token"], input[name="oauth_signature"], input[name="lti_message_type"]'),
-    busy: !!document.querySelector('[aria-busy="true"], [role="progressbar"]') && b.length < 320
-  });
-})()`
+const PAGE_STATE_SCRIPT = pageScriptCall(PAGE_PAGE_STATE)
 
 async function pause(ms: number, signal: AbortSignal): Promise<void> {
   await new Promise<void>((r) => {
@@ -945,7 +937,7 @@ export async function captureExternalPortalScout(
   try {
     await executeInLockedTab(
       target,
-      `(function(){var y=window.scrollY||0;var h=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);window.scrollTo(0,h);window.scrollTo(0,y);return '1';})()`
+      pageScriptCall(PAGE_SCROLL_HYDRATE)
     ).catch(() => undefined)
     const raw = await executeInLockedTab(target, buildPortalScoutScript())
     if (!raw) return null

@@ -12,6 +12,8 @@
  *  - Never answer the pop-up: "Leave" can discard the student's own typing and "OK" can start or
  *    submit something. The student is told what to click.
  */
+import { PAGE_UNSAVED_APP_WORK } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 
 export class PageDialogBlockedError extends Error {
   readonly tabTitle: string
@@ -118,27 +120,5 @@ export function clearFrozenTab(key: string): void {
  * A page that was submitted/posted has navigated away, so anything left is unsaved.
  */
 export function buildUnsavedAppWorkScript(): string {
-  return `(function(){
-  var n = 0;
-  function scan(root, depth){
-    if (!root || depth > 4) return;
-    var els = [];
-    try { els = root.querySelectorAll('[data-af-written]'); } catch (e) {}
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      var v = '';
-      try { v = el.isContentEditable ? String(el.textContent || '') : String(el.value == null ? '' : el.value); } catch (e) {}
-      if (v.trim()) n++;
-    }
-    var all = [];
-    try { all = root.querySelectorAll('*'); } catch (e) {}
-    for (var j = 0; j < all.length && j < 20000; j++) {
-      var a = all[j];
-      if (a.shadowRoot) scan(a.shadowRoot, depth + 1);
-      if (a.tagName === 'IFRAME') { try { if (a.contentDocument) scan(a.contentDocument, depth + 1); } catch (e) {} }
-    }
-  }
-  scan(document, 0);
-  return String(n);
-})()`
+  return pageScriptCall(PAGE_UNSAVED_APP_WORK)
 }

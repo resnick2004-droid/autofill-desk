@@ -16,22 +16,16 @@
 import type { DomPageSnapshot, EmbeddedFrameInfo, EmbeddedFrameScan } from '../../browser/types'
 import type { PortalScoutSnapshot } from '../types'
 import { PAGE_EMBEDDED_FRAME_SCAN } from '../../browser/page-bundle.generated'
+import { pageScriptCall } from '../../browser/page-script-call'
 
 /**
- * In-page source defining `afScanEmbeddedFrames()` → EmbeddedFrameScan (a function declaration).
- * Walks the document, every open shadow root (nested) and readable same-origin frames. The logic is
- * TypeScript in the page-script package (apps/desktop/page-scripts/src/shared/embedded-frames.ts),
- * compiled to `PAGE_EMBEDDED_FRAME_SCAN`; the field extractor and the portal scout import it there
- * directly, `buildEmbeddedFrameScanScript()` embeds this declaration.
+ * Standalone in-page script (single expression → EmbeddedFrameScan JSON) for a frame scan on any
+ * tab. Walks the document, every open shadow root (nested) and readable same-origin frames. The
+ * logic is TypeScript in the page-script package (page-scripts/src/shared/embedded-frames.ts,
+ * entry `embedded-frame-scan`); the field extractor and the portal scout import it there directly.
  */
-export const EMBEDDED_FRAME_SCAN_FN = `function afScanEmbeddedFrames(){ return ${PAGE_EMBEDDED_FRAME_SCAN}.afScanEmbeddedFrames(); }`
-
-/** Standalone in-page script (single expression → JSON string) for a frame scan on any tab. */
 export function buildEmbeddedFrameScanScript(): string {
-  return `(function(){
-  ${EMBEDDED_FRAME_SCAN_FN}
-  try { return JSON.stringify(afScanEmbeddedFrames()); } catch (e) { return JSON.stringify({ ownTextLength: 0, viewportWidth: 0, viewportHeight: 0, frames: [] }); }
-})()`
+  return pageScriptCall(PAGE_EMBEDDED_FRAME_SCAN)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -21,6 +21,8 @@ import {
   tabKey,
   UnsavedAppWorkError
 } from './page-dialog'
+import { PAGE_NAVIGATION_STATE, PAGE_SCROLL_HYDRATE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
 
 const execFileAsync = promisify(execFile)
@@ -276,7 +278,7 @@ export async function captureExternalPortalScout(
     // Quick scroll-bottom-and-back sync hydration pass for lazy lists
     await executeInLockedTab(
       target,
-      `(function(){var y=window.scrollY||0;var h=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);window.scrollTo(0,h);window.scrollTo(0,y);return '1';})()`
+      pageScriptCall(PAGE_SCROLL_HYDRATE)
     ).catch(() => undefined)
     const raw = await executeInLockedTab(target, buildPortalScoutScript())
     if (!raw) return null
@@ -542,20 +544,7 @@ async function waitForTabReady(
     try {
       const stateRaw = await executeInLockedTab(
         target,
-        `(function(){
-  var bodyTxt = (document.body && document.body.innerText ? document.body.innerText : '').trim();
-  var hasAutoForm = !!document.querySelector('input[name="SAMLResponse"], input[name="id_token"], input[name="oauth_signature"], input[name="lti_message_type"]');
-  var hasBusy = !!document.querySelector('[aria-busy="true"], [role="progressbar"]');
-  var looksLoading = bodyTxt.length < 320 && /^(?:\\s*(?:loading|redirecting|launching|please wait|signing in|authenticating|one moment|connecting)[\\.…!\\s]*)+$/i.test(bodyTxt);
-  return JSON.stringify({
-    ready: document.readyState,
-    url: window.location.href,
-    title: document.title || '',
-    textLen: bodyTxt.length,
-    hasAutoForm: hasAutoForm,
-    isLoading: hasBusy && bodyTxt.length < 320 || looksLoading
-  });
-})()`
+        pageScriptCall(PAGE_NAVIGATION_STATE)
       )
       const parsed = JSON.parse(stateRaw) as {
         ready?: string

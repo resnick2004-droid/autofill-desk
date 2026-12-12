@@ -44,6 +44,7 @@ import { suite as accessibleDescriptionsSuite } from './accessible-descriptions.
 import { suite as stepScopeSuite } from './step-scope.test'
 import { suite as questionAskSuite } from './question-ask.test'
 import { suite as ariaWidgetsSuite } from './aria-widgets.test'
+import { pageScriptParitySuites } from './page-scripts-parity.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -96,5 +97,7 @@ export const SUITES: TestSuite[] = [
   accessibleDescriptionsSuite,
   stepScopeSuite,
   questionAskSuite,
-  ariaWidgetsSuite
+  ariaWidgetsSuite,
+  // Last: replays the pages the suites above ran the page scripts on (compiled package vs legacy strings)
+  ...pageScriptParitySuites
 ]

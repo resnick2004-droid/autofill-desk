@@ -19,6 +19,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
+import { PAGE_REPLAY_INJECT_FRAMES } from '../../electron/services/autofill/browser/page-bundle.generated'
+import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import type { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
 import {
@@ -99,25 +101,12 @@ export function inertHtml(html: string, baseUrl: string): string {
   return /<head\b[^>]*>/i.test(cleaned) ? cleaned.replace(/<head\b[^>]*>/i, (m) => `${m}${head}`) : `${head}${cleaned}`
 }
 
-/** Puts each saved same-origin frame's document back into its iframe (as srcdoc) and waits for it. */
-function injectFramesScript(frames: Array<{ i: number; html: string }>): string {
-  return `(async function(){
-  var frames = ${JSON.stringify(frames)};
-  var roots = [document];
-  (function walk(r){ r.querySelectorAll('*').forEach(function(el){ if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } }); })(document);
-  var els = [];
-  roots.forEach(function(r){ r.querySelectorAll('iframe, frame').forEach(function(f){ els.push(f); }); });
-  var waits = [];
-  frames.forEach(function(fr){
-    var el = els[fr.i];
-    if (!el) return;
-    el.removeAttribute('sandbox');
-    waits.push(new Promise(function(res){ el.addEventListener('load', function(){ res(); }, { once: true }); setTimeout(res, 3000); }));
-    el.srcdoc = fr.html;
-  });
-  await Promise.all(waits);
-  return String(waits.length);
-})()`
+/**
+ * Puts each saved same-origin frame's document back into its iframe (as srcdoc) and waits for it.
+ * In-page code: page-scripts/src/quality/inject-frames.ts (entry `replay-inject-frames`).
+ */
+export function injectFramesScript(frames: Array<{ i: number; html: string }>): string {
+  return pageScriptCall(PAGE_REPLAY_INJECT_FRAMES, { frames })
 }
 
 export async function loadReplayedPage(win: BrowserWindow, name: string, page: CorpusPage): Promise<ReplayedPage> {

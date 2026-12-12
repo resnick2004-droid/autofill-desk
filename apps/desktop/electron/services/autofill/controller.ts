@@ -162,6 +162,8 @@ import {
 import { createAppBrowserStartHost } from './browser/app-browser-start-host'
 import { createPagePopupRelay, type PagePopupRelay } from './browser/page-popup-relay'
 import { onUnsavedWorkProtected, PageDialogBlockedError } from './browser/page-dialog'
+import { PAGE_SCROLL_PAGE_DOWN } from './browser/page-bundle.generated'
+import { pageScriptCall } from './browser/page-script-call'
 import {
   autosaveHoldNote,
   buildAutosaveProbeScript,
@@ -957,7 +959,7 @@ export class AutoFillController {
                     pageDown: async () =>
                       (await liveGroundingBrowser.read(
                         tab,
-                        '(function(){var y=window.scrollY;window.scrollBy(0,Math.round(window.innerHeight*0.9));return String(window.scrollY>y+4)})()'
+                        pageScriptCall(PAGE_SCROLL_PAGE_DOWN)
                       )) === 'true',
                     backToTop: async () => {
                       await liveGroundingBrowser.read(tab, '(function(){window.scrollTo(0,0);return "ok"})()')

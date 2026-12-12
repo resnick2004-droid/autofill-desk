@@ -9,6 +9,8 @@
  * that browser's signed-in session with no tab), pages opened in new background tabs and closed
  * again, nothing typed or clicked on any page.
  */
+import { PAGE_ACCOUNT_MENU_TEXT, PAGE_OUTSIDE_PAGE_TEXT } from '../../browser/page-bundle.generated'
+import { pageScriptCall } from '../../browser/page-script-call'
 import type { BrowserTabTarget } from '../../browser/types'
 import { canvasCourseSource } from './connectors/canvas'
 import { d2lCourseSource } from './connectors/d2l'
@@ -43,33 +45,7 @@ export function courseSourceFor(courseUrl: string | undefined): CourseSource | n
  * order, through open shadow roots and same-site frames, one line per block. Also says whether the
  * page reports itself hidden and whether it shows a password box. Reads only.
  */
-export const OUTSIDE_PAGE_TEXT_SCRIPT = `(function(){try{
-var SKIP={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEMPLATE:1,SVG:1,HEAD:1,META:1,LINK:1,OPTION:1};
-var BLOCK=/^(address|article|aside|blockquote|br|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tr|ul)$/i;
-var out=[],pw=false,count=0;
-function walk(node,depth){
-  if(!node||depth>60||count>200000)return;
-  for(var c=node.firstChild;c;c=c.nextSibling){
-    if(c.nodeType===3){var t=c.nodeValue;if(t&&/\\S/.test(t))out.push(t.replace(/\\s+/g,' '));continue}
-    if(c.nodeType!==1)continue;
-    count++;
-    var tag=c.tagName;
-    if(SKIP[tag]||SKIP[String(tag).toUpperCase()])continue;
-    if(tag==='INPUT'){if((c.getAttribute('type')||'').toLowerCase()==='password')pw=true;continue}
-    var cs=null;try{cs=getComputedStyle(c)}catch(e){}
-    if(cs&&(cs.display==='none'||cs.visibility==='hidden'))continue;
-    if(c.getAttribute&&c.getAttribute('aria-hidden')==='true'&&!c.shadowRoot&&!c.firstElementChild)continue;
-    var block=BLOCK.test(tag)||(cs&&/^(block|flex|grid|list-item|table|table-row)/.test(cs.display));
-    if(block)out.push('\\n');
-    if(tag==='IFRAME'||tag==='FRAME'){try{var d=c.contentDocument;if(d&&d.body)walk(d.body,depth+1)}catch(e){}}
-    else{if(c.shadowRoot)walk(c.shadowRoot,depth+1);walk(c,depth+1)}
-    if(block)out.push('\\n');
-  }
-}
-walk(document.body,0);
-var text=out.join(' ').replace(/[ \\t]*\\n[ \\t\\n]*/g,'\\n').replace(/[ \\t]{2,}/g,' ').trim();
-return JSON.stringify({title:document.title||'',text:text,hidden:document.visibilityState==='hidden',pw:pw})
-}catch(e){return JSON.stringify({title:'',text:'',hidden:true,pw:false})}})()`
+export const OUTSIDE_PAGE_TEXT_SCRIPT = pageScriptCall(PAGE_OUTSIDE_PAGE_TEXT)
 
 /**
  * The text of a page's account menu, as one expression for a browser tab: finds the sign-out control
@@ -77,59 +53,7 @@ return JSON.stringify({title:document.title||'',text:text,hidden:document.visibi
  * lines of the largest container around it that is still small (a menu, not the page). The signed-in
  * person's name is in that menu on every portal. Reads only; returns '' when there is none.
  */
-export const ACCOUNT_MENU_TEXT_SCRIPT = `(function(){try{
-var RE=/^(log\\s?out|sign\\s?out|sign\\s?off|log\\s?off)$/i;
-var ATTRS=['aria-label','title','text','alt'];
-var found=[],count=0;
-function own(el){
-  var c=[];var t=(el.textContent||'').replace(/\\s+/g,' ').trim();if(t&&t.length<=24)c.push(t);
-  for(var k=0;k<ATTRS.length;k++){var v=el.getAttribute&&el.getAttribute(ATTRS[k]);if(v)c.push(String(v).replace(/\\s+/g,' ').trim())}
-  if(typeof el.value==='string'&&el.value)c.push(el.value.trim());
-  for(var i=0;i<c.length;i++){if(RE.test(c[i]))return true}
-  return false
-}
-function scan(root,depth){
-  if(!root||depth>40||!root.querySelectorAll)return;
-  var els=root.querySelectorAll('*');
-  for(var i=0;i<els.length&&found.length<4&&count<200000;i++){
-    var el=els[i];count++;
-    if(el.shadowRoot)scan(el.shadowRoot,depth+1);
-    if(el.firstElementChild&&el.firstElementChild.firstElementChild)continue;
-    if(own(el))found.push(el)
-  }
-}
-function lines(root){
-  var out=[];
-  function w(n,d){
-    if(!n||d>40||out.length>300)return;
-    for(var c=n.firstChild;c;c=c.nextSibling){
-      if(c.nodeType===3){var t=(c.nodeValue||'').replace(/\\s+/g,' ').trim();if(t)out.push(t);continue}
-      if(c.nodeType!==1)continue;
-      var tg=String(c.tagName).toUpperCase();
-      if(tg==='SCRIPT'||tg==='STYLE')continue;
-      for(var k=0;k<ATTRS.length;k++){var v=c.getAttribute&&c.getAttribute(ATTRS[k]);if(v&&v.length<=60)out.push(String(v).replace(/\\s+/g,' ').trim())}
-      if(c.shadowRoot)w(c.shadowRoot,d+1);
-      w(c,d+1)
-    }
-  }
-  w(root,0);return out
-}
-scan(document,0);
-var all=[];
-for(var f=0;f<found.length;f++){
-  var best=null,n=found[f];
-  for(var up=0;up<14&&n;up++){
-    var ls=lines(n);
-    if(ls.join('\\n').length>1500)break;
-    best=ls;
-    n=n.parentNode;
-    if(n&&n.nodeType===11)n=n.host||null;
-    if(n&&n.nodeType===9)n=null
-  }
-  if(best)all=all.concat(best)
-}
-return JSON.stringify({text:all.join('\\n').slice(0,6000)})
-}catch(e){return JSON.stringify({text:''})}})()`
+export const ACCOUNT_MENU_TEXT_SCRIPT = pageScriptCall(PAGE_ACCOUNT_MENU_TEXT)
 
 export interface CourseContextDeps {
   store: CourseSnapshotStore
