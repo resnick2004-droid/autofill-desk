@@ -7,7 +7,9 @@
 // on the copy: data-af-h="n" (display:none), "v" (visibility:hidden), "s" (screen-reader-only
 // 1px box). The marks are set on the live elements only while serializing and removed right after
 // (in-page attributes, nothing sent anywhere); replays restyle them so text extraction sees what the
-// student's browser showed.
+// student's browser showed. The opposite case is recorded too: an element whose own inline style
+// says hidden but which the live page SHOWED (a stylesheet rule overrode it, e.g. a rich-text editor's
+// container) gets data-af-s="v" (visible) and/or "d-<display>", so the copy does not hide it.
 (() => {
   const roots = []
   const walk = (root) => {
@@ -20,13 +22,15 @@
   }
   walk(document)
   const marked = []
+  const shown = []
   const markHidden = (rootList, win) => {
     const hiddenAncestor = (el) => {
       for (let p = el.parentElement; p; p = p.parentElement) if (p.hasAttribute('data-af-h')) return true
       return false
     }
     rootList.forEach((r) =>
-      r.querySelectorAll('body *').forEach((el) => {
+      // A shadow root has no <body>: "body *" matches nothing inside it, so its elements are walked directly
+      r.querySelectorAll(r.nodeType === 11 ? '*' : 'body *').forEach((el) => {
         if (marked.length > 20000 || hiddenAncestor(el)) return
         let cs
         try {
@@ -55,6 +59,14 @@
         if (mark) {
           el.setAttribute('data-af-h', mark)
           marked.push(el)
+        } else if (el.style && (el.style.visibility || el.style.display)) {
+          const shownAs = []
+          if (/^(hidden|collapse)$/.test(el.style.visibility) && cs.visibility === 'visible') shownAs.push('v')
+          if (el.style.display === 'none' && /^[a-z-]+$/.test(cs.display)) shownAs.push('d-' + cs.display)
+          if (shownAs.length) {
+            el.setAttribute('data-af-s', shownAs.join(' '))
+            shown.push(el)
+          }
         }
       })
     )
@@ -126,6 +138,7 @@
   })
   const html = serialize(document, roots)
   marked.forEach((el) => el.removeAttribute('data-af-h'))
+  shown.forEach((el) => el.removeAttribute('data-af-s'))
   return JSON.stringify({
     url: location.href,
     title: document.title,

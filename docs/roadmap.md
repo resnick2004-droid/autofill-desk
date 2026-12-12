@@ -24,27 +24,52 @@ JSON (20 modules, 58 topics). R2 starts with a D2L connector. Details in
 
 Build the measure before changing the product. The measure is the harness, not the cheap model's
 writing (quality/process.md §0).
-- 20–30 real assignments from 2–3 courses across task types (discussion, deliverable, homework),
-  each saved offline with an expected sheet: task type, sources the model must receive, requirement
-  list, answer targets. Private data stays in app data.
-- One command computes, offline and by rule: the **context score** (expected sources and
-  requirements present in the package sent to the model; noise share) and the **delivery score**
-  (a fixed stand-in answer lands in the right fields/files intact; nothing submitted or saved).
+- One command, `npm run eval`, computes offline and by rule: the **context score** (expected sources
+  and requirements present in the package sent to the model; noise share), the **delivery score**
+  (a fixed stand-in answer lands in the right fields/files intact; nothing submitted or saved) and
+  **model use** (requests and estimated tokens per assignment against the free key's limits).
+- The set (owner conditions, decisions.md 2026-12-11 "Course-first plan"):
+  - **Fallback-navigation regression set** — the 8 cases captured through today's click-navigation
+    lookup (7 ECON 320, 1 ECON/WGSS 361). Baselined; kept as the guard for the fallback path.
+  - **Course-first cases** — each is the assignment's own saved page plus the saved course snapshot:
+    ECON/WGSS 361 (2 papers, 4 weekly video reflections, 1 written reply), ECON 321 (3 homework sets
+    in the outside homework tool), ANTH/SUST 335 (2 assignments given as files). Every case has a
+    delivery target. No course is the majority of the set.
+  - Expected sheets are drafted before R2 is built; the owner confirms a sample.
 
-**Exit:** both scores per task type and per-failure-type counts for today's app in `docs/quality/benchmark.md`; the
-command documented in AGENTS.md "Commands"; the eval round saved as a workflow
+**Status 2026-12-11:** command, scorers, runner and baseline done ([benchmark.md](quality/benchmark.md):
+context 0/8, delivery 2/8 before the post editor could open offline). Course-first cases saved; sheets
+in draft.
+
+**Exit:** both scores per task type and per-failure-type counts for today's app in
+`docs/quality/benchmark.md` for the **whole** set (regression + course-first); the owner has confirmed
+a sample of sheets; the command documented in AGENTS.md "Commands"; the eval round saved as a workflow
 (`.claude/workflows/eval-round.js`, [handoff.md](handoff.md) §8).
 
-## R2 — Course material as data
+## R2 — Course-first: the course as data, each assignment placed in it
 
 One `CourseSource` interface (list the course tree, read one item). Behind it: a read-only connector
-per major portal (D2L first if R0 passed), and the existing browser navigation as the fallback for
-every other site. The first time the app works on a course it reads the course once and saves it;
-each assignment is then one model call that picks what applies.
+per major portal (D2L first — R0 passed), and the existing browser navigation as the fallback for
+every other site. The first time the app works on a course it reads the course once and saves it on
+the student's computer.
 
-**Exit:** the context score is higher than with the current lookup, on the whole set, and the
-delivery score has not fallen; the ranker, navigator and judge are fallback-only or removed;
-capabilities.md updated.
+For each assignment the package is then **selected, not searched for**:
+1. place the assignment in the course tree (its module/week, its siblings);
+2. take its instructions from where they really are (its page, its module's description, its upload
+   folder, the same series' earlier instance when its own text is empty, the syllabus section);
+3. take the material of its own week/unit and any document the instructions name;
+4. send each chosen source **whole**, up to a measured per-call budget — selection by rule, costing no
+   extra model request (benchmark.md "Model use": requests per day is the tight limit, and today's
+   packages use a tenth of the room there is).
+
+Known gaps R2 must close because the baseline shows them (all bucket A): sources cut to a few thousand
+characters by fixed caps; the built-in PDF reader returning almost nothing for a third of one course's
+text PDFs; image-only (scanned) readings; instructions that live in a module description rather than
+on the assignment's page.
+
+**Exit:** the context score is higher than the baseline on the whole set (both parts), the delivery
+score has not fallen, and no call is over the budget; the ranker, navigator and judge are
+fallback-only or removed; capabilities.md updated.
 
 ## R3 — Error-analysis loop
 

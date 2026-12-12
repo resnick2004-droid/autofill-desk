@@ -5,11 +5,13 @@ that alters a capability or its evidence.** Evidence levels, strongest first:
 
 - **Live** — verified on a real portal (Review First, nothing persisted), with date
 - **Replay** — verified offline against saved real pages (`npm run corpus:replay`)
+- **Eval** — measured by `npm run eval` on the private eval set: the real mission on saved real pages,
+  two harness scores (context, delivery); numbers in [../quality/benchmark.md](../quality/benchmark.md)
 - **Mock** — verified only against the mock portals (not evidence of real-world behaviour)
 - **Unit** — logic covered by `npm run test:autofill` only
 - **None** — not built / not working
 
-Last reviewed: 2026-12-10.
+Last reviewed: 2026-12-11 (eval baseline added; rows below not yet re-graded against it).
 
 ## Pipeline stages
 
@@ -53,6 +55,9 @@ Last reviewed: 2026-12-10.
 | Safety | Pages that save answers while you type (autosave scripts, "saved at" status, autosave elements): never typed into during the test phase — answers prepared in a file, task flagged | Unit + Replay (17 real pages: only the WebAssign homework flagged) + live read-only probe 2026-12-10 (WebAssign homework flagged; D2L discussion editor not) | Not yet exercised in a full mission run |
 | Safety | Review First; save-on-click controls never touched; persist gate classifies every click (persist / reveal / navigate) | Live (persist gate: Unit + Replay + Live reveal 2026-12-10) | — |
 | Reliability | Rate limits pause & resume; daily caps skipped/paused until reset; key failover; causes logged | Unit + Live 2026-12-10 | — |
+| Check | Harness eval: one command scores what reached the model (context) and where the answer landed (delivery) for 20 real assignments in 4 courses, offline, plus model requests and tokens per assignment | Eval 2026-12-11 (baseline: context 2/20, delivery 13/20) | Expected sheets not yet confirmed by the owner; one portal family (D2L) plus one outside homework tool and one outside board |
+| Ground | What the eval baseline shows today's lookup loses: sources cut short; instructions that live in a module description, an upload folder or the syllabus; an assignment given as a file in the portal's viewer; image-only readings; text PDFs the built-in reader cannot read | Eval 2026-12-11 | Target of roadmap R2 (course-first) |
+| Do | Delivery into a real post editor (subject + rich-text body), decks, papers, scripts, and a prepared-answers file for a homework page that saves while typing | Eval 2026-12-11 (13/20; 6/6 post editors) | Checkbox answers missing from the prepared-answers file; wrong kind of file when the task is misread; nothing written when a task page has no form |
 | Platform | macOS + Chrome (AppleScript) | Live | Windows, other browsers (M6) |
 
 ## Task types (see goals.md §3)

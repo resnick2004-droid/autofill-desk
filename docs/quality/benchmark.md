@@ -9,38 +9,77 @@ when the launch model is chosen.
 Cases, expected sheets, saved pages and run folders are the student's data: they live in
 `~/Library/Application Support/@copilot/desktop/eval-set/` and `eval-runs/`, never in the repo.
 
-### Baseline 2026-12-11 — today's app, fallback-navigation regression set (8 cases)
+### Baseline 2026-12-11 — today's app on the whole set (20 cases)
 
-Code `9487ef7`. Seven ECON 320 assignments (5 discussions, the final project, a whole-course
-reflection) and the ECON/WGSS 361 final project, all captured through today's click-navigation
-lookup. Requirement lists recorded once with the app's free key; the run repeats exactly in replay
-(0 model calls). These 8 stay in the set as the regression guard for the navigation fallback.
+Code `9770080` plus the replay fixes committed with this file. Requirement lists recorded once with the
+app's free key; the run repeats exactly in replay (0 model calls). 104 + 12 sheets drafted by agents,
+every anchor checked by rule; the owner has not confirmed them yet.
+
+The set: **regression** = 8 cases captured through today's click-navigation lookup (7 ECON 320: 5
+discussions, a whole-course reflection, the final project; 1 ECON/WGSS 361 final project).
+**Course-first** = 12 cases, each the assignment's own saved page plus the saved course snapshot:
+ECON/WGSS 361 (2 papers, 4 weekly video reflections, 1 written reply), ECON 321 (3 homework sets in an
+outside homework tool), ANTH/SUST 335 (2 assignments given as files).
 
 | Task type | Cases | Context pass | Mean recall | Mean noise | Delivery pass | Mean landed |
 |---|---|---|---|---|---|---|
-| open-writing | 6 | 0/6 | 61% | 7% | 0/6 | 0% |
-| presentation | 2 | 0/2 | 67% | 0% | 2/2 | 100% |
-| **All** | 8 | 0/8 | 63% | 5% | 2/8 | 25% |
+| auto-graded (homework) | 3 | 0/3 | 88% | 0% | 2/3 | 79% |
+| file-deliverable (papers) | 3 | 0/3 | 54% | 0% | 2/3 | 89% |
+| open-writing | 8 | 2/8 | 63% | 5% | 7/8 | 88% |
+| presentation / recorded video | 6 | 0/6 | 22% | 0% | 2/6 | 44% |
+| **All** | 20 | 2/20 | 53% | 2% | 13/20 | 73% |
+
+| Course | Cases | Context pass | Mean recall | Delivery pass | Mean landed |
+|---|---|---|---|---|---|
+| ECON 320 | 7 | 2/7 | 76% | 7/7 | 100% |
+| ECON 321 (outside homework tool) | 3 | 0/3 | 88% | 2/3 | 79% |
+| ECON/WGSS 361 | 8 | 0/8 | 33% | 4/8 | 58% |
+| ANTH/SUST 335 | 2 | 0/2 | 6% | 0/2 | 33% |
 
 | What the scorer saw | Cases |
 |---|---|
-| wrong-landing (answer went to a draft file, not the post editor) | 6 |
+| requirement-missing | 9 |
+| source-missing | 8 |
+| not-captured (a page today's lookup asked for is not saved — expected for course-first cases) | 8 |
+| part-missing | 7 |
 | source-partial (a source arrived cut short) | 5 |
-| source-missing | 4 |
-| requirement-missing | 4 |
-| noise over 25% | 1 |
-| not-captured (a page the run asked for is not saved) | 1 |
+| target-unfilled | 4 |
+| wrong-landing | 4 |
+| no-answer-call (the app wrote nothing) | 3 |
 
-How to read it:
-- **Context (bucket A) is the real loss.** No case received everything its sheet lists. Material is
-  found, then cut to a few thousand characters; documents an assignment names (specific weeks, the
-  dropbox instructions) are not pulled; on long discussion pages the instructor's prompt can be
-  absent from the package.
-- **wrong-landing is partly a measurement gap.** Saved pages are inert, so the "new thread" editor
-  never opened and the app fell back to a draft file. The runner can now replay a saved after-click
-  state; the 6 writing cases need that state captured once (read-only, nothing typed) before their
-  delivery number means anything.
-- 104 sheet items are drafted by an agent and not yet confirmed by the owner.
+First reading of the failing cases (a full loss analysis is R3; these are observations, not yet
+counted failure types). All are bucket A unless marked D:
+- **Material arrives cut.** ECON 320: the right decks are found and then cut to a few thousand
+  characters (5 cases); the final project's named weeks and its upload-folder instructions are not
+  pulled at all.
+- **Instructions that are not on the assignment's own page are not found.** ECON/WGSS 361 weekly
+  video reflections: the instructions sit in the module's description, the question on an outside
+  board, the rules in the syllabus. For 3 of 4 the app did not recognise the page as a task and
+  wrote nothing; the fourth got none of its sources.
+- **An assignment given as a file is not read.** ANTH/SUST 335: the app saw the document viewer's
+  buttons instead of the file's text, took both assignments for recorded talks and built a slide
+  script (recall 5–7%; wrong kind of file, D).
+- **Readings the app cannot read.** Image-only PDFs, and text PDFs its reader returns almost
+  nothing for (see "Model use" below, points 4–5).
+- **Homework pages reach the model almost whole** (recall 80–93%); what is missing is the page's
+  own rules in the requirement list (rounding, "every part").
+- **D — checkbox answers are dropped from the prepared-answers file.** One homework set: all 43
+  checkbox parts missing, all 25 single-choice parts present.
+- **Delivery into a real post editor works** (subject line and rich-text body, 6 of 6 discussions)
+  and decks, papers and scripts hold every part when the right kind of file is built.
+
+Measurement notes:
+- An earlier run of the 8 regression cases, before the post editor could open offline, scored
+  context 0/8 and delivery 2/8: the app fell back to a draft file and that path lost the instructor's
+  prompt. That path still exists in the product (editor not found → draft file) and is not covered
+  by a case any more; the synthetic set keeps one.
+- Saved pages needed three fixes to replay faithfully (all general, all with tests): markup-like text
+  inside attribute values was being edited by the "make inert" step; hidden-on-screen marks were not
+  taken inside web components; and an element shown live although its own inline style hides it (a
+  stylesheet overrode it) was hidden in the copy. Editor states must be saved after the page's
+  fields stop changing.
+- `not-captured` on course-first cases is by design: today's lookup clicks through pages that were
+  not saved. R2 reads the course snapshot instead.
 
 ### Model use against the free key's limits (owner condition 5)
 
@@ -52,9 +91,9 @@ Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image
 | Free-tier quotas that exist, per model | requests/minute, requests/day, input tokens/minute, input tokens/day | the app's own rate-limit errors |
 | Requests per day seen on this key, deep model | 20 | the app's own rate-limit error |
 | Per-minute input-token limit | not published; read it in the provider console | – |
-| Requests per assignment today | 5–7 (mean 5.6); deep-tier 0–2 | eval run |
-| Largest single call today | about 5,400 tokens | eval run |
-| All calls of one assignment today | 6,000–12,600 tokens | eval run |
+| Requests per assignment today | 1–12 (homework 4–12, writing 5–7, deliverables 3–7); deep-tier 0–2 | eval run |
+| Largest single call today | about 6,600 tokens | eval run |
+| All calls of one assignment today | up to about 37,000 tokens (a 16-question homework set) | eval run |
 
 | Course as saved | Readable text | Scanned pages (no text) | Whole course, rough tokens |
 |---|---|---|---|
@@ -76,7 +115,11 @@ Conclusions for R2:
 4. **Scanned readings are a context gap of their own.** 34 of 66 ECON/WGSS 361 PDFs are images
    (book chapters, lecture slides); the text extractor returns nothing for them. Reading them needs
    page images (about 258 tokens a page) or on-device text recognition.
-5. The eval report now prints requests and tokens per case and notes any call over the budget
+5. **The built-in PDF text reader loses text a standard reader gets.** Checked against a standard
+   PDF library on the same files: for 11 of 32 ECON/WGSS 361 PDFs that do have text, the app's reader
+   returned under a tenth of it; for ANTH/SUST 335, 1 of 32 (an assignment description: 681 of 2,614
+   characters). It also stops at 35,000 characters a document (11 and 14 files are longer).
+6. The eval report now prints requests and tokens per case and notes any call over the budget
    (`over-budget`, an observation, not a pass rule).
 
 ## Part 2 — Copy-paste baseline (roadmap M3) — is the app better than copy-paste?

@@ -124,6 +124,12 @@ export interface ExpectedRequirement extends Confirmable {
   studentOnly?: boolean
 }
 
+/**
+ * What `DeliveryResult.fields[].kind` can be: the extractor's field kinds, with a contenteditable
+ * field (an editable element or an editor frame's body) reported as 'rich-text'.
+ */
+export const DELIVERY_FIELD_KINDS = ['text', 'textarea', 'rich-text', 'select', 'radio-group', 'checkbox'] as const
+
 /** Where the answer must land in the product. */
 export type AnswerTarget =
   /** Fields of the assignment's own page (homework answers, a post editor, a short-answer box). */
@@ -134,6 +140,11 @@ export type AnswerTarget =
       expectedCount?: number
       /** Case-insensitive regex sources; each must match the label of one filled field. */
       labelPatterns?: string[]
+      /**
+       * Field kinds (DELIVERY_FIELD_KINDS) that must each be the kind of at least one filled field,
+       * e.g. ['rich-text'] so a post editor case can't pass on its Subject box alone.
+       */
+      requiredKinds?: string[]
     }
   /** A file the app writes for the student (deck, paper, script, draft, prepared answers). */
   | { kind: 'file'; id: string; format: DeliveryFileFormat; description?: string }

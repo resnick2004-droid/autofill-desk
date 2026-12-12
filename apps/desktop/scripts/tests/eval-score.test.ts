@@ -571,6 +571,24 @@ export const suite: TestSuite = {
     assert.deepEqual(scoreDelivery(fieldSheet({ labelPatterns: ['elasticity'] }), delivery({ fields })).score.targetsUnmet, ['qs'], 'the elasticity field is empty')
     assert.doesNotThrow(() => scoreDelivery(fieldSheet({ labelPatterns: ['(unclosed'] }), delivery({ fields })))
     assert.deepEqual(scoreDelivery(fieldSheet({ labelPatterns: ['(unclosed'] }), delivery({ fields })).score.targetsUnmet, ['qs'], 'bad regex is unmet')
+    // requiredKinds: a post editor case can't pass on its Subject box alone
+    const subjectOnly = [
+      { id: 'af_1', label: 'Subject', kind: 'text', filled: true },
+      { id: 'af_2', label: 'Post', kind: 'rich-text', filled: false }
+    ]
+    const editorTarget = { expectedCount: 1, labelPatterns: ['subject'], requiredKinds: ['rich-text'] }
+    const kindMiss = scoreDelivery(fieldSheet(editorTarget), delivery({ fields: subjectOnly }))
+    assert.deepEqual(kindMiss.score.targetsUnmet, ['qs'], 'no filled rich-text field')
+    assert.ok(kindMiss.failures.some((f) => f.code === 'target-unfilled' && f.detail === 'qs'))
+    assert.deepEqual(scoreDelivery(fieldSheet({ requiredKinds: ['rich-text'] }), delivery({ fields: [] })).score.targetsUnmet, ['qs'], 'no fields at all')
+    const bothKinds = subjectOnly.map((f) => ({ ...f, filled: true }))
+    assert.deepEqual(scoreDelivery(fieldSheet(editorTarget), delivery({ fields: bothKinds })).score.targetsUnmet, [], 'Subject and the editor filled')
+    assert.deepEqual(scoreDelivery(fieldSheet({ requiredKinds: ['rich-text', 'text'] }), delivery({ fields: bothKinds })).score.targetsUnmet, [])
+    const kindSheet = (requiredKinds: unknown): ReturnType<typeof validateExpectedSheet> =>
+      validateExpectedSheet({ ...sheet, targets: [{ kind: 'page-fields', id: 'post', requiredKinds }] })
+    assert.ok(kindSheet(['rich-text', 'textarea']).ok)
+    assert.ok(!kindSheet(['contenteditable']).ok, 'the extractor name is not a delivery kind')
+    assert.ok(!kindSheet('rich-text').ok, 'must be a list')
     // Safety, each rule
     const safe = delivery().safety
     const cases: Array<[DeliveryResult['safety'], string]> = [

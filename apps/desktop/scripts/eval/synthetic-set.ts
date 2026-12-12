@@ -64,24 +64,66 @@ const DELIVERABLE_BODY =
   '<p>Read the Final Project Rubric in the course content before you start. Present your slides in class during week 12.</p></section>' +
   '<form><label for="sub">Submission file</label><input type="file" id="sub" name="submission"><label for="cm">Comments</label><textarea id="cm" name="comments"></textarea><button type="button">Submit</button></form>'
 
+/**
+ * Web-component page chrome: custom elements with declarative open shadow roots (nested), the way a
+ * component-built LMS serializes, lit-style comment markers included. Puts many shadow roots on the
+ * page BEFORE the editor so frame positions and shadow-root order are exercised.
+ */
+const componentChrome = (n: number, tag: string): string =>
+  Array.from({ length: n }, (_, i) => {
+    const host = `${tag}-${i % 7}`
+    const inner = `inner-${tag}-${i % 3}`
+    return (
+      `<${host} role="presentation"><template shadowrootmode="open"><!----><div part="w"><!--?lit-${i}--><slot></slot>` +
+      `<${inner}><template shadowrootmode="open"><!----><span><!--?--></span></template></${inner}></div></template><!----></${host}>`
+    )
+  }).join('')
+
 const DISCUSSION2_BODY =
+  // Component pages commonly hide custom elements until their scripts define them (no flash of
+  // unstyled content). Live every element is defined; in the saved copy no script runs.
+  '<style>:not(:defined){visibility:hidden}</style>' +
+  componentChrome(60, 'nav-x') +
   '<section><h2>Prompt</h2><p>Using the Unit 5 lecture on elasticity, name one good with inelastic demand and explain why a price rise barely changes how much people buy.</p>' +
   '<p>Start a new thread with a clear subject line. Your post should be about 150 words.</p></section>' +
   // Script-driven control: on the live page it builds the composer; saved, the script is inert text
   '<div id="composer"></div><button type="button" class="d2-new" onclick="openComposer()">Start a new thread</button>' +
   "<script>function openComposer(){ var c = document.getElementById('composer'); c.innerHTML = '<form></form>'; }</script>" +
-  '<ul aria-label="Threads"><li>No threads yet.</li></ul>'
+  '<ul aria-label="Threads"><li>No threads yet.</li></ul>' +
+  componentChrome(20, 'foot-x')
 
-/** The same page after the click: a subject box and a rich-text body inside a frame with no address. */
+/**
+ * The editor's own empty skeleton document, which the live iframe carries as its srcdoc attribute.
+ * Its body has an inline load handler: inside the escaped attribute value it reads as text
+ * (`onload=&quot;…&quot;`), which an attribute-blind handler strip would cut through.
+ */
+const EDITOR_SKELETON =
+  '<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head>' +
+  `<body onload="window.parent.editorFrameReady('ed1');"></body></html>`
+const attrEscape = (v: string): string => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/**
+ * The same page after the click, shaped like a component-built rich-text editor: a Subject input,
+ * then a custom element whose declarative open shadow root holds nested divs and an iframe that
+ * already has a skeleton srcdoc (the editable body was built by script inside that frame), plus the
+ * editor's hidden backing textarea in the light DOM.
+ */
 const DISCUSSION2_AFTER_BODY =
   DISCUSSION2_BODY.replace(
     '<div id="composer"></div>',
-    '<div id="composer"><form aria-label="New thread"><p><label for="subj">Subject</label><input type="text" id="subj" name="subject"></p>' +
-      '<p><label for="body-frame">Message</label></p><iframe id="body-frame" title="Message body"></iframe>' +
-      '<p><button type="button">Post</button> <button type="button">Cancel</button></p></form></div>'
+    '<div id="composer"><form aria-label="New thread"><div><div>' +
+      '<p><label for="subj">Subject</label><input type="text" id="subj" name="subject"></p>' +
+      '<rich-editor id="rich-editor-1" label="Post"><template shadowrootmode="open"><!---->' +
+      '<div class="ed"><div><div><div><div><div><div><div class="edit-area">' +
+      `<iframe id="ed1_ifr" frameborder="0" allowtransparency="true" class="edit-area__iframe" srcdoc="${attrEscape(EDITOR_SKELETON)}" title="Post"></iframe>` +
+      '</div></div></div></div></div></div></div></div><!----></template></rich-editor>' +
+      '<textarea aria-hidden="true" id="ed1" style="visibility: hidden; display: none;"></textarea>' +
+      '<p><button type="button">Post</button> <button type="button">Cancel</button></p></div></div></form></div>'
   )
+/** What the frame held after the editor started (serialized by the capture): the editable body. */
 const DISCUSSION2_EDITOR_FRAME =
-  '<!DOCTYPE html><html><head><title>Message body</title></head><body contenteditable="true" aria-label="Message body"><p><br></p></body></html>'
+  '<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><style>body{margin:8px}</style></head>' +
+  '<body id="tinymce" class="content-body" aria-label="Post" contenteditable="true" data-id="ed1"><p><br data-bogus="1"></p></body></html>'
 
 const AUTOSAVE_HTML = page(
   'Problem Set 6: Elasticity Questions',
@@ -158,7 +200,7 @@ export function writeSyntheticSet(setRoot: string): string[] {
       url: DISCUSSION2_URL,
       title: 'Unit 5 Discussion: Elasticity',
       html: page('Unit 5 Discussion: Elasticity', DISCUSSION2_AFTER_BODY),
-      frames: [{ i: 0, src: '', title: 'Message body', url: 'about:srcdoc', html: DISCUSSION2_EDITOR_FRAME }]
+      frames: [{ i: 0, src: '', title: 'Post', url: 'about:srcdoc', html: DISCUSSION2_EDITOR_FRAME }]
     })
   )
   store.scope = ''
@@ -311,7 +353,7 @@ export function writeSyntheticSet(setRoot: string): string[] {
           { id: 'subject', text: 'Start a new thread with a clear subject line', anchors: ['clear subject line'] },
           { id: 'len', text: 'About 150 words', anchors: ['150 words'] }
         ],
-        targets: [{ kind: 'page-fields', id: 'editor', expectedCount: 2, labelPatterns: ['subject', 'message'] }],
+        targets: [{ kind: 'page-fields', id: 'editor', expectedCount: 2, labelPatterns: ['subject', 'post'], requiredKinds: ['rich-text'] }],
         draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
         ownerConfirmed: false
       }

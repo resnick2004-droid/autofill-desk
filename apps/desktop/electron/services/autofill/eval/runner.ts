@@ -72,6 +72,7 @@ import {
   slotResolverFromDump,
   type PreRunObservation
 } from './delivery-observe'
+import { describeActState } from './act-probe'
 import { classifyLlmCall, createEvalTap, DEFAULT_RECORD_PURPOSES, type EvalTap } from './llm-tap'
 import { installFetchGuard, MODEL_PROVIDER_HOSTS } from './network-guard'
 import { PauseClock, settleWithinActive } from './pause-clock'
@@ -562,6 +563,7 @@ async function runOneCase(
         const tab = await mockBrowser.navigate(act.url)
         actShown.navSeq = navSeq
         itemActsReplayed += 1
+        log(`case ${c.id}: act state — ${await describeActState(exec, serving)}`)
         states.push(await observeBeforeRun(exec, tab?.url ?? act.url, tab?.title ?? act.title, stateIdOfAct(serving)))
         return { label: d.label, url: tab?.url ?? act.url }
       }

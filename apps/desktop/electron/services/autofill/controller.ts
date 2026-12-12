@@ -1508,6 +1508,24 @@ export class AutoFillController {
         if (rev.outcome === 'no-reveal-control') return 'no-control'
         const control = clicked as ItemActControl | null
         if (control) {
+          // A rich-text editor keeps loading after its first field shows (a plain box is swapped for
+          // the editor frame, whose container stays hidden until it is ready). Save the state only
+          // once the page's fields have stopped changing, or the replay holds a half-loaded editor.
+          let lastSig = ''
+          let stable = 0
+          let editorReady = false
+          for (let i = 0; i < 12 && stable < 2 && !signal.aborted; i += 1) {
+            await delay(900, signal)
+            const s = await recaptureBrowserDomSnapshot(tabNow)
+            const sig = (s?.fields ?? []).map((f) => `${f.kind}:${f.label ?? ''}`).join('|')
+            stable = sig === lastSig ? stable + 1 : 0
+            lastSig = sig
+            editorReady = Boolean(s && findWritingEditor(s.fields))
+          }
+          // Some editors finish loading only in a visible tab (the product shows the tab for a writing
+          // task). No editor among the settled fields = not captured: the caller retries in front.
+          this.log('info', `[Bench]   item acts: settled fields — ${lastSig.slice(0, 160) || 'none'}`)
+          if (!editorReady) return 'not-found'
           const raw = await executeInLockedTab(tabNow, p.serializeJs).catch(() => '')
           // Keyed by the address the student's tab showed and the one the checklist links to
           const keys = [...new Set([tab.url, a.url])]

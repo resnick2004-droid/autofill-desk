@@ -5,17 +5,20 @@
  * checks; zero network.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   buildDescribeNavControlScript,
   CourseCaptureStore,
+  inertCapturedHtml,
   injectInlineFrames,
   normalizeItemActLabel
 } from '../../electron/services/autofill/bench/course-capture'
 import { answerReplayRequest } from '../../electron/services/autofill/bench/replay-session'
-import { actServing, itemServingFromStore, readCorpusPage } from '../../electron/services/autofill/eval/case-pages'
+import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
+import { describeActState } from '../../electron/services/autofill/eval/act-probe'
+import { actServing, DEFINE_CUSTOM_ELEMENTS, itemPageHtml, itemServingFromStore, readCorpusPage } from '../../electron/services/autofill/eval/case-pages'
 import {
   buildDeliveryResult,
   CONTROL_DUMP_SCRIPT,
@@ -294,6 +297,110 @@ export const suite: TestSuite = {
       })()`)
       const desc = JSON.parse(await w2.webContents.executeJavaScript(buildDescribeNavControlScript('n1'))) as { found: boolean; label: string; tag: string }
       assert.deepEqual([desc.found, desc.label, desc.tag], [true, 'Start a new thread', 'button'])
+
+      // Round 3: a component editor's iframe already carries its own escaped skeleton srcdoc with an
+      // inline handler inside it (`onload=&quot;…&quot;`). Making the page inert must read tag by
+      // tag: a pattern over the whole text cut through that value, the frame tag lost its quote
+      // balance and the saved editable body never went back (the product saw no editor).
+      ctx.step?.('escaped srcdoc survives inerting')
+      const skeleton = `<!DOCTYPE html><html><head></head><body onload="window.parent.ready('e1');"></body></html>`
+      const escAttr = (v: string): string => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      const editorPage =
+        '<html><head><meta http-equiv="refresh" content="0;url=/x"></head><body>' +
+        '<!-- <script>document.write("x")</script> onclick="c()" -->' +
+        '<p title="say onclick=&quot;no&quot;">Text that mentions onclick="hi" stays.</p>' +
+        '<script>var t = "<iframe onload=\\"z()\\">";</script>' +
+        '<label for="s">Subject</label><input id="s" type="text" onfocus="f()">' +
+        `<rich-ed><template shadowrootmode="open"><div><div><iframe id="e1_ifr" frameborder="0" srcdoc="${escAttr(skeleton)}" title="Post"></iframe></div></div></template></rich-ed>` +
+        '<textarea aria-hidden="true" style="display:none" onchange="g()"></textarea></body></html>'
+      const inertPage = itemPageHtml(editorPage)
+      assert.ok(inertPage.includes(`srcdoc="${escAttr(skeleton)}"`), 'an escaped srcdoc value is left whole')
+      assert.ok(inertPage.includes('<!-- <script>document.write("x")</script> onclick="c()" -->'), 'comments are not markup')
+      assert.ok(inertPage.includes('<p title="say onclick=&quot;no&quot;">Text that mentions onclick="hi" stays.</p>'), 'handler-like text and values kept')
+      assert.ok(inertPage.includes('<script type="text/x-af-inert">var t = "<iframe onload=\\"z()\\">";</script>'), 'script body kept as inert text')
+      assert.ok(inertPage.includes('<input id="s" type="text">') && inertPage.includes('<textarea aria-hidden="true" style="display:none">'), 'handlers on real tags dropped')
+      assert.ok(!/http-equiv="refresh"/.test(inertPage), 'meta refresh dropped')
+      assert.ok(!/<script/.test(inertCapturedHtml(editorPage).replace(/<!--[\s\S]*?-->/g, '')), 'drop mode removes scripts')
+      let put = { injected: -1, framesInPage: -1 }
+      const editorBody = '<html><body id="ed" aria-label="Post" contenteditable="true"><p><br></p></body></html>'
+      const withEditor = injectInlineFrames(inertPage, [{ i: 0, html: itemPageHtml(editorBody) }], (r) => (put = r))
+      assert.deepEqual(put, { injected: 1, framesInPage: 1 }, 'the saved editable body went back (one frame tag, the escaped one is not a frame)')
+      assert.ok(!withEditor.includes('onload=&quot;'), 'the old skeleton srcdoc is replaced, not doubled')
+      const file3 = join(tmp, 'editor.html')
+      writeFileSync(file3, withEditor)
+      const w3 = ctx.newWindow()
+      await w3.loadFile(file3)
+      await sleep(150)
+      const ed = await w3.webContents.executeJavaScript(`(function(){
+        var host = document.querySelector('rich-ed'); var f = host && host.shadowRoot && host.shadowRoot.getElementById('e1_ifr');
+        var b = f && f.contentDocument && f.contentDocument.body;
+        return JSON.stringify({ frame: !!f, editable: !!(b && b.isContentEditable), label: b ? b.getAttribute('aria-label') : '' });
+      })()`)
+      assert.deepEqual(JSON.parse(ed), { frame: true, editable: true, label: 'Post' }, 'the frame in the shadow root has the editable body')
+
+      // Round 4: component pages hide custom elements until their scripts define them
+      // (`:not(:defined)`). Live they were defined; in the saved copy no script runs, so the editor's
+      // host stayed hidden and the product's extractor (which skips hidden elements) found no editor.
+      // The copy now defines each custom element as an empty class, and the act probe names the rule.
+      ctx.step?.('custom elements defined in the copy')
+      const fouc = editorPage
+        .replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="script-src \'none\'"><style>:not(:defined){visibility:hidden}</style>')
+      const fieldsIn = async (w: ReturnType<typeof ctx.newWindow>): Promise<string[]> =>
+        ((JSON.parse(await w.webContents.executeJavaScript(buildExtractorScript())) as { fields: Array<{ kind: string }> }).fields || []).map((f) => f.kind).sort()
+      const withDefine = injectInlineFrames(itemPageHtml(fouc), [{ i: 0, html: itemPageHtml(editorBody) }])
+      assert.ok(!/Content-Security-Policy/i.test(withDefine), 'a saved content policy is dropped')
+      const bare = withDefine.split(DEFINE_CUSTOM_ELEMENTS).join('')
+      assert.notEqual(bare, withDefine, 'the helper is in the page')
+      const file4 = join(tmp, 'fouc-bare.html')
+      const file5 = join(tmp, 'fouc-defined.html')
+      writeFileSync(file4, bare)
+      writeFileSync(file5, withDefine)
+      const w4 = ctx.newWindow()
+      await w4.loadFile(file4)
+      await sleep(150)
+      assert.deepEqual(await fieldsIn(w4), ['text'], 'without the helper: Subject only (the real failure)')
+      const exec4 = (js: string): Promise<string> => w4.webContents.executeJavaScript(js)
+      const fakeServing = { inline: { saved: 1, injected: 1, framesInPage: 1 } } as unknown as Parameters<typeof describeActState>[1]
+      const line4 = await describeActState(exec4, fakeServing)
+      assert.match(line4, /1 editable frame bod\(ies\)/)
+      assert.match(line4, /walker stops at ancestor \d+ of \d+ \(custom element, not defined\): visibility hidden/, line4)
+      assert.match(line4, /product extractor: text 1; after its filters: text 1; writing editor found: no/, line4)
+      const w5 = ctx.newWindow()
+      await w5.loadFile(file5)
+      await sleep(150)
+      assert.deepEqual(await fieldsIn(w5), ['contenteditable', 'text'], 'with the helper: Subject and the editor')
+      assert.equal(await w5.webContents.executeJavaScript(`document.querySelectorAll('script[data-af-eval-define]').length`), 0, 'the helper removes itself')
+      const line5 = await describeActState((js) => w5.webContents.executeJavaScript(js), fakeServing)
+      assert.match(line5, /0 undefined custom element\(s\), 0 hidden mark\(s\); walker reaches the body; field expected/, line5)
+      assert.match(line5, /writing editor found: yes/, line5)
+
+      // A container the page shows although its own inline style says hidden (a constructed
+      // stylesheet overrides it; stylesheets like that do not travel with the saved copy): the
+      // serializer records it and the copy keeps it visible, so the editor inside is still found.
+      ctx.step?.('shown-despite-inline-style mark')
+      const serializerPath = [join(process.cwd(), 'apps/desktop/scripts/page-corpus/capture-page.js'), join(process.cwd(), 'scripts/page-corpus/capture-page.js')].find((f) => existsSync(f))
+      assert.ok(serializerPath, 'page serializer found')
+      const file6 = join(tmp, 'shown-live.html')
+      writeFileSync(
+        file6,
+        '<html><body><input type="text" aria-label="Subject"><div id="wrap" style="visibility: hidden; width: 100%"><div contenteditable="true" aria-label="Post"></div></div>' +
+          '<div id="gone" style="visibility: hidden">really hidden</div>' +
+          '<script>const s = new CSSStyleSheet(); s.replaceSync("#wrap{visibility:visible !important}"); document.adoptedStyleSheets = [s]</script></body></html>'
+      )
+      const w6 = ctx.newWindow()
+      await w6.loadFile(file6)
+      await sleep(150)
+      assert.deepEqual(await fieldsIn(w6), ['contenteditable', 'text'], 'live: the editor is visible')
+      const saved6 = JSON.parse(await w6.webContents.executeJavaScript(readFileSync(serializerPath as string, 'utf8'))) as { html: string }
+      assert.match(saved6.html, /id="wrap"[^>]*data-af-s="v"/, 'shown container marked')
+      assert.ok(!/id="gone"[^>]*data-af-s/.test(saved6.html), 'a really hidden element is not marked shown')
+      assert.equal(await w6.webContents.executeJavaScript(`document.querySelectorAll('[data-af-s],[data-af-h]').length`), 0, 'marks removed from the live page')
+      const file7 = join(tmp, 'shown-copy.html')
+      writeFileSync(file7, itemPageHtml(saved6.html))
+      const w7 = ctx.newWindow()
+      await w7.loadFile(file7)
+      await sleep(150)
+      assert.deepEqual(await fieldsIn(w7), ['contenteditable', 'text'], 'copy: the editor is still found without the stylesheet')
 
       // B3: an act state is served once at its address, then the page as opened again
       ctx.step?.('act serving')

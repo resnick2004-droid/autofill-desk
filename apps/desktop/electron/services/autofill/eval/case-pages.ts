@@ -100,18 +100,29 @@ export function loadCaseStore(c: EvalCase, roots: { userData: string; setRoot: s
 }
 
 /**
+ * In the saved copy no page script runs, so the page's custom elements are never defined; live, by
+ * the time a page was captured, they were. Pages that hide undefined elements until their scripts
+ * load (a `:not(:defined)` style rule against a flash of unstyled content) would then hide every
+ * component — including an editor inside one — from the product's extractor, which skips hidden
+ * elements. This helper defines each custom element name in the document (and its open shadow roots)
+ * as an empty element class: no behaviour, only `:defined` matches as it did live. It removes itself.
+ */
+export const DEFINE_CUSTOM_ELEMENTS =
+  '<script data-af-eval-define>(function(){var seen={};function scan(root){var all=root.querySelectorAll("*");' +
+  'for(var i=0;i<all.length;i++){var el=all[i],n=el.localName||"";' +
+  'if(n.indexOf("-")>0&&!seen[n]){seen[n]=1;try{if(!customElements.get(n))customElements.define(n,class extends HTMLElement{});}catch(e){}}' +
+  'if(el.shadowRoot)scan(el.shadowRoot);}}try{scan(document);}catch(e){}' +
+  'var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);})()</script>'
+
+/**
  * Saved HTML for the item tab: scripts kept as inert text (the autosave probe reads inline scripts),
- * inline handlers and meta refresh dropped, hidden-layout marks restyled (inertCapturedHtml), and a
- * <base> when the page is served at an address other than the one it was saved under.
+ * inline handlers, meta refresh and a meta content policy dropped, hidden-layout marks restyled
+ * (inertCapturedHtml), custom elements defined as they were live (DEFINE_CUSTOM_ELEMENTS, last in
+ * the page so every element is parsed), and a <base> when the page is served at an address other
+ * than the one it was saved under.
  */
 export function itemPageHtml(html: string, baseHref?: string): string {
-  const scripts: string[] = []
-  const held = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (_m, attrs: string, body: string) => {
-    const keep = attrs.replace(/\s(type|nonce|integrity)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    scripts.push(`<script type="text/x-af-inert"${keep}>${body}</script>`)
-    return `<!--af-eval-script-${scripts.length - 1}-->`
-  })
-  let out = inertCapturedHtml(held).replace(/<!--af-eval-script-(\d+)-->/g, (_m, i: string) => scripts[Number(i)] ?? '')
+  let out = `${inertCapturedHtml(html, { scripts: 'inert' })}${DEFINE_CUSTOM_ELEMENTS}`
   if (baseHref && !/<base\b/i.test(out)) {
     const base = `<base href="${baseHref.replace(/"/g, '&quot;')}">`
     out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (m) => `${m}${base}`) : `${base}${out}`
@@ -185,6 +196,8 @@ export interface ActServing {
   mainPending: boolean
   /** http frames of the state by normalized address. */
   frames: Map<string, string>
+  /** Saved frames with no address: how many were saved, put back as srcdoc, and frame tags in the page. */
+  inline: { saved: number; injected: number; framesInPage: number }
 }
 
 /** Builds the item-tab serving of an item act: inert HTML, frames with no address put back as srcdoc. */
@@ -208,7 +221,12 @@ export function actServing(store: CourseCaptureStore, act: ItemAct): ActServing 
       // a frame file that can't be read is a 404 like any page not saved
     }
   }
-  return { act, url: act.url, html: injectInlineFrames(itemPageHtml(store.readFile(act.after)), inline), mainPending: true, frames }
+  const counts = { saved: act.frames.filter((f) => !f.url).length, injected: 0, framesInPage: -1 }
+  const html = injectInlineFrames(itemPageHtml(store.readFile(act.after)), inline, (r) => {
+    counts.injected = r.injected
+    counts.framesInPage = r.framesInPage
+  })
+  return { act, url: act.url, html, mainPending: true, frames, inline: counts }
 }
 
 /** Serving for the item tab from a store: pages by address (aliases included), then saved frames. */

@@ -137,61 +137,215 @@ export function buildDescribeNavControlScript(elementId: string): string {
 })()`
 }
 
-/** Elements whose content is raw text (no tags inside): skipped when looking for frame tags. */
+/** Elements whose content is raw text (no tags inside): their bodies are never read as markup. */
 const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext'])
+
+/** One attribute of a scanned tag; `from` includes the whitespace before it, `to` ends after its value. */
+interface ScannedAttr {
+  name: string
+  value: string | null
+  from: number
+  to: number
+}
+
+/** One start or end tag found by scanTags, with offsets into the scanned text. */
+interface ScannedTag {
+  start: number
+  end: number
+  /** Name as written (case kept) and lower-cased. */
+  rawName: string
+  name: string
+  closing: boolean
+  attrs: ScannedAttr[]
+}
+
+const isSpace = (c: string): boolean => c === ' ' || c === '\n' || c === '\t' || c === '\f' || c === '\r'
+const isLetter = (c: string): boolean => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+/** Reads the tag that starts at `<` (offset `at`), attributes parsed the way a browser does. */
+function readTag(html: string, at: number): ScannedTag | null {
+  const n = html.length
+  let p = at + 1
+  const closing = html[p] === '/'
+  if (closing) p++
+  const nameStart = p
+  while (p < n && !isSpace(html[p]) && html[p] !== '/' && html[p] !== '>') p++
+  const rawName = html.slice(nameStart, p)
+  const attrs: ScannedAttr[] = []
+  for (;;) {
+    const from = p
+    while (p < n && (isSpace(html[p]) || html[p] === '/')) p++
+    if (p >= n) return null
+    if (html[p] === '>') return { start: at, end: p + 1, rawName, name: rawName.toLowerCase(), closing, attrs }
+    const nameAt = p
+    p++ // a first `=` belongs to the name
+    while (p < n && !isSpace(html[p]) && html[p] !== '/' && html[p] !== '>' && html[p] !== '=') p++
+    const name = html.slice(nameAt, p).toLowerCase()
+    let q = p
+    while (q < n && isSpace(html[q])) q++
+    let value: string | null = null
+    if (html[q] === '=') {
+      q++
+      while (q < n && isSpace(html[q])) q++
+      const quote = html[q]
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, q + 1)
+        if (close < 0) return null
+        value = html.slice(q + 1, close)
+        p = close + 1
+      } else {
+        const vs = q
+        while (q < n && !isSpace(html[q]) && html[q] !== '>') q++
+        value = html.slice(vs, q)
+        p = q
+      }
+    }
+    attrs.push({ name, value, from, to: p })
+  }
+}
+
+/**
+ * The start and end tags of an HTML text, read the way a browser tokenizes it: comments, doctype and
+ * processing instructions are skipped, attribute values are opaque (an escaped document inside a
+ * `srcdoc` stays one value), and the bodies of raw-text elements (script, style, textarea, iframe…)
+ * are not read as markup — their end tag is still returned.
+ */
+function scanTags(html: string): ScannedTag[] {
+  const out: ScannedTag[] = []
+  const lower = html.toLowerCase()
+  const n = html.length
+  let p = 0
+  while (p < n) {
+    const lt = html.indexOf('<', p)
+    if (lt < 0 || lt + 1 >= n) break
+    const c = html[lt + 1]
+    if (html.startsWith('<!--', lt)) {
+      // `<!-->` and `<!--->` close at once; otherwise the comment runs to `-->` (or `--!>`)
+      if (html.startsWith('<!-->', lt)) p = lt + 5
+      else if (html.startsWith('<!--->', lt)) p = lt + 6
+      else {
+        const a = html.indexOf('-->', lt + 4)
+        const b = html.indexOf('--!>', lt + 4)
+        const close = a < 0 ? b : b < 0 ? a : Math.min(a, b)
+        p = close < 0 ? n : close + (close === b ? 4 : 3)
+      }
+      continue
+    }
+    if (c === '!' || c === '?' || (c === '/' && lt + 2 < n && !isLetter(html[lt + 2]) && html[lt + 2] !== '>')) {
+      const close = html.indexOf('>', lt + 2)
+      p = close < 0 ? n : close + 1
+      continue
+    }
+    if (!isLetter(c) && !(c === '/' && lt + 2 < n && isLetter(html[lt + 2]))) {
+      p = lt + 1
+      continue
+    }
+    const tag = readTag(html, lt)
+    if (!tag) break
+    out.push(tag)
+    p = tag.end
+    if (!tag.closing && RAW_TEXT_TAGS.has(tag.name)) {
+      if (tag.name === 'plaintext') break
+      // The body runs to the first `</name` followed by whitespace, `/` or `>`
+      let from = p
+      for (;;) {
+        const close = lower.indexOf(`</${tag.name}`, from)
+        if (close < 0) {
+          p = n
+          break
+        }
+        const after = html[close + 2 + tag.name.length]
+        if (after === undefined || after === '>' || after === '/' || isSpace(after)) {
+          p = close
+          break
+        }
+        from = close + 2
+      }
+    }
+  }
+  return out
+}
+
+/** Applies non-overlapping text edits (any order) to `html`. */
+function applyEdits(html: string, edits: Array<{ start: number; end: number; text: string }>): string {
+  if (!edits.length) return html
+  const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end)
+  let out = ''
+  let at = 0
+  for (const e of sorted) {
+    if (e.start < at) continue
+    out += html.slice(at, e.start) + e.text
+    at = e.end
+  }
+  return out + html.slice(at)
+}
+
+/** The tag's text with some attributes left out (their leading whitespace too). */
+function tagWithout(html: string, tag: ScannedTag, drop: (a: ScannedAttr) => boolean, head?: string): string {
+  const nameEnd = tag.start + 1 + (tag.closing ? 1 : 0) + tag.rawName.length
+  let out = head ?? html.slice(tag.start, nameEnd)
+  let at = nameEnd
+  for (const a of tag.attrs) {
+    if (drop(a)) {
+      out += html.slice(at, a.from)
+      at = a.to
+    }
+  }
+  return out + html.slice(at, tag.end)
+}
 
 /**
  * Puts saved frame documents back into a saved page as `srcdoc` (frames that had no http address).
  * Frame positions follow the serializer (capture-page.js): the document's iframe/frame elements in
  * document order, then those of each open shadow root in the order the roots were found — which is
  * the order their declarative `<template shadowrootmode>` elements open in the saved HTML. Tags
- * inside ordinary <template> content, comments and raw-text elements are not frames. `sandbox` is
- * dropped from an injected frame (its scripts are inert anyway) so the app can read inside it.
+ * inside ordinary <template> content, comments and raw-text elements are not frames. An existing
+ * `srcdoc` (an editor's own empty skeleton) is replaced, and `sandbox` dropped (the copy's scripts
+ * are inert anyway) so the app can read inside the frame. `onInjected` gets how many went back.
  */
-export function injectInlineFrames(html: string, frames: Array<{ i: number; html: string }>): string {
-  if (!frames.length) return html
-  const lower = html.toLowerCase()
-  const found: Array<{ start: number; end: number; root: number; attrs: string; tag: string }> = []
+export function injectInlineFrames(
+  html: string,
+  frames: Array<{ i: number; html: string }>,
+  onInjected?: (count: { injected: number; framesInPage: number }) => void
+): string {
+  if (!frames.length) {
+    onInjected?.({ injected: 0, framesInPage: -1 })
+    return html
+  }
+  const found: Array<{ tag: ScannedTag; root: number }> = []
   const stack: Array<{ shadow: boolean; root: number }> = []
   let roots = 0
-  const re = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(html))) {
-    if (m[0].startsWith('<!--')) continue
-    const closing = m[1] === '/'
-    const tag = m[2].toLowerCase()
-    if (tag === 'template') {
-      if (closing) stack.pop()
+  for (const tag of scanTags(html)) {
+    if (tag.name === 'template') {
+      if (tag.closing) stack.pop()
       else {
         const inOrdinary = stack.some((t) => !t.shadow)
-        const shadow = !inOrdinary && /\sshadowrootmode\s*=/i.test(m[3])
+        const shadow = !inOrdinary && tag.attrs.some((a) => a.name === 'shadowrootmode')
         stack.push({ shadow, root: shadow ? ++roots : -1 })
       }
       continue
     }
-    if (closing) continue
-    if ((tag === 'iframe' || tag === 'frame') && !stack.some((t) => !t.shadow)) {
+    if (tag.closing) continue
+    if ((tag.name === 'iframe' || tag.name === 'frame') && !stack.some((t) => !t.shadow)) {
       const inner = [...stack].reverse().find((t) => t.shadow)
-      found.push({ start: m.index, end: m.index + m[0].length, root: inner ? inner.root : 0, attrs: m[3], tag: m[2] })
-    }
-    if (RAW_TEXT_TAGS.has(tag) && !/\/\s*$/.test(m[3])) {
-      const close = lower.indexOf(`</${tag}`, re.lastIndex)
-      re.lastIndex = close < 0 ? html.length : close
+      found.push({ tag, root: inner ? inner.root : 0 })
     }
   }
-  const ordered = [...found].sort((a, b) => a.root - b.root || a.start - b.start)
-  const edits: Array<{ start: number; end: number; text: string }> = []
+  const ordered = [...found].sort((a, b) => a.root - b.root || a.tag.start - b.tag.start)
   const want = new Map(frames.map((f) => [f.i, f.html]))
+  const edits: Array<{ start: number; end: number; text: string }> = []
   ordered.forEach((f, i) => {
     const doc = want.get(i)
     if (doc == null) return
-    const attrs = f.attrs.replace(/\s(?:sandbox|srcdoc)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '').replace(/\s*\/\s*$/, '')
+    const t = f.tag
+    const kept = tagWithout(html, t, (a) => a.name === 'sandbox' || a.name === 'srcdoc')
+    // Drop the closing `>` (and a self-closing slash) to append the srcdoc attribute
+    const open = kept.slice(0, -1).replace(/\s*\/\s*$/, '')
     const esc = doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-    edits.push({ start: f.start, end: f.end, text: `<${f.tag}${attrs} srcdoc="${esc}">` })
+    edits.push({ start: t.start, end: t.end, text: `${open} srcdoc="${esc}">` })
   })
-  let out = html
-  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end)
-  return out
+  onInjected?.({ injected: edits.length, framesInPage: ordered.length })
+  return applyEdits(html, edits)
 }
 
 export const normalizeCaptureUrl = (u: string): string => (u || '').split('#')[0].replace(/\/+$/, '')
@@ -203,20 +357,64 @@ const hash = (s: string): string => createHash('sha1').update(s).digest('hex').s
  */
 const HIDDEN_MARK_CSS =
   '<style data-af-replay>[data-af-h="n"]{display:none!important}[data-af-h="v"]{visibility:hidden!important}' +
-  '[data-af-h="s"]{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important}</style>'
+  '[data-af-h="s"]{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important}' +
+  // Shown live although its own inline style hides it (a stylesheet the copy lacks overrode it)
+  '[data-af-s~="v"]{visibility:visible!important}' +
+  ['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'contents', 'table', 'list-item'].map((d) => `[data-af-s~="d-${d}"]{display:${d}!important}`).join('') +
+  '</style>'
 
-/** Drops scripts and inline handlers: the saved DOM is read as it was captured. */
-export function inertCapturedHtml(html: string): string {
-  const inert = html
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/<meta[^>]+http-equiv=["']?refresh[^>]*>/gi, '')
-  if (!inert.includes('data-af-h=')) return inert
-  // Document styles don't reach into shadow roots: each declarative root gets its own copy
-  const withShadow = inert.replace(/(<template\b[^>]*\bshadowrootmode=[^>]*>)/gi, `$1${HIDDEN_MARK_CSS}`)
-  return /<head\b[^>]*>/i.test(withShadow)
-    ? withShadow.replace(/<head\b[^>]*>/i, (m) => `${m}${HIDDEN_MARK_CSS}`)
-    : `${HIDDEN_MARK_CSS}${withShadow}`
+/**
+ * Makes a saved page inert: the saved DOM is read as it was captured. Read tag by tag (never by
+ * patterns over the whole text, which cut through escaped attribute values such as a frame's own
+ * `srcdoc` skeleton): inline `on…` handler attributes, meta refresh and a meta content security
+ * policy are dropped, and scripts are
+ * either dropped (`scripts: 'drop'`, the default) or kept as inert text (`'inert'`: type
+ * `text/x-af-inert`, so readers of inline scripts still see them but nothing runs or loads).
+ * Hidden-layout marks from the capture are restyled in the document and in each shadow root.
+ */
+export function inertCapturedHtml(html: string, opts: { scripts?: 'drop' | 'inert' } = {}): string {
+  const mode = opts.scripts ?? 'drop'
+  const marks = html.includes('data-af-h=')
+  const edits: Array<{ start: number; end: number; text: string }> = []
+  const tags = scanTags(html)
+  let headDone = false
+  for (let k = 0; k < tags.length; k++) {
+    const t = tags[k]
+    if (t.closing) continue
+    const isHandler = (a: ScannedAttr): boolean => /^on[a-z]/.test(a.name)
+    if (t.name === 'script') {
+      const close = tags[k + 1] && tags[k + 1].closing && tags[k + 1].name === 'script' ? tags[k + 1] : null
+      if (mode === 'drop') {
+        edits.push({ start: t.start, end: close ? close.end : html.length, text: '' })
+      } else {
+        const drop = (a: ScannedAttr): boolean => isHandler(a) || a.name === 'type' || a.name === 'nonce' || a.name === 'integrity'
+        edits.push({ start: t.start, end: t.end, text: tagWithout(html, t, drop, '<script type="text/x-af-inert"') })
+      }
+      if (close) k++
+      continue
+    }
+    if (t.name === 'meta') {
+      const equiv = t.attrs.find((a) => a.name === 'http-equiv')
+      // A refresh would navigate the copy away; a saved content policy would only block the copy's
+      // own helper script offline (eval/case-pages.ts DEFINE_CUSTOM_ELEMENTS)
+      const how = (equiv?.value || '').trim().toLowerCase()
+      if (how === 'refresh' || how === 'content-security-policy') {
+        edits.push({ start: t.start, end: t.end, text: '' })
+        continue
+      }
+    }
+    const handlers = t.attrs.some(isHandler)
+    const cssAfter =
+      marks &&
+      ((t.name === 'template' && t.attrs.some((a) => a.name === 'shadowrootmode')) || (t.name === 'head' && !headDone))
+    if (t.name === 'head') headDone = true
+    if (!handlers && !cssAfter) continue
+    const text = handlers ? tagWithout(html, t, isHandler) : html.slice(t.start, t.end)
+    edits.push({ start: t.start, end: t.end, text: cssAfter ? `${text}${HIDDEN_MARK_CSS}` : text })
+  }
+  const out = applyEdits(html, edits)
+  // Document styles don't reach into shadow roots: each declarative root got its own copy above
+  return marks && !headDone ? `${HIDDEN_MARK_CSS}${out}` : out
 }
 
 export class CourseCaptureStore {

@@ -106,38 +106,39 @@ the repo and out of the conversation (snippets of 60 characters at most), close 
 
 ## 5. Next steps, in order (details and exit criteria in [roadmap.md](roadmap.md))
 
-**R0 — Confirm course-as-data on Lamaku.** One request: the portal's API version list, then
-`GET /d2l/api/le/{version}/{orgUnitId}/content/toc` from the signed-in tab. Report counts only
-(modules, topics, topic types). If it works, R2 starts with a D2L connector. If it returns 401/403,
-R2 starts with "read the course once through the existing navigation" and connectors wait.
-**Done: works.** Both GETs returned 200 from the signed-in tab on the session cookie alone (`le`
-1.100). ECON 320: 20 flat modules, 58 topics — 23 files (22 HTML pages, 1 DOCX), 15 discussion
-topics, 15 checklists, 2 dropboxes, 2 quizzes, 1 LTI link. So **R2 starts with a D2L connector**.
-Note for R2: decks and readings are not topics of their own; they sit inside the HTML pages, so
-"read one item" must follow the documents a page embeds or links. Full record in decisions.md.
+**Where things stand (end of 2026-12-11):** R0 done. R1's measure is built and the whole-set baseline
+is taken ([quality/benchmark.md](quality/benchmark.md) Part 1: 20 cases, context 2/20, delivery
+13/20). The owner switched the plan to **course-first** with five conditions (decisions.md, entry
+"Course-first plan") — read that entry before anything else. R2 has not been started.
 
-**R1 — Eval set, one command, today's two scores.** Build this before changing the product.
-- Cases: extend the existing case files (`npm run quality:replay`, 3 cases; process.md §3) to 20–30.
-  Start from what is saved (section 7): 7 ECON 320 assignments in the course capture and 4 benchmark
-  tasks. Add a second course (ECON/WGSS 361) and homework tasks; capturing needs a live read-only
-  run, so explain it to the owner first and check they are signed in.
-- Expected sheet per case: task type, sources the model must receive, requirement list, answer
-  targets. An agent drafts each sheet from the saved pages; the owner confirms a sample.
-- Context score: run the pipeline offline up to the model call, capture the package, compare with
-  the expected sheet by rule (source present, requirement present, noise share). The
-  `context-auditor` agent adds a judgment read of each package (section 8).
-- Delivery score: replace the model with a fixed stand-in answer per case and run fill/render on the
-  saved page; check every part landed intact and nothing was submitted or saved. No model, no grader.
-- promptfoo (open source, TypeScript, CLI) is optional here: useful as the runner and side-by-side
-  viewer if it saves work, not required for either score.
-- Output: both scores per task type and per-failure-type counts in `docs/quality/benchmark.md`.
+**Next 1 — Owner confirms a sample of expected sheets.** The review file is
+`<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
+case ids using the script in section 7). Apply the owner's corrections to the `expected.json` files,
+set `ownerConfirmed`, re-run `npm run eval`, update benchmark.md. Two owner decisions are open
+(section 9). R2 is built against the sheets, so do not start the build before this.
 
-**R2 — Course material as data.** `CourseSource` interface (list the course tree, read one item);
-D2L connector if R0 passed; generic fallback = existing navigation; per-course snapshot; one model
-call that picks what applies to the prompt. Judged only by the R1 context score on the whole set.
-When it wins, the ranker, navigator and judge become fallback-only or are removed.
+**Next 2 — R2, course-first** (roadmap R2 has the design: place the assignment in the course tree,
+take instructions from where they are, send the week's material whole, select by rule with no extra
+model request).
+- Orchestrator first writes the contract: `CourseSource` (list the course tree, read one item) and
+  how an eval case names its course snapshot (add `courseSnapshot?: string` to `EvalCase`; the
+  snapshots are already saved under `eval-set/_courses/<slug>/` as the portal returned them:
+  `toc.json`, topic pages, files, upload-folder and forum lists).
+- Builders in parallel on disjoint files: the D2L connector (reads the same JSON the snapshots hold,
+  through the signed-in tab) · the snapshot store and the "place and select" step · the adapter that
+  puts today's navigation behind the interface as the fallback · a document reader that returns the
+  whole text (a standard PDF reader in place of the built-in one; a plan for image-only files).
+- In eval mode `CourseSource` is served from the saved snapshot, so the 12 course-first cases run
+  offline; the 8 regression cases keep running through the navigation fallback.
+- Judge on the whole set: context must rise, delivery must not fall, no call over the budget.
 
-**R3 — Error-analysis loop** on the eval set (section 2, step 3), by failure type.
+**Next 3 — R3, error-analysis loop.** `.claude/workflows/eval-round.js` is saved (run eval → one
+`context-auditor` per case → one `loss-analyst` per failing case). The owner starts it by asking to
+"run the eval round workflow". Group the notes into failure types, count, fix the most common, rerun.
+The open product items already seen are listed in decisions.md (same entry).
+
+**R1 exit items still open:** owner confirmation of sheets; capabilities.md evidence levels reviewed
+against the baseline.
 
 ## 6. What the research found (2026-12-11)
 
@@ -159,29 +160,43 @@ higher education, so a handful of connectors plus the fallback covers most stude
 
 ## 7. State of the code and data
 
-- **Branch** `refactor/modular-architecture`, clean at handoff. This session's work is in two commits
-  after `b2898ef`: `7208dca` (code and tests) and `076451a` (docs, handoff, agents). Not pushed.
-  Commit only when the owner asks. Keep tags `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09`.
-- **Gate, run at handoff:** `npm run test:autofill` all passed · `npm run typecheck` 0 errors ·
-  `npm run quality:replay` 3 cases, no FAIL · `npm run corpus:replay` ran clean.
-- **Grounding judge** (`portal/grounding-judge.ts`): bench only (`"judge":true` on
-  `POST /bench/course`), **off in the app**. Last live result tied the current setup. The fix that
-  makes it require a real syllabus outline (not a stub page) is unit-tested only. Expect R2 to
-  replace it; do not tune it further.
-- **Course benchmark** (`bench/`, [live-testing.md](live-testing.md) §6): capture a course live
-  (read-only), replay offline. Rules-mode replay matched live 7/7; AI and judged modes diverge
-  because the model's path changes. It stops and keeps nothing if the portal shows a sign-in page.
-  Useful in R1 as a source of saved course pages, not as the measure.
-- **Private data** (never commit, never print): `~/Library/Application Support/@copilot/desktop/benchmark/`
-  - `course-capture/econ-320-351/` — 7 assignments, page states for rules / ai / judged runs, replay reports
-  - `course-capture/econ320-request*.json` — the capture requests (assignment ids, titles, links)
-  - `w1-econ320-week16/`, `w2-econ320-week6/`, `d1-econ320-final-project/`, `d2-econ361-final-project/`
-    — graded benchmark tasks: app output, baseline output, blind-grade keys
-- **Running app:** the dev instance from this session was stopped at handoff. Still check `ps` for
-  `Electron.app/Contents/MacOS/Electron .` before launching (single-instance lock), then start your
-  own (`env -u ELECTRON_RUN_AS_NODE npm run dev`) with its log in your own scratch folder.
-- **Sessions expire:** the owner's portal session timed out mid-session once. Before any live run,
-  confirm with the owner that they are signed in.
+- **Branch** `refactor/modular-architecture`, not pushed. Commits after the previous handoff
+  (`6e6d23d`): `9487ef7` eval command and scorers · `9770080` model-use measurement and 8-case
+  baseline · the commit that holds this file (replay fixes, whole-set baseline, docs, workflow).
+  Commit locally at milestone ends; push only when asked. Keep tags
+  `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09`.
+- **Gate:** `npm run test:autofill` · `npm run typecheck` · `npm run eval -- --synthetic` (5 cases;
+  `syn-deliverable-pair` fails delivery on purpose: a known product gap, a "short paper" wording gets
+  no .docx). The measure for a product change: `npm run eval` (20 cases, about 40 s, 0 model calls).
+- **Eval code:** `apps/desktop/electron/services/autofill/eval/` (contract `types.ts`; scorers;
+  runner; `act-probe.ts` explains in the run log why a saved editor was or was not found),
+  `apps/desktop/scripts/eval/` (CLI, synthetic set). Product seams are marked `// eval seam`. An eval
+  run refuses to start unless the app-data folder is a temporary one.
+- **Private data** (never commit, never print; `~/Library/Application Support/@copilot/desktop/`):
+  - `eval-set/<caseId>/` — `case.json`, `expected.json`, `cassette.json` (recorded helper replies),
+    `_src/` (page text and the anchor map used to check the sheet)
+  - `eval-set/_courses/<slug>/` — course snapshots for ECON 320, ECON 321, ECON/WGSS 361,
+    ANTH/SUST 335: `toc.json`, `outline.txt`, module descriptions (`desc/`), files (`files/`), text of
+    each (`reftext/` from a standard PDF reader, `docs/` from the app's reader), lists of upload
+    folders, forums, quizzes, grade items
+  - `eval-set/_derived/` — homework pages with the saved answers cleared offline (the live pages
+    were never changed) · `eval-set/_review/` — the sheet review file · `eval-set/_parked/`
+  - `eval-runs/<time>/` — per case: `package.json` (every model request), `delivery.json`,
+    `result.json`; `app.log`; `summary.json`
+  - `benchmark/course-capture/econ-320-351/` — the regression capture, now with the six saved
+    editor states (`capture.before-item-acts*.json` are backups of the index)
+  - `page-corpus/` — saved single pages (the new cases' entry pages are here)
+- **Scratch tools used this session** (session scratch folder, may be gone; all are small and easy to
+  rewrite): a course snapshot script (GETs through the signed-in tab), a file downloader, the sheet
+  verifier (every anchor must be found in its source text) and the review-file writer. The sheet
+  brief given to the drafting agents is summarised in quality/process.md §0.
+- **Live facts:** ECON 321's only open item in the outside homework tool on 2026-12-11 was a quiz
+  (never opened). Its 11 homework sets are past due and view-only, which is why the homework cases
+  are derived from saved pages. The term ends 2026-12-17: after that no new open homework exists on
+  this account, so more homework cases need another account or next term.
+- **Running app:** stopped. Check `ps` for `Electron.app/Contents/MacOS/Electron .` before launching.
+- **Sessions expire:** before any live step confirm the owner is signed in (Lamaku and, for ECON
+  321, the homework tool opened from the course link).
 
 ## 8. How the work is run (orchestration)
 
@@ -224,6 +239,15 @@ Per milestone:
 
 ## 9. Open questions for the owner (ask when you reach them)
 
-1. ~~How to run the R0 check, given the permission block.~~ Resolved: run on 2026-12-11, passed.
-2. Which second course (and which homework tasks) go into the eval set.
-3. Which expected sheets the owner wants to confirm personally (a sample, or all of them).
+1. ~~How to run the R0 check.~~ Done 2026-12-11.
+2. ~~Which second course and homework tasks go into the eval set.~~ Decided 2026-12-11: ECON 321 and
+   ECON/WGSS 361 required, ECON 320 not the majority.
+3. **Sheets to confirm** — 4 sample sheets were given to the owner on 2026-12-11; waiting.
+4. **An assignment whose instructions forbid AI writing** (ECON/WGSS 361 paper 1 allows look-up,
+   rephrasing and summarising only): should the app prepare an outline and source summaries instead of
+   a draft, and say why? Recommended: yes.
+5. **Recorded video reflections whose question is on an outside board**: is a speaking script still
+   the right thing to prepare when the question itself cannot be read, or should the app first ask
+   the student for the question?
+6. The free key's real per-minute token limits (visible only in the provider's console) — the eval
+   uses a cautious working budget until they are known.

@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { TASK_TYPES, type TaskType } from '../quality/case-file'
 import { normalizeForMatch } from './context-score'
-import { EVAL_MAX_LABEL, type EvalCase, type ExpectedSheet } from './types'
+import { DELIVERY_FIELD_KINDS, EVAL_MAX_LABEL, type EvalCase, type ExpectedSheet } from './types'
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; errors: string[] }
 
@@ -231,6 +231,12 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
         if (t.labelPatterns !== undefined) {
           if (!isStrArr(t.labelPatterns)) errors.push(`${at}.labelPatterns must be a list of patterns`)
           else t.labelPatterns.forEach((p, j) => checkRegex(p, `${at}.labelPatterns[${j}]`, errors))
+        }
+        if (t.requiredKinds !== undefined) {
+          const known: readonly string[] = DELIVERY_FIELD_KINDS
+          if (!isStrArr(t.requiredKinds) || t.requiredKinds.some((k) => !known.includes(k))) {
+            errors.push(`${at}.requiredKinds must be a list of field kinds: ${DELIVERY_FIELD_KINDS.join(', ')}`)
+          }
         }
       } else if (t.kind === 'file') {
         if (!FILE_FORMATS.includes(t.format as (typeof FILE_FORMATS)[number])) errors.push(`${at}.format must be one of: ${FILE_FORMATS.join(', ')}`)

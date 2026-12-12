@@ -26,6 +26,31 @@ add an entry here whenever a durable requirement is stated.
   5. **Package size is measured** against the free key's real limits (tokens per call, per minute,
      requests per day); never assume a whole course fits in one call.
 - Rules added to AGENTS.md ("How to work": eval-set rules) and roadmap R1/R2 rewritten to match.
+- **Whole-set baseline, same day** (benchmark.md Part 1): 20 cases, context 2/20 (recall 53%),
+  delivery 13/20. What it showed about the plan: (1) today's packages use about a tenth of a cautious
+  per-call budget while cutting sources, and requests per day — not tokens — is the free key's tight
+  limit, so R2 selects by rule (position in the course + what the instructions name) and sends
+  sources whole; a whole course per call is ruled out by measurement (two of four courses are
+  300k–630k tokens). (2) The worst context scores are exactly the course-first cases: instructions in
+  a module description, an assignment given as a file, readings that are scans.
+- **Saved pages must replay as the student saw them** (found while making the post editor open
+  offline): pages are made inert tag by tag, never by whole-text patterns (attribute values such as
+  an editor frame's `srcdoc` hold markup-like text); the serializer marks what the live layout hid
+  *inside web components too*, and marks an element that was shown although its own inline style
+  hides it; an editor state is saved only after the page's fields stop changing. A sheet for a
+  post-editor task names the field kind that must be filled (`requiredKinds: ["rich-text"]`), so
+  "only the subject line was filled" cannot pass.
+- **Open product items found by the measure, not yet fixed** (they are R2/R3 work, judged on the whole
+  set): a writing task whose editor is not found but which has some other text box (a subject line)
+  fills that box and reports the post as drafted, without course material (controller: the draft-file
+  fallback runs only when the page has no fields at all); checkbox answers are left out of the
+  prepared-answers file; an assignment shown in the portal's file viewer is read as the viewer's
+  buttons; a task page with no form and no upload is not recognised as a task.
+- **One assignment's instructions forbid AI from writing it** (ECON/WGSS 361 reflection paper 1:
+  looking things up, rephrasing and summarising are allowed; the writing must be the student's own).
+  Its sheet records that as a requirement only the student can meet. What the app should produce for
+  such an assignment (an outline and summaries instead of a draft?) is the owner's decision — asked
+  2026-12-11.
 
 ## 2026-12-11 — Workflow overhaul: stop single-assignment test/re-run loops
 

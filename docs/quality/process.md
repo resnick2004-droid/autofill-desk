@@ -7,9 +7,10 @@ Goals: [../product/goals.md](../product/goals.md). Live-run mechanics: [../live-
 The stage scorecard and replay ladder below stopped "run again and hope" but still let work proceed
 one assignment at a time: re-run, patch, re-run. That is no longer allowed. The loop is:
 
-1. **One frozen eval set** — 20–30 real assignments, 2–3 courses, every task type, saved offline with
-   an expected sheet each: task type, sources the model must receive, requirement list, answer
-   targets (roadmap R1; extends the case files in section 3).
+1. **One frozen eval set** — 20–30 real assignments, several courses and platforms with no course
+   the majority, every task type, saved offline with an expected sheet each: task type, sources the
+   model must receive, requirement list, answer targets. Every case has a delivery target (roadmap
+   R1; extends the case files in section 3).
 2. **Two harness scores, independent of the model's writing** (owner, 2026-12-11: the cheap model's
    output quality is not the work; the harness is):
    - **Context** — did the package sent to the model hold what the task needs (its instructions and
@@ -25,6 +26,32 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
 4. **Rerun the whole set.** A change is kept only if a score rises on the whole set. Never judge a
    change by one assignment or one course.
 5. **Live runs confirm a milestone**; they are not used to find the next bug.
+
+### Running it: `npm run eval`
+
+- **What runs.** The built app is started as a separate process on an empty, temporary app-data
+  folder with no browser control and no network. For each case it runs the real mission on the saved
+  pages. A tap on the model router records every request; the answer call gets a stand-in answer
+  whose every part carries a unique marker; small helper calls (the requirement list) are replayed
+  from a recording. The scorers then check the recorded package against the case's expected sheet
+  (context) and look for every marker in the page's fields or the written files (delivery).
+- **Options** (after `--`): `--synthetic` built-in set with no private data (about 10 s; part of the
+  gate for changes to `eval/` or its seams) · `--case <id>` · `--record` once per new case, to save
+  the helper-call replies with the app's free key · `--keep` keep a synthetic run folder.
+- **Where things live.** Cases and sheets: `<app data>/eval-set/<caseId>/` (`case.json`,
+  `expected.json`, recordings). Course snapshots: `eval-set/_courses/`. Runs: `<app data>/eval-runs/`.
+  All private; the report prints ids, counts and labels of at most 60 characters.
+- **Two kinds of case.** *Regression* cases replay a capture of today's click-navigation lookup
+  (they guard the fallback). *Course-first* cases are the assignment's own saved page plus the saved
+  course snapshot. A writing case also needs the page state after the "new post" control was
+  clicked (saved once, live, nothing typed: `"only":"item-acts"` on the capture request).
+- **Reading the report.** Failure codes are observations, not failure types: read the failing cases,
+  then name the types (step 3). `not-captured` and `cassette-miss` are gaps in the saved data, not
+  product failures. `over-budget` marks a call larger than the working per-call token budget.
+- **Expected sheets** are drafted by an agent from the saved pages and the course snapshot, checked
+  by rule (every anchor must be found in its source text) and confirmed by the owner in samples; the
+  report counts unconfirmed items.
+- **Results** go in [benchmark.md](benchmark.md) Part 1, with the code revision.
 
 Sections 2–6 remain as the tools for diagnosing a loss and guarding against regressions.
 
