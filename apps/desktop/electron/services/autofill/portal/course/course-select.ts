@@ -12,7 +12,7 @@
  * number or author-year), the readable files of its module, the syllabus. Hidden and self-tracking
  * (checklist) nodes are never picked. Nothing here knows a portal: only the tree's shape and words.
  */
-import { SHARED_DOCUMENT_HOST_REGEX } from '../documents/document-extractor'
+import { isSharedDocumentLink } from './connectors/shared-documents'
 import {
   PICK_ROLE_ORDER,
   type AssignmentRef,
@@ -643,7 +643,7 @@ export function isOutsideMaterialLink(link: CourseLink, courseUrl: string): bool
   // A page of search results is a list of other pages, not material (an instructor's "search for …" link)
   if (SEARCH_PATH_RE.test(u.pathname) && SEARCH_PARAMS.some((k) => (u.searchParams.get(k) || '').trim())) return false
   const course = parseUrl(courseUrl)
-  const sharedDoc = SHARED_DOCUMENT_HOST_REGEX.test(link.href)
+  const sharedDoc = isSharedDocumentLink(link.href)
   if (course && course.hostname.toLowerCase() === u.hostname.toLowerCase() && !sharedDoc) return false
   return true
 }

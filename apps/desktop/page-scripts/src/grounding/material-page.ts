@@ -2,13 +2,19 @@
  * A course material page read for grounding (electron/.../portal/fallback/reactive-grounding.ts
  * `buildMaterialPageExtractorScript`): its main text, a transcript panel, a download link, a
  * document frame and its text, the document behind a file viewer, and linked documents that hold
- * the work's details. Reads only. The selectors and patterns are the ones the string script had.
+ * the work's details. Reads only. Names no site: which links are cloud-document share links is the
+ * shared-document connectors' knowledge, passed in as `shareLinks`
+ * (electron/.../portal/course/connectors/shared-documents.ts).
  */
+
+export interface MaterialPageArgs {
+  /** Share-link patterns (RegExp sources, matched case-insensitively against a link's address). */
+  shareLinks?: string[]
+}
 
 const DOC_EXT = /\.(pdf|docx?|pptx?|txt|rtf)(?:$|[?#])/i
 const DOC_LABEL =
   /\b(instructions?|guidelines?|rubric|prompt|assignment\s+(?:sheet|details|description)|requirements|grading\s+criteria|project\s+(?:description|details|overview))\b/i
-const SHARE_HOST = /^https:\/\/(?:docs\.google\.com\/(?:document|presentation)|drive\.google\.com\/(?:file|open)|(?:www\.)?dropbox\.com\/(?:s|scl\/fi)\/)/i
 /** Landmarks first; `#content` / `.content-body` are generic container names, not a product's. */
 const MAIN_CONTENT_SELECTOR = 'main, [role="main"], article, #content, .content-body'
 
@@ -60,7 +66,25 @@ function fromViewer(u: string): string {
   return ''
 }
 
-export function materialPage(): string {
+function sharePatterns(sources: unknown): RegExp[] {
+  const out: RegExp[] = []
+  if (!Array.isArray(sources)) return out
+  for (let i = 0; i < sources.length; i++) {
+    try {
+      if (typeof sources[i] === 'string' && sources[i]) out.push(new RegExp(sources[i], 'i'))
+    } catch (e) {
+      /* a pattern this engine cannot read: skipped */
+    }
+  }
+  return out
+}
+
+export function materialPage(args?: MaterialPageArgs): string {
+  const shareRes = sharePatterns(args && args.shareLinks)
+  const isShareLink = function (href: string): boolean {
+    for (let i = 0; i < shareRes.length; i++) if (shareRes[i].test(href)) return true
+    return false
+  }
   const hasPassword = !!document.querySelector('input[type="password"]')
   let transcriptText = ''
   const transcriptEls: any = document.querySelectorAll(
@@ -164,7 +188,7 @@ export function materialPage(): string {
       const text = cleanMultiline(a.innerText || a.textContent || a.getAttribute('aria-label') || a.getAttribute('title') || '')
         .replace(/\n/g, ' ')
         .slice(0, 140)
-      const isShare = SHARE_HOST.test(href)
+      const isShare = isShareLink(href)
       const isFile = DOC_EXT.test(href.split('#')[0])
       const isLabelled = DOC_LABEL.test(text) && !/^javascript:/i.test(href)
       if (!isShare && !isFile && !isLabelled) return

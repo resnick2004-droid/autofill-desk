@@ -3,6 +3,7 @@ import { extname } from 'path'
 import { inflateRawSync, inflateSync } from 'zlib'
 import { PAGE_ATTACHMENT_FETCH } from '../../browser/page-bundle.generated'
 import { pageScriptCall } from '../../browser/page-script-call'
+import { sharedDocumentExportUrl } from '../course/connectors/shared-documents'
 
 const MAX_FILE_READ_BYTES = 8 * 1024 * 1024
 const MAX_OUTPUT_CHARS = 35_000
@@ -962,44 +963,13 @@ export function isDocumentAddress(url: string): boolean {
  * rejected, so a link that needs the student's session simply fails and is reported.
  */
 /**
- * Instructors often keep the real instructions/rubric in a cloud document linked from the LMS page
- * ("Final Project Instructions Google Doc"). The link opens an editor/viewer page, not the file;
- * these standard share-link forms map to the providers' own file-download addresses so the file can
- * be read (when it's shared publicly — otherwise the fetch reports that it needs sign-in).
- * Returns null for anything that isn't a recognised share link.
+ * The file behind a cloud-document share link (the service's own export address), or null for
+ * anything that isn't a recognised share link. The services are named only in their connector
+ * (portal/course/connectors/shared-documents.ts).
  */
 export function toDirectDocumentUrl(url: string): string | null {
-  let u: URL
-  try {
-    u = new URL(url)
-  } catch {
-    return null
-  }
-  const host = u.hostname.toLowerCase()
-  if (host === 'docs.google.com') {
-    const m = u.pathname.match(/^\/(document|presentation|spreadsheets)\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/)
-    if (!m) return null
-    if (m[1] === 'document') return `https://docs.google.com/document/d/${m[2]}/export?format=docx`
-    // Slides as plain text: a deck's .pptx export carries every image (often > 12 MB — live 2026-12-10,
-    // lecture decks were skipped); the text export holds all slide text at a few KB
-    if (m[1] === 'presentation') return `https://docs.google.com/presentation/d/${m[2]}/export/txt`
-    return null // spreadsheets: no reader for them yet
-  }
-  if (host === 'drive.google.com') {
-    const id = u.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/)?.[1] || u.searchParams.get('id')
-    return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? `https://drive.google.com/uc?export=download&id=${id}` : null
-  }
-  if (host === 'www.dropbox.com' || host === 'dropbox.com') {
-    if (!/^\/(?:s|scl\/fi)\//.test(u.pathname)) return null
-    u.searchParams.set('dl', '1')
-    return u.href
-  }
-  return null
+  return sharedDocumentExportUrl(url)
 }
-
-/** Hosts whose links are shared documents (used to spot instruction docs among a page's links). */
-export const SHARED_DOCUMENT_HOST_REGEX =
-  /^https:\/\/(?:docs\.google\.com\/(?:document|presentation)|drive\.google\.com\/(?:file|open)|(?:www\.)?dropbox\.com\/(?:s|scl\/fi)\/)/i
 
 export async function fetchPublicDocument(url: string, signal?: AbortSignal): Promise<BrowserAttachmentFetchResult> {
   let parsedUrl: URL

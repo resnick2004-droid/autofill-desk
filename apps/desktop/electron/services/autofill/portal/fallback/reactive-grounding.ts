@@ -20,10 +20,10 @@ import {
   buildBrowserAttachmentFetchScript,
   extractTextFromBuffer,
   type BrowserAttachmentFetchResult,
-  SHARED_DOCUMENT_HOST_REGEX,
   toDirectDocumentUrl
 } from '../documents/document-extractor'
 import { buildPortalScoutScript } from '../mission/page-scripts'
+import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../course/connectors/shared-documents'
 import { looksLikeScannedPdfText, type ScannedDocumentReader } from '../documents/scanned-document-reader'
 import type { AiCourseNavigator } from './ai-course-navigator'
 import {
@@ -426,7 +426,7 @@ function extractDirectAttachments(links: PageLinkInput[] | undefined, pageUrl: s
     // Never treat calendar/event/due-date/dropbox submission stubs as readings
     if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
 
-    const isFileExt = ATTACHMENT_EXT_REGEX.test(rawHref) || SHARED_DOCUMENT_HOST_REGEX.test(rawHref)
+    const isFileExt = ATTACHMENT_EXT_REGEX.test(rawHref) || isSharedDocumentLink(rawHref)
     const isLmsFileUrl = ATTACHMENT_URL_HINT_REGEX.test(rawHref)
     const isMaterialLabel = ATTACHMENT_LABEL_HINT_REGEX.test(label)
 
@@ -797,8 +797,13 @@ async function extractPdfViaViewer(
   return { text: '', reason: 'pdf.js extraction timed out' }
 }
 
+/**
+ * The material page read. The share-link patterns come from the shared-document connectors
+ * (the page script names no service); adding the argument changed the call's text, a read that
+ * captures never key.
+ */
 export function buildMaterialPageExtractorScript(): string {
-  return pageScriptCall(PAGE_MATERIAL_PAGE)
+  return pageScriptCall(PAGE_MATERIAL_PAGE, { shareLinks: SHARED_DOCUMENT_LINK_SOURCES })
 }
 
 interface LinkedDocCandidate {
