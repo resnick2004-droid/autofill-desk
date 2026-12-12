@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   CourseCaptureStore,
+  actIdentity,
+  actKey,
   createRecordingBrowser,
   createReplayBrowser,
   inertCapturedHtml,
@@ -21,6 +23,8 @@ import { clearReplayServing, makeReplayWindow, setReplayServing } from '../../el
 import { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
 import type { GroundingBrowser } from '../../electron/services/autofill/portal/fallback/grounding-browser'
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
+import { PAGE_IN_PAGE_NAV_CLICK, PAGE_PDFJS_EXTRACT_POLL } from '../../electron/services/autofill/browser/page-bundle.generated'
+import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
 import type { TestSuite } from './suites'
 
 const page = (url: string, title: string, body: string): string =>
@@ -36,6 +40,20 @@ const LECTURE =
 export const suite: TestSuite = {
   name: 'Course grounding benchmark (score rules, record → replay round trip, offline grounding run)',
   run: async (ctx) => {
+    // ── A saved click is named by its script and arguments, not by the script's text ──
+    // (2026-12-12: recompiling the page scripts changed their text and the whole click-navigation
+    // set went stale — the eval fell from 22 to 17 of 24 with every unit check green.)
+    {
+      const call = pageScriptCall(PAGE_IN_PAGE_NAV_CLICK, { want: 'week 3' })
+      assert.equal(actIdentity(call), 'PAGE_IN_PAGE_NAV_CLICK.run({"want":"week 3"})')
+      assert.equal(actIdentity(pageScriptCall(PAGE_PDFJS_EXTRACT_POLL)), 'PAGE_PDFJS_EXTRACT_POLL.run()')
+      assert.ok(!actIdentity(call).includes('function'), "none of the script's source in the name")
+      assert.notEqual(actKey('p', call), actKey('p', pageScriptCall(PAGE_IN_PAGE_NAV_CLICK, { want: 'week 4' })), 'arguments tell clicks apart')
+      assert.notEqual(actKey('p', call), actKey('q', call), 'so does the page')
+      const other = '(function(){return "clicked"})()'
+      assert.equal(actIdentity(other), other, 'a script outside the package is named by its text')
+    }
+
     // ── Score rules ──
     const lecture = { title: 'Unit 6 Lecture: Price Discrimination', kind: 'reading', chars: 6000, self: false }
     assert.equal(scoreGrounding({ namedUnits: ['Unit 6'], courseWide: false, sources: [lecture] }).verdict, 'PASS')

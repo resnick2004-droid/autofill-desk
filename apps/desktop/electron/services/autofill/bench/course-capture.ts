@@ -24,6 +24,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import * as pageBundle from '../browser/page-bundle.generated'
 import { PAGE_DESCRIBE_NAV_CONTROL } from '../browser/page-bundle.generated'
 import { pageScriptCall } from '../browser/page-script-call'
 import type { BrowserTabTarget } from '../browser/types'
@@ -580,7 +581,29 @@ export class CourseCaptureStore {
   }
 }
 
-export const actKey = (pageKey: string, js: string): string => `${pageKey}#act:${hash(js)}`
+/** Compiled page scripts by name, longest text first (page-bundle.generated.ts). */
+const PAGE_MODULES: Array<[string, string]> = Object.entries(pageBundle as Record<string, unknown>)
+  .filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].length > 0)
+  .sort((a, b) => b[1].length - a[1].length)
+
+/**
+ * What a click IS, apart from the source text of the script that makes it: a call of a compiled
+ * page script (`pageScriptCall`) is named by the script and its arguments —
+ * `PAGE_IN_PAGE_NAV_CLICK.run({"want":"week 3"})`. A saved click result must outlive every edit
+ * of the script (rebuilding the bundle changes its text): keyed by the text, the whole
+ * click-navigation regression set went stale the day the scripts were recompiled. Any other
+ * script is named by its own text.
+ */
+export function actIdentity(js: string): string {
+  for (const [name, text] of PAGE_MODULES) {
+    if (js.length > text.length && js.startsWith(text) && js.startsWith('.run(', text.length)) {
+      return `${name}${js.slice(text.length)}`
+    }
+  }
+  return js
+}
+
+export const actKey = (pageKey: string, js: string): string => `${pageKey}#act:${hash(actIdentity(js))}`
 
 /** Wraps the live browser: everything grounding sees is saved to the capture. */
 export function createRecordingBrowser(
