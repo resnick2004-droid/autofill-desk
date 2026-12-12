@@ -480,6 +480,30 @@ and one ECON/WGSS 361: the fallback path, kept as the regression set); requireme
 the homework tool (ECON 321 ×3); units larger than one call (modules 7 and 8); topical pointers
 ("the three pieces on …", "the ethics readings": ANTH writing exercise, paper 2).
 
+### Works listed by two words of their titles (2026-12-11, 24 cases)
+
+An instructor's list in brackets — "the three pieces on religion (climate change and religion,
+sacred groves, the Balinese subak system)" — names three listed readings by neither title nor
+author. Rule kept: a bracketed list of short phrases names works when **every** item carries two
+adjacent significant words of a listed title that stand on one listed work only (and on no
+module's title), each item a different work.
+
+| Version | Context pass | Sources arrived | Noise | Kept |
+|---|---|---|---|---|
+| Before | 11/24 | 90/113 | 2% | |
+| Any such word pair anywhere in the instructions | 9/24 | 91/113 | 4% | No |
+| Only a bracketed list whose every item resolves | 11/24 | 92/113 | 2% | Yes |
+
+The loose version was measured and dropped: a topic mentioned in passing ("climate change",
+"economic policy") stands on one listed title often enough to bring a 20,000- or 70,000-character
+reading nobody asked for (one case 40% noise; another lost ten lecture decks to the room it took).
+A whole list that resolves item by item is not chance.
+
+One case moved: the ANTH writing exercise, 0.80 → 0.93 (all three listed pieces arrive whole). Its
+six named readings now total more than one call holds, so the two longest arrive in part and one
+of them no longer meets its anchor count: the "larger than one call" cause, not this rule.
+Delivery unchanged (23/24 plain and messy); synthetic 7/7.
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).

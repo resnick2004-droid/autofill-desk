@@ -19,7 +19,7 @@ import {
   type CourseTree,
   type DocumentText
 } from '../../electron/services/autofill/portal/course-source'
-import { NAME_WORKS_MAX, activityHandoutOf, nameWrittenIn, selectForAssignment, titleNameParts } from '../../electron/services/autofill/portal/course-select'
+import { NAME_WORKS_MAX, activityHandoutOf, bracketListsIn, nameWrittenIn, selectForAssignment, titleNameParts, titleWordPairs } from '../../electron/services/autofill/portal/course-select'
 import { isDocumentAddress } from '../../electron/services/autofill/portal/document-extractor'
 import { createOutsidePageReader } from '../../electron/services/autofill/portal/outside-page-reader'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course-first-grounding'
@@ -118,6 +118,25 @@ function nameCases(): void {
     'a name that stands on two works points at neither'
   )
   assert.equal(NAME_WORKS_MAX, 1)
+
+  // Called by two words of the title, in a bracketed list whose every item is one listed work
+  assert.deepEqual(titleWordPairs('Gullwatch - Sacred Coves - Faith and the Shore'), ['sacred coves'], 'pairs stay inside one part; small words break a pair')
+  assert.deepEqual(titleWordPairs('Sandbar - Bali Lagoon System'), ['bali lagoon', 'lagoon system'])
+  assert.deepEqual(bracketListsIn('Read the three pieces on tides (tide ledgers, saltmarsh\ncommons, and harbour harm). Bring a pen (or a pencil).'), [['tide ledgers', 'saltmarsh commons', 'harbour harm']])
+  assert.deepEqual(bracketListsIn('(one item only) and (a very long item that goes on for many more words than six, second)'), [])
+  assert.deepEqual(
+    named('Before class, reread the three pieces on trade (tide ledgers, the saltmarsh commons, harbour harm).'),
+    ['file:m3-r1', 'file:m2-r2', 'file:m1-r1', 'file:lib-m1-r1'],
+    'every item is one listed work'
+  )
+  assert.deepEqual(named('Think about tide ledgers, saltmarsh commons and harbour harm as you write.'), [], 'the same words in running prose name nothing')
+  assert.deepEqual(named('Bring your notes (saltmarsh commons, the weather that day).'), [], 'one item that is no listed work: not a list of works')
+  const topic = harbourCourse()
+  topic.nodes.push(n({ id: 'module:m5', kind: 'module', title: 'Module 5 - Saltmarsh Commons and Their Keepers' }))
+  assert.ok(
+    !selectForAssignment(topic, ref({ title: 'Module 3 Reflection', url: `${ORIGIN}/dropbox/view?db=30&ou=777`, pageText: 'Reread (saltmarsh commons, harbour harm).' })).picks.some((p) => p.role === 'named'),
+    'two words a module is called by are a topic, not a work'
+  )
 }
 
 function soFarCases(): void {

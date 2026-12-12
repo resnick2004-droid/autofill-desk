@@ -159,8 +159,9 @@ and must be kept by the app (done in the spike); Cengage's launch inside the por
 still to be read (`apps/desktop/scripts/spike/transport-spike.cjs`).
 
 **Update, 2026-12-11 (fourth session) — state: 24 cases · context pass 11/24 · recall 89% · noise
-2% · delivery 23/24 (plain and messy); sources arrived 90/113, requirement lines 209/221**
-(benchmark.md "The course so far" and "A page that only points at its document"). Built and kept,
+2% · delivery 23/24 (plain and messy); sources arrived 92/113, requirement lines 209/221**
+(benchmark.md "The course so far", "A page that only points at its document" and "Works listed by
+two words of their titles"). Built and kept,
 each judged on the whole set: a work named by a name alone; the course so far added whole in the
 room left (`course-select.ts` `courseSoFarFor`, `titleNameParts`; `course-first-grounding.ts` step
 6b); a read page brings the documents it points at (`documentLinksOf`, `isDocumentAddress`; decks

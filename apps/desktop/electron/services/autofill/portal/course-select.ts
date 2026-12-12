@@ -488,6 +488,48 @@ function titleNamedIn(title: string, instrNorm: string): boolean {
   return named(name, 2) || titleCores(title).some((core) => named(core, TITLE_CORE_MIN_WORDS))
 }
 
+/**
+ * Two words of a listed title, side by side, both significant ("sacred groves", "subak system"):
+ * how a work is called in passing ("the three pieces on religion (…, sacred groves, the Balinese
+ * subak system)"). Taken inside one part of the title, never across its dashes or colons; a part
+ * that reads like a name ("Sacred Groves") is words here, whatever its capitals.
+ */
+export function titleWordPairs(title: string): string[] {
+  const name = nameForLookup(title)
+  const parts = titleCores(title)
+  const out = new Set<string>()
+  for (const part of parts.length > 0 ? parts : [name]) {
+    const toks = phraseNorm(part).trim().split(' ').filter(Boolean)
+    for (let i = 0; i + 1 < toks.length; i++) {
+      const [x, y] = [toks[i], toks[i + 1]]
+      if (x.length >= 3 && y.length >= 3 && !STOPWORDS.has(x) && !STOPWORDS.has(y) && !/^\d+$/.test(x) && !/^\d+$/.test(y)) out.add(`${x} ${y}`)
+    }
+  }
+  return [...out]
+}
+
+/** One list may name this many works at most; a longer bracket is prose, not a list of works. */
+const WRITTEN_LIST_MAX_ITEMS = 8
+
+/**
+ * Lists written in brackets: "(climate change and religion, sacred groves, the Balinese subak
+ * system)" → three items. Two items at least, each a short phrase (six words at most), split at
+ * commas and semicolons only: an "and" inside an item belongs to it.
+ */
+export function bracketListsIn(text: string): string[][] {
+  const out: string[][] = []
+  for (const m of (text || '').replace(/\s+/g, ' ').matchAll(/\(([^()]{5,400})\)/g)) {
+    const items = m[1]
+      .split(/\s*[,;]\s*/)
+      .map((x) => x.replace(/^(?:and|or)\s+/i, '').trim())
+      .filter(Boolean)
+    if (items.length < 2 || items.length > WRITTEN_LIST_MAX_ITEMS) continue
+    if (items.some((x) => x.split(' ').length > 6)) continue
+    out.push(items)
+  }
+  return out
+}
+
 const NOT_SURNAMES = new Set([
   'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november',
   'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
@@ -888,6 +930,44 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
       worksOfName.set(k, (worksOfName.get(k) || new Set<string>()).add((n.fileName || n.title).toLowerCase()))
     }
   }
+  // Two adjacent words of a title name a work only when they stand on that one listed work and on
+  // no module's title (a pair a unit is called by is a topic, not a work)
+  const worksOfPair = new Map<string, Set<string>>()
+  for (const n of t.nodes) {
+    if (n.kind !== 'file') continue
+    for (const pair of titleWordPairs(n.title)) worksOfPair.set(pair, (worksOfPair.get(pair) || new Set<string>()).add((n.fileName || n.title).toLowerCase()))
+  }
+  const moduleTitlesNorm = t.nodes.filter((n) => n.kind === 'module').map((n) => phraseNorm(n.title))
+  const pairIsOneWork = (pair: string): boolean => (worksOfPair.get(pair)?.size || 0) === 1 && !moduleTitlesNorm.some((m) => m.includes(` ${pair} `))
+  /**
+   * Works a text names by a list of short phrases: a bracketed list in which EVERY item carries a
+   * word pair that stands on one listed work, each item a different work. One such phrase in
+   * running prose proves nothing ("climate change" is a topic everywhere); a whole list that
+   * resolves, item by item, is a list of works. The value is the pair each work was called by.
+   */
+  const listWorks = new Map<NameSource, Map<string, string>>()
+  const listWorksIn = (src: NameSource): Map<string, string> => {
+    let found = listWorks.get(src)
+    if (found) return found
+    found = new Map<string, string>()
+    for (const items of bracketListsIn(src.raw)) {
+      const resolved = new Map<string, string>()
+      for (const item of items) {
+        const norm = phraseNorm(item)
+        const hits = new Map<string, string>()
+        for (const [pair, works] of worksOfPair) {
+          if (pairIsOneWork(pair) && norm.includes(` ${pair} `)) hits.set([...works][0], pair)
+        }
+        if (hits.size !== 1) break
+        const [work, pair] = [...hits][0]
+        if (resolved.has(work)) break
+        resolved.set(work, pair)
+      }
+      if (resolved.size === items.length) for (const [work, pair] of resolved) found.set(work, pair)
+    }
+    listWorks.set(src, found)
+    return found
+  }
   // Units named per text: a description naming its own unit ("Module 1 Video Reflection: …" in
   // Module 1's description) is talking about itself, not pointing at other material
   const unitRefs: Array<{ ref: UnitRef; selfIds: Set<string>; fromPage: boolean }> = []
@@ -925,6 +1005,8 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
         if (names.length === 1 && jointNamesIn(src).has(names[0])) continue
         if (names.every((name) => nameWrittenIn(name, src.raw))) return `The instructions name ${names.join(' and ')}, as its listed title does.`
       }
+      const pair = listWorksIn(src).get((n.fileName || n.title).toLowerCase())
+      if (pair) return `The instructions list it by two words of its title (“${pair}”), in a list whose every item is one listed work.`
     }
     return null
   }

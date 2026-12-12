@@ -142,7 +142,9 @@ synthetic regression case so no other platform with that pattern can hit it agai
   every page — and is still a scan)
 - Reading lists (a work is listed as "Title - Author (25 pp)", "“Title” by Author" or "Author: Title"
   and then called by its title alone or by its author's name alone: a part of the listed title names
-  it; so does every name of it, written with its capitals, when that name stands on one listed work)
+  it; so does every name of it, written with its capitals, when that name stands on one listed work;
+  a bracketed list of short phrases names works when every item carries two adjacent title words
+  that stand on one listed work — one such phrase in running prose names nothing)
 - Assignments about the whole course (a final project, a paper with no teaching unit of its own, "the
   readings so far", or a unit that holds almost no material): the documents of the counted units up
   to the assignment's place are added whole in the room left after everything else, nearest unit

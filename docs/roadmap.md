@@ -98,8 +98,9 @@ prompts about the whole course or "the readings so far"~~ done 2026-12-11 (two s
 work named by a name alone, and "the course so far" added whole in the room left; context pass
 5/24 → 8/24, sources 59% → 70%, noise 2%; benchmark.md "The course so far") — a page
 that only points at its document now brings the document (ECON 320's week pages; context pass
-8/24 → 11/24, sources 80%; benchmark.md "A page that only points at its document"); what is left
-of it is topical pointers ("the three pieces on …"); (b) ~~the ranker,
+8/24 → 11/24, sources 80%; benchmark.md "A page that only points at its document"); a bracketed
+list of works called by two words of their titles is read (benchmark.md "Works listed by two
+words"); what is left of it is a topic named in prose ("the ethics readings"); (b) ~~the ranker,
 navigator and judge are not yet marked fallback-only~~ done 2026-12-11: they run only when
 course-first hands over nothing, the three modules say so, and the eval fails a course-first case
 that calls one (`fallback-helper`; 0 calls in the 16 course-first cases); (c) ~~scanned readings~~ done 2026-12-11 (local text recognition measured on real scans; benchmark.md "Scanned readings read"; set now 24 cases: context pass 5/24, recall 81%, delivery 23/24); (d) ~~outside pages saved for the
