@@ -212,6 +212,45 @@ around the sign-out control, hidden parts included. Live, read-only (2026-12-11)
 run in an open portal tab returned the menu, and exactly one name in it is the one the saved group
 lists name. The whole step has not yet been run live inside the app.
 
+### Outside pages: found, saved, and read in the right order, 2026-12-11 (23 cases)
+
+Follow-up to the section above, same day. Checking what the eval had never saved showed four more
+general gaps, each fixed with a rule and a synthetic regression case:
+
+- **Other students' boards used up the limit of outside pages.** Six group boards filled the limit
+  of 8, so the link to the student's own assigned reading was never opened. Now the selection lists
+  up to 24 links, the student's part is read first, other students' boards are *not opened* once the
+  split is certain (the student is named with more than a first name, or their own board holds a
+  line written to them), and only pages actually opened count toward the limit of 8.
+- **A board embedded in the instructions was not followed.** Descriptions that only embed their
+  board (a frame, no link) yielded no link; frames are now links to what they show.
+- **The portal's own wrapper page hid the board's address.** An address on the course's site that
+  carries a whole outside address in a parameter is now read as that outside address.
+- **One page packed twice, and a web-search link read as material.** A page reached through two
+  addresses is kept once (nine in ten lines shared); a search-results address is not material.
+
+Then 29 public outside pages the courses link were saved read-only into the private set (articles,
+video pages, five boards), and the sheets were updated to check them (module 4's assigned reading,
+the boards of modules 8 and 12 and their question; the modules' films and resources as acceptable).
+
+| | Start of day | After `student-share` | Now |
+|---|---|---|---|
+| Whole set: context pass | 2/23 | 2/23 | **3/23** |
+| Whole set: mean recall · noise | 76% · 2% | 77% · 2% | **78% · 2%** |
+| Delivery pass | 22/23 | 22/23 | 22/23 |
+| ECON/WGSS 361 (8 cases) mean recall | 79% | 82% | **86%** |
+| Module 4 reflection | 92% | 93% | **100%** (first full pass of a recording case) |
+| Modules 7 · 8 · 10 · 12 reflections | 93 · 82 · 71 · 67% | 92 · 82 · 94 · 67% | **92 · 92 · 94 · 77%** |
+| `not-captured` cases | 8 | 8 | **3** |
+| Largest single call | 41,964 tokens | 27,774 | **26,055** |
+| Outside pages not opened because they are other students' | 0 | 0 | **12** across 3 cases |
+
+What is still missing in every reflection case is one thing: the scanned readings (text recognition
+is being built). Module 10 also carries two boards from another course that its module links by
+mistake (11,000 characters of real noise, under the limit; one case, no rule built). The three
+remaining `not-captured` cases are a homework set's plot images, a course home page and a sign-in
+app, none of them outside reading.
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).

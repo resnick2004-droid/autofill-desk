@@ -28,10 +28,17 @@ import {
   type CourseTree,
   type OutsidePageReader
 } from './course-source'
-import { ASSIGNMENT_PAGE_ID, selectForAssignment } from './course-select'
+import { ASSIGNMENT_PAGE_ID, MAX_OUTSIDE_LINKS, selectForAssignment } from './course-select'
 import type { CourseSnapshotStore } from './course-snapshot-store'
 import { looksLikeGarbledText, looksLikeViewerChrome } from './course-context-store'
-import { identityCandidatesFromMenu, identityCandidatesFromPage, resolveStudentShare, OTHERS_SHARE_MARK, OWN_SHARE_MARK, STUDENT_SHARE_NOTE_TITLE } from './student-share'
+import {
+  addressedLines,
+  findPeopleLists,
+  identityCandidatesFromMenu,
+  identityCandidatesFromPage,
+  resolveListShare,
+  resolveStudentShare,
+  shareOfText, OTHERS_SHARE_MARK, OWN_SHARE_MARK, STUDENT_SHARE_NOTE_TITLE } from './student-share'
 
 type Role = CoursePickRole | 'outside'
 
@@ -102,6 +109,31 @@ function sanitizeBody(text: string): string {
 
 function dedupKey(text: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** Lines of a page as a set, for telling one page reached by two addresses from two pages. */
+function lineSet(text: string): Set<string> {
+  return new Set(
+    text
+      .split('\n')
+      .map((l) => l.replace(/\s+/g, ' ').trim().toLowerCase())
+      .filter((l) => l.length >= 12)
+  )
+}
+
+/**
+ * True when two texts are the same page read twice (an embedded board and its own link, a short
+ * address and the long one): nine in ten of the smaller one's lines are in the other. Counters and
+ * "3 minutes ago" lines differ between two reads, so the texts are rarely identical.
+ */
+export function isSamePageText(a: string, b: string): boolean {
+  const x = lineSet(a)
+  const y = lineSet(b)
+  const [small, big] = x.size <= y.size ? [x, y] : [y, x]
+  if (small.size < 8 || small.size < big.size * 0.7) return false
+  let shared = 0
+  for (const l of small) if (big.has(l)) shared++
+  return shared / small.size >= 0.9
 }
 
 function sourceKindFor(role: CoursePickRole, node: CourseNode, docKind?: string): CoursePackageSourceKind {
@@ -437,6 +469,10 @@ async function gather(
       log('info', `“${c.title}” is the same text as a source already in; not repeated`)
       return
     }
+    if (c.role === 'outside' && candidates.some((o) => o.role === 'outside' && isSamePageText(o.text, c.text))) {
+      log('info', `“${c.title}” is a page already read through another address; not repeated`)
+      return
+    }
     seenText.add(k)
     candidates.push({ ...c, order: order++ })
   }
@@ -485,11 +521,35 @@ async function gather(
         : 'course'
   let outsideReadOk = false
   const linkOrigins: Array<'assignment' | 'unit' | 'course'> = []
-  for (const link of selection.outsideLinks) {
+  // When the instructions split the class, a link is known to be the student's part or another
+  // student's before anything is opened (its text carries the list or the list's label). The
+  // student's links are read first; other students' are not opened once the split is certain: the
+  // student is named with more than a first name, or their own page holds a line written to them.
+  const identities = [...identityCandidatesFromMenu(p.assignment.accountMenuText || ''), ...identityCandidatesFromPage(p.assignment.pageText || '')]
+  const instructionsSoFar = [
+    p.assignment.pageText || '',
+    ...candidates.filter((c) => c.role === 'instructions' || c.role === 'unit-instructions' || c.role === 'series-instructions').map((c) => c.text)
+  ].join('\n')
+  const listShare = resolveListShare(identities, instructionsSoFar)
+  const linkShare = new Map(selection.outsideLinks.map((l) => [l, listShare ? shareOfText(l.text, listShare) : undefined] as const))
+  const shareOrder = (l: (typeof selection.outsideLinks)[number]): number => (linkShare.get(l) === 'own' ? 0 : linkShare.get(l) === 'others' ? 2 : 1)
+  const linksInOrder = [...selection.outsideLinks].sort((a, b) => shareOrder(a) - shareOrder(b))
+  let splitCertain = Boolean(listShare && listShare.strength >= 2)
+  let outsideOpened = 0
+  for (const link of linksInOrder) {
     const origin = originOf(link.fromNodeId)
     linkOrigins.push(origin)
     const kind: CoursePackageSourceKind = origin === 'course' ? 'reading' : 'board'
-    const label = oneLine(link.text) || hostOf(link.href) || 'Outside page'
+    // A link whose text is a list of students is named by the list's label, never by the names
+    const label = findPeopleLists(link.text)[0]?.label || oneLine(link.text) || hostOf(link.href) || 'Outside page'
+    if (linkShare.get(link) === 'others' && splitCertain) {
+      left.push({ title: label, role: 'outside', why: 'assigned to other students; not opened' })
+      continue
+    }
+    if (outsideOpened >= MAX_OUTSIDE_LINKS) {
+      left.push({ title: label, role: 'outside', why: 'over the limit of outside pages for one task' })
+      continue
+    }
     if (!p.readOutside) {
       left.push({ title: label, role: 'outside', why: 'outside pages are not read on this path' })
       continue
@@ -499,6 +559,7 @@ async function gather(
       continue
     }
     let page: Awaited<ReturnType<OutsidePageReader>> = null
+    outsideOpened++
     try {
       const plain: CourseLink = { text: link.text, href: link.href }
       page = await p.readOutside(plain, p.ctx.signal)
@@ -513,16 +574,14 @@ async function gather(
     }
     outsideReadOk = true
     accept({ title: oneLine(page.title) || label, role: 'outside', kind, text, linkText: oneLine(link.text), host: hostOf(link.href) })
+    if (listShare && linkShare.get(link) === 'own' && addressedLines(text, listShare.identity).length > 0) splitCertain = true
   }
 
   // ── 5b. The student's own part, when the course splits the class (lists of who gets what, lines
   // written to the student by name). Nothing changes when no split is found.
   const share = resolveStudentShare({
-    identities: [...identityCandidatesFromMenu(p.assignment.accountMenuText || ''), ...identityCandidatesFromPage(p.assignment.pageText || '')],
-    instructions: [
-      p.assignment.pageText || '',
-      ...candidates.filter((c) => c.role === 'instructions' || c.role === 'unit-instructions' || c.role === 'series-instructions').map((c) => c.text)
-    ].join('\n'),
+    identities,
+    instructions: instructionsSoFar,
     sources: candidates.map((c) => ({
       title: c.title,
       ...(c.linkText ? { linkText: c.linkText } : {}),

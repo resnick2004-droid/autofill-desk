@@ -77,12 +77,13 @@ fallback-only or removed; capabilities.md updated.
 13/20 → 19/20, no call over the budget ([quality/benchmark.md](quality/benchmark.md) "R2 result").
 Confirmed live the same day (read-only probe on 4 cases in 3 courses, and one Review First run in
 the app; benchmark.md). Three ECON 320 cases were added as course-first
-copies (set of 23: recall 76%, delivery 22/23). Still open before the exit: (a) material for
+copies (set of 23; 2026-12-11 end of day: context pass 3/23, recall 78%, noise 2%, delivery 22/23,
+after the student's-own-part rules and saving the outside pages). Still open before the exit: (a) material for
 prompts about the whole course or "the readings so far" (one rule tried and reverted: it added
 noise); (b) the ranker,
 navigator and judge are still used on the fallback path and are not yet marked fallback-only in the
-code; (c) scanned readings (local text recognition); (d) outside pages saved for the eval so
-`not-captured` goes to 0; (e) the app has no visible "ask the student for the question" step yet (it
+code; (c) scanned readings (local text recognition; in progress); (d) ~~outside pages saved for the
+eval~~ done 2026-12-11 (`not-captured` 8 → 3, none of them outside reading); (e) the app has no visible "ask the student for the question" step yet (it
 logs and records it).
 
 ## R3 — Error-analysis loop

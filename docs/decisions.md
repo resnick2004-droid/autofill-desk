@@ -27,7 +27,13 @@ and you should be able to find and understand properly."*
 - **One was a capture mistake.** The "written reply" case existed only because the case had been
   given a title the portal does not use. It is now `econ361-mod7-video-reflection`, a recording like
   the other modules. Lesson: a case's title is the portal's item title, never a description of it.
-- **Still a gap, not a question:** readings with no text (scanned files, outside pages not saved).
+- **Still a gap, not a question:** readings with no text (scanned files).
+- **Saving the outside pages for the eval showed more of the same kind** (benchmark.md "Outside
+  pages"): other students' boards filled the limit of pages opened and crowded out the student's
+  own reading; a board embedded in a description, behind the portal's wrapper page, was never
+  followed; one page was packed twice; a search-results link was read as material. All fixed as
+  general rules. Lesson: a source marked "not captured" in the eval hides real product behaviour —
+  save the pages first, then read what the app does with them.
 
 ## 2026-12-11 — R2 built: what the real courses taught (no owner decision; design record)
 

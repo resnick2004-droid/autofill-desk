@@ -292,6 +292,70 @@ export function labelFit(label: string, title: string): number {
 
 const MIN_LABEL_FIT = 0.6
 
+/** The split as the instructions state it: the lists, and which of them name the student. */
+export interface ListShare {
+  identity: StudentIdentity
+  lists: PeopleList[]
+  /** Indexes into `lists`. */
+  mine: number[]
+  /** How surely the student is named: 3 full name, 2 first name + last initial, 1 first name alone. */
+  strength: 1 | 2 | 3
+}
+
+/**
+ * The lists of who gets what in the instructions and the ones naming the student; null when there
+ * is no split or the student is in none (or in all) of the lists. Needs no source to have been read.
+ */
+export function resolveListShare(identities: StudentIdentity[], instructions: string): ListShare | null {
+  try {
+    const lists = findPeopleLists(instructions)
+    if (lists.length < 2) return null
+    let best: ListShare | null = null
+    for (const identity of identities) {
+      if (!identity.first || !identity.last) continue
+      const mine = listsNaming(lists, identity)
+      if (mine.length === 0 || mine.length === lists.length) continue
+      const strength = Math.max(...mine.map((i) => Math.max(...lists[i].items.map((it) => itemStrength(it, identity))))) as 1 | 2 | 3
+      if (!best || strength > best.strength) best = { identity, lists, mine, strength }
+    }
+    return best
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whose part a link or a source title belongs to: the student's, other students', or (undefined) no
+ * part of the split. A link whose own text is one of the lists ("GROUP 3: Ana, Ben, …") is that
+ * list's; otherwise the label that fits the text best decides, when one clearly does.
+ */
+export function shareOfText(text: string, ls: ListShare): 'own' | 'others' | undefined {
+  try {
+    const mine = new Set(ls.mine)
+    for (const own of findPeopleLists(text)) {
+      const i = ls.lists.findIndex((l) => fold(l.label) === fold(own.label))
+      if (i >= 0) return mine.has(i) ? 'own' : 'others'
+    }
+    let top = 0
+    let topIdx = -1
+    let tie = false
+    ls.lists.forEach((l, li) => {
+      const fit = labelFit(l.label, text)
+      if (fit > top) {
+        top = fit
+        topIdx = li
+        tie = false
+      } else if (fit === top && fit > 0 && mine.has(li) !== mine.has(topIdx)) {
+        tie = true
+      }
+    })
+    if (top >= MIN_LABEL_FIT && !tie) return mine.has(topIdx) ? 'own' : 'others'
+  } catch {
+    /* undecided */
+  }
+  return undefined
+}
+
 /**
  * Works out the student's share of a split. Returns null when the course splits nothing, or when it
  * cannot be told which part is the student's (the caller then changes nothing).

@@ -321,7 +321,7 @@ export function htmlToPlainText(html: string): string {
     .trim()
 }
 
-/** Every `<a href>` in the markup, absolute against the origin, with its text. */
+/** Every `<a href>` and embedded frame in the markup, absolute against the origin, with its text. */
 export function extractHtmlLinks(html: string, origin: string): CourseLink[] {
   if (!html) return []
   const out: CourseLink[] = []
@@ -344,6 +344,28 @@ export function extractHtmlLinks(html: string, origin: string): CourseLink[] {
     if (seen.has(href)) continue
     seen.add(href)
     const text = htmlToPlainText(m[2]).replace(/\s+/g, ' ').trim()
+    out.push({ text: text || href, href })
+  }
+  // An embedded frame is a link to what it shows: a description that only embeds its post board or
+  // document has no anchor at all (same rule as document-reader.ts extractHtmlLinks)
+  const frameRe = /<(?:iframe|frame|embed)\b([^>]*)>/gi
+  while ((m = frameRe.exec(html))) {
+    const attr = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(m[1])
+    if (!attr) continue
+    const raw = decodeHtmlEntities((attr[1] ?? attr[2] ?? attr[3] ?? '').trim())
+    if (!raw || /^(javascript|about|data|blob):/i.test(raw)) continue
+    let href: string
+    try {
+      const u = new URL(raw, `${origin}/`)
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') continue
+      href = u.toString()
+    } catch {
+      continue
+    }
+    if (seen.has(href)) continue
+    seen.add(href)
+    const label = /\b(?:title|aria-label|name)\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[1])
+    const text = label ? decodeHtmlEntities(label[1] ?? label[2] ?? '').replace(/\s+/g, ' ').trim() : ''
     out.push({ text: text || href, href })
   }
   return out

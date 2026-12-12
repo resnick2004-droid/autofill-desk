@@ -96,7 +96,9 @@ synthetic regression case so no other platform with that pattern can hit it agai
 - Script-driven navigation (content trees/collapsible modules whose entries are `javascript:`/onclick
   anchors or ARIA tree items — click, then read what appears)
 - Embedded & linked documents (PDF viewers such as pdf.js `?file=`, `data-*` file attributes, iframes,
-  cloud share links like Google Docs/Drive holding the instructions or rubric)
+  cloud share links like Google Docs/Drive holding the instructions or rubric; a frame set into the
+  instructions is a link to what it shows; a page on the portal that carries a whole outside address
+  in a parameter stands for that address)
 - Document formats (text PDFs, scanned PDFs, PDFs with undecodable fonts, DOCX, PPTX, HTML, transcripts)
 - Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only)
 - Page pop-ups that freeze a tab ("Leave site?", alert/confirm such as "Start the quiz?"): while one
@@ -118,7 +120,8 @@ synthetic regression case so no other platform with that pattern can hit it agai
   "Reading A – assigned to: …", a question written beside each student's name on a shared board): the
   app finds the student's own part itself — the name the portal shows beside its sign-out control, the
   list that names them, the sources carrying that list's label, the lines written to them by name —
-  puts it first, marks it, and sets other students' parts last (`portal/student-share.ts`)
+  puts it first, marks it, does not open other students' boards once the split is certain, and sets
+  other students' parts last (`portal/student-share.ts`)
 - Page chrome that names other tasks (a page's text can be mostly the course menu: "Reflection Paper",
   "Slides", a "Video Assignment" tool): the item's own title and the course's instructions for it
   decide what kind of task it is and what it names; the page's wider text decides only when they

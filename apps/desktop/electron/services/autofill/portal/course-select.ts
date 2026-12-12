@@ -26,6 +26,12 @@ import {
 } from './course-source'
 
 export const MAX_OUTSIDE_LINKS = 8
+/**
+ * Outside links the selection may list. More than are read: when the course splits the class, the
+ * reader first drops the links that belong to other students' parts (student-share.ts), and only
+ * then counts to MAX_OUTSIDE_LINKS — so six group boards cannot crowd out the student's reading.
+ */
+export const MAX_OUTSIDE_LINK_CANDIDATES = 24
 /** Own instructions (page + own description + unit description) under this much real text are "thin". */
 export const THIN_INSTRUCTIONS_CHARS = 400
 /** A description at least this long counts as holding a series' instructions. */
@@ -506,14 +512,40 @@ const SOCIAL_OR_STORE_HOST_RE =
 const SERVICE_HOST_RE = /^(?:help|support|status|accounts?|login|signin|sso|auth|idp|privacy|accessibility)\./i
 const SERVICE_PATH_RE =
   /\/(?:help|support|faq|privacy|privacy-policy|accessibility|terms|terms-of-use|legal|cookies?|login|log-in|signin|sign-in|signup|sign-up|logout|sso|oauth2?|auth|saml|cas\/login)(?:\/|$|\.)/i
+const SEARCH_PATH_RE = /\/(?:search|results)\/?$/i
+const SEARCH_PARAMS = ['q', 'query', 'search_query', 'p', 'text', 'keyword', 'keywords']
 const SERVICE_TEXT_RE = /^\s*(?:help|support|privacy(?: policy)?|accessibility|terms(?: of (?:use|service))?|log ?in|sign ?in|sign ?up|log ?out|sign ?out|cookie[s ]?(?:policy|settings)?)\s*$/i
 
 /** An outside address worth reading for this course: http(s), off the course's site, not a service page. */
+/**
+ * A portal often shows an outside page through a page of its own that carries the real address in
+ * a parameter (an "external link" wrapper around an embedded board or document). When `href` is on
+ * the course's own site and one of its parameters is a whole address on another site, that address
+ * is the link. Anything else comes back unchanged.
+ */
+export function carriedOutsideAddress(href: string, courseUrl: string): string {
+  try {
+    const u = new URL(href)
+    const home = new URL(courseUrl).hostname
+    if (u.hostname !== home) return href
+    for (const v of u.searchParams.values()) {
+      if (!/^https?:\/\//i.test(v)) continue
+      const inner = new URL(v)
+      if (inner.hostname && inner.hostname !== home) return inner.href
+    }
+  } catch {
+    /* not an address: unchanged */
+  }
+  return href
+}
+
 export function isOutsideMaterialLink(link: CourseLink, courseUrl: string): boolean {
   const u = parseUrl(link.href)
   if (!u) return false
   if (SOCIAL_OR_STORE_HOST_RE.test(u.hostname)) return false
   if (SERVICE_HOST_RE.test(u.hostname) || SERVICE_PATH_RE.test(u.pathname) || SERVICE_TEXT_RE.test(link.text || '')) return false
+  // A page of search results is a list of other pages, not material (an instructor's "search for …" link)
+  if (SEARCH_PATH_RE.test(u.pathname) && SEARCH_PARAMS.some((k) => (u.searchParams.get(k) || '').trim())) return false
   const course = parseUrl(courseUrl)
   const sharedDoc = SHARED_DOCUMENT_HOST_REGEX.test(link.href)
   if (course && course.hostname.toLowerCase() === u.hostname.toLowerCase() && !sharedDoc) return false
@@ -766,8 +798,8 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   const outsideLinks: CourseSelection['outsideLinks'] = []
   const seenHref = new Set<string>()
   const pushLink = (l: CourseLink, fromNodeId: string): void => {
-    if (outsideLinks.length >= MAX_OUTSIDE_LINKS) return
-    const href = (l.href || '').trim()
+    if (outsideLinks.length >= MAX_OUTSIDE_LINK_CANDIDATES) return
+    const href = carriedOutsideAddress((l.href || '').trim(), tree.courseUrl)
     if (!href || !isOutsideMaterialLink({ text: l.text, href }, tree.courseUrl)) return
     const k = href.split('#')[0].replace(/\/+$/, '').toLowerCase()
     if (seenHref.has(k)) return

@@ -276,6 +276,16 @@ function helperCases(): void {
     { text: 'One', href: `${ORIGIN}/a?b=1&c=2` },
     { text: 'https://x.example.org/', href: 'https://x.example.org/' }
   ])
+  // An embedded frame is a link to what it shows (instructions that only embed their board)
+  assert.deepEqual(
+    extractHtmlLinks('<p>Post below.</p><iframe title="Class board" src="https://board.example.org/embed/abc" width="100%"></iframe><iframe src="about:blank"></iframe>', ORIGIN),
+    [{ text: 'Class board', href: 'https://board.example.org/embed/abc' }]
+  )
+  assert.equal(
+    extractHtmlLinks('<a href="https://board.example.org/embed/abc">The board</a><iframe src="https://board.example.org/embed/abc"></iframe>', ORIGIN).length,
+    1,
+    'a frame showing an address already linked is not listed twice'
+  )
   const q = parseD2lQuickLink(`/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${OU}&type=dropbox&rCode=R-1&srcou=${OU}`, ORIGIN)
   assert.deepEqual(q, { type: 'dropbox', url: `${ORIGIN}/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${OU}&type=dropbox&rCode=R-1` })
   assert.equal(parseD2lQuickLink('https://elsewhere.example.org/d2l/common/dialogs/quickLink/quickLink.d2l?type=quiz', ORIGIN), null)

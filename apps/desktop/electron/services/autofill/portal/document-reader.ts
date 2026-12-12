@@ -202,6 +202,27 @@ export function extractHtmlLinks(html: string, baseUrl?: string): CourseLink[] {
     seen.add(key)
     links.push({ text, href })
   }
+  // An embedded frame is a link to what it shows (a post board or a document set into the page):
+  // instructions that only embed their board have no anchor at all.
+  const frameRe = /<(?:iframe|frame|embed)\b([^>]*)>/gi
+  while ((m = frameRe.exec(cleaned)) !== null) {
+    const attrs = m[1]
+    const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
+    if (!srcMatch) continue
+    const rawSrc = decodeBasicEntities((srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '').trim())
+    if (!rawSrc || /^(?:javascript|about|data|blob):/i.test(rawSrc)) continue
+    let href: string
+    try {
+      href = base ? new URL(rawSrc, base).href : new URL(rawSrc).href
+    } catch {
+      continue
+    }
+    if (!/^https?:/i.test(href)) continue
+    const label = attrs.match(/\b(?:title|aria-label|name)\s*=\s*(?:"([^"]*)"|'([^']*)')/i)
+    const text = label ? decodeBasicEntities(label[1] ?? label[2] ?? '').replace(/\s+/g, ' ').trim() : ''
+    if (links.some((l) => l.href === href)) continue
+    links.push({ text, href })
+  }
   return links
 }
 

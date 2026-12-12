@@ -119,11 +119,17 @@ Confirmed live the same day, read-only (benchmark.md "Live confirmation").
 **Next 0 — finish R2's exit** (roadmap R2 "Status"). Live confirmation is done (benchmark.md "Live
 confirmation": a read-only probe on 4 cases in 3 courses matched the replay exactly, and one Review
 First run in the app passed every scorecard stage). Three ECON 320 cases were copied as course-first
-cases (`econ320-cf-*`; the set is now 23 cases: recall 76%, delivery 22/23). Open, in order: a
+cases (`econ320-cf-*`; the set is 23 cases). **State on 2026-12-11, end of day: context pass 3/23,
+recall 78%, noise 2%, delivery 22/23** (benchmark.md "The student's own part of a split" and
+"Outside pages"). Done since: the student's own group, board and question are worked out by the app
+(`portal/student-share.ts`; owner rule "course facts are found, not asked"); the outside pages the
+cases link are saved (`not-captured` 8 → 3; the 3 left are not outside reading). Open, in order:
+local text recognition for scanned readings (a builder branch is in progress: review it, merge it,
+run the whole set — it is the one source still missing in every ECON/WGSS 361 reflection case); a
 whole-course selection rule that does not add noise (tried once and reverted — benchmark.md "A rule
-tried and not kept" says what a kept version needs); save the outside pages the cases link so `not-captured` goes to
-0; local text recognition for scanned readings; mark the ranker, navigator and judge fallback-only;
-a visible "the question could not be read, type it here" step.
+tried and not kept" says what a kept version needs); mark the ranker, navigator and judge
+fallback-only; a visible "the question could not be read, type it here" step; a live run of the
+split step inside the app (only the name reading was confirmed live).
 
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any

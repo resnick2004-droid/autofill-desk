@@ -43,6 +43,8 @@ interface CorpusPage {
   title?: string
   html: string
   frames?: Array<{ i?: number; url?: string | null; html?: string | null }>
+  /** Written by the capture tool: the address that was asked for (it may redirect to `url`). */
+  capture?: { requestedUrl?: string }
 }
 
 /** A saved corpus page. Errors carry a fixed message: never the file's text (it holds page content). */
@@ -94,7 +96,8 @@ export function loadCaseStore(c: EvalCase, roots: { userData: string; setRoot: s
     const p = resolveCasePath(extra, roots)
     if (!p) continue
     const page = readCorpusPage(p)
-    put(page.url, page)
+    // A short link that redirects (a video's share link) is asked for by its short address
+    put(page.capture?.requestedUrl || page.url, page)
   }
   return store
 }

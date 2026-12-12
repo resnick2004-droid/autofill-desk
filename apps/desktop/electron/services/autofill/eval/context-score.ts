@@ -5,7 +5,7 @@
  * answer package after normalising. Pure: no electron, no file system, no model.
  */
 import { parsePackageBlocks, splitMaterialSources, type MaterialSource } from './package-blocks'
-import { OWN_SHARE_MARK } from '../portal/student-share'
+import { OWN_SHARE_MARK, STUDENT_SHARE_NOTE_TITLE } from '../portal/student-share'
 import {
   EVAL_MAX_LABEL,
   EVAL_NOISE_LIMIT,
@@ -263,7 +263,8 @@ export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): Contex
     const chars = src.text.length
     materialChars += chars
     const norm = normalizeForMatch(`${src.title}\n${src.text}`)
-    const owned = attributable.some((a) => a.anchors.some((x) => norm.includes(x)) || Boolean(a.title && src.title && a.title.test(src.title)))
+    // The harness's own note on which part is the student's restates the instructions: never noise
+    const owned = src.title === STUDENT_SHARE_NOTE_TITLE || attributable.some((a) => a.anchors.some((x) => norm.includes(x)) || Boolean(a.title && src.title && a.title.test(src.title)))
     if (!owned) {
       noiseChars += chars
       noiseBlocks.push({ title: clipLabel(src.title || '(untitled)'), chars })
@@ -272,6 +273,7 @@ export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): Contex
   // Share per answer call (worst call): a page solved in several calls repeats its material in each
   const isNoise = (src: MaterialSource): boolean => {
     const norm = normalizeForMatch(`${src.title}\n${src.text}`)
+    if (src.title === STUDENT_SHARE_NOTE_TITLE) return false
     return !attributable.some((a) => a.anchors.some((x) => norm.includes(x)) || Boolean(a.title && src.title && a.title.test(src.title)))
   }
   let noiseShare = 0

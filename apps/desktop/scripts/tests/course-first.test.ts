@@ -20,6 +20,7 @@ import {
   type DocumentText
 } from '../../electron/services/autofill/portal/course-source'
 import {
+  carriedOutsideAddress,
   ASSIGNMENT_PAGE_ID,
   authorYearRefsIn,
   isOutsideMaterialLink,
@@ -29,6 +30,7 @@ import {
 } from '../../electron/services/autofill/portal/course-select'
 import { CourseSnapshotStore, courseSnapshotKey } from '../../electron/services/autofill/portal/course-snapshot-store'
 import {
+  isSamePageText,
   detectMissingQuestion,
   gatherCourseFirstContext,
   instructionsHoldQuestion,
@@ -246,7 +248,25 @@ function outsideLinksCase(): void {
   ]
   const sel = selectForAssignment(t, ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501`, pageText: 'Post.', pageLinks }))
   const hrefs = sel.outsideLinks.map((l) => l.href)
-  assert.equal(hrefs.length, 8, 'capped at 8')
+  // Search results are a list of other pages, not material
+  assert.equal(isOutsideMaterialLink({ text: 'Search for wage data', href: 'https://www.find.example.com/search?q=wages+by+state' }, COURSE_URL), false)
+  assert.equal(isOutsideMaterialLink({ text: 'Videos', href: 'https://video.example.com/results?search_query=labor' }, COURSE_URL), false)
+  assert.equal(isOutsideMaterialLink({ text: 'Research', href: 'https://journal.example.org/research/search-costs' }, COURSE_URL), true, 'an article about search is material')
+  // One page read twice (counters and times differ) is told from two pages
+  const boardA = Array.from({ length: 20 }, (_, i) => `Question ${i}: explain how wages respond to demand in case ${i}.`).join('\n')
+  assert.equal(isSamePageText(`${boardA}\n3 minutes ago\nThis post has 2 comments`, `${boardA}\n4 minutes ago\nThis post has 3 comments`), true)
+  assert.equal(isSamePageText(boardA, boardA.replace(/wages/g, 'prices').replace(/demand/g, 'supply')), false)
+  assert.equal(isSamePageText('short', 'short'), false, 'too little text to tell')
+  // The portal's own wrapper page around an outside address is that address
+  assert.equal(carriedOutsideAddress(`${ORIGIN}/lp/externalUrls/show?url=${encodeURIComponent('https://board.example.org/embed/abc')}&h=400`, COURSE_URL), 'https://board.example.org/embed/abc')
+  assert.equal(carriedOutsideAddress(`${ORIGIN}/login?target=${encodeURIComponent(`${ORIGIN}/course/501/home`)}`, COURSE_URL), `${ORIGIN}/login?target=${encodeURIComponent(`${ORIGIN}/course/501/home`)}`, 'an address on the same site is not unwrapped')
+  assert.equal(carriedOutsideAddress('https://share.example.com/post?url=https%3A%2F%2Fboard.example.org%2Fx', COURSE_URL), 'https://share.example.com/post?url=https%3A%2F%2Fboard.example.org%2Fx', 'only the portal’s own wrappers')
+  const wrapped = selectForAssignment(
+    t,
+    ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501`, pageText: 'Post.', pageLinks: [{ text: '', href: `${ORIGIN}/lp/externalUrls/show?url=${encodeURIComponent('https://wall.example.net/embed/q1')}` }] })
+  )
+  assert.ok(wrapped.outsideLinks.some((l) => l.href === 'https://wall.example.net/embed/q1'), 'an embedded board behind the portal’s wrapper is found')
+  assert.equal(hrefs.length, 13, 'all are listed (up to MAX_OUTSIDE_LINK_CANDIDATES); the reader opens at most MAX_OUTSIDE_LINKS of them')
   assert.equal(hrefs[0], 'https://docs.google.com/document/d/abc/edit', 'own description first')
   assert.equal(hrefs[1], 'https://board.example.org/b/labor-q', 'then the unit description')
   assert.equal(hrefs[2], 'https://data.example.gov/labor', 'then link nodes in the module')
@@ -779,45 +799,108 @@ async function studentShareGatherCase(dir: string): Promise<void> {
     [boardHref(2)]: 'teacher\nTovah: Discuss the main points and the evidence presented. Is it compelling?\n' + PARA('group two', 1),
     [boardHref(3)]: 'teacher\nJory: Explain the difference between nominal and real wages in the reading.\n' + PARA('group three', 1)
   }
-  const logs: string[] = []
-  const r = await gatherCourseFirstContext({
-    course: { name: COURSE, courseUrl: COURSE_URL },
-    assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: portalPage('Mod 4 Assigned Video Reflection') }),
-    sources: [fakeSource({ tree, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
-    ctx: ctx(logs),
-    store: new CourseSnapshotStore(join(dir, 'share-store')),
-    readOutside: async (link) => ({ title: `Module 4 (${link.text}) - Labor`, text: boards[link.href], how: 'text' })
-  })
-  assert.ok(r)
-  const titles = r.packed.map((s) => s.title)
+  const run = async (
+    sub: string,
+    read: (link: { text: string; href: string }) => string,
+    extra: { budgetChars?: number } = {}
+  ): Promise<{ r: NonNullable<Awaited<ReturnType<typeof gatherCourseFirstContext>>>; opened: string[]; logs: string[] }> => {
+    const opened: string[] = []
+    const logs: string[] = []
+    const r = await gatherCourseFirstContext({
+      course: { name: COURSE, courseUrl: COURSE_URL },
+      assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: 'Mod 4 Assigned Video Reflection', accountMenuText: 'Tovah Quillfeather\nProfile\nAccount Settings\nLog Out' }),
+      sources: [fakeSource({ tree, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
+      ctx: ctx(logs),
+      store: new CourseSnapshotStore(join(dir, sub)),
+      readOutside: async (link) => {
+        opened.push(link.text)
+        return { title: `Module 4 (${link.text}) - Labor`, text: read(link), how: 'text' }
+      },
+      ...extra
+    })
+    assert.ok(r)
+    return { r, opened, logs }
+  }
+
+  // The student's board holds a line written to them: the split is certain, other boards are not opened
+  const sure = await run('share-sure', (link) => boards[link.href])
+  const titles = sure.r.packed.map((s) => s.title)
   assert.equal(titles[0], STUDENT_SHARE_NOTE_TITLE, 'the package opens with what is assigned to the student')
   const own = titles.findIndex((t) => t.includes('(GROUP 2)'))
   assert.ok(titles[own].endsWith(OWN_SHARE_MARK), 'the student’s board is marked as theirs')
   assert.ok(own < titles.findIndex((t) => t === 'Course Syllabus'), 'and comes before general material')
-  const others = titles.filter((t) => t.endsWith(OTHERS_SHARE_MARK))
-  assert.equal(others.length, 2, 'the other groups’ boards are marked')
-  assert.ok(titles.indexOf(others[0]) > titles.indexOf('Course Syllabus'), 'and come last')
-  assert.ok(r.instructionsText.includes('Tovah: Discuss the main points'), 'the question written to the student is part of the instructions')
-  assert.ok(!logs.some((l) => /Tovah|Quillfeather/.test(l)), 'the student’s name is never logged')
-  // The eval's reader sees the marks in the head lines
-  const material = parsePackageBlocks(r.block).filter((b) => b.kind === 'material').flatMap((b) => splitMaterialSources(b.text))
+  assert.deepEqual(sure.opened, ['GROUP 2'], 'only the student’s board was opened, and first')
+  assert.equal(sure.r.left.filter((l) => /other students; not opened/.test(l.why)).length, 2)
+  assert.ok(sure.r.instructionsText.includes('Tovah: Discuss the main points'), 'the question written to the student is part of the instructions')
+  assert.ok(!sure.logs.some((l) => /Tovah|Quillfeather|Anouk|Jory/.test(l)), 'no student’s name is ever logged')
+  // The eval's reader sees the mark in the head line
+  const material = parsePackageBlocks(sure.r.block).filter((b) => b.kind === 'material').flatMap((b) => splitMaterialSources(b.text))
   assert.ok(material.some((m) => m.title.includes('(GROUP 2)') && m.title.includes(OWN_SHARE_MARK)))
 
+  // A first name alone and no line written to the student: not certain, so the other boards are
+  // still read, marked as other students' and put last
+  const unsure = await run('share-unsure', (link) => PARA(link.text, 1))
+  assert.deepEqual(unsure.opened, ['GROUP 2', 'GROUP 1', 'GROUP 3'], 'the student’s board first, then the others')
+  const uTitles = unsure.r.packed.map((s) => s.title)
+  const others = uTitles.filter((t) => t.endsWith(OTHERS_SHARE_MARK))
+  assert.equal(others.length, 2, 'the other groups’ boards are marked')
+  assert.ok(uTitles.indexOf(others[0]) > uTitles.indexOf('Course Syllabus'), 'and come last')
+
   // Other students' parts are given whole or not at all when the package is tight
-  const tight = await gatherCourseFirstContext({
+  const tight = await run('share-tight', (link) => (link.text === 'GROUP 2' ? PARA('mine', 1) : PARA(link.text, 2).repeat(40)), { budgetChars: 4000 })
+  assert.ok(tight.r.packed.some((s) => s.title.includes('(GROUP 2)')), 'the student’s board is in')
+  assert.ok(tight.r.packed.some((s) => s.title === 'Course Syllabus'), 'the syllabus is in')
+  assert.ok(!tight.r.packed.some((s) => s.title.endsWith(OTHERS_SHARE_MARK)), 'no cut pieces of other students’ boards')
+  assert.equal(tight.r.left.filter((l) => /other students; left out for size/.test(l.why)).length, 2)
+
+  // Ten boards for ten groups and a reading link after them: the reading is still read, because
+  // other students' boards do not count toward the limit of pages opened
+  const many = (): CourseTree => {
+    const t = tree()
+    const a = t.nodes.find((x) => x.id === 'assignment:vr4')!
+    const names = ['Anouk B.', 'Bram C.', 'Calla D.', 'Dov E.', 'Esme F.', 'Farid G.', 'Greta H.', 'Hollis I.', 'Ines J.', 'Jory K.', 'Kestrel L.']
+    const groups = Array.from({ length: 10 }, (_, g) => `GROUP ${g + 1}: ${names[g]}, ${g === 6 ? 'Tovah Q.' : names[g + 1]}, Lucan M.${g}`.replace(/M\.\d+/, 'M.'))
+    a.description = `Record a two minute video reflection answering your assigned question.\n${groups.join('\n')}`
+    a.descriptionLinks = [
+      ...groups.map((text, g) => ({ text, href: `https://board.example.org/b/many-${g + 1}` })),
+      { text: 'The assigned reading', href: 'https://reading.example.org/wages' }
+    ]
+    return t
+  }
+  const openedMany: string[] = []
+  const manyRes = await gatherCourseFirstContext({
     course: { name: COURSE, courseUrl: COURSE_URL },
-    assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: portalPage('Mod 4 Assigned Video Reflection') }),
-    sources: [fakeSource({ tree, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
+    assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: 'x', accountMenuText: 'Tovah Quillfeather\nLog Out' }),
+    sources: [fakeSource({ tree: many, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
     ctx: ctx([]),
-    store: new CourseSnapshotStore(join(dir, 'share-store-tight')),
-    readOutside: async (link) => ({ title: `Module 4 (${link.text}) - Labor`, text: link.text === 'GROUP 2' ? boards[link.href] : boards[link.href] + PARA('filler', 2).repeat(40), how: 'text' }),
-    budgetChars: 4000
+    store: new CourseSnapshotStore(join(dir, 'share-many')),
+    readOutside: async (link) => {
+      openedMany.push(link.href)
+      return { title: link.href.includes('reading') ? 'Wages: a reading' : 'A group board', text: PARA(link.href, 1), how: 'text' }
+    }
   })
-  assert.ok(tight)
-  assert.ok(tight.packed.some((s) => s.title.includes('(GROUP 2)')), 'the student’s board is in')
-  assert.ok(tight.packed.some((s) => s.title === 'Course Syllabus'), 'the syllabus is in')
-  assert.ok(!tight.packed.some((s) => s.title.endsWith(OTHERS_SHARE_MARK)), 'no cut pieces of other students’ boards')
-  assert.equal(tight.left.filter((l) => /other students/.test(l.why)).length, 2)
+  assert.ok(manyRes)
+  assert.deepEqual(openedMany, ['https://board.example.org/b/many-7', 'https://reading.example.org/wages'], 'first name + initial is certain: one board and the reading')
+  assert.equal(manyRes.left.filter((l) => /other students; not opened/.test(l.why)).length, 9)
+  assert.ok(manyRes.left.every((l) => !/Anouk|Bram|Tovah/.test(l.title)), 'a link that is a list of students is named by its label only')
+
+  // Nobody signed in is known: no split is resolved, and at most MAX_OUTSIDE_LINKS pages are opened
+  let openedBlind = 0
+  const blind = await gatherCourseFirstContext({
+    course: { name: COURSE, courseUrl: COURSE_URL },
+    assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: 'x' }),
+    sources: [fakeSource({ tree: many, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
+    ctx: ctx([]),
+    store: new CourseSnapshotStore(join(dir, 'share-blind')),
+    readOutside: async (link) => {
+      openedBlind++
+      return { title: 'A page', text: PARA(link.href, 1), how: 'text' }
+    }
+  })
+  assert.ok(blind)
+  assert.equal(openedBlind, 8, 'the limit of pages opened for one task')
+  assert.equal(blind.left.filter((l) => /over the limit of outside pages/.test(l.why)).length, 3)
+  assert.ok(!blind.packed.some((s) => s.title === STUDENT_SHARE_NOTE_TITLE), 'nothing is claimed about the student')
 }
 
 export const suite: TestSuite = {
