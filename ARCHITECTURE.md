@@ -18,13 +18,13 @@ each stage has a scorecard line ([docs/quality/process.md](docs/quality/process.
 | Stage | Modules |
 |---|---|
 | **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course-discovery.ts`, `portal/mission-dedup.ts`, `portal/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
-| **Perceive & navigate** (read pages, move between them) | `browser/transport.ts` (routing; see *Transports* below) over `browser/transport-applescript.ts` + `browser/transport-owned.ts`, `browser/dom-extractor.ts` (in-page code: the page-script package, see *Page scripts* below), `portal/page-scripts.ts`, `portal/tab-matching.ts`, `portal/embedded-frames.ts` + `portal/embedded-tool-follow.ts` (tools inside frames/shadow roots) |
-| **Classify** (task type, lane, safety) | `portal/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/self-tracking.ts`, `portal/persist-gate.ts`, `policy/execution-policy.ts` (what each mode may do), `policy/payment-signals.ts` |
+| **Perceive & navigate** (read pages, move between them) | `browser/transport.ts` (routing; see *Transports* below) over `browser/transport-applescript.ts` + `browser/transport-owned.ts`, `browser/dom-extractor.ts` + `portal/page-scripts.ts` (scout, scroll sweep, action map, click, step navigation; their in-page code is the page-script package, see *Page scripts* below; `browser/page-script-call.ts` builds each call), `portal/tab-matching.ts`, `portal/embedded-frames.ts` + `portal/embedded-tool-follow.ts` (tools inside frames/shadow roots) |
+| **Classify** (task type, lane, safety) | `portal/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/self-tracking.ts`, `portal/persist-gate.ts`, `policy/execution-policy.ts` (what each mode may do), payment fields and answer-posting controls in the page-script package (`page-scripts/src/shared/payment.ts`, `shared/answer-post.ts`) |
 | **Ground** (spec, rubric, course material) | **Course-first (R2):** `portal/course-source.ts` (contract: a course as a tree, read one item), `portal/connectors/d2l.ts` (read-only connector), `portal/connectors/canvas.ts` (the same for Canvas, built from the documented API; not yet run on a real site), `portal/portal-fetch-tab.ts` (GET through the signed-in tab), `portal/course-select.ts` (place the assignment, select by rule, no model request), `portal/course-first-grounding.ts` (read, send whole inside one budget), `portal/course-snapshot-store.ts`, `portal/document-reader.ts` (whole text, pdf.js), `portal/text-recognition.ts` (scanned PDF pages → text, local Tesseract in WebAssembly; `portal/pdfjs-node.ts` shares pdf.js), `portal/outside-page-reader.ts` + `portal/screen-page-reader.ts` (page text → visible tab → screenshot read → ask), `portal/question-ask.ts` (the ask: when the question the task answers could not be read, the task stops before any writer call in every mode, ends flagged with `questionNeeded` and the checklist row asks for it; the student's answer is kept on the item as `studentQuestion` and the next run packs it first, marked as given by the student; the decision itself stays `detectMissingQuestion`'s), `portal/student-share.ts` (the student's own part when the course splits the class: name from the account menu, the list that names them, lines written to them), `portal/course-context.ts` (wiring). **Fallback for portals without a connector:** `portal/reactive-grounding.ts`, `portal/course-span.ts` (whole-course prompts: content vs. admin pages, picks spread across the term), `portal/relevance-ranker.ts` (AI picks what to open and what to send, by meaning; rules filter, failures keep rule order), `portal/ai-course-navigator.ts`, `portal/document-extractor.ts`, `portal/scanned-document-reader.ts`, `portal/course-context-store.ts`, `portal/spec-coverage.ts` (requirement list from the instructions), `portal/voice-learning.ts` (student's own past posts → voice) |
-| **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts`, `browser/autosave-guard.ts` (pages that save as you type: answers prepared in a file, never typed), `browser/step-submit.ts`, `portal/deliverable-engine.ts` (generation + .pptx/.docx renderers), `format/markup.ts` + `format/markup-office.ts` (the writer's markdown read once with markdown-it, rendered as rich-text elements, Word and slide runs), `portal/open-writing.ts` + `portal/writing-style.ts` + `portal/writing-coverage.ts` (open writing: reveal, style/voice, requirements), `voice-store.ts`, `voice-engine.ts` |
+| **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts` (in-page code: `page-scripts/src/writer/`), `browser/autosave-guard.ts` (pages that save as you type: answers prepared in a file, never typed; probe in `page-scripts/src/autosave/`), `browser/step-submit.ts`, `portal/deliverable-engine.ts` (generation + .pptx/.docx renderers), `format/markup.ts` + `format/markup-office.ts` (the writer's markdown read once with markdown-it, rendered as rich-text elements, Word and slide runs), `portal/open-writing.ts` + `portal/writing-style.ts` + `portal/writing-coverage.ts` (open writing: reveal, style/voice, requirements), `voice-store.ts`, `voice-engine.ts` |
 | **Check** (verify before the student sees it) | `portal/output-integrity.ts`, `applyReferenceCheck()` in `portal/deliverable-engine.ts`, `portal/spec-coverage.ts` (coverage check), `quality/honest-status.ts`, `quality/scorecard.ts` + `quality/live-scorecard.ts` (per-task stage scorecard), `quality/case-file.ts` |
 | **Run & observe** | `controller.ts` (mission runner), `llm-router.ts`, `rate-limit.ts`, `flight-recorder.ts`, `dev-harness.ts` |
-| **Quality tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `page-corpus/` (capture + offline replay), `quality/` (case replay → scorecard, `npm run quality:replay`), `tests/` (suites registry; `tests/extractor-parity.test.ts` + `tests/fixtures/legacy-extractor.ts`: the compiled extractor against the old string script), `page-scripts/build.mjs` (page-script compiler), `bench-models.ts`, `mock-portal-server.ts`, `simulate-student.ts` |
+| **Quality tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `page-corpus/` (capture + offline replay), `quality/` (case replay → scorecard, `npm run quality:replay`), `tests/` (suites registry; `tests/extractor-parity.test.ts` + `tests/fixtures/legacy-extractor.ts`: the compiled extractor against the old string script; `tests/page-scripts-parity.test.ts` + `tests/fixtures/legacy-page-scripts.ts`: the same for the portal, writer and autosave-probe scripts), `page-scripts/build.mjs` (page-script compiler), `bench-models.ts`, `mock-portal-server.ts`, `simulate-student.ts` |
 
 New code goes in the module for its stage; a new task type gets its own handler module, never a
 per-site branch.
@@ -74,14 +74,29 @@ nothing from `electron/`):
 
 - `entries/<name>.ts` — one file per script the app executes; each is compiled to the constant
   `PAGE_<NAME>` in `apps/desktop/electron/services/autofill/browser/page-bundle.generated.ts`
-  (checked in, never edited by hand). Today: `field-extractor` (the whole extractor) and three
-  helper entries for the scripts not moved yet — `payment-helpers`, `answer-post`, `embedded-frame-scan`.
+  (checked in, never edited by hand). Today: `field-extractor`; the portal scripts `portal-scout`,
+  `portal-scroll-sweep`, `action-map`, `click-nav-element`, `step-navigation`; the writer scripts
+  `dom-filler`, `single-field-async`, `single-field-animate`, `single-field-verify`; `autosave-probe`;
+  and `embedded-frame-scan` (bound as `EMBEDDED_FRAME_SCAN_FN` in `portal/embedded-frames.ts` for
+  `buildEmbeddedFrameScanScript()`, still a string script).
 - `field-extractor/` — the extractor's logic in modules (context, constants, dom, descriptions,
   figures, labels, signals, feedback, controls, walk, step-groups, instructions, extract).
-- `shared/` — helpers used by several scripts (`payment.ts`, `answer-post.ts`, `embedded-frames.ts`,
-  `text.ts`). Their one source of truth is here: `policy/payment-signals.ts` (`PAYMENT_PAGE_FNS`,
-  `ANSWER_POST_PAGE_FNS`) and `portal/embedded-frames.ts` (`EMBEDDED_FRAME_SCAN_FN`) only bind the
-  compiled helper entries under their old names for the string scripts in `portal/page-scripts.ts`.
+- `portal/` — `roots` (document + open shadow roots + readable frames), `scout`, `scroll-sweep`,
+  `action-map`, `click-nav`, `step-navigation` (its phase patterns and safety stops are constants
+  there).
+- `writer/` — `dom` (find a stamped control, native setters, events, option match), `rich-text`
+  (rich-text boxes built node by node), `visual` (highlight, typing plan), `filler`, `single-field`
+  (async, animated with timers, verify).
+- `autosave/probe.ts` — the autosave probe; its two patterns stay in `browser/autosave-guard.ts`
+  (`AUTOSAVE_SCRIPT_RE_SOURCE`, `AUTOSAVE_TEXT_RE_SOURCE`, also used by the Node classifier) and
+  reach the page as arguments.
+- `shared/` — helpers used by several scripts: `payment.ts` (payment fields and forms: the extractor,
+  the action map's `paymentForm`, step navigation never clicks them), `answer-post.ts` (controls that
+  post answers: the action map's `postsAnswers`), `embedded-frames.ts` (extractor, scout, standalone
+  scan), `attributes.ts` (the `data-af-*` names every script stamps or reads: `data-af-id`,
+  `data-af-nav`, `data-af-qsubmit`, `data-af-qscope`, `data-af-written`), `text.ts`. Their one source
+  of truth is here; the action-map entry also exports the payment and answer-post checks so the
+  parity suite can compare them with the hand-written originals on every element.
 
 **Compile step.** `apps/desktop/scripts/page-scripts/build.mjs` bundles each entry with esbuild (the
 one every npm script uses; no extra dependency) as an IIFE, target ES2017, ASCII, minified, sloppy
@@ -90,9 +105,23 @@ evaluating to the entry's exports. The caller makes it a single expression retur
 its arguments as a JSON literal: `buildExtractorScript()` returns
 `PAGE_FIELD_EXTRACTOR + '.run({"idPrefix":"af","descriptionMax":2000,"instructionsMax":4000})'`. The
 bounds stay exported from `browser/dom-extractor.ts` and reach the page only through those
-arguments. Nothing leaks a global; the same string runs through AppleScript `execute javascript` and
-Electron `executeJavaScript`. Size: the compiled extractor call is about 36,000 characters, all ASCII,
-against 68,300 for the string script it replaced (it travels through `osascript`).
+arguments. The other builders keep their names and signatures and call
+`pageScriptCall(PAGE_<NAME>, args)` (`browser/page-script-call.ts`; U+2028/2029 escaped):
+`buildStepNavigationScript(phase)` → `{phase}`; `buildClickNavElementScript(id, opts)` →
+`{targetId, preferSameTab}`; `buildFillerScript(answers)` → `{actions}` (the writer's markup read once
+in Node: `rich` / `plain` on each answer); `buildSingleFieldAsyncScript` /
+`buildSingleFieldAnimateStartScript(answer, visual)` → `{item, vis}` (`vis` = speed, glow, scroll and
+the accent as `"r, g, b"`); `buildSingleFieldVerifyScript(answer)` → `{item}`;
+`buildAutosaveProbeScript()` → `{scriptRe, textRe}`; the scout, scroll sweep and action map take
+none (`.run()`). Async behaviour is unchanged: the scroll sweep and the async single-field writer
+return a promise (Electron `executeJavaScript` awaits it); the animated start script returns at once
+and runs its typing on page timers, for AppleScript, which does not await. Nothing leaks a global;
+the same string runs through AppleScript `execute javascript` and Electron `executeJavaScript`. Size
+of each call (characters, all ASCII; every script travels through `osascript`), new against the
+string script it replaced: extractor ~36,000 (68,300); scout 7,555 (10,660); action map 5,439
+(8,615); step navigation 3,572 (4,521); click 2,217 (2,724); scroll sweep 1,543 (1,814); filler with
+one short answer 6,107 (11,218); one field async 9,530 (14,851), animated 9,180 (14,447), verify
+1,927 (11,797: it embedded every writer helper); autosave probe 2,085 (2,228).
 
 **No build-order trap.** `npm run build:page-scripts` writes the generated module (only when it
 changed); `npm run dev` writes it before launching; `--check` (`npm run check:page-scripts`) fails when
@@ -105,14 +134,17 @@ and a stale module cannot pass the gate.
 script is a new file in `entries/` exporting its function(s), and its caller in `electron/` imports
 `PAGE_<NAME>` and appends the call (`.run(<JSON args>)`). Run `npm run build:page-scripts` and commit
 the sources with the regenerated module; cover the behaviour with a suite under `scripts/tests/`.
-Moving one of the remaining string scripts (`portal/page-scripts.ts`, `browser/dom-writer.ts`,
-`browser/step-submit.ts`, `browser/autosave-guard.ts`, …) follows the field extractor's path: port it
-unchanged, keep the old builder as a test fixture, and add a parity suite like
-`scripts/tests/extractor-parity.test.ts` (every page the tests run it on — recorded as they run —,
-every mock-portal page, invented shadow-root / frame pages; identical JSON and page stamps over two
-runs). A library used inside pages (e.g. accessible-name computation from an open-source package) is
-imported by the module that needs it under `page-scripts/src/` (in `shared/` when several scripts use
-it); esbuild bundles it into each entry that imports it, so watch that entry's size.
+Moving one of the remaining string scripts (`browser/step-submit.ts`, the standalone frame scan,
+the eval and bench probes, …) follows the same path: port it unchanged, keep the old builder as a
+test fixture, and add it to a parity suite. `scripts/tests/extractor-parity.test.ts` compares the
+extractor; `scripts/tests/page-scripts-parity.test.ts` (fixture `tests/fixtures/legacy-page-scripts.ts`,
+copied from 6e7d29a) compares every other moved script: every call the tests make (recorded as they
+run, with the page and the scripts run before), every mock-portal page, invented pages for each field
+kind, failure path, visual setting, click target and safety stop — two fresh loads, the same
+arguments, and identical return value, page state (HTML, shadow roots, frames, control values,
+editable text, focus), event sequence, and the same again after the script's own timers. A library
+used inside pages (e.g. accessible-name computation from an open-source package) is imported by the
+module that needs it under `page-scripts/src/` (in `shared/` when several scripts use it); esbuild bundles it into each entry that imports it, so watch that entry's size.
 
 ### Execution policy (what each mode may do on a page)
 
@@ -123,7 +155,7 @@ open an editor, click a persist control, submit steps, final submit; never: fill
 controls, answer page pop-ups, pay) and every mode decision reads it — the click gate
 (`portal/persist-gate.ts` `gateControlClick`), the autosave hold (`browser/autosave-guard.ts`), the
 step loop in `controller.ts`, the step-decision prompt in `portal-autopilot.ts`. The detection rules
-(persist classifier, autosave probe, self-tracking, payment fields in `policy/payment-signals.ts`)
+(persist classifier, autosave probe, self-tracking, payment fields in `page-scripts/src/shared/payment.ts`)
 are the safety floor; the policy decides what a mode does with them. Prepare Only is the autosave
 hold taken on every fillable page: answers worked out, saved to a file, task flagged, nothing typed
 or clicked. Which persisting controls a mode clicks is the derived `persistScope`: `none` (Review

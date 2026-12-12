@@ -44,6 +44,7 @@ import { suite as accessibleDescriptionsSuite } from './accessible-descriptions.
 import { suite as stepScopeSuite } from './step-scope.test'
 import { suite as questionAskSuite } from './question-ask.test'
 import { extractorParitySuites } from './extractor-parity.test'
+import { pageScriptParitySuites } from './page-scripts-parity.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -97,5 +98,7 @@ export const SUITES: TestSuite[] = [
   stepScopeSuite,
   questionAskSuite,
   // Last: replays every page the suites above ran the extractor on (compiled package vs legacy)
-  ...extractorParitySuites
+  ...extractorParitySuites,
+  // Last: the other page scripts (portal, writer, autosave probe), compiled package vs legacy strings
+  ...pageScriptParitySuites
 ]

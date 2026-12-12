@@ -8,8 +8,9 @@
  * extractor TWICE (the extractor stamps `data-af-*` attributes and clears old ones, so the second run
  * starts from the first one's stamps). After each run the JSON string must be identical, and so
  * must the page's state: the document's outerHTML, every open shadow root's and same-origin frame's
- * HTML, and the `__afDocId` each document carries. Then the in-page helpers other scripts embed
- * (payment fields, answer-posting controls, the embedded-frame scan) are compared on every element.
+ * HTML, and the `__afDocId` each document carries. Then the structural helpers the page scripts share
+ * (payment fields, answer-posting controls — as compiled into the action map —, the embedded-frame
+ * scan) are compared with their hand-written originals on every element.
  *
  * Pages, collected — not hand-picked:
  *  1. every page any earlier test ran the extractor on: `installExtractorPageRecorder()` (called by
@@ -31,9 +32,8 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { app, type BrowserWindow, type LoadURLOptions, type WebContents } from 'electron'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
-import { PAGE_FIELD_EXTRACTOR } from '../../electron/services/autofill/browser/page-bundle.generated'
+import { PAGE_ACTION_MAP, PAGE_FIELD_EXTRACTOR } from '../../electron/services/autofill/browser/page-bundle.generated'
 import { EMBEDDED_FRAME_SCAN_FN } from '../../electron/services/autofill/portal/embedded-frames'
-import { ANSWER_POST_PAGE_FNS, PAYMENT_PAGE_FNS } from '../../electron/services/autofill/policy/payment-signals'
 import { startMockPortalServer } from '../mock-portal-server'
 import {
   buildLegacyExtractorScript,
@@ -190,12 +190,22 @@ const PAGE_STATE_SCRIPT = `(function(){
   return ser(document, 0);
 })()`
 
+/**
+ * The package's structural checks under the legacy helpers' names: the payment and answer-post
+ * checks exactly as compiled into the action map (which exports them), the frame scan as bound for
+ * the standalone frame-scan script.
+ */
+const PACKAGE_HELPER_FNS = `
+  ${EMBEDDED_FRAME_SCAN_FN}
+  var __afMap = ${PAGE_ACTION_MAP};
+  function afPayIsField(el) { return __afMap.afPayIsField(el); }
+  function afPayInForm(el) { return __afMap.afPayInForm(el); }
+  function afPostSendsAnswers(el) { return __afMap.afPostSendsAnswers(el); }
+`
+
 /** The embedded helpers, evaluated on every element (document, open shadow roots, same-origin frames). */
 function helperProbe(side: Side): string {
-  const fns =
-    side === 'legacy'
-      ? LEGACY_EMBEDDED_FRAME_SCAN_FN + LEGACY_PAYMENT_PAGE_FNS + LEGACY_ANSWER_POST_PAGE_FNS
-      : EMBEDDED_FRAME_SCAN_FN + PAYMENT_PAGE_FNS + ANSWER_POST_PAGE_FNS
+  const fns = side === 'legacy' ? LEGACY_EMBEDDED_FRAME_SCAN_FN + LEGACY_PAYMENT_PAGE_FNS + LEGACY_ANSWER_POST_PAGE_FNS : PACKAGE_HELPER_FNS
   return `(function(){
   ${fns}
   var all = [];
@@ -449,7 +459,7 @@ const recordedSuite: TestSuite = {
 // ── 2. Every mock-portal page ────────────────────────────────────────────────────────────────────
 
 /** The mock portal's GET pages (its route table), crawled further through the links they hold. */
-const MOCK_SEEDS = [
+export const MOCK_SEEDS = [
   '/',
   '/portal/home',
   '/portal/inbox',
@@ -479,42 +489,50 @@ const MOCK_SEEDS = [
 ]
 const MAX_MOCK_PAGES = 120
 
+/**
+ * The mock portal's pages: its route table plus every same-origin page link they hold (no files, no
+ * API). Also used by the page-script parity suites (page-scripts-parity.test.ts).
+ */
+export async function crawlMockPortal(ctx: SuiteContext, srv: { url: string; reset: () => void }): Promise<string[]> {
+  const crawler = ctx.newWindow()
+  const queue = MOCK_SEEDS.map((p) => srv.url + p)
+  const seen = new Set<string>()
+  const pages: string[] = []
+  while (queue.length && pages.length < MAX_MOCK_PAGES) {
+    const url = queue.shift() as string
+    if (seen.has(url)) continue
+    seen.add(url)
+    ctx.step?.(`crawl ${url}`)
+    srv.reset()
+    await crawler.loadURL(url).catch(() => undefined)
+    await untilLoaded(crawler)
+    pages.push(url)
+    const links = JSON.parse(
+      await exec(crawler, `JSON.stringify(Array.prototype.map.call(document.querySelectorAll('a[href]'), function (a) { return a.href; }))`).catch(() => '[]')
+    ) as string[]
+    for (const l of links) {
+      let u: URL
+      try {
+        u = new URL(l)
+      } catch {
+        continue
+      }
+      if (u.origin !== srv.url || /^\/(api|assets)\//.test(u.pathname) || /\.[a-z0-9]+$/i.test(u.pathname)) continue
+      u.hash = ''
+      if (!seen.has(u.href)) queue.push(u.href)
+    }
+  }
+  crawler.destroy()
+  return pages
+}
+
 const mockSuite: TestSuite = {
   name: 'extractor parity — every mock-portal page',
   async run(ctx) {
     recording = false
     const srv = await startMockPortalServer(0)
     try {
-      // Crawl: the route table plus every same-origin page link (no files, no API)
-      const crawler = ctx.newWindow()
-      const queue = MOCK_SEEDS.map((p) => srv.url + p)
-      const seen = new Set<string>()
-      const pages: string[] = []
-      while (queue.length && pages.length < MAX_MOCK_PAGES) {
-        const url = queue.shift() as string
-        if (seen.has(url)) continue
-        seen.add(url)
-        ctx.step?.(`crawl ${url}`)
-        srv.reset()
-        await crawler.loadURL(url).catch(() => undefined)
-        await untilLoaded(crawler)
-        pages.push(url)
-        const links = JSON.parse(
-          await exec(crawler, `JSON.stringify(Array.prototype.map.call(document.querySelectorAll('a[href]'), function (a) { return a.href; }))`).catch(() => '[]')
-        ) as string[]
-        for (const l of links) {
-          let u: URL
-          try {
-            u = new URL(l)
-          } catch {
-            continue
-          }
-          if (u.origin !== srv.url || /^\/(api|assets)\//.test(u.pathname) || /\.[a-z0-9]+$/i.test(u.pathname)) continue
-          u.hash = ''
-          if (!seen.has(u.href)) queue.push(u.href)
-        }
-      }
-      crawler.destroy()
+      const pages = await crawlMockPortal(ctx, srv)
       const cases: PageCase[] = pages.map((url) => ({ source: 'mock portal', url, steps: [], prefix: 'af', settle: true, beforeLoad: () => srv.reset() }))
       const t = await runCases(ctx, 'mock portal', cases)
       assert.ok(t.pages >= MOCK_SEEDS.length, `expected at least the ${MOCK_SEEDS.length} routed mock pages, compared ${t.pages}`)
@@ -527,9 +545,9 @@ const mockSuite: TestSuite = {
 
 // ── 3. Invented pages: shadow roots, frames, every marker ───────────────────────────────────────
 
-const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+export const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
-const SHADOW_PAGE = `<!DOCTYPE html><html><head><title>Shadow quiz</title></head><body><main>
+export const SHADOW_PAGE = `<!DOCTYPE html><html><head><title>Shadow quiz</title></head><body><main>
 <h1>Unit 3 check</h1><p>Answer every part. Parts live inside widgets.</p>
 <quiz-part id="p1"></quiz-part>
 <quiz-part id="p2"></quiz-part>
@@ -558,14 +576,14 @@ const inner = outer.getElementById('inner-host').attachShadow({ mode: 'open' });
 inner.innerHTML = '<p>Nested part: <input type="number" aria-label="Nested number" value="4"></p><img alt="chart of results" width="120" height="80" src="${PNG}">';
 </script></main></body></html>`
 
-const FRAME_INNER = `<!DOCTYPE html><html><head><title>Inner</title></head><body>
+export const FRAME_INNER = `<!DOCTYPE html><html><head><title>Inner</title></head><body>
 <div class="question"><h3>1. [– / 5 Points]</h3><label for="f1">Mean</label><input id="f1" type="text"><button type="button">Submit Answer</button></div>
 <div class="question"><h3>2. [3 / 5 Points] 2 of 5 submissions used</h3><input id="f2" type="text" value="9.1" aria-label="Variance"><img alt="Incorrect" width="16" height="16" src="${PNG}"><button type="button">Submit Answer</button></div>
 <canvas id="cv" width="200" height="120"></canvas>
 <script>var g = document.getElementById('cv').getContext('2d'); g.fillStyle = '#3366cc'; g.fillRect(10, 10, 120, 80);</script>
 </body></html>`
 
-const FRAME_PAGE = (other: string): string => `<!DOCTYPE html><html><head><title>Framed homework</title></head><body>
+export const FRAME_PAGE = (other: string): string => `<!DOCTYPE html><html><head><title>Framed homework</title></head><body>
 <header><nav aria-label="Course"><a href="/a">Home</a><input type="search" aria-label="Search course"></nav></header>
 <main><h1>Homework 4</h1><p>Work the problems in the panel below.</p>
 <iframe id="same" src="/frame-inner" width="700" height="400" title="Problems"></iframe>
@@ -573,7 +591,7 @@ const FRAME_PAGE = (other: string): string => `<!DOCTYPE html><html><head><title
 <iframe id="cross" src="${other}/tool" width="800" height="500" title="External tool"></iframe>
 </main><footer>Footer text</footer></body></html>`
 
-const KITCHEN_PAGE = `<!DOCTYPE html><html><head><title>Everything</title></head><body>
+export const KITCHEN_PAGE = `<!DOCTYPE html><html><head><title>Everything</title></head><body>
 <header><h2>Course banner</h2></header>
 <nav><a href="#">Grades</a> <input type="text" aria-label="nav box"></nav>
 <div role="search"><input type="text" aria-label="Find"></div>
@@ -624,14 +642,14 @@ const KITCHEN_PAGE = `<!DOCTYPE html><html><head><title>Everything</title></head
 <footer><p>Footer</p></footer>
 </body></html>`
 
-const CAPS_PAGE = `<!DOCTYPE html><html><head><title>Caps</title></head><body><main>
+export const CAPS_PAGE = `<!DOCTYPE html><html><head><title>Caps</title></head><body><main>
 ${Array.from({ length: 46 }, (_, i) => `<p>Figure ${i + 1}<img src="${PNG}" width="${80 + i}" height="60" alt="plot ${i + 1}"></p>`).join('\n')}
 ${Array.from({ length: 64 }, (_, i) => `<p><label for="q${i}">Question ${i + 1}</label><input id="q${i}" type="text" value="answer ${i + 1}"></p>`).join('\n')}
 <div class="item"><input type="text" aria-label="Open A"></div><div class="item"><input type="text" aria-label="Open B"></div><div class="item"><p>Answered already</p></div>
 <button type="button">Submit</button>
 </main></body></html>`
 
-const DESCRIPTIONS_PAGE = `<!DOCTYPE html><html><head><title>Long descriptions</title></head><body><main>
+export const DESCRIPTIONS_PAGE = `<!DOCTYPE html><html><head><title>Long descriptions</title></head><body><main>
 <p>Instructions above the blocks. Answer in full sentences.</p>
 <div class="q"><p>Q1</p><input type="text" aria-label="One" aria-describedby="d1 d2 missing"><span id="d1" hidden>${'Long hint text. '.repeat(160)}</span><span id="d2">Short [[note]] with "quotes"</span></div>
 <div class="q"><p>Q2</p><input type="text" aria-label="Two" title="Two"><input type="text" aria-label="Three" title="A different title"></div>

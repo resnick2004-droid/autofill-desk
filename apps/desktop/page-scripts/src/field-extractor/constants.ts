@@ -1,7 +1,9 @@
 /** Fixed tables of the field extractor (ported unchanged from the former string script). */
 
+import { AF_ID_ATTR } from '../shared/attributes'
+
 /** The attribute every answer control the extractor offers is stamped with. */
-export const ATTR = 'data-af-id'
+export const ATTR = AF_ID_ATTR
 
 /** Most figures (images, canvases) captured from one page. */
 export const MAX_FIGURES = 40

@@ -79,6 +79,7 @@ import { buildStepNavigationScript, mergeMissionPlans } from '../electron/servic
 import { startMockPortalServer } from './mock-portal-server'
 import { SUITES } from './tests/suites'
 import { installExtractorPageRecorder } from './tests/extractor-parity.test'
+import { installPageScriptRecorder } from './tests/page-scripts-parity.test'
 
 async function runUnitTests(): Promise<void> {
   // 1) Exact chi-square 9-cell calculator precision
@@ -1511,6 +1512,7 @@ app.on('window-all-closed', () => {})
 
 // Before any window: records the pages the tests run the extractor on, for the parity suites (last in SUITES)
 installExtractorPageRecorder()
+installPageScriptRecorder()
 
 const SUITE_TIMEOUT_MS = 180_000
 

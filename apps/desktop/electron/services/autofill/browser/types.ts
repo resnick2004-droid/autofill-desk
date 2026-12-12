@@ -214,7 +214,7 @@ export interface DomPageSnapshot {
   hasFileUpload?: boolean
   /**
    * Payment fields on the page (standard `autocomplete` payment tokens or card fields;
-   * policy/payment-signals.ts). Never in `fields`, never typed into in any mode; the task is flagged.
+   * page-scripts/src/shared/payment.ts). Never in `fields`, never typed into in any mode; the task is flagged.
    */
   paymentFieldCount?: number
   /**

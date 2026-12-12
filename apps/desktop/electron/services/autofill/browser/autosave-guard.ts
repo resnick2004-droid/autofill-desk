@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PortalDeliverableSummary } from '@copilot/shared'
 import { safeName } from '../portal/open-writing'
+import { PAGE_AUTOSAVE_PROBE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 
 /**
  * Pages that save answers while you type.
@@ -64,53 +66,12 @@ export function classifyAutosaveSignals(input: {
 /**
  * In-page probe (single expression returning a JSON string): collects inline scripts, visible text and
  * autosave-labelled elements across same-origin iframes, then classifies them with the same patterns.
- * Read-only. `<input type="search" autosave>` (a browser search-history hint) is ignored.
+ * Read-only. `<input type="search" autosave>` (a browser search-history hint) is ignored. The in-page
+ * code is page-scripts/src/autosave/probe.ts (compiled to `PAGE_AUTOSAVE_PROBE`); the two pattern
+ * sources above reach it as arguments.
  */
 export function buildAutosaveProbeScript(): string {
-  return `(function(){
-  var SCRIPT_RE = new RegExp(${JSON.stringify(AUTOSAVE_SCRIPT_RE_SOURCE)}, 'i');
-  var TEXT_RE = new RegExp(${JSON.stringify(AUTOSAVE_TEXT_RE_SOURCE)}, 'i');
-  var signals = [];
-  var scriptHit = '', textHit = '', elHit = '';
-  function scan(doc, depth){
-    if (!doc || depth > 3) return;
-    try {
-      var ss = doc.querySelectorAll('script:not([src])');
-      for (var i = 0; i < ss.length && !scriptHit; i++) {
-        var m = SCRIPT_RE.exec(String(ss[i].text || '').slice(0, 400000));
-        if (m) scriptHit = m[0];
-      }
-    } catch (e) {}
-    try {
-      if (!textHit && doc.body) {
-        var t = TEXT_RE.exec(String(doc.body.innerText || '').slice(0, 300000).replace(/\\s+/g, ' '));
-        if (t) textHit = t[0];
-      }
-    } catch (e) {}
-    try {
-      if (!elHit) {
-        var els = doc.querySelectorAll('[data-autosave],[data-auto-save],[id*="autosave" i],[class*="autosave" i],[id*="auto-save" i],[class*="auto-save" i]');
-        for (var k = 0; k < els.length; k++) {
-          var e = els[k];
-          if (e.tagName === 'INPUT' && String(e.type).toLowerCase() === 'search') continue;
-          elHit = (e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.className || '').split(/\\s+/)[0]);
-          break;
-        }
-      }
-    } catch (e) {}
-    try {
-      var frames = doc.querySelectorAll('iframe');
-      for (var f = 0; f < frames.length; f++) {
-        try { if (frames[f].contentDocument) scan(frames[f].contentDocument, depth + 1); } catch (e) {}
-      }
-    } catch (e) {}
-  }
-  scan(document, 0);
-  if (scriptHit) signals.push('page script sets up autosave ("' + scriptHit.replace(/\\s+/g, ' ').slice(0, 40) + '")');
-  if (textHit) signals.push('page says "' + textHit.slice(0, 40) + '"');
-  if (elHit) signals.push('autosave element (' + elHit.slice(0, 40) + ')');
-  return JSON.stringify({ autosave: signals.length > 0, signals: signals });
-})()`
+  return pageScriptCall(PAGE_AUTOSAVE_PROBE, { scriptRe: AUTOSAVE_SCRIPT_RE_SOURCE, textRe: AUTOSAVE_TEXT_RE_SOURCE })
 }
 
 export function parseAutosaveVerdict(raw: string | null | undefined): AutosaveVerdict | null {

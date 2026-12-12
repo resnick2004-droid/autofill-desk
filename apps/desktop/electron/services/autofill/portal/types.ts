@@ -29,11 +29,11 @@ export interface UniversalNavElement {
   label: string
   href: string
   context: string
-  /** The control belongs to a form that takes payment details (policy/payment-signals.ts): never clicked. */
+  /** The control belongs to a form that takes payment details (page-scripts/src/shared/payment.ts): never clicked. */
   paymentForm?: boolean
   /**
    * The control is the submit control of a POST form that holds answer fields: clicking it sends
-   * those answers whatever its label says (policy/payment-signals.ts `afPostSendsAnswers`).
+   * those answers whatever its label says (page-scripts/src/shared/answer-post.ts `afPostSendsAnswers`).
    */
   postsAnswers?: boolean
   /**

@@ -4,6 +4,7 @@
  * unlock answer-walled parts). The control is stamped `data-af-qsubmit` (its group) and
  * `data-af-qscope` (its scope, from structure only: portal/persist-gate.ts ControlScope).
  */
+import { AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { afPayInForm } from '../shared/payment'
 import { clean } from '../shared/text'
 import { ATTR, EXCLUDE_BTN_RE, FINAL_SUBMIT_RE, PLACEHOLDER_SELECT_RE, SCOPE_FIELD_SEL, STEP_SUBMIT_RE } from './constants'
@@ -211,7 +212,7 @@ export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroups
     for (let si = 0; si < stepBtnEls.length; si++) {
       const sb = stepBtnEls[si]
       const gid = 'Q' + (si + 1)
-      sb.el.setAttribute('data-af-qsubmit', gid)
+      sb.el.setAttribute(AF_QSUBMIT_ATTR, gid)
 
       // Walk up to find the largest container around this button that does NOT swallow another step submit button
       let box = sb.el.parentElement
@@ -321,7 +322,7 @@ export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroups
       const perQuestion = blocksWithFields >= 2 && boxFieldCounts[sc] > 0 && boxFieldCounts[sc] < pageAnswerFields
       stepSubmitGroups[sc].scope = perQuestion ? 'question' : 'page'
       try {
-        stepBtnEls[sc].el.setAttribute('data-af-qscope', stepSubmitGroups[sc].scope)
+        stepBtnEls[sc].el.setAttribute(AF_QSCOPE_ATTR, stepSubmitGroups[sc].scope)
       } catch (e) {}
     }
   }

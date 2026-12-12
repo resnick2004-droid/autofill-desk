@@ -8,8 +8,7 @@
  * - The card terms the field extractor already treats as sensitive (field-extractor/constants.ts
  *   `SENSITIVE_RE`: cvv, cvc, card number, credit card), copied here unchanged — no new terms.
  *
- * Used by the field extractor directly and, through the compiled strings in
- * `electron/services/autofill/policy/payment-signals.ts`, by the page scripts not yet in this package.
+ * Used by the field extractor, the action map (`paymentForm`) and step navigation (never clicked).
  */
 
 /** One autocomplete token list (e.g. "billing cc-number") holds a payment token. */

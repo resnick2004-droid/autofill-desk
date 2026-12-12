@@ -21,8 +21,8 @@ import { PAGE_EMBEDDED_FRAME_SCAN } from '../browser/page-bundle.generated'
  * In-page source defining `afScanEmbeddedFrames()` → EmbeddedFrameScan (a function declaration).
  * Walks the document, every open shadow root (nested) and readable same-origin frames. The logic is
  * TypeScript in the page-script package (apps/desktop/page-scripts/src/shared/embedded-frames.ts),
- * compiled to `PAGE_EMBEDDED_FRAME_SCAN`; the field extractor imports it there directly, the
- * portal scout script and `buildEmbeddedFrameScanScript()` embed this declaration.
+ * compiled to `PAGE_EMBEDDED_FRAME_SCAN`; the field extractor and the portal scout import it there
+ * directly, `buildEmbeddedFrameScanScript()` embeds this declaration.
  */
 export const EMBEDDED_FRAME_SCAN_FN = `function afScanEmbeddedFrames(){ return ${PAGE_EMBEDDED_FRAME_SCAN}.afScanEmbeddedFrames(); }`
 

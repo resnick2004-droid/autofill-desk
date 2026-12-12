@@ -2,6 +2,7 @@
  * The reading-order walk: text, math, pictures and controls in document order, through open
  * shadow roots and same-origin frames, into `ctx.out`.
  */
+import { AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { clean } from '../shared/text'
 import { ATTR, BLOCK_TAGS, IGNORE_TAGS } from './constants'
 import type { ExtractorContext, FieldRecord } from './context'
@@ -192,10 +193,10 @@ export function clearTags(doc: Document): void {
   try {
     const prev = doc.querySelectorAll('[' + ATTR + ']')
     for (let i = 0; i < prev.length; i++) prev[i].removeAttribute(ATTR)
-    const prevQ = doc.querySelectorAll('[data-af-qsubmit]')
+    const prevQ = doc.querySelectorAll('[' + AF_QSUBMIT_ATTR + ']')
     for (let q = 0; q < prevQ.length; q++) {
-      prevQ[q].removeAttribute('data-af-qsubmit')
-      prevQ[q].removeAttribute('data-af-qscope')
+      prevQ[q].removeAttribute(AF_QSUBMIT_ATTR)
+      prevQ[q].removeAttribute(AF_QSCOPE_ATTR)
     }
     const frames = doc.querySelectorAll('iframe')
     for (let j = 0; j < frames.length; j++) {
