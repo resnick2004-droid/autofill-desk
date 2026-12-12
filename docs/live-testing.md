@@ -56,7 +56,9 @@ curl -s -X POST http://127.0.0.1:17923/browser/sign-in -H 'Content-Type: applica
   `portalHomeUrl` from the portal tab, as before.
 - Signed in or not (`signIn.state`: `not-set-up` · `signed-out` · `signed-in`) is decided from what
   opening the portal home does, never from the site's markup: the page that settles on another
-  registrable site, or presenting a password field, is signed out (`browser/app-browser-start.ts`).
+  registrable site, carries a password field (shown or folded away), or is the same page a visitor
+  with no session gets at that address, is signed out (`browser/app-browser-start.ts`; the
+  visitor's page is read in a memory-only session, in a window never shown).
 - With the app's browser chosen, Daily Sweep, Run, Find/Map classes, a class check, a sources scan and
   Quick-Fill's course lookup start from the most recently used app tab on the portal's site, else a
   new tab never shown at `portalHomeUrl`. Signed out: nothing starts, the status bar says "Sign in to

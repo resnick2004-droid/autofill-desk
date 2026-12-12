@@ -65,6 +65,8 @@ import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types
 export const APP_BROWSER_NAME = 'AutoFill Desk'
 export const APP_BROWSER_ENGINE: BrowserEngine = 'app'
 export const PORTAL_PARTITION = 'persist:portal'
+/** No "persist:" → memory only: nothing of a visitor read is kept */
+export const VISITOR_PARTITION = 'af-visitor'
 
 /** Same as the AppleScript transport's script timeout (browser/transport-applescript.ts). */
 const SCRIPT_TIMEOUT_MS = 15_000
@@ -78,6 +80,8 @@ const EVAL_BLOCKED = 'The app browser is disabled during an offline eval run'
 export interface OwnedBrowserHost {
   /** The persistent portal session (`persist:portal`). */
   portalSession(): Session
+  /** A session kept in memory only, apart from the portal's: what a visitor with no sign-in gets. */
+  visitorSession?(): Session
   createWindow(options: BrowserWindowConstructorOptions): BrowserWindow
   /** Registers a handler for the app's `before-quit`. */
   onBeforeQuit(handler: (event: { preventDefault(): void }) => void): void
@@ -91,6 +95,7 @@ function electronHost(): OwnedBrowserHost {
   const electron = require('electron') as typeof import('electron')
   return {
     portalSession: () => electron.session.fromPartition(PORTAL_PARTITION),
+    visitorSession: () => electron.session.fromPartition(VISITOR_PARTITION),
     createWindow: (options) => new electron.BrowserWindow(options),
     onBeforeQuit: (handler) => {
       electron.app.on('before-quit', handler)
@@ -1022,6 +1027,97 @@ async function loadInTab(tab: OwnedTab, url: string, deadline: number, signal: A
   )
   while (!settled && !signal.aborted && Date.now() < deadline && liveTab(tab) && !tab.dialog) {
     await pause(150, signal)
+  }
+}
+
+const preparedVisitorSessions = new WeakSet<Session>()
+
+/**
+ * What a visitor with NO session gets at `url`: the address is loaded in a window that is never
+ * shown, on a memory-only session emptied before each read (no cookie goes in, none is kept), the
+ * one-expression script runs in every frame once the page has settled, and the window is destroyed.
+ * Reads only: the page can open no window, show no pop-up and save no file, and the window is not
+ * one of the app browser's tabs. Null when it could not be read.
+ */
+export async function readPageAsVisitor(
+  url: string,
+  jsSource: string,
+  signal: AbortSignal,
+  timeoutMs = 20_000
+): Promise<Array<{ top: boolean; result: string | null }> | null> {
+  if (isEvalMode() || signal.aborted || !isLoadableAddress(url)) return null
+  let win: BrowserWindow | null = null
+  try {
+    const h = getHost()
+    if (!h.visitorSession) return null
+    const ses = h.visitorSession()
+    if (!preparedVisitorSessions.has(ses)) {
+      preparedVisitorSessions.add(ses)
+      ses.on('will-download', (e: { preventDefault(): void }) => e.preventDefault())
+    }
+    await ses.clearStorageData().catch(() => undefined)
+    win = h.createWindow({
+      width: 1180,
+      height: 860,
+      show: false,
+      webPreferences: {
+        session: ses,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+        disableDialogs: true
+      }
+    })
+    const wc = win.webContents
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    wc.setAudioMuted(true)
+    void win.loadURL(url).catch(() => undefined)
+    // settled: not loading, the document complete, and address and size of the markup the same three reads running
+    const deadline = Date.now() + timeoutMs
+    let last = ''
+    let same = 0
+    while (!signal.aborted && Date.now() < deadline && !win.isDestroyed() && same < 3) {
+      await pause(350, signal)
+      if (win.isDestroyed() || wc.isLoading()) {
+        same = 0
+        continue
+      }
+      let now = ''
+      try {
+        const state = await withTimeout(
+          wc.executeJavaScript('document.readyState+"|"+document.getElementsByTagName("*").length', true) as Promise<unknown>,
+          4000
+        )
+        now = `${wc.getURL()}|${String(state)}`
+      } catch {
+        same = 0
+        continue
+      }
+      if (now === last && now.includes('|complete|')) same++
+      else same = 0
+      last = now
+    }
+    if (signal.aborted || win.isDestroyed() || same < 3) return null
+    const out: Array<{ top: boolean; result: string | null }> = []
+    const main = wc.mainFrame
+    for (const f of main.framesInSubtree) {
+      try {
+        const v = await withTimeout(f.executeJavaScript(jsSource, true) as Promise<unknown>, SCRIPT_TIMEOUT_MS)
+        out.push({ top: f === main, result: scriptResultText(v) })
+      } catch {
+        out.push({ top: f === main, result: null })
+      }
+    }
+    return out
+  } catch {
+    return null
+  } finally {
+    try {
+      if (win && !win.isDestroyed()) win.destroy()
+    } catch {
+      // already gone
+    }
   }
 }
 

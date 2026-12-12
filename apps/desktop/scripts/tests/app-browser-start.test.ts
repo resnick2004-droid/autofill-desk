@@ -12,6 +12,8 @@
  *    unless the status bar's IPC handler ran with the student's click; the work on that tab waits.
  */
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,6 +25,8 @@ import {
   decidePortalSignIn,
   normalizePortalHomeUrl,
   probeFromFrames,
+  sameAsVisitorPage,
+  SIGN_IN_PROBE_SCRIPT,
   registrableSite,
   sameRegistrableSite,
   SIGN_IN_TO_CONTINUE,
@@ -79,14 +83,33 @@ function decisionCases(): void {
   // the probe's per-frame results → one probe (any frame's password field counts; the top frame's address)
   assert.deepEqual(
     probeFromFrames([
-      { top: true, result: JSON.stringify({ url: 'https://learn.campus-one.invalid/home', pw: false }) },
-      { top: false, result: JSON.stringify({ url: 'https://login.identity-co.invalid/frame', pw: true }) }
+      { top: true, result: JSON.stringify({ url: 'https://learn.campus-one.invalid/home', pw: false, links: ['/a', 7, '/b'] }) },
+      { top: false, result: JSON.stringify({ url: 'https://login.identity-co.invalid/frame', pw: true, links: ['/frame-link'] }) }
     ]),
-    { settledUrl: 'https://learn.campus-one.invalid/home', hasPasswordField: true }
+    { settledUrl: 'https://learn.campus-one.invalid/home', hasPasswordField: true, linkPaths: ['/a', '/b'] }
   )
   assert.equal(probeFromFrames([{ top: true, result: null }]), null)
   assert.equal(probeFromFrames([]), null)
 
+  // set against what a visitor with no session gets at the same address
+  const nameFirst = { settledUrl: 'https://learn.campus-one.invalid/login?next=%2Fhome', hasPasswordField: false, linkPaths: ['/help'] }
+  const visitorLogin = { settledUrl: 'https://learn.campus-one.invalid/login/?next=%2Fhome&t=9', hasPasswordField: false, linkPaths: ['/help'] }
+  assert.equal(decidePortalSignIn(PORTAL, nameFirst), 'signed-in', 'the page alone cannot tell a name-first sign-in page')
+  assert.equal(decidePortalSignIn(PORTAL, nameFirst, null), 'signed-in', 'the visitor’s page could not be read: the page’s own state decides')
+  assert.equal(decidePortalSignIn(PORTAL, nameFirst, visitorLogin), 'signed-out', 'the session gets the page a visitor gets: not signed in')
+  assert.ok(sameAsVisitorPage(nameFirst, visitorLogin), 'query and closing slash aside')
+  const dashboard = { settledUrl: 'https://learn.campus-one.invalid/home', hasPasswordField: false, linkPaths: ['/courses/1', '/courses/2', '/me'] }
+  assert.equal(decidePortalSignIn(PORTAL, dashboard, visitorLogin), 'signed-in', 'the session led somewhere a visitor is not led')
+  // a public front page at the same address signed in or not: the session's page links to more
+  const front = { settledUrl: 'https://learn.campus-one.invalid/', hasPasswordField: false, linkPaths: ['/about', '/news', '/login'] }
+  const frontIn = { settledUrl: 'https://learn.campus-one.invalid/', hasPasswordField: false, linkPaths: ['/about', '/news', '/my', '/courses/1', '/courses/2', '/profile'] }
+  const frontVaried = { settledUrl: 'https://learn.campus-one.invalid/', hasPasswordField: false, linkPaths: ['/about', '/news', '/login', '/news/today'] }
+  assert.equal(decidePortalSignIn('https://learn.campus-one.invalid/', frontIn, front), 'signed-in')
+  assert.equal(decidePortalSignIn('https://learn.campus-one.invalid/', frontVaried, front), 'signed-out', 'one link of difference is a page that varies, not a sign-in')
+  assert.equal(decidePortalSignIn('https://learn.campus-one.invalid/', front, front), 'signed-out')
+  // the page's own state still says signed out whatever the visitor gets
+  assert.equal(decidePortalSignIn(PORTAL, { ...dashboard, hasPasswordField: true }, visitorLogin), 'signed-out')
+  assert.equal(decidePortalSignIn(PORTAL, { ...dashboard, settledUrl: 'https://login.identity-co.invalid/x' }, visitorLogin), 'signed-out')
   // the address the student types: https only
   assert.equal(normalizePortalHomeUrl(''), '')
   assert.equal(normalizePortalHomeUrl('  learn.campus-one.invalid  '), 'https://learn.campus-one.invalid/')
@@ -105,9 +128,16 @@ interface FakePage {
   /** Where opening the portal's address settles */
   settlesAt: string
   pw: boolean
+  links?: string[]
 }
 
-function fakeStartHost(opts: { open: BrowserTabTarget[]; pages: Record<string, FakePage>; portalOpensAs: FakePage | null }) {
+function fakeStartHost(opts: {
+  open: BrowserTabTarget[]
+  pages: Record<string, FakePage>
+  portalOpensAs: FakePage | null
+  /** What the portal's address gives a visitor with no session; null = could not be read; absent = the host cannot ask */
+  visitor?: FakePage | null
+}) {
   const calls: string[] = []
   let next = 100
   const pages = { ...opts.pages }
@@ -127,13 +157,20 @@ function fakeStartHost(opts: { open: BrowserTabTarget[]; pages: Record<string, F
       calls.push(`read ${tab.tabId}`)
       const p = pages[tab.tabId]
       if (!p) throw new Error('tab closed')
-      return [{ top: true, result: JSON.stringify({ url: p.settlesAt, pw: p.pw }) }]
+      return [{ top: true, result: JSON.stringify({ url: p.settlesAt, pw: p.pw, links: p.links ?? [] }) }]
     },
     closeTab: async (tab) => {
       calls.push(`close ${tab.tabId}`)
       delete pages[tab.tabId]
     },
     wait: async () => undefined
+  }
+  if (opts.visitor !== undefined) {
+    const v = opts.visitor
+    host.readAsVisitor = async (url) => {
+      calls.push(`visitor ${url}`)
+      return v ? [{ top: true, result: JSON.stringify({ url: v.settlesAt, pw: v.pw, links: v.links ?? [] }) }] : null
+    }
   }
   return { host, calls }
 }
@@ -185,6 +222,57 @@ async function startTabCases(): Promise<void> {
     assert.ok(r.ok && r.opened && r.tab.tabId !== '5', JSON.stringify(r))
   }
 
+  // A sign-in page on the portal's own site that asks for the name first (no password field yet): it is
+  // the page a visitor with no session gets, so nothing starts
+  {
+    const login: FakePage = { settlesAt: 'https://learn.campus-one.invalid/login?next=home', pw: false, links: ['/help'] }
+    const { host, calls } = fakeStartHost({ open: [], pages: {}, portalOpensAs: login, visitor: { ...login, settlesAt: 'https://learn.campus-one.invalid/login?next=home&v=2' } })
+    const r = await chooseAppBrowserStartTab(host, PORTAL, live())
+    assert.ok(!r.ok && r.state === 'signed-out' && r.message === SIGN_IN_TO_CONTINUE, JSON.stringify(r))
+    assert.ok(calls.includes(`visitor ${PORTAL}`), 'the portal’s address is read as a visitor')
+    assert.ok(calls.some((c) => c.startsWith('close')), 'the tab opened for the check is closed again')
+  }
+
+  // The same portal signed in: the session is led to the dashboard, a visitor to the sign-in page
+  {
+    const { host } = fakeStartHost({
+      open: [],
+      pages: {},
+      portalOpensAs: { settlesAt: 'https://learn.campus-one.invalid/dashboard', pw: false, links: ['/courses/1'] },
+      visitor: { settlesAt: 'https://learn.campus-one.invalid/login?next=home', pw: false, links: ['/help'] }
+    })
+    const r = await chooseAppBrowserStartTab(host, PORTAL, live())
+    assert.ok(r.ok && r.opened, JSON.stringify(r))
+  }
+
+  // An open app tab left on that name-first sign-in page is not a signed-in tab
+  {
+    const stale = appTab('7', 'https://learn.campus-one.invalid/login?next=home')
+    const login: FakePage = { settlesAt: stale.url, pw: false, links: ['/help'] }
+    const { host } = fakeStartHost({ open: [stale], pages: { '7': login }, portalOpensAs: login, visitor: login })
+    const r = await chooseAppBrowserStartTab(host, PORTAL, live())
+    assert.ok(!r.ok && r.state === 'signed-out', JSON.stringify(r))
+  }
+
+  // A page that already says signed out is not set against a visitor's (no second load)
+  {
+    const { host, calls } = fakeStartHost({
+      open: [],
+      pages: {},
+      portalOpensAs: { settlesAt: 'https://learn.campus-one.invalid/login', pw: true },
+      visitor: { settlesAt: 'https://learn.campus-one.invalid/login', pw: true }
+    })
+    const r = await checkPortalSignIn(host, PORTAL, live())
+    assert.equal(r.state, 'signed-out')
+    assert.ok(!calls.some((c) => c.startsWith('visitor')), calls.join(', '))
+  }
+
+  // The visitor's page could not be read: the page's own state decides
+  {
+    const { host } = fakeStartHost({ open: [], pages: {}, portalOpensAs: { settlesAt: 'https://learn.campus-one.invalid/dashboard', pw: false }, visitor: null })
+    assert.equal((await checkPortalSignIn(host, PORTAL, live())).state, 'signed-in')
+  }
+
   // The page could not open: signed out (cannot confirm), nothing starts
   {
     const { host } = fakeStartHost({ open: [], pages: {}, portalOpensAs: null })
@@ -207,6 +295,58 @@ async function startTabCases(): Promise<void> {
     assert.equal(r.state, 'signed-in')
     assert.equal(r.tab, null)
     assert.ok(calls.some((c) => c.startsWith('close')))
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// 2b. The probe on real pages (a local server; invented pages)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const PROBE_PAGES: Record<string, string> = {
+  // the sign-in form is in the page but folded away behind a button: its password field is not drawn
+  '/folded': `<!doctype html><title>Welcome</title><h1>Welcome</h1><button type="button" id="open">Continue</button>
+    <form hidden method="post" action="/never"><input type="text" name="u" autocomplete="username"><input type="password" name="p"></form>
+    <a href="/help">Help</a>`,
+  // the password field sits in an open shadow root whose host is not displayed
+  '/shadow': `<!doctype html><title>Welcome</title><div id="h" style="display:none"></div>
+    <script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML='<input type="password">'</script>`,
+  // asks for the name first: no password field anywhere yet
+  '/name-first': `<!doctype html><title>Welcome</title><form method="post" action="/never"><input type="text" name="u" autocomplete="username"><button>Continue</button></form>
+    <a href="/help">Help</a><a href="/help#contact">Contact</a><a href="https://elsewhere.invalid/x">Elsewhere</a>`,
+  '/dashboard': `<!doctype html><title>My courses</title><a href="/courses/1">One</a><a href="/courses/2?tab=a">Two</a><a href="/courses/1">One again</a>`
+}
+
+async function probePageCases(ctx: { newWindow: () => import('electron').BrowserWindow }): Promise<void> {
+  const server = createServer((req, res) => {
+    const body = PROBE_PAGES[(req.url || '').split('?')[0]]
+    res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(body || 'not found')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const win = ctx.newWindow()
+  const read = async (path: string) => {
+    await win.loadURL(`${base}${path}`)
+    const frames = win.webContents.mainFrame.framesInSubtree.map(async (f) => ({
+      top: f === win.webContents.mainFrame,
+      result: String(await f.executeJavaScript(SIGN_IN_PROBE_SCRIPT, true))
+    }))
+    return probeFromFrames(await Promise.all(frames))
+  }
+  try {
+    const folded = await read('/folded')
+    assert.ok(folded?.hasPasswordField, 'a password field that is not drawn is still a sign-in form')
+    assert.equal(decidePortalSignIn(`${base}/folded`, folded), 'signed-out')
+    assert.ok((await read('/shadow'))?.hasPasswordField, 'through an open shadow root, not displayed')
+    const nameFirst = await read('/name-first')
+    assert.equal(nameFirst?.hasPasswordField, false)
+    assert.deepEqual(nameFirst?.linkPaths, ['/help'], 'own-origin paths, each once; other sites left out')
+    assert.equal(decidePortalSignIn(`${base}/name-first`, nameFirst, await read('/name-first?again=1')), 'signed-out')
+    const dash = await read('/dashboard')
+    assert.deepEqual(dash?.linkPaths, ['/courses/1', '/courses/2'])
+    assert.equal(decidePortalSignIn(`${base}/name-first`, dash, nameFirst), 'signed-in')
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 }
 
@@ -453,6 +593,8 @@ export const suite: TestSuite = {
     decisionCases()
     ctx.step?.('starting tab')
     await startTabCases()
+    ctx.step?.('probe on real pages')
+    await probePageCases(ctx)
     ctx.step?.('connector read choice')
     await portalFetchChoiceCases()
     ctx.step?.('page pop-up relay')

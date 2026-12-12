@@ -123,7 +123,10 @@ the student's choice, set in the UI (principle 7).
 When anything fails on any portal, ask *which universal pattern failed*, fix it generically, and add a
 synthetic regression case so no other platform with that pattern can hit it again. Known patterns:
 
-- Session/auth state (stale logout tabs, expired sessions, SSO/LTI launches)
+- Session/auth state (stale logout tabs, expired sessions, SSO/LTI launches; signed in or not is read
+  from outcomes: the portal's home page is signed out when it settles on another site, carries a
+  password field whether shown or folded away, or is the same page a visitor with no session gets —
+  `browser/app-browser-start.ts`)
 - Async navigation & SPA hydration (redirect chains, auto-POST forms, spinners, shadow DOM, iframes)
 - Self-tracking controls (to-do lists, "mark as done"/progress checkboxes — never fill; they can save
   on click, and a page made only of them is a to-do list, not a form)

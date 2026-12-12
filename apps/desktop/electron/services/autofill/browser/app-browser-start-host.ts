@@ -9,8 +9,28 @@ import {
   closeBrowserTab,
   executeInAppBrowserFrames,
   listAppBrowserTabsByRecentUse,
-  openNewBrowserTab
+  openNewBrowserTab,
+  readPageAsVisitor
 } from './transport'
+
+type VisitorFrames = Array<{ top: boolean; result: string | null }>
+
+/** A portal's page for a visitor with no session does not change from minute to minute: one read serves ten minutes. */
+const VISITOR_READ_KEEP_MS = 10 * 60_000
+const visitorReads = new Map<string, { at: number; frames: VisitorFrames }>()
+
+async function visitorRead(url: string, js: string, signal: AbortSignal): Promise<VisitorFrames | null> {
+  const kept = visitorReads.get(url)
+  if (kept && Date.now() - kept.at < VISITOR_READ_KEEP_MS) return kept.frames
+  const frames = await readPageAsVisitor(url, js, signal)
+  if (frames && frames.some((f) => f.top && f.result)) visitorReads.set(url, { at: Date.now(), frames })
+  return frames
+}
+
+/** Forgets the kept visitor reads (tests). */
+export function forgetVisitorReads(): void {
+  visitorReads.clear()
+}
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -26,6 +46,7 @@ export function createAppBrowserStartHost(opts: { openTimeoutMs?: number } = {})
     openHidden: (url, signal) => openNewBrowserTab(APP_BROWSER_ANCHOR, url, signal, opts.openTimeoutMs ?? 25_000),
     readFrames: (tab, js) => executeInAppBrowserFrames(tab, js),
     closeTab: (tab) => closeBrowserTab(tab),
+    readAsVisitor: (url, js, signal) => visitorRead(url, js, signal),
     wait: (ms, signal) => pause(ms, signal)
   }
 }

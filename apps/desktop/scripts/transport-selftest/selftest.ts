@@ -363,6 +363,19 @@ async function schoolSignInAndPopups(A: string): Promise<void> {
   )
   check('signed out: the tabs opened for the check are closed again', (await routed.listBrowserWindowTabs('AutoFill Desk', 'app')).length === 0)
 
+  // 19b. signed out on the portal's own site: a folded sign-in form; a page that asks for the name first
+  //      (the same page a visitor with no session gets, read in a memory-only session)
+  const folded = await checkPortalSignIn(host, `${A}/folded/home`, live())
+  check('signed out: a sign-in form folded away on the portal’s own site (password field not drawn)', folded.state === 'signed-out', folded.state)
+  const visitorFrames = await routed.readPageAsVisitor(`${A}/namefirst/home`, 'String(location.pathname)', live())
+  check(
+    'a visitor read lands where a visitor with no session is sent, and is not an app-browser tab',
+    visitorFrames?.[0]?.result === '/namefirst/login' && (await routed.listBrowserWindowTabs('AutoFill Desk', 'app')).length === 0,
+    String(visitorFrames?.[0]?.result)
+  )
+  const nameFirst = await checkPortalSignIn(host, `${A}/namefirst/home`, live())
+  check('signed out: a sign-in page that asks for the name first is the page a visitor gets', nameFirst.state === 'signed-out', nameFirst.state)
+
   // 20. the TEST posts the local sign-in page's form (invented values, its own local page)
   const login = await open(PORTAL)
   const onIdp = new URL(login.url).host !== new URL(A).host
@@ -375,6 +388,12 @@ async function schoolSignInAndPopups(A: string): Promise<void> {
   destroy(login)
   const signedIn = await checkPortalSignIn(host, PORTAL, live())
   check('after the local sign-in post, signed in is decided', onIdp && signedIn.state === 'signed-in', `${onIdp ? 'landed on the provider' : 'no provider'}, then ${signedIn.state}`)
+
+  const nameFirstIn = await checkPortalSignIn(host, `${A}/namefirst/home`, live())
+  const foldedIn = await checkPortalSignIn(host, `${A}/folded/home`, live())
+  check('after the sign-in, those two portals are decided signed in', nameFirstIn.state === 'signed-in' && foldedIn.state === 'signed-in', `${nameFirstIn.state}, ${foldedIn.state}`)
+  const visitorStill = await routed.readPageAsVisitor(`${A}/portal/api/me`, 'document.body.innerText', live())
+  check('a visitor read never carries the session’s cookie', /"signedIn":false/.test(String(visitorStill?.[0]?.result)), String(visitorStill?.[0]?.result).slice(0, 40))
 
   // 21. a sweep-style start with no app tab open: a new tab, not shown, at the portal address
   await closeAllAppTabs()
@@ -525,6 +544,34 @@ app.whenReady().then(async () => {
       res.writeHead(302, { location: `${B}/idp/login` })
       res.end()
     },
+    // …and two portals that keep a signed-out visitor on their own site: a sign-in form folded away
+    // behind a button (its password field is in the page, not drawn), and one that asks for the name first
+    '/folded/home': (req, res) => {
+      if (/portal_auth=ok/.test(req.headers.cookie || '')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(`<!doctype html><title>My courses</title><h1>My courses</h1><a href="/folded/course/1">Invented 101</a>${FILLER}`)
+        return
+      }
+      res.writeHead(302, { location: `${A}/folded/login?target=home` })
+      res.end()
+    },
+    '/folded/login': html(
+      `<h1>Welcome</h1><button type="button">Sign in with your school account</button><form hidden method="post" action="/portal/signin"><input name="user" autocomplete="username"><input type="password" name="pass"></form>${FILLER}`,
+      'Welcome'
+    ),
+    '/namefirst/home': (req, res) => {
+      if (/portal_auth=ok/.test(req.headers.cookie || '')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(`<!doctype html><title>My courses</title><h1>My courses</h1><a href="/namefirst/course/1">Invented 101</a>${FILLER}`)
+        return
+      }
+      res.writeHead(302, { location: `${A}/namefirst/login?target=home&t=${Date.now()}` })
+      res.end()
+    },
+    '/namefirst/login': html(
+      `<h1>Welcome</h1><form method="get" action="/namefirst/login"><input name="user" autocomplete="username"><button>Continue</button></form><a href="/namefirst/help">Help</a>${FILLER}`,
+      'Welcome'
+    ),
     '/portal/signin': (req, res) => {
       // the local sign-in post: a session-only cookie, then back to the portal home
       req.resume()

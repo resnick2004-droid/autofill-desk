@@ -4,6 +4,41 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — "Signed in" on a session that never signed in (design record)
+
+No owner decision. Found by the first look at the merged sign-in card in the real app (the app's
+own browser switched on for a minute, then back; nothing clicked on the portal): the card read
+**Signed in** on a session created a minute earlier. Bucket: harness (session state), and the
+limit the builder had written down ("a sign-in page that shows no password field at first").
+
+- **What the real page is.** A signed-out visitor stays on the portal's own site; the page has one
+  button, and its sign-in form — name and password fields — is in the page but folded away, not
+  drawn. The check counted only a *drawn* password field. Read with a script that prints structure
+  only (field types, counts; no address, no text) in a memory-only session.
+- **The rule now** (`browser/app-browser-start.ts`, universal, no words, no site names): the
+  portal's home page is signed out when it (1) settles on another registrable site, (2) carries a
+  password field in any frame, shown or not, or (3) is the page a visitor with no session gets at
+  the same address — the same address with the query set aside, and no links of its own beyond the
+  visitor's (one in ten, at least one, allowed for a page that differs between two loads). Rule 3
+  covers a sign-in page that asks for the name first and a public front page; it only ever adds a
+  reason to say signed out. The visitor's page is read in the app's engine on a memory-only
+  session emptied before each read, in a window never shown that can open no window, show no
+  pop-up and save no file (`readPageAsVisitor`); it is asked for only when the page's own state
+  did not already say signed out, and one read serves ten minutes.
+- **Why not "a sign-out control is on the page"**: that needs the words of the control, in every
+  language (engineering rule 1).
+- **Evidence.** Unit cases (decision, starting tab, the probe on real local pages with a folded
+  form, a field in a hidden shadow root, a name-first page); transport self-test 47/47 + 3/3 with
+  two new local portals (folded form; name first) signed out then signed in, and a visitor read
+  that carries no session cookie; the real app on the owner's portal now reads **Signed out**
+  (trace event), the card seen whole. Synthetic eval 13/13 (the eval never drives a browser).
+- **Limits.** A signed-in home page that itself carries a password field would read as signed
+  out. A portal that sends a visitor with no cookies to a page a signed-out session does not get
+  (a consent page) and whose sign-in page has no password field would still read as signed in.
+  The read of an open tab mid-way through a sign-in on the portal's own site (a code page) can
+  say "signed in" early on the card; the check made when the sign-in window closes corrects it.
+  The signed-in side has still not been seen on the real portal: that needs the owner's sign-in.
+
 ## 2026-12-12 — Night round: sign-in step, field descriptions, Step-by-Step gate, a "next" that saves, the ask for the question (design record)
 
 No owner decision in this entry; five pieces were built by builders in worktrees or by the
@@ -23,7 +58,8 @@ synthetic 13/13 · transport self-test 42/42 + 3/3.**
   prompt is not answerable. Builder's choices: the registrable site is the host's last two labels
   (three under a two-letter country code with a short second level) because no public-suffix list
   ships with the app; a call to a tab waits up to five minutes for the student's answer. Known
-  limit: a portal whose own sign-in page shows no password field at first would read as signed in.
+  limit: a portal whose own sign-in page shows no password field at first would read as signed in
+  (hit on the real portal the same morning and closed: the entry above).
 - **Accessible descriptions and page instructions (`40a12f3`, then `5fcfedd`; bucket A).** The
   homework tool's requirement lines were missing because they sit where only assistive technology
   reads them: an input's format hint in a hidden tooltip its `aria-describedby` names, a figure's

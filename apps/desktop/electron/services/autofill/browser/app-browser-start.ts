@@ -4,9 +4,12 @@
  *
  *  - Signed in or not is decided from OUTCOMES, never from a site's markup: the portal's home page
  *    is opened in a tab that is not shown, and the page that settles is "signed out" when it is on
- *    another registrable site than the portal (an identity provider took over) or presents a
- *    password field (a structural signal: `input[type=password]`, drawn, in any frame); otherwise
- *    "signed in". `decidePortalSignIn` is the one pure function; `SIGN_IN_PROBE_SCRIPT` feeds it.
+ *    another registrable site than the portal (an identity provider took over), when it carries a
+ *    password field (a structural signal: `input[type=password]` in any frame, shown or not — a
+ *    sign-in form folded behind a "sign in" button is still a sign-in form), or when it is the same
+ *    page a visitor with no session gets at that address (the session changes nothing: a sign-in
+ *    page that asks for the name first, a public front page); otherwise "signed in".
+ *    `decidePortalSignIn` is the one pure function; `SIGN_IN_PROBE_SCRIPT` feeds it.
  *  - The starting tab: the most recently used app-browser tab on the portal's site, if one is open
  *    and signed in; else a new tab, not shown, at the portal's home address. Signed out → nothing
  *    starts; the caller tells the student to sign in (and offers the sign-in window, never forces it).
@@ -21,12 +24,14 @@ export const SIGN_IN_TO_CONTINUE = 'Sign in to your school to continue'
 /** What the student sees when the app browser is chosen but no school address is saved yet. */
 export const ADD_SCHOOL_ADDRESS_FIRST = "Add your school portal's address in Settings, then sign in"
 
-/** The page's own state, read in every frame: where it settled, whether it shows a password field. */
+/** The page's own state, read in every frame: where it settled, whether it carries a password field. */
 export interface SignInProbe {
   /** The address of the page that settled (top frame) */
   settledUrl: string
-  /** Any frame presents a drawn `input[type=password]` */
+  /** Any frame carries an `input[type=password]`, shown or not */
   hasPasswordField: boolean
+  /** The paths the top page links to on its own origin (each once, in page order) */
+  linkPaths?: string[]
 }
 
 function hostOf(url: string): string {
@@ -63,34 +68,59 @@ export function sameRegistrableSite(a: string, b: string): boolean {
   return Boolean(sa) && sa === registrableSite(b)
 }
 
+/** An address without its query and fragment, and without a closing slash ('' when not an address). */
+function pageKey(url: string): string {
+  try {
+    const u = new URL(url)
+    return `${u.origin}${u.pathname.replace(/\/+$/, '') || '/'}`
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Whether the page the session got is the page a visitor with no session gets: the same address
+ * (query aside) and no links of its own beyond what the visitor's page carries (one in ten, at
+ * least one, is allowed for a page that varies between two loads). Pure.
+ */
+export function sameAsVisitorPage(probe: SignInProbe, visitor: SignInProbe): boolean {
+  const key = pageKey(probe.settledUrl)
+  if (!key || key !== pageKey(visitor.settledUrl)) return false
+  const theirs = new Set(visitor.linkPaths ?? [])
+  const own = new Set((probe.linkPaths ?? []).filter((p) => !theirs.has(p)))
+  return own.size <= Math.max(1, Math.floor(theirs.size / 10))
+}
+
 /**
  * Signed in or not, from the page that settled after opening the portal's home address. Pure.
  *  - no portal address (or not a web address) → 'not-set-up'
  *  - nothing could be read (the page did not open) → 'signed-out' (sign-in cannot be confirmed)
  *  - the page settled on another registrable site (an identity provider) → 'signed-out'
- *  - the page presents a password field → 'signed-out'
+ *  - the page carries a password field, shown or not → 'signed-out'
+ *  - `visitor` (what the same address gives with no session) is known and this is that page → 'signed-out'
  *  - otherwise → 'signed-in'
+ * Without `visitor` (an open tab anywhere on the portal, or the visitor's page could not be read)
+ * the first four rules decide alone.
  */
-export function decidePortalSignIn(portalHomeUrl: string, probe: SignInProbe | null): SchoolSignInState {
+export function decidePortalSignIn(portalHomeUrl: string, probe: SignInProbe | null, visitor?: SignInProbe | null): SchoolSignInState {
   if (!registrableSite(portalHomeUrl)) return 'not-set-up'
   if (!probe || !registrableSite(probe.settledUrl)) return 'signed-out'
   if (!sameRegistrableSite(portalHomeUrl, probe.settledUrl)) return 'signed-out'
   if (probe.hasPasswordField) return 'signed-out'
+  if (visitor && sameAsVisitorPage(probe, visitor)) return 'signed-out'
   return 'signed-in'
 }
 
 /**
- * One expression for every frame of a tab: its address and whether it presents a drawn password
- * field (through open shadow roots and same-origin frames; other frames are read on their own).
- * Never reads a field's value.
+ * One expression for every frame of a tab: its address, whether it carries a password field, shown
+ * or not (through open shadow roots and same-origin frames; other frames are read on their own),
+ * and the paths it links to on its own origin. Never reads a field's value.
  */
 export const SIGN_IN_PROBE_SCRIPT = `(function(){try{
 var found=false;
-function drawn(el){try{if(!el.getClientRects().length)return false;var cs=getComputedStyle(el);return cs.visibility!=='hidden'&&cs.display!=='none'}catch(e){return false}}
 function scan(root,depth){
   if(!root||found||depth>6)return;
-  var els=[];try{els=root.querySelectorAll('input[type=password]')}catch(e){}
-  for(var i=0;i<els.length;i++){if(drawn(els[i])){found=true;return}}
+  try{if(root.querySelector('input[type=password]')){found=true;return}}catch(e){}
   var all=[];try{all=root.querySelectorAll('*')}catch(e){}
   for(var j=0;j<all.length&&j<20000&&!found;j++){
     var a=all[j];
@@ -99,26 +129,33 @@ function scan(root,depth){
   }
 }
 scan(document,0);
-return JSON.stringify({url:String(location.href),pw:found})
-}catch(e){return JSON.stringify({url:String(location.href||''),pw:false})}})()`
+var links=[],seen={};
+try{var as=document.links;for(var i=0;i<as.length&&links.length<400;i++){var l=as[i];
+  if(l.origin===location.origin&&l.pathname&&!seen[l.pathname]){seen[l.pathname]=1;links.push(l.pathname)}}}catch(e){}
+return JSON.stringify({url:String(location.href),pw:found,links:links})
+}catch(e){return JSON.stringify({url:String(location.href||''),pw:false,links:[]})}})()`
 
 /** Builds a probe from the script's result in each frame (top frame first). Pure. */
 export function probeFromFrames(frames: Array<{ top: boolean; result: string | null }>): SignInProbe | null {
   let settledUrl = ''
   let hasPasswordField = false
+  let linkPaths: string[] = []
   let any = false
   for (const f of frames) {
     if (!f.result) continue
     try {
-      const j = JSON.parse(f.result) as { url?: string; pw?: boolean }
+      const j = JSON.parse(f.result) as { url?: string; pw?: boolean; links?: unknown }
       any = true
-      if (f.top && !settledUrl) settledUrl = String(j.url || '')
+      if (f.top && !settledUrl) {
+        settledUrl = String(j.url || '')
+        if (Array.isArray(j.links)) linkPaths = j.links.filter((x): x is string => typeof x === 'string').slice(0, 400)
+      }
       if (j.pw) hasPasswordField = true
     } catch {
       // a frame that answered with something else adds nothing
     }
   }
-  return any && settledUrl ? { settledUrl, hasPasswordField } : null
+  return any && settledUrl ? { settledUrl, hasPasswordField, linkPaths } : null
 }
 
 /** The app browser as the start needs it (browser/transport.ts in the app; fakes in tests). */
@@ -130,6 +167,12 @@ export interface AppBrowserStartHost {
   /** Runs SIGN_IN_PROBE_SCRIPT in every frame of the tab (top first); throws when the tab is frozen or gone */
   readFrames(tab: BrowserTabTarget, js: string): Promise<Array<{ top: boolean; result: string | null }>>
   closeTab(tab: BrowserTabTarget): Promise<void>
+  /**
+   * Runs the script in every frame of what a visitor with NO session gets at the address (loaded
+   * apart from the student's session, not shown, read only); null when it could not be read.
+   * A host without it decides without the comparison.
+   */
+  readAsVisitor?(url: string, js: string, signal: AbortSignal): Promise<Array<{ top: boolean; result: string | null }> | null>
   /** Waits a little (re-reading a page a moment later); resolves early when stopped */
   wait(ms: number, signal: AbortSignal): Promise<void>
 }
@@ -142,9 +185,22 @@ async function probeTab(host: AppBrowserStartHost, tab: BrowserTabTarget): Promi
   }
 }
 
+/** What a visitor with no session gets at the portal's home address; null when it cannot be read. */
+async function visitorProbe(host: AppBrowserStartHost, portalHomeUrl: string, signal: AbortSignal): Promise<SignInProbe | null> {
+  if (!host.readAsVisitor || signal.aborted) return null
+  try {
+    const frames = await host.readAsVisitor(portalHomeUrl, SIGN_IN_PROBE_SCRIPT, signal)
+    return frames ? probeFromFrames(frames) : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Decides signed in or not on an open tab; a "signed in" read is confirmed by a second read a
- * moment later (a sign-in page drawn late by a script shows its password field by then).
+ * moment later (a sign-in page drawn late by a script carries its password field by then) and then
+ * set against what a visitor with no session gets (asked for only when the page's own state did
+ * not already say signed out).
  */
 export async function signInStateOfTab(
   host: AppBrowserStartHost,
@@ -155,7 +211,10 @@ export async function signInStateOfTab(
   const first = decidePortalSignIn(portalHomeUrl, await probeTab(host, tab))
   if (first !== 'signed-in' || signal.aborted) return first
   await host.wait(700, signal)
-  return decidePortalSignIn(portalHomeUrl, await probeTab(host, tab))
+  const again = await probeTab(host, tab)
+  const second = decidePortalSignIn(portalHomeUrl, again)
+  if (second !== 'signed-in' || signal.aborted) return second
+  return decidePortalSignIn(portalHomeUrl, again, await visitorProbe(host, portalHomeUrl, signal))
 }
 
 /**

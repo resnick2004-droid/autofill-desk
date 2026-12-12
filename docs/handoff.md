@@ -187,7 +187,11 @@ from structure (`c66d4cb`); a "next" that posts a form of answers counts as savi
 the task asks the student for a question it could not read (`8138e92`); readings pointed at by
 topic get the course-so-far room first (`topicShareOf`, paper 2 passes); the fallback path's
 package is no longer cut to 8,500 characters and leaves out another unit's material
-(`FALLBACK_WRITER_BLOCK_CHARS`, `offNamedUnit`). **Two still fail context: the two final projects
+(`FALLBACK_WRITER_BLOCK_CHARS`, `offNamedUnit`). **First look at the sign-in card in the real app (same morning):** it read
+"Signed in" on a session that had never signed in (the real sign-in form is folded away on the
+portal's own site); the rule now also counts a password field that is not shown and compares the
+page with what a visitor with no session gets — the card reads "Signed out" on the real portal,
+self-test 47/47 + 3/3 (decisions.md, entry above "Night round"). **Two still fail context: the two final projects
 of the click-navigation set** (the material they draw on is never opened by that lookup); every
 course-first case passes. **What needs the owner next:** sign in once in the app's own
 browser (Settings → Your School, then "Use AutoFill Desk's browser") so the whole set can be

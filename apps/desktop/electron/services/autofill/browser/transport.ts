@@ -220,6 +220,18 @@ export function listAppBrowserTabsByRecentUse(): Promise<BrowserTabTarget[]> {
   return backends.owned === owned ? owned.listOwnedTabsByRecentUse() : Promise.resolve([])
 }
 
+/**
+ * What a visitor with no session gets at an address, read in every frame (the app browser's engine,
+ * a memory-only session, a window that is never shown; reads only). Null when it could not be read.
+ */
+export function readPageAsVisitor(
+  url: string,
+  jsSource: string,
+  signal: AbortSignal
+): Promise<Array<{ top: boolean; result: string | null }> | null> {
+  return owned.readPageAsVisitor(url, jsSource, signal)
+}
+
 /** Runs a one-expression script in every frame of an app-browser tab, other origins included. */
 export function executeInAppBrowserFrames(
   target: BrowserTabTarget,
