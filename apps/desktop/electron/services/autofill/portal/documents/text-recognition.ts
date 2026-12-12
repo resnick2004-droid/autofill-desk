@@ -36,6 +36,11 @@ import { loadPdfJs } from './pdfjs-node'
 
 export { pagePicture, type PagePicture } from './page-picture'
 
+/** Engine time one document may use: the flat budget, or its pages' allowance when that is more. */
+export function documentBudgetMs(pages: number): number {
+  return Math.max(OCR_LIMITS.budgetMs, Math.max(0, Math.floor(pages)) * OCR_LIMITS.pageBudgetMs)
+}
+
 function safeParallelism(): number {
   try {
     return availableParallelism()
@@ -85,7 +90,8 @@ export interface RecognizedPdf {
  * start ≈ 0.4 s once; a page of ~150 words ≈ 0.6 s, a dense page of ~700 words ≈ 1.9 s; a 20-page
  * scan of light pages 11 s and a 50-page one 28 s, peak process memory ≈ 0.39 GB (≈ 0.1 GB with
  * pdf.js alone). A student laptop up to 3× slower still reads 60 light or ~30 dense pages within
- * the budget; past it the text read so far is kept (`stoppedBy: 'time'`).
+ * the budget (which grows with the pages, `documentBudgetMs`); past it the text read so far is
+ * kept (`stoppedBy: 'time'`).
  */
 export const OCR_LIMITS = {
   /** Pages recognised per document at most (a long book chapter; a whole scanned book is cut here). */
@@ -95,6 +101,16 @@ export const OCR_LIMITS = {
    * it, added up (so the same cut as one engine reading the pages in order; waiting is not counted).
    */
   budgetMs: 180_000,
+  /**
+   * Engine time allowed per page of the document, when that is more than `budgetMs`: the budget
+   * grows with the pages to read (`documentBudgetMs`). Measured live 2026-12-12: with four engines
+   * sharing the cores and one thread making the pictures, a page took 3–8 s of engine time, and a
+   * flat 180 s cut a 27-page and an 88-page reading that one engine alone had read whole. A limit
+   * on time decides how much of a reading the student's work rests on, so it is a guard against a
+   * document that never ends, set far from real page times; the page limit is what bounds a
+   * long document, the same on every computer.
+   */
+  pageBudgetMs: 20_000,
   /** Engines (threads, ≈ 0.15 GB each) shared by all documents: see `chooseEngineCount`. */
   engines: chooseEngineCount(safeParallelism(), safeTotalMemory()),
   /** One page (picture + recognition) at most; a stuck page stops the document with `time`. */
@@ -876,7 +892,7 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
   counters.documents++
   const signal = opts.signal
   const maxPages = Math.max(0, Math.floor(opts.maxPages ?? OCR_LIMITS.maxPages))
-  const budgetMs = Math.max(0, opts.budgetMs ?? OCR_LIMITS.budgetMs)
+  let budgetMs = Math.max(0, opts.budgetMs ?? OCR_LIMITS.budgetMs)
   const result: RecognizedPdf = { pageTexts: [], pagesRecognized: 0, pagesTotal: 0, ms: 0 }
   const finish = (r: RecognizedPdf | null): RecognizedPdf | null => {
     if (r) r.ms = Date.now() - started
@@ -929,6 +945,8 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
     const pages = [...new Set(pageNumbers.filter((n) => Number.isInteger(n) && n >= 1 && n <= total))].sort((a, b) => a - b)
     const work = pages.slice(0, maxPages)
     const of = work.length
+    // Unless the caller set one, the budget follows the pages that will be read
+    if (opts.budgetMs === undefined) budgetMs = documentBudgetMs(of)
     if (of > 0) opts.onStart?.(of)
 
     const confidence = new Map<number, number>()

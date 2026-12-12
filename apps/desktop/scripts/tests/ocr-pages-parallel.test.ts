@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import {
   chooseEngineCount,
   configureSavedRecognition,
+  documentBudgetMs,
   MAX_ENGINES,
   OCR_LIMITS,
   recognizePdfPages,
@@ -60,6 +61,12 @@ async function run(step: (name: string) => void): Promise<void> {
   assert.equal(chooseEngineCount(4, 16 * GB), 2)
   assert.equal(chooseEngineCount(6, 16 * GB), 4)
   assert.equal(chooseEngineCount(10, 16 * GB), 4)
+  // The time budget follows the pages to read: a long reading is bounded by the page limit, not by
+  // how loaded the engines are (measured fault: 24 of 27 and 49 of 88 pages read under four engines)
+  assert.equal(documentBudgetMs(3), OCR_LIMITS.budgetMs, 'a short document keeps the flat budget')
+  assert.equal(documentBudgetMs(27), 27 * OCR_LIMITS.pageBudgetMs)
+  assert.equal(documentBudgetMs(OCR_LIMITS.maxPages), OCR_LIMITS.maxPages * OCR_LIMITS.pageBudgetMs)
+  assert.ok(OCR_LIMITS.pageBudgetMs >= 2 * 8_000, 'at least twice the slowest page time measured under load (8 s)')
   assert.equal(chooseEngineCount(64, 64 * GB), MAX_ENGINES, 'capped')
   assert.equal(chooseEngineCount(10, 4 * GB), 3, 'an eighth of 4 GB holds three engines')
   assert.equal(chooseEngineCount(10, 2 * GB), 1)
