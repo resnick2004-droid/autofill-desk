@@ -174,7 +174,12 @@ pieces on …", "the ethics readings"). The older lookup's ranker, navigator and
 fallback-only and the eval enforces it (`fallback-helper`: 0 calls in the 16 course-first cases).
 Not yet run live: the linked-document step (a Review First
 run of an ECON 320 item would show it; nothing is posted). The spike window (A3) still waits for
-the owner's sign-in inside it.
+the owner's sign-in inside it. **A5 Canvas connector is built** by a builder against the
+documented API and merged (`d41a589`): read-only tree and items, registered after D2L. Before it
+is trusted: run it on a real Canvas course (free instructor account, a synthetic course), and
+check the assumptions listed in decisions.md "Canvas connector" — first whether file bytes
+arrive through the tab (hosted Canvas redirects downloads to another origin) and whether a page
+or file read changes anything the student or instructor sees.
 
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
@@ -236,7 +241,7 @@ higher education, so a handful of connectors plus the fallback covers most stude
   Commit locally at milestone ends; push only when asked. Keep tags
   `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09`.
 - **R2 code** (all under `apps/desktop/electron/services/autofill/portal/`): `course-source.ts`
-  (the contract) · `connectors/d2l.ts` · `portal-fetch-tab.ts` (read-only GET through the signed-in
+  (the contract) · `connectors/d2l.ts` · `connectors/canvas.ts` (A5, unverified on a real site) · `portal-fetch-tab.ts` (read-only GET through the signed-in
   tab) · `course-select.ts` (place and select by rule) · `course-first-grounding.ts` (read, pack
   whole, budget) · `course-snapshot-store.ts` · `document-reader.ts` (whole text, pdf.js) ·
   `outside-page-reader.ts` + `screen-page-reader.ts` (reading ladder) · `course-context.ts` (wires

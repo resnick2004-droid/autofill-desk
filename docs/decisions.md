@@ -4,6 +4,30 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — Canvas connector built from the documented API (design record, A5)
+
+- **What:** `connectors/canvas.ts` implements `CourseSource` for Canvas: GET only, through the
+  signed-in tab. One request decides whether the site is Canvas at all (the course's own record);
+  anything else returns nothing and the older lookup runs.
+- **Evidence level:** unit tests on invented answers. It has **not** been run on a real Canvas
+  site; the A5 exit needs the owner's free instructor account and a synthetic course.
+- **Assumptions to check on a real site, most important first:** (1) file bytes arrive through the
+  tab (hosted Canvas redirects a download to a file store on another origin, which the page may
+  refuse); (2) numbered pages (`per_page=100&page=N`) work on every list used — the documented
+  paging is the `Link` header, which `PortalFetch` cannot read; (3) `include[]=` with literal
+  brackets is accepted; (4) which flag marks a New Quizzes assignment; (5) rubric field names;
+  (6) the files list may be refused to students (then file names come from module items);
+  (7) very large ids fit a JSON number.
+- **Reads and what they leave behind (owner to decide before live use):** files are requested with
+  the preview form of the download address so that reading a file does **not** mark a module
+  requirement as viewed (the test-phase rule: change nothing that persists). The same form also
+  leaves no line in the instructor's file-access report. A page read through the API is recorded
+  as a page view, as when the student opens the page. Whether the product should read files in
+  the form that counts as a view is a product decision, not made here.
+- **Contract gaps noted, contract unchanged:** no response or request headers in `PortalFetch`;
+  no node kind for a heading inside a module; a page's id follows its title; one `hidden` flag
+  covers both "not released" and "locked for this student".
+
 ## 2026-12-11 — A page that only points at its document; an activity's handout (design record)
 
 - **Why:** after "the course so far" the largest loss on the set was one course whose weekly pages
