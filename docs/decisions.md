@@ -31,6 +31,24 @@ No owner decision; this is the "one compiled page-script package" of the approve
 - **Why it matters for what is next:** an accessible-name library and ARIA-widget fields can now
   be imported in one place instead of pasted into a string; step 2 moves the action map, step
   navigation, the writer and the autosave probe the same way (a builder is on it).
+- **Step 2, the same day (`b96a092`):** the action map, step navigation, the portal scout and
+  scroll sweep, the answer writer (fill all, one field, one field typed visibly, verify) and the
+  autosave probe moved the same way; the binding strings for the payment and answer-post helpers
+  are gone (the scripts import the one source). Proof: old string against compiled script on two
+  fresh loads each — return value, page state, every control's value, the order of events, again
+  after the script's own timers — identical on every run (per script 18 to 505 runs: recorded test
+  calls, 97 mock-portal pages, invented pages for each field kind, failure path and click target).
+  A deliberate change of event order was caught. Whole set unchanged (22/24, 24/24 plain and
+  messy), synthetic 13/13, real-page replays clean, self-test 47/47 + 3/3 — the synthetic set run
+  by the orchestrator, since the builder's sandbox refused that command.
+- **The comparison suites are retired.** They pin the old behaviour (any intended change to a page
+  script would fail them) and raised the unit suite from under a minute to 19. They and their
+  fixtures stay in git at `b96a092` as the pattern for the scripts still to move.
+- **Two slips the move exposed, fixed after it with regression cases:** the final-submit step's
+  pattern for "Grade my work / Grade assignment" had lost its backslashes inside the string script
+  and never matched (bucket D, submit mode only: a final submit not found, never a wrong click);
+  one answer whose id was not text made the whole fill script throw (bucket D).
+- **Noted, not changed:** `buildPortalScrollSweepScript` has no caller.
 - **Noted, not changed:** esbuild is resolved from the workspace's installed tools (it comes with
   the build tool), as the existing npm scripts already did; it is not a declared dependency.
 

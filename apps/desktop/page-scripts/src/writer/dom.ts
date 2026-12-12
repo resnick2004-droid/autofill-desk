@@ -24,7 +24,8 @@ export function norm(s: unknown): string {
 }
 
 export function findById(root: any, id: any): any {
-  const sel = '[' + AF_ID_ATTR + '="' + id.replace(/"/g, '\\"') + '"]'
+  // An id that is not text (a number, nothing) names no element; it must not stop the other answers
+  const sel = '[' + AF_ID_ATTR + '="' + String(id == null ? '' : id).replace(/"/g, '\\"') + '"]'
   const found = root.querySelector ? root.querySelector(sel) : null
   if (found) return found
   // Search open shadow roots and same-origin frames

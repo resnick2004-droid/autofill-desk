@@ -25,11 +25,10 @@ const ADVANCE_PATTERNS = [
   /^(submit answer|check answer|save & continue|save and continue|submit & continue|submit and continue|submit part|next question|next step|next page|continue|next\s*\u2192?)$/i,
   /submit.*continue|next\s+question|check\s+my\s+work/i
 ]
-// Ported as the string script ran it: there `grade\s+(…|my\s+work|…)` sat in a template literal, which
-// drops the backslash of `\s`, so the pattern the page received reads `grades+(…|mys+work|…)`.
-// Kept exactly (A6 step 2 changes no behaviour); reported, not fixed here.
+// "grade <thing>": as a string script this pattern lost its backslashes (it reached the page as
+// `grades+(…|mys+work|…)`) and never matched; written as intended since the move to the package.
 const FINAL_PATTERNS = [
-  /^(submit assignment|submit quiz|submit exam|finish & submit|finish and submit|grades+(assignment|quiz|exam|test|submission|mys+work|all)|turn in|submit all|submit all and finish)$/i
+  /^(submit assignment|submit quiz|submit exam|finish & submit|finish and submit|grade\s+(assignment|quiz|exam|test|submission|my\s+work|all)|turn in|submit all|submit all and finish)$/i
 ]
 const NEVER_RE = /reset|clear|cancel|delete|drop|withdraw/i
 

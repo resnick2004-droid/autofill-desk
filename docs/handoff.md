@@ -193,14 +193,16 @@ portal's own site); the rule now also counts a password field that is not shown 
 page with what a visitor with no session gets — the card reads "Signed out" on the real portal,
 self-test 47/47 + 3/3 (decisions.md, entry above "Night round"). **A6's page-script package, step 1, merged (`6e7d29a`):** page code is a TypeScript package
 compiled into one checked-in module; the field extractor moved first, identical on 164 pages,
-whole set unchanged; step 2 (action map, step navigation, writer, autosave probe) is with a
-builder (decisions.md, top entry). **Two still fail context: the two final projects
+whole set unchanged; **step 2 merged (`b96a092`)**: action map, step navigation, scout, the
+answer writer and the autosave probe, identical on every run compared, whole set unchanged;
+the comparison suites retired afterwards (decisions.md, top entry). **Two still fail context: the two final projects
 of the click-navigation set** (the material they draw on is never opened by that lookup); every
 course-first case passes. **What needs the owner next:** sign in once in the app's own
 browser (Settings → Your School, then "Use AutoFill Desk's browser") so the whole set can be
 captured through it and one Review First run made; a signed-in Canvas user and the file-read
-decision for A5. **Next unblocked work:** merge A6 step 2 when the builder hands back (review, whole gate, whole
-set), then ARIA widgets as fields and structure in place of the label word lists, then A7.
+decision for A5. **Next unblocked work:** A7's `portal/` split (file moves only), then ARIA widgets as fields and
+structure in place of the label word lists in the gate (measure on the saved pages first: today a
+control whose effect cannot be told is clicked in Review First).
 **Update 2026-12-12 (earlier): context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier

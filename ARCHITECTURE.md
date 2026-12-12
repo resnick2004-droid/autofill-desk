@@ -24,7 +24,7 @@ each stage has a scorecard line ([docs/quality/process.md](docs/quality/process.
 | **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts` (in-page code: `page-scripts/src/writer/`), `browser/autosave-guard.ts` (pages that save as you type: answers prepared in a file, never typed; probe in `page-scripts/src/autosave/`), `browser/step-submit.ts`, `portal/deliverable-engine.ts` (generation + .pptx/.docx renderers), `format/markup.ts` + `format/markup-office.ts` (the writer's markdown read once with markdown-it, rendered as rich-text elements, Word and slide runs), `portal/open-writing.ts` + `portal/writing-style.ts` + `portal/writing-coverage.ts` (open writing: reveal, style/voice, requirements), `voice-store.ts`, `voice-engine.ts` |
 | **Check** (verify before the student sees it) | `portal/output-integrity.ts`, `applyReferenceCheck()` in `portal/deliverable-engine.ts`, `portal/spec-coverage.ts` (coverage check), `quality/honest-status.ts`, `quality/scorecard.ts` + `quality/live-scorecard.ts` (per-task stage scorecard), `quality/case-file.ts` |
 | **Run & observe** | `controller.ts` (mission runner), `llm-router.ts`, `rate-limit.ts`, `flight-recorder.ts`, `dev-harness.ts` |
-| **Quality tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `page-corpus/` (capture + offline replay), `quality/` (case replay → scorecard, `npm run quality:replay`), `tests/` (suites registry; `tests/extractor-parity.test.ts` + `tests/fixtures/legacy-extractor.ts`: the compiled extractor against the old string script; `tests/page-scripts-parity.test.ts` + `tests/fixtures/legacy-page-scripts.ts`: the same for the portal, writer and autosave-probe scripts), `page-scripts/build.mjs` (page-script compiler), `bench-models.ts`, `mock-portal-server.ts`, `simulate-student.ts` |
+| **Quality tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `page-corpus/` (capture + offline replay), `quality/` (case replay → scorecard, `npm run quality:replay`), `tests/` (suites registry), `page-scripts/build.mjs` (page-script compiler), `bench-models.ts`, `mock-portal-server.ts`, `simulate-student.ts` |
 
 New code goes in the module for its stage; a new task type gets its own handler module, never a
 per-site branch.
@@ -136,13 +136,14 @@ script is a new file in `entries/` exporting its function(s), and its caller in 
 the sources with the regenerated module; cover the behaviour with a suite under `scripts/tests/`.
 Moving one of the remaining string scripts (`browser/step-submit.ts`, the standalone frame scan,
 the eval and bench probes, …) follows the same path: port it unchanged, keep the old builder as a
-test fixture, and add it to a parity suite. `scripts/tests/extractor-parity.test.ts` compares the
-extractor; `scripts/tests/page-scripts-parity.test.ts` (fixture `tests/fixtures/legacy-page-scripts.ts`,
-copied from 6e7d29a) compares every other moved script: every call the tests make (recorded as they
-run, with the page and the scripts run before), every mock-portal page, invented pages for each field
-kind, failure path, visual setting, click target and safety stop — two fresh loads, the same
-arguments, and identical return value, page state (HTML, shadow roots, frames, control values,
-editable text, focus), event sequence, and the same again after the script's own timers. A library
+test fixture for the length of the move, and prove the move with a parity suite — two fresh loads
+of the same page, the same arguments, and identical return value, page state (HTML, shadow roots,
+frames, control values, editable text, focus) and event sequence, again after the script's own
+timers. The parity suites and fixtures of the first two moves (extractor; portal scripts, writer,
+autosave probe) were removed once the moves were merged and the whole set confirmed them, because
+they pin the old behaviour and took 19 minutes a run; they are in git at `b96a092`
+(`scripts/tests/extractor-parity.test.ts`, `scripts/tests/page-scripts-parity.test.ts`) as the
+pattern to copy. A library
 used inside pages (e.g. accessible-name computation from an open-source package) is imported by the
 module that needs it under `page-scripts/src/` (in `shared/` when several scripts use it); esbuild bundles it into each entry that imports it, so watch that entry's size.
 

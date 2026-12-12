@@ -22,7 +22,7 @@ import type { BrowserWindow } from 'electron'
 import type { PortalCompletionMode } from '@copilot/shared'
 import { PORTAL_COMPLETION_MODES } from '@copilot/shared'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
-import { buildSingleFieldAsyncScript } from '../../electron/services/autofill/browser/dom-writer'
+import { buildFillerScript, buildSingleFieldAsyncScript } from '../../electron/services/autofill/browser/dom-writer'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { buildAutosaveProbeScript, parseAutosaveVerdict, preparedHoldNote, savePreparedAnswers, type PreparedAnswer } from '../../electron/services/autofill/browser/autosave-guard'
 import {
@@ -394,6 +394,47 @@ async function pageCases(win: BrowserWindow): Promise<void> {
   }
 }
 
+/**
+ * The final-submit step finds a "Grade my work" / "Grade assignment" control (the pattern lost its
+ * backslashes while it lived in a string script and never matched) and still passes over a
+ * "Grades" link and a control of the page's navigation.
+ */
+async function finalSubmitLabelCases(win: BrowserWindow): Promise<void> {
+  const page = (button: string): string =>
+    `<!doctype html><title>Practice set</title><nav><button type="button" onclick="document.title='nav'">Grade all</button></nav>
+     <main><h1>Practice set</h1><a href="#grades" role="button" style="display:inline-block;padding:8px 20px">Grades</a>
+     <p style="margin:40px 0">${'Invented question text. '.repeat(20)}</p>
+     <button type="button" style="padding:8px 20px" onclick="document.title='clicked'">${button}</button></main>`
+  for (const label of ['Grade my work', 'Grade Assignment', 'Grade  quiz']) {
+    await load(win, page(label))
+    const nav = JSON.parse(await win.webContents.executeJavaScript(buildStepNavigationScript('final-submit'))) as { kind: string; label?: string }
+    assert.equal(nav.kind, 'clicked', `"${label}" is a final submit`)
+    assert.equal(await win.webContents.executeJavaScript('document.title'), 'clicked', `"${label}": the page's own control, not the navigation's`)
+  }
+  for (const label of ['Grades', 'Graded work', 'View grade']) {
+    await load(win, page(label))
+    const nav = JSON.parse(await win.webContents.executeJavaScript(buildStepNavigationScript('final-submit'))) as { kind: string }
+    assert.equal(nav.kind, 'none', `"${label}" is not a final submit`)
+    assert.equal(await win.webContents.executeJavaScript('document.title'), 'Practice set')
+  }
+}
+
+/** One answer whose id is not text (a model's number) fails alone; the answers after it are still written. */
+async function fillerBrokenIdCase(win: BrowserWindow): Promise<void> {
+  await load(win, '<!doctype html><title>t</title><label>Name <input data-af-id="af1"></label>')
+  const out = JSON.parse(
+    await win.webContents.executeJavaScript(
+      buildFillerScript([
+        { id: 7 as never, action: 'fill', value: 'x' },
+        { id: 'af1', action: 'fill', value: 'Ada' }
+      ])
+    )
+  ) as { filled: Array<{ id: string }>; failed: Array<{ id: unknown }> }
+  assert.deepEqual(out.filled.map((f) => f.id), ['af1'])
+  assert.equal(out.failed.length, 1)
+  assert.equal(await win.webContents.executeJavaScript('document.querySelector("input").value'), 'Ada')
+}
+
 export const suite: TestSuite = {
   name: 'Execution policy (mode table, click gate per mode, payments never, test-build floor, pages in every mode)',
   run: async (ctx) => {
@@ -406,5 +447,9 @@ export const suite: TestSuite = {
     const win = ctx.newWindow()
     ctx.step?.('pages')
     await pageCases(win)
+    ctx.step?.('final-submit labels')
+    await finalSubmitLabelCases(win)
+    ctx.step?.('filler: a broken id')
+    await fillerBrokenIdCase(win)
   }
 }
