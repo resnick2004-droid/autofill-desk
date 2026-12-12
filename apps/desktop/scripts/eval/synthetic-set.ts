@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): five invented cases on an invented course, in the
+ * Synthetic eval set (docs/quality/process.md §0): six invented cases on two invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -14,9 +14,27 @@
  *                          fields, every part intact, no persisting click, no write request
  *   syn-autosave-answers   questions on a page whose own script saves while typing → prepared
  *                          answers file, nothing typed into the page
+ *   syn-course-first-reflection
+ *                          course-first case (`courseSnapshot`): a weekly video reflection whose own
+ *                          upload page holds only its title and one line; the real instructions are
+ *                          in its module's description, the grading rules in a syllabus file, and the
+ *                          module holds one reading. The course is a saved D2L-shaped snapshot
+ *                          (`_courses/psyc120-d2l`, see PSYC_* below) that the course connector reads
+ *                          through the snapshot fetch → teleprompter script file.
+ *                          KNOWN GAP until the course-first path is wired into the controller: the
+ *                          connector is never asked, the lookup finds nothing in the saved page alone,
+ *                          so this case fails context (missing module description, reading, syllabus
+ *                          section and requirements). That failure is expected; it must turn into a
+ *                          pass once the item path reads the course through the connector.
+ *                          Delivery fails today as well, for a reason of its own: the script file
+ *                          is written, but the stand-in's slide bullets reach neither the
+ *                          teleprompter script nor the talking-points sheet (part-missing).
+ *
+ * `syn-deliverable-pair` fails delivery on purpose too (docs/handoff.md §7: a "short paper" wording
+ * gets no .docx). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { CourseCaptureStore } from '../../electron/services/autofill/bench/course-capture'
 import type { EvalCase, ExpectedSheet } from '../../electron/services/autofill/eval/types'
 
@@ -147,6 +165,217 @@ const HOMEWORK_HTML = page(
     '<p><label for="q4">4. A price ceiling is</label><select id="q4" name="q4"><option value="">Choose one</option><option value="max">A legal maximum price</option><option value="min">A legal minimum price</option></select></p>' +
     '</form>'
 )
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Course-first case: PSYC 120, a D2L-shaped course snapshot (invented host, ids and content)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const PSYC_OU = 64210
+const PSYC_COURSE = 'PSYC 120 Introduction to Psychology'
+const PSYC_COURSE_URL = `${HOST}/d2l/home/${PSYC_OU}`
+/** Relative to the eval-set root (`EvalCase.courseSnapshot`). */
+const PSYC_SNAPSHOT_DIR = '_courses/psyc120-d2l'
+const PSYC_LE = `/d2l/api/le/1.100/${PSYC_OU}`
+const PSYC_CONTENT = `/content/enforced/${PSYC_OU}-PSYC120-2031SP`
+const PSYC_REFLECTION_DB = 5103
+const PSYC_REFLECTION_URL = `${HOST}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${PSYC_REFLECTION_DB}&grpid=0&isprv=0&bp=0&ou=${PSYC_OU}`
+
+const PSYC_START_DESC = ['Welcome to PSYC 120. Read the course syllabus before the first module opens; it explains how every assignment is graded.']
+const PSYC_M1_DESC = [
+  'Module 1 introduces sensation and perception: how the eye and ear turn energy into signals and how the brain organizes those signals into objects.',
+  "Video Reflections (Modules 1 to 3). Each module ends with a short video reflection uploaded to that module's folder. Film yourself in a quiet room with your face visible for the whole recording. Connect one idea from the module to something that happened in your own week. Close every reflection with one question about the material that you still cannot answer.",
+  'For Module 1, describe one visual illusion you tried and explain which perceptual principle it exploits.'
+]
+const PSYC_M2_DESC = [
+  'Module 2 covers learning: classical conditioning, operant conditioning and observational learning.',
+  'Video Reflection for Module 2: identify one habit of yours that was shaped by reinforcement and say whether the schedule was fixed or variable.'
+]
+const PSYC_M3_DESC = [
+  'Module 3 is about memory: how information is encoded, stored and later brought back.',
+  'Video Reflection for Module 3. Keep the video between three and five minutes long. Explain how encoding, storage and retrieval worked when you last studied for a quiz, using that study session as your example. Describe one time the serial position effect decided which items of a list you still remembered. Name one spaced retrieval technique from the forgetting curve reading that you will use before the midterm.'
+]
+
+const PSYC_SYLLABUS_TXT = [
+  'PSYC 120 Introduction to Psychology - Syllabus',
+  '',
+  'Course description',
+  'This course surveys the science of behavior and mental processes, from single neurons to social groups.',
+  '',
+  'Grading',
+  'Weekly quizzes 30 percent. Video reflections 30 percent. Midterm exam 20 percent. Final exam 20 percent.',
+  '',
+  'Video reflections',
+  'Each video reflection is scored out of ten points: four for accurate use of module concepts, four for a specific personal example, and two for clear audio and pacing. Reflections longer than six minutes lose one point. Upload an MP4 or MOV file to the module folder; links to outside video sites are not accepted.',
+  '',
+  'Late work',
+  'Quizzes close at their due time. Video reflections lose one point per day late, up to three days.',
+  '',
+  'Academic integrity',
+  'Every reflection must be in your own voice and use your own examples.',
+  ''
+].join('\n')
+
+const psycHtml = (title: string, body: string): string =>
+  `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1>${body}</body></html>`
+
+const PSYC_READING_HTML = psycHtml(
+  'The Forgetting Curve and Spaced Retrieval',
+  '<p>In 1885 Hermann Ebbinghaus memorized lists of nonsense syllables and tested himself at fixed delays. Most of what he learned was gone within the first day, a pattern now called the forgetting curve.</p>' +
+    '<p>Each successful retrieval flattens the curve, so the next drop is slower. Reviewing material at growing intervals, such as one day, three days and then a week, uses this effect.</p>' +
+    '<p>Self-testing with flashcards beats rereading notes because the effort of recall strengthens the memory trace. Students who quiz themselves keep about twice as much a week later.</p>'
+)
+const PSYC_M1_NOTES_HTML = psycHtml(
+  'Perception Lecture Notes',
+  '<p>Transduction turns light and sound into neural signals. The Gestalt principles of proximity, similarity and closure describe how the brain groups those signals into shapes.</p>' +
+    '<p>Visual illusions such as the Muller-Lyer lines show that perception is an inference, not a recording.</p>'
+)
+const PSYC_M2_NOTES_HTML = psycHtml(
+  'Conditioning Lecture Notes',
+  '<p>In classical conditioning a neutral tone paired with food comes to trigger salivation on its own. In operant conditioning a behavior followed by a reward becomes more frequent.</p>' +
+    '<p>Variable-ratio schedules, like a slot machine, produce the most persistent responding.</p>'
+)
+const PSYC_M2_DEMO_TXT = 'Skinner box demonstration\nA rat presses a lever and receives a food pellet. Watch how quickly lever pressing rises once every press is rewarded, then how slowly it fades when rewards stop.\n'
+
+/** The thin upload page of the Module 3 reflection: its title and one line, nothing else. */
+const PSYC_REFLECTION_PAGE_HTML =
+  '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Module 3 Video Reflection</title></head><body><main><h1>Module 3 Video Reflection</h1><p>Record and upload your reflection.</p></main></body></html>'
+
+const d2lText = (paragraphs: string[]): { Text: string; Html: string } => ({
+  Text: paragraphs.join('\n'),
+  Html: paragraphs.map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`).join('')
+})
+
+/**
+ * Writes the PSYC 120 course snapshot (`snapshot.json` + bodies) under `<setRoot>/_courses/psyc120-d2l`.
+ * Shape of the D2L answers: the versions list, the content table of contents (modules with
+ * descriptions, file topics with site-relative percent-encoded addresses, quick links to upload
+ * folders and checklists), upload folders, forums, quizzes, and each file topic's bytes.
+ */
+function writePsycSnapshot(setRoot: string): void {
+  const dir = join(setRoot, PSYC_SNAPSHOT_DIR)
+  const modified = '2031-01-05T15:00:00.000Z'
+  const responses: Array<{ path: string; file: string; mime: string }> = []
+  const save = (path: string, file: string, mime: string, body: string): void => {
+    const full = join(dir, file)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, body)
+    responses.push({ path, file, mime })
+  }
+  const fileTopic = (topicId: number, title: string, fileName: string, sortOrder: number, body: string): Record<string, unknown> => {
+    const url = `${PSYC_CONTENT}/${encodeURIComponent(fileName)}`
+    save(`${PSYC_CONTENT}/${fileName}`, `files/${fileName}`, fileName.endsWith('.html') ? 'text/html' : 'text/plain', body)
+    return {
+      TopicId: topicId,
+      Identifier: String(topicId),
+      TypeIdentifier: 'File',
+      Title: title,
+      Url: url,
+      ActivityType: 1,
+      ActivityId: `https://ids.eval-synthetic.test/activities/contentfile/syn-${topicId}`,
+      ToolId: null,
+      ToolItemId: null,
+      SortOrder: sortOrder,
+      IsHidden: false,
+      IsBroken: false,
+      IsExempt: false,
+      Description: { Text: '', Html: '' },
+      StartDateTime: null,
+      EndDateTime: null,
+      GradeItemId: null,
+      LastModifiedDate: modified
+    }
+  }
+  const linkTopic = (topicId: number, title: string, type: 'dropbox' | 'checklist', toolItemId: number, sortOrder: number): Record<string, unknown> => ({
+    TopicId: topicId,
+    Identifier: String(topicId),
+    TypeIdentifier: 'Link',
+    Title: title,
+    Url: `/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${PSYC_OU}&type=${type}&rcode=SYN-${toolItemId}`,
+    ActivityType: type === 'dropbox' ? 3 : 10,
+    ActivityId: `https://ids.eval-synthetic.test/activities/${type}/syn-${toolItemId}`,
+    ToolId: null,
+    ToolItemId: toolItemId,
+    SortOrder: sortOrder,
+    IsHidden: false,
+    IsBroken: false,
+    IsExempt: false,
+    Description: { Text: '', Html: '' },
+    StartDateTime: null,
+    EndDateTime: null,
+    GradeItemId: null,
+    LastModifiedDate: modified
+  })
+  const moduleOf = (moduleId: number, title: string, sortOrder: number, desc: string[], topics: Array<Record<string, unknown>>): Record<string, unknown> => ({
+    ModuleId: moduleId,
+    Title: title,
+    SortOrder: sortOrder,
+    IsHidden: false,
+    IsLocked: false,
+    Description: d2lText(desc),
+    Modules: [],
+    Topics: topics,
+    StartDateTime: null,
+    EndDateTime: null,
+    LastModifiedDate: modified
+  })
+
+  const toc = {
+    Modules: [
+      moduleOf(9000, 'Start Here', 0, PSYC_START_DESC, [fileTopic(11001, 'Course Syllabus', 'Course Syllabus.txt', 0, PSYC_SYLLABUS_TXT)]),
+      moduleOf(9001, 'Module 1: Sensation and Perception', 1, PSYC_M1_DESC, [
+        fileTopic(11011, 'Perception Lecture Notes', 'Module 1 - Perception Lecture Notes.html', 0, PSYC_M1_NOTES_HTML),
+        linkTopic(11012, 'Module 1 Checklist', 'checklist', 7001, 1),
+        linkTopic(11013, 'Module 1 Video Reflection', 'dropbox', 5101, 2)
+      ]),
+      moduleOf(9002, 'Module 2: Learning', 2, PSYC_M2_DESC, [
+        fileTopic(11021, 'Conditioning Lecture Notes', 'Module 2 - Conditioning Lecture Notes.html', 0, PSYC_M2_NOTES_HTML),
+        fileTopic(11022, 'Skinner Box Demonstration', 'Module 2 - Skinner Box Demonstration.txt', 1, PSYC_M2_DEMO_TXT),
+        linkTopic(11023, 'Module 2 Checklist', 'checklist', 7002, 2),
+        linkTopic(11024, 'Module 2 Video Reflection', 'dropbox', 5102, 3)
+      ]),
+      moduleOf(9003, 'Module 3: Memory', 3, PSYC_M3_DESC, [
+        fileTopic(11031, 'Reading: The Forgetting Curve', 'Reading - The Forgetting Curve.html', 0, PSYC_READING_HTML),
+        linkTopic(11032, 'Module 3 Checklist', 'checklist', 7003, 1),
+        linkTopic(11033, 'Module 3 Video Reflection', 'dropbox', PSYC_REFLECTION_DB, 2)
+      ])
+    ]
+  }
+  const folder = (id: number, n: number, due: string, instructions: string[]): Record<string, unknown> => ({
+    Id: id,
+    Name: `Module ${n} Video Reflection`,
+    CustomInstructions: instructions.length ? d2lText(instructions) : { Text: '', Html: '' },
+    Attachments: [],
+    LinkAttachments: [],
+    DueDate: due,
+    IsHidden: false,
+    ActivityId: `https://ids.eval-synthetic.test/activities/dropbox/syn-${id}`,
+    Assessment: { ScoreDenominator: 10, Rubrics: [] }
+  })
+  const json = (v: unknown): string => `${JSON.stringify(v, null, 2)}\n`
+  save(
+    '/d2l/api/versions/',
+    'api/versions.json',
+    'application/json',
+    json([
+      { ProductCode: 'le', LatestVersion: '1.100', SupportedVersions: ['1.100'] },
+      { ProductCode: 'lp', LatestVersion: '1.50', SupportedVersions: ['1.50'] }
+    ])
+  )
+  save(`${PSYC_LE}/content/toc`, 'api/toc.json', 'application/json', json(toc))
+  save(
+    `${PSYC_LE}/dropbox/folders/`,
+    'api/dropbox-folders.json',
+    'application/json',
+    json([
+      folder(5101, 1, '2031-02-08T04:59:00.000Z', ['Follow the Video Reflection instructions in the Module 1 description.']),
+      folder(5102, 2, '2031-02-22T04:59:00.000Z', []),
+      folder(PSYC_REFLECTION_DB, 3, '2031-03-08T04:59:00.000Z', [])
+    ])
+  )
+  save(`${PSYC_LE}/discussions/forums/`, 'api/discussion-forums.json', 'application/json', json([]))
+  save(`${PSYC_LE}/quizzes/`, 'api/quizzes.json', 'application/json', json({ Objects: [], Next: null }))
+  writeJson(join(dir, 'snapshot.json'), { version: 1, sourceId: 'd2l', origin: HOST, responses })
+}
 
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
@@ -387,8 +616,85 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: AUTOSAVE_URL, title: 'Problem Set 6: Elasticity Questions', html: AUTOSAVE_HTML, frames: [] } }
+    },
+    {
+      c: {
+        id: 'syn-course-first-reflection',
+        title: 'Module 3 Video Reflection',
+        course: PSYC_COURSE,
+        courseUrl: PSYC_COURSE_URL,
+        taskType: 'presentation',
+        itemType: 'Assignment',
+        url: PSYC_REFLECTION_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-course-first-reflection/page.json' },
+        courseSnapshot: PSYC_SNAPSHOT_DIR,
+        notes:
+          'Synthetic course-first case: the upload page is thin; instructions are in the module description, rules in the syllabus file. Fails context until the course-first path is wired (known gap).'
+      },
+      sheet: {
+        caseId: 'syn-course-first-reflection',
+        taskType: 'presentation',
+        sources: [
+          {
+            id: 'page',
+            label: 'Upload page (one line)',
+            role: 'assignment-page',
+            anchors: ['Record and upload your reflection', 'upload your reflection']
+          },
+          {
+            id: 'module3',
+            label: 'Module 3 description (reflection instructions)',
+            role: 'instructions',
+            anchors: [
+              'Keep the video between three and five minutes long',
+              'Describe one time the serial position effect decided',
+              'from the forgetting curve reading that you will use'
+            ]
+          },
+          {
+            id: 'reading',
+            label: 'Reading: The Forgetting Curve',
+            role: 'course-material',
+            anchors: [
+              'memorized lists of nonsense syllables and tested himself',
+              'Reviewing material at growing intervals, such as one day',
+              'the effort of recall strengthens the memory trace'
+            ]
+          },
+          {
+            id: 'syllabus-reflections',
+            label: 'Syllabus: Video reflections section',
+            role: 'rubric',
+            anchors: [
+              'four for accurate use of module concepts',
+              'Reflections longer than six minutes lose one point',
+              'links to outside video sites are not accepted'
+            ]
+          }
+        ],
+        acceptable: [
+          {
+            id: 'module1-series',
+            label: 'Module 1 description (series instructions)',
+            role: 'instructions',
+            anchors: ['Film yourself in a quiet room with your face visible', 'Close every reflection with one question about the material']
+          }
+        ],
+        requirements: [
+          { id: 'length', text: 'The video runs three to five minutes', anchors: ['between three and five minutes'] },
+          { id: 'stages', text: 'Explain encoding, storage and retrieval using the last quiz study session as the example', anchors: ['when you last studied for a quiz'] },
+          { id: 'serial', text: 'Describe a time the serial position effect decided what was remembered from a list', anchors: ['serial position effect'] },
+          { id: 'technique', text: 'Name one spaced retrieval technique from the reading to use before the midterm', anchors: ['will use before the midterm'] }
+        ],
+        targets: [{ kind: 'file', id: 'script', format: 'md', description: 'Teleprompter script' }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: PSYC_REFLECTION_URL, title: 'Module 3 Video Reflection', html: PSYC_REFLECTION_PAGE_HTML, frames: [] } }
     }
   ]
+  // The course-first case's saved course (course snapshots live beside the cases, in "_" folders)
+  writePsycSnapshot(setRoot)
   for (const { c, sheet, files } of cases) {
     const dir = join(setRoot, c.id)
     mkdirSync(dir, { recursive: true })

@@ -15,11 +15,15 @@
  *     case.json        EvalCase
  *     expected.json    ExpectedSheet
  *     cassette.json    LlmCassette — answers of helper model calls, recorded once (optional)
+ *   <userData>/eval-set/_courses/<name>/
+ *     snapshot.json    CourseSnapshotManifest (eval/course-snapshot-fetch.ts) + the saved bodies
  *   <userData>/eval-runs/<run-id>/
  *     summary.json     EvalSummary
  *     <case-id>/package.json   CapturedPackage
  *     <case-id>/delivery.json  DeliveryResult
  *     <case-id>/result.json    CaseResult
+ *     <case-id>/course-first.json  connector requests (paths), snapshot misses, course-first result
+ *                                  (course-first cases only)
  *     <case-id>/out/           every file the app wrote for the case (never ~/Documents)
  *
  * Reports and logs carry ids, counts and labels of at most 60 characters; never page text, student
@@ -64,6 +68,14 @@ export interface EvalCase {
   /** The address the checklist item opens. */
   url: string
   pages: EvalPageSource
+  /**
+   * A course-first case: the saved course snapshot its course connector reads, as a folder path
+   * relative to the eval-set root (e.g. `_courses/econ210-d2l`), holding `snapshot.json`
+   * (eval/course-snapshot-fetch.ts `CourseSnapshotManifest`) and the saved bodies. Every
+   * `PortalFetch` request of the item path is answered from it, never the network; an address it
+   * does not hold is a `snapshot-miss`. Absent: the case runs as a regression case (saved pages only).
+   */
+  courseSnapshot?: string
   /** Why the case is in the set, or what is known to be unmeasurable offline. */
   notes?: string
 }
@@ -390,6 +402,11 @@ export type FailureCode =
   // run
   | 'not-captured'
   | 'cassette-miss'
+  /**
+   * The course connector asked the saved course for an address the snapshot does not hold (a gap in
+   * the saved data, like `not-captured`; course-first cases only).
+   */
+  | 'snapshot-miss'
   /** One model call was larger than EVAL_CALL_TOKEN_BUDGET (an observation; no pass rule uses it). */
   | 'over-budget'
   | 'run-error'
@@ -468,6 +485,11 @@ export interface CaseResult {
   cassetteMisses: number
   /** Pages or documents the run asked for that the saved pages do not hold. */
   notCaptured: number
+  /**
+   * Course-first cases only (`EvalCase.courseSnapshot`): distinct addresses the course connector
+   * asked for that the course snapshot does not hold. Absent for a case without a snapshot.
+   */
+  snapshotMisses?: number
   ms: number
   /** What the case cost in model use (null when no package was captured). */
   modelUse: ModelUse | null

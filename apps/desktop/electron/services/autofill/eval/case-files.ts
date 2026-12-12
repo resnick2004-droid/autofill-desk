@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { TASK_TYPES, type TaskType } from '../quality/case-file'
 import { normalizeForMatch } from './context-score'
+import { loadCourseSnapshot, resolveCourseSnapshotDir } from './course-snapshot-fetch'
 import { DELIVERY_FIELD_KINDS, EVAL_MAX_LABEL, type EvalCase, type ExpectedSheet } from './types'
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; errors: string[] }
@@ -61,6 +62,10 @@ export function validateEvalCase(raw: unknown): Validation<EvalCase> {
   if (!TASK_TYPES.includes(raw.taskType as TaskType)) errors.push(`taskType must be one of: ${TASK_TYPES.join(', ')}`)
   checkOptStr(raw.itemType, 'itemType', errors)
   checkOptStr(raw.notes, 'notes', errors)
+  // Shape only here (relative, stays inside the set); loadEvalSet checks the folder itself
+  if (raw.courseSnapshot !== undefined && (!isStr(raw.courseSnapshot) || !resolveCourseSnapshotDir('/eval-set', raw.courseSnapshot))) {
+    errors.push('courseSnapshot must be a folder path relative to the eval set (e.g. "_courses/<name>")')
+  }
   const pages = raw.pages
   if (!isObj(pages)) {
     errors.push('pages is required (object)')
@@ -263,9 +268,22 @@ function readJson(path: string): { ok: true; value: unknown } | { ok: false; err
 }
 
 /**
+ * A course-first case's saved course (`EvalCase.courseSnapshot`): the folder exists inside the set,
+ * its manifest loads and every saved body it names is there. [] for a case without a snapshot.
+ * Problems name fields and entry indexes only (eval/course-snapshot-fetch.ts).
+ */
+export function courseSnapshotProblems(setRoot: string, c: Pick<EvalCase, 'courseSnapshot'>): string[] {
+  if (c.courseSnapshot === undefined) return []
+  const dir = resolveCourseSnapshotDir(setRoot, c.courseSnapshot)
+  if (!dir) return ['must be a folder path relative to the eval set']
+  return loadCourseSnapshot(dir).problems
+}
+
+/**
  * Reads `<rootDir>/<id>/case.json` + `expected.json` for every case folder. A case whose file is
- * missing or invalid is left out; a case without a valid sheet is kept with `sheet: null`. Every
- * problem is listed (folder name + field, never file text).
+ * missing or invalid (a course snapshot that does not load included) is left out; a case without a
+ * valid sheet is kept with `sheet: null`. Every problem is listed (folder name + field, never file
+ * text).
  */
 export function loadEvalSet(rootDir: string): { cases: Array<{ case: EvalCase; sheet: ExpectedSheet | null }>; problems: string[] } {
   const cases: Array<{ case: EvalCase; sheet: ExpectedSheet | null }> = []
@@ -302,6 +320,11 @@ export function loadEvalSet(rootDir: string): { cases: Array<{ case: EvalCase; s
     }
     if (c.value.id !== name) {
       problems.push(`${name}: case.json id does not match the folder name`)
+      continue
+    }
+    const snapshotProblems = courseSnapshotProblems(rootDir, c.value)
+    if (snapshotProblems.length) {
+      problems.push(...snapshotProblems.map((e) => `${name}/case.json: courseSnapshot: ${e}`))
       continue
     }
     const sheetPath = join(dir, 'expected.json')
