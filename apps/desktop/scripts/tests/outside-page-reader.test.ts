@@ -9,6 +9,8 @@ import {
   type OutsidePageReaderDeps,
   type OutsidePageText
 } from '../../electron/services/autofill/portal/outside-page-reader'
+import { readPageFromScreen, SCREEN_READ_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/screen-page-reader'
+import { setLlmInterceptor, type LlmJsonRequest } from '../../electron/services/autofill/llm-router'
 import type { TestSuite } from './suites'
 
 interface FakeTab {
@@ -165,6 +167,63 @@ async function run(): Promise<void> {
     ac.abort()
     assert.equal(await h.read(LINK, ac.signal), null)
     assert.equal(h.calls.open, 0)
+  }
+  await screenReader()
+}
+
+/** Step 3 itself: pictures of the page → one model request → the copied text. */
+async function screenReader(): Promise<void> {
+  const seen: LlmJsonRequest[] = []
+  let reply = JSON.stringify({ text: 'Group 3\nQ1. Which trade-off does the reading describe?' })
+  setLlmInterceptor(async (req) => {
+    seen.push(req)
+    return { text: reply, provider: 'gemini', model: 'test', usedBackup: false }
+  })
+  try {
+    // Three screens at most, one request, page put back at its top.
+    let shot = 0
+    let downs = 0
+    let tops = 0
+    const text = await readPageFromScreen(
+      {
+        captureScreen: async () => `shot-${shot++}`,
+        pageDown: async () => {
+          downs++
+          return true
+        },
+        backToTop: async () => {
+          tops++
+        },
+        wait: async () => undefined
+      },
+      { apiKey: 'AIza-test-key', maxScreens: 3 },
+      live()
+    )
+    assert.match(text || '', /^Group 3\nQ1\. Which trade-off/)
+    assert.equal(seen.length, 1, 'one model request whatever the number of screens')
+    assert.equal(seen[0].images?.length, 3)
+    assert.equal(seen[0].systemInstruction, SCREEN_READ_SYSTEM_INSTRUCTION)
+    assert.match(SCREEN_READ_SYSTEM_INSTRUCTION, /Do not answer/)
+    assert.deepEqual([downs, tops], [2, 1])
+
+    // A page that cannot scroll: one picture; a picture that did not change is not sent twice.
+    seen.length = 0
+    await readPageFromScreen({ captureScreen: async () => 'same', pageDown: async () => false }, { apiKey: 'AIza-test-key' }, live())
+    assert.equal(seen[0].images?.length, 1)
+    seen.length = 0
+    await readPageFromScreen({ captureScreen: async () => 'same', pageDown: async () => true, wait: async () => undefined }, { apiKey: 'AIza-test-key' }, live())
+    assert.equal(seen[0].images?.length, 1)
+
+    // Nothing readable, a broken reply, no key: null, never a throw.
+    reply = JSON.stringify({ text: '   ' })
+    assert.equal(await readPageFromScreen({ captureScreen: async () => 'a' }, { apiKey: 'AIza-test-key' }, live()), null)
+    reply = 'not json'
+    assert.equal(await readPageFromScreen({ captureScreen: async () => 'a' }, { apiKey: 'AIza-test-key' }, live()), null)
+    seen.length = 0
+    assert.equal(await readPageFromScreen({ captureScreen: async () => 'a' }, { apiKey: '' }, live()), null)
+    assert.equal(seen.length, 0)
+  } finally {
+    setLlmInterceptor(null)
   }
 }
 
