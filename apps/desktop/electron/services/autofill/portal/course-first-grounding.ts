@@ -1,0 +1,552 @@
+/**
+ * Course-first grounding (portal/course-source.ts, docs/roadmap.md R2): read the course once as a
+ * tree, place the assignment in it, select by rule what it needs (portal/course-select.ts), read each
+ * pick whole, keep only real text, and pack the sources whole inside a measured budget into the same
+ * `<course_materials course="…">` block the prompt builders and the eval's package reader already
+ * understand (course-context-store.ts formatContextBlock, eval/package-blocks.ts).
+ *
+ * No model request is spent here. Returns null when no connector serves the course or no tree can be
+ * had (the caller then uses the click-navigation lookup). Never throws.
+ */
+import {
+  COURSE_PACKAGE_CHAR_BUDGET,
+  COURSE_PACKAGE_MIN_SOURCE_CHARS,
+  COURSE_TREE_MAX_AGE_MS,
+  PAGE_MARK_RE,
+  sourceHeadLine,
+  type AssignmentRef,
+  type CourseFirstResult,
+  type CourseItemContent,
+  type CourseLink,
+  type CourseNode,
+  type CoursePackageSource,
+  type CoursePackageSourceKind,
+  type CoursePick,
+  type CoursePickRole,
+  type CourseSource,
+  type CourseSourceContext,
+  type CourseTree,
+  type OutsidePageReader
+} from './course-source'
+import { ASSIGNMENT_PAGE_ID, selectForAssignment } from './course-select'
+import type { CourseSnapshotStore } from './course-snapshot-store'
+import { looksLikeGarbledText, looksLikeViewerChrome } from './course-context-store'
+
+type Role = CoursePickRole | 'outside'
+
+/** Packing rank: instruction roles, then boards (the question), then the rest in pick order. */
+function packRank(role: Role, kind: CoursePackageSourceKind): number {
+  switch (role) {
+    case 'instructions':
+      return 0
+    case 'unit-instructions':
+      return 1
+    case 'series-instructions':
+      return 2
+    case 'rubric':
+      return 3
+    case 'named':
+      return 5
+    case 'unit-material':
+      return 7
+    case 'syllabus':
+      return 8
+    case 'outside':
+      return kind === 'board' ? 4 : 6
+  }
+}
+
+interface Candidate {
+  title: string
+  role: Role
+  kind: CoursePackageSourceKind
+  nodeId?: string
+  text: string
+  order: number
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Text helpers
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+function oneLine(s: string): string {
+  return (s || '').replace(/\s+/g, ' ').trim()
+}
+
+/** Body text that cannot break the block: no nested material tags, no line that reads as a head line. */
+function sanitizeBody(text: string): string {
+  return (text || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/<\/?course_materials\b[^>]*>/gi, '')
+    .replace(/^\[Source (\d+) \|/gm, '(Source $1 |')
+    .replace(/^\[W(\d+)\]/gm, '(W$1)')
+    .trim()
+}
+
+function dedupKey(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+function sourceKindFor(role: CoursePickRole, node: CourseNode, docKind?: string): CoursePackageSourceKind {
+  if (role === 'instructions' || role === 'unit-instructions' || role === 'series-instructions') return 'instructions'
+  if (role === 'rubric') return 'rubric'
+  if (role === 'syllabus') return 'syllabus'
+  const name = `${node.title} ${node.fileName || ''}`
+  if (docKind === 'pptx' || /\.pptx?\b/i.test(node.fileName || '') || /\b(?:slides?|lecture|deck|powerpoint)\b/i.test(name)) return 'slides'
+  if (/\btranscripts?\b/i.test(name)) return 'transcript'
+  return 'reading'
+}
+
+/** Why a document's text is not material, or null when it is. */
+export function qualityProblem(doc: { text: string; quality: string }): string | null {
+  const text = (doc.text || '').trim()
+  switch (doc.quality) {
+    case 'media':
+      return 'audio, video or an image with no text'
+    case 'empty':
+      return 'the document is empty'
+    case 'unreadable':
+      return 'no readable text could be taken out of the document'
+    case 'scanned':
+      if (!text) return 'scanned pages with no recognised text'
+      break
+    case 'text':
+      break
+    default:
+      return 'the document could not be read'
+  }
+  if (!text) return 'the document has no text'
+  if (looksLikeViewerChrome(text)) return 'only the document viewer’s buttons came back, not the document'
+  if (looksLikeGarbledText(text)) return 'the text came out as unreadable symbols'
+  return null
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The spread extract (a source larger than what is left of the budget)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Splits a piece longer than `max` at lines, then sentences, then spaces. */
+function splitUnit(unit: string, max: number): string[] {
+  if (unit.length <= max) return [unit]
+  for (const sep of [/\n/, /(?<=[.!?])\s+/]) {
+    const parts = unit.split(sep).filter((p) => p.trim())
+    if (parts.length > 1) return parts.flatMap((p) => splitUnit(p, max))
+  }
+  const out: string[] = []
+  let rest = unit
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf(' ', max)
+    if (cut < max * 0.5) cut = max
+    out.push(rest.slice(0, cut))
+    rest = rest.slice(cut).trimStart()
+  }
+  if (rest) out.push(rest)
+  return out
+}
+
+/** Pages (by `[[page N]]` marks) or paragraphs, each kept whole. */
+function documentUnits(text: string): { units: string[]; paged: boolean } {
+  const lines = text.split('\n')
+  const markRe = new RegExp(PAGE_MARK_RE.source)
+  if (lines.some((l) => markRe.test(l.trim()))) {
+    const pages: string[] = []
+    let cur: string[] = []
+    for (const l of lines) {
+      if (markRe.test(l.trim()) && cur.join('').trim()) {
+        pages.push(cur.join('\n').trim())
+        cur = []
+      }
+      cur.push(l)
+    }
+    if (cur.join('').trim()) pages.push(cur.join('\n').trim())
+    return { units: pages, paged: true }
+  }
+  return { units: text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean), paged: false }
+}
+
+/**
+ * Whole pages (or paragraphs) from the start, the middle and the end of `text`, in document order,
+ * fitting `room` characters including the closing note line. Pure.
+ */
+export function spreadExtract(text: string, room: number): { body: string; includedChars: number } {
+  const total = text.length
+  const noteFor = (left: number, unitWord: string): string =>
+    `[Extract: ${left.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} characters of this document were left out to fit the size budget; shown are whole ${unitWord} from its start, middle and end.]`
+  const noteRoom = noteFor(total, 'passages').length + 1
+  const avail = Math.max(0, room - noteRoom)
+  const share = Math.floor(avail / 3)
+  let { units, paged } = documentUnits(text)
+  // Pages larger than a third of the room: fall back to paragraphs and smaller pieces
+  if (share > 0 && (units.length === 0 || units.every((u) => u.length + 2 > share))) {
+    paged = false
+    units = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  }
+  if (!paged && share > 0) units = units.flatMap((u) => splitUnit(u, Math.max(200, share - 2)))
+  const chosen = new Set<number>()
+  let used = 0
+  const SEP = 2 // "\n\n" between units
+  const take = (i: number, limit: number): boolean => {
+    if (i < 0 || i >= units.length || chosen.has(i)) return false
+    const cost = units[i].length + SEP
+    if (used + cost > limit) return false
+    chosen.add(i)
+    used += cost
+    return true
+  }
+  // Start
+  for (let i = 0; i < units.length && take(i, share); i++) {
+    /* keep taking */
+  }
+  // End
+  const startUsed = used
+  for (let i = units.length - 1; i >= 0 && take(i, startUsed + share); i--) {
+    /* keep taking */
+  }
+  // Middle, growing out from the centre with what is left
+  const mid = Math.floor(units.length / 2)
+  for (let d = 0; mid + d < units.length || mid - d >= 0; d++) {
+    take(mid + d, avail)
+    if (d > 0) take(mid - d, avail)
+  }
+  const idx = [...chosen].sort((x, y) => x - y)
+  const parts: string[] = []
+  let includedChars = 0
+  for (let k = 0; k < idx.length; k++) {
+    if (k > 0 && idx[k] !== idx[k - 1] + 1) parts.push('[…]')
+    parts.push(units[idx[k]])
+    includedChars += units[idx[k]].length
+  }
+  const left = Math.max(0, total - includedChars)
+  const note = noteFor(left, paged ? 'pages' : 'passages')
+  return { body: `${parts.join('\n\n')}${parts.length ? '\n' : ''}${note}`, includedChars }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Missing question
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const ANSWER_VERB = String.raw`(?:answer|respond(?:\s+to)?|reply(?:\s+to)?|address|discuss|reflect\s+on|write\s+(?:about|on))`
+const POINTS_ELSEWHERE_RES: RegExp[] = [
+  /\b(?:your|the)\s+assigned\s+(?:question|prompt)s?\b/i,
+  new RegExp(
+    String.raw`\b${ANSWER_VERB}\b[^.\n]{0,60}\b(?:question|prompt)s?\b[^.\n]{0,80}\b(?:posted|listed|found|provided|located|linked|available|shared|assigned)\b`,
+    'i'
+  ),
+  new RegExp(
+    String.raw`\b${ANSWER_VERB}\b[^.\n]{0,40}\b(?:question|prompt)s?\b[^.\n]{0,40}\b(?:on|in|at|from)\s+(?:the\s+|this\s+)?(?:(?:post|discussion|class|question)\s+)?(?:board|wall|forum|link|linked\s+(?:page|document)|page\s+linked|shared\s+document)\b`,
+    'i'
+  ),
+  new RegExp(String.raw`\b${ANSWER_VERB}\b[^.\n]{0,30}\b(?:question|prompt)\s+(?:of|for)\s+the\s+week\b`, 'i'),
+  /\b(?:click|follow|open|use|visit|go\s+to)\b[^.\n]{0,40}\b(?:link|board|wall)\b[^.\n]{0,60}\b(?:question|prompt)s?\b/i
+]
+const HELP_LINE_RE = /^(?:any|have|got|need|questions|problems|issues|trouble|concerns|stuck)\b|\b(?:email|e-mail|contact|reach out|office hours|let me know|message me)\b/i
+const BOARD_WORD_RE = /\b(?:board|wall|forum)\b/i
+
+/** True when the instructions hold a question themselves ("…?" of six words or more, or "Prompt: …"). */
+export function instructionsHoldQuestion(text: string): boolean {
+  const pieces = (text || '').split(/\n|(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean)
+  for (const s of pieces) {
+    if (s.endsWith('?') && s.split(/\s+/).length >= 6 && !HELP_LINE_RE.test(s)) return true
+    const labelled = /^(?:question|prompt|discussion\s+(?:question|prompt))\s*(?:\d+\s*)?[:\-–—]\s*(.+)$/i.exec(s)
+    if (labelled && labelled[1].split(/\s+/).length >= 8) return true
+  }
+  return false
+}
+
+/**
+ * Set only when confident: the instructions tell the student to answer a question posted or assigned
+ * somewhere else, no outside page was read, and the instructions hold no question themselves.
+ * `linkOrigins` says where the outside links the selection found came from. Pure.
+ */
+export function detectMissingQuestion(p: {
+  instructionsText: string
+  linkOrigins: Array<'assignment' | 'unit' | 'course'>
+  outsideReadOk: boolean
+}): { where: string } | undefined {
+  const text = p.instructionsText || ''
+  if (p.outsideReadOk) return undefined
+  if (!POINTS_ELSEWHERE_RES.some((re) => re.test(text))) return undefined
+  if (instructionsHoldQuestion(text)) return undefined
+  const what = BOARD_WORD_RE.test(text) ? 'a post board' : 'a page'
+  if (p.linkOrigins.includes('unit')) return { where: `${what} linked from the module` }
+  if (p.linkOrigins.includes('assignment')) return { where: `${what} linked from the assignment` }
+  if (p.linkOrigins.includes('course')) return { where: `${what} linked in the course` }
+  if (/\bassigned\s+(?:question|prompt)/i.test(text)) return { where: 'the question assigned to you, which is not in the course material' }
+  return { where: `${what} the instructions mention but do not link` }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The package
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+function errText(e: unknown): string {
+  return oneLine(e instanceof Error ? e.message : String(e)).slice(0, 60)
+}
+
+export async function gatherCourseFirstContext(p: {
+  course: { name: string; courseUrl: string }
+  assignment: AssignmentRef
+  sources: CourseSource[]
+  ctx: CourseSourceContext
+  store: CourseSnapshotStore
+  readOutside?: OutsidePageReader
+  now?: () => number
+  budgetChars?: number
+}): Promise<CourseFirstResult | null> {
+  const log = (level: 'info' | 'warn', msg: string): void => {
+    try {
+      p.ctx.onLog?.(level, `[course-first] ${msg}`)
+    } catch {
+      /* a logger must never break grounding */
+    }
+  }
+  try {
+    return await gather(p, log)
+  } catch (e) {
+    log('warn', `stopped on an unexpected error (${errText(e)}); the older lookup will be used`)
+    return null
+  }
+}
+
+async function gather(
+  p: Parameters<typeof gatherCourseFirstContext>[0],
+  log: (level: 'info' | 'warn', msg: string) => void
+): Promise<CourseFirstResult | null> {
+  const now = p.now ?? Date.now
+  const budget = Math.max(0, Math.floor(p.budgetChars ?? COURSE_PACKAGE_CHAR_BUDGET))
+  const courseName = p.course.name
+
+  // ── 1. The connector and the tree
+  const source = p.sources.find((s) => {
+    try {
+      return s.canServe(p.course.courseUrl)
+    } catch {
+      return false
+    }
+  })
+  if (!source) {
+    log('info', 'no course reader serves this portal; the older lookup will be used')
+    return null
+  }
+  const saved = p.store.loadTree(courseName)
+  let tree: CourseTree | null = null
+  if (saved && saved.sourceId === source.id && now() - saved.readAt < COURSE_TREE_MAX_AGE_MS) {
+    tree = saved
+    log('info', `using the saved course tree (${saved.nodes.length} items, read ${Math.round((now() - saved.readAt) / 60000)} min ago)`)
+  } else {
+    let fresh: CourseTree | null = null
+    try {
+      fresh = await source.listCourse(p.course, p.ctx)
+    } catch (e) {
+      log('warn', `reading the course tree failed (${errText(e)})`)
+    }
+    if (fresh && Array.isArray(fresh.nodes)) {
+      tree = { ...fresh, courseName, courseUrl: fresh.courseUrl || p.course.courseUrl }
+      if (!p.store.saveTree(tree)) log('warn', 'the course tree could not be saved on this computer')
+      log('info', `read the course tree through ${source.id}: ${tree.nodes.length} items`)
+    } else if (saved) {
+      tree = saved
+      log('warn', `the course tree could not be read again; using the saved one from ${Math.round((now() - saved.readAt) / 3600000)} h ago`)
+    } else {
+      log('warn', 'the course tree could not be read and none is saved; the older lookup will be used')
+      return null
+    }
+  }
+
+  // ── 2. Place and select
+  const selection = selectForAssignment(tree, p.assignment)
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]))
+  const placedNode = selection.placement.nodeId ? byId.get(selection.placement.nodeId) : undefined
+  const unitNode = selection.placement.moduleId ? byId.get(selection.placement.moduleId) : undefined
+  log(
+    'info',
+    `placed by ${selection.placement.how}` +
+      (placedNode ? `: “${oneLine(placedNode.title)}”` : '') +
+      (unitNode ? ` in “${oneLine(unitNode.title)}”` : '') +
+      `; ${selection.picks.length} pick(s), ${selection.outsideLinks.length} outside link(s)`
+  )
+
+  // ── 3/4. Read each pick and keep real text
+  const left: CourseFirstResult['left'] = []
+  const candidates: Candidate[] = []
+  const seenText = new Set<string>()
+  let fetchedCount = 0
+  let order = 0
+  const contentPicked = new Set(selection.picks.filter((x) => x.part === 'content').map((x) => x.nodeId))
+  const titleOf = (n: CourseNode, pick: CoursePick): string => {
+    const t = oneLine(n.title) || oneLine(n.fileName || '') || 'Untitled item'
+    if (pick.part === 'description') {
+      if (n.kind === 'module') return `${t} (module description)`
+      if (contentPicked.has(n.id)) return `${t} (instructions)`
+    }
+    return t
+  }
+  const accept = (c: Omit<Candidate, 'order'>): void => {
+    const k = dedupKey(c.text)
+    if (seenText.has(k)) {
+      log('info', `“${c.title}” is the same text as a source already in; not repeated`)
+      return
+    }
+    seenText.add(k)
+    candidates.push({ ...c, order: order++ })
+  }
+
+  for (const pick of selection.picks) {
+    const node = byId.get(pick.nodeId)
+    if (!node) continue
+    const title = titleOf(node, pick)
+    if (pick.part === 'description') {
+      const text = sanitizeBody(node.description || '')
+      const problem = qualityProblem({ text, quality: 'text' })
+      if (problem) {
+        left.push({ title, role: pick.role, why: problem })
+        continue
+      }
+      accept({ title, role: pick.role, kind: sourceKindFor(pick.role, node), nodeId: node.id, text })
+      continue
+    }
+    let item: CourseItemContent | null = p.store.loadItem(courseName, node.id)
+    if (!item) {
+      if (p.ctx.signal.aborted) {
+        left.push({ title, role: pick.role, why: 'stopped before it was read' })
+        continue
+      }
+      try {
+        item = await source.readItem(tree, node, p.ctx)
+      } catch (e) {
+        log('warn', `reading “${title}” failed (${errText(e)})`)
+        item = null
+      }
+      if (item) {
+        fetchedCount++
+        // Saved whatever its quality, so an unreadable item is not fetched again while this tree is in use
+        if (!p.store.saveItem(courseName, { ...item, nodeId: node.id })) log('warn', `“${title}” could not be saved on this computer`)
+      }
+    }
+    if (!item || !item.doc) {
+      left.push({ title, role: pick.role, why: 'it could not be fetched from the portal' })
+      continue
+    }
+    const problem = qualityProblem(item.doc)
+    if (problem) {
+      left.push({ title, role: pick.role, why: problem })
+      continue
+    }
+    accept({ title, role: pick.role, kind: sourceKindFor(pick.role, node, item.doc.kind), nodeId: node.id, text: sanitizeBody(item.doc.text) })
+  }
+
+  // ── 5. Outside links
+  const unitChainIds = new Set<string>()
+  for (let m = unitNode; m && !unitChainIds.has(m.id); m = m.parentId ? byId.get(m.parentId) : undefined) {
+    if (m.kind === 'module') unitChainIds.add(m.id)
+  }
+  const originOf = (fromNodeId: string): 'assignment' | 'unit' | 'course' =>
+    fromNodeId === ASSIGNMENT_PAGE_ID || fromNodeId === selection.placement.nodeId
+      ? 'assignment'
+      : unitChainIds.has(fromNodeId)
+        ? 'unit'
+        : 'course'
+  let outsideReadOk = false
+  const linkOrigins: Array<'assignment' | 'unit' | 'course'> = []
+  for (const link of selection.outsideLinks) {
+    const origin = originOf(link.fromNodeId)
+    linkOrigins.push(origin)
+    const kind: CoursePackageSourceKind = origin === 'course' ? 'reading' : 'board'
+    const label = oneLine(link.text) || hostOf(link.href) || 'Outside page'
+    if (!p.readOutside) {
+      left.push({ title: label, role: 'outside', why: 'outside pages are not read on this path' })
+      continue
+    }
+    if (p.ctx.signal.aborted) {
+      left.push({ title: label, role: 'outside', why: 'stopped before it was read' })
+      continue
+    }
+    let page: Awaited<ReturnType<OutsidePageReader>> = null
+    try {
+      const plain: CourseLink = { text: link.text, href: link.href }
+      page = await p.readOutside(plain, p.ctx.signal)
+    } catch (e) {
+      log('warn', `reading the outside page “${label}” failed (${errText(e)})`)
+    }
+    const text = sanitizeBody(page?.text || '')
+    const problem = page ? qualityProblem({ text, quality: 'text' }) : 'the outside page could not be read'
+    if (!page || problem) {
+      left.push({ title: label, role: 'outside', why: problem || 'the outside page could not be read' })
+      continue
+    }
+    outsideReadOk = true
+    accept({ title: oneLine(page.title) || label, role: 'outside', kind, text })
+  }
+
+  // ── 6. Budget: instruction roles first, then pick order; a source too big is spread, then stop
+  const ordered = [...candidates].sort((a, b) => packRank(a.role, a.kind) - packRank(b.role, b.kind) || a.order - b.order)
+  const header = `<course_materials course="${courseName.replace(/"/g, "'")}">\n`
+  const footer = `\n</course_materials>`
+  let remaining = budget - header.length - footer.length
+  const chunks: string[] = []
+  const packed: CoursePackageSource[] = []
+  let stopped = false
+  for (const c of ordered) {
+    if (stopped) {
+      left.push({ title: c.title, role: c.role, why: 'over the size budget' })
+      continue
+    }
+    const head = `${sourceHeadLine(packed.length + 1, c.kind, c.title)}\n`
+    const sep = chunks.length > 0 ? 2 : 0
+    const whole = sep + head.length + c.text.length
+    if (whole <= remaining) {
+      chunks.push(`${head}${c.text}`)
+      packed.push({ title: c.title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: c.text.length, whole: true })
+      remaining -= whole
+      continue
+    }
+    const room = remaining - sep - head.length
+    if (remaining < COURSE_PACKAGE_MIN_SOURCE_CHARS || room <= 0) {
+      left.push({ title: c.title, role: c.role, why: 'over the size budget' })
+      stopped = true
+      continue
+    }
+    const ex = spreadExtract(c.text, room)
+    if (ex.includedChars === 0) {
+      left.push({ title: c.title, role: c.role, why: 'over the size budget' })
+    } else {
+      chunks.push(`${head}${ex.body}`)
+      packed.push({ title: c.title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: ex.body.length, whole: false })
+      remaining -= sep + head.length + ex.body.length
+      log('info', `“${c.title}” (${c.text.length} chars) is larger than what is left of the budget; gave whole parts from its start, middle and end (${ex.includedChars} chars)`)
+    }
+    stopped = true
+  }
+
+  // ── 7. Block
+  const block = chunks.length > 0 ? `${header}${chunks.join('\n\n')}${footer}` : ''
+  for (const s of packed) log('info', `in: [${s.role}] “${s.title}” — ${s.chars} chars${s.whole ? '' : ' (part)'}`)
+  for (const l of left) log(l.why === 'over the size budget' ? 'warn' : 'info', `left out: [${l.role}] “${l.title}” — ${l.why}`)
+  log('info', `package: ${packed.length} source(s), ${block.length} of ${budget} chars, ${fetchedCount} item(s) fetched now`)
+
+  // ── 8. A question that lives elsewhere and could not be read
+  const instructionsText = [
+    p.assignment.pageText || '',
+    ...candidates.filter((c) => c.role === 'instructions' || c.role === 'unit-instructions').map((c) => c.text)
+  ].join('\n')
+  const missing = detectMissingQuestion({ instructionsText, linkOrigins, outsideReadOk })
+  if (missing) log('warn', `the instructions point at a question in ${missing.where} that could not be read; ask the student for it`)
+
+  return {
+    block,
+    sources: packed.map((s) => ({ title: s.title, sourceKind: s.sourceKind })),
+    fetchedCount,
+    placement: selection.placement,
+    packed,
+    left,
+    ...(missing ? { missingQuestion: missing } : {})
+  }
+}
+
+function hostOf(href: string): string {
+  try {
+    return new URL(href).hostname
+  } catch {
+    return ''
+  }
+}

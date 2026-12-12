@@ -29,6 +29,7 @@ import { suite as portalFetchTabSuite } from './portal-fetch-tab.test'
 import { suite as outsidePageReaderSuite } from './outside-page-reader.test'
 import { suite as d2lConnectorSuite } from './d2l-connector.test'
 import { suite as evalCourseSnapshotSuite } from './eval-course-snapshot.test'
+import { suite as courseFirstSuite } from './course-first.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -67,4 +68,5 @@ export const SUITES: TestSuite[] = [
   outsidePageReaderSuite,
   d2lConnectorSuite,
   evalCourseSnapshotSuite,
+  courseFirstSuite,
 ]

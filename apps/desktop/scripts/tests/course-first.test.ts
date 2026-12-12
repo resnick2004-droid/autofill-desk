@@ -1,0 +1,591 @@
+/**
+ * Course-first grounding (docs/roadmap.md R2): place an assignment in an invented course tree,
+ * select by rule, read and pack whole sources inside a budget, save the course on disk.
+ * Invented, generic course trees only (no portal, no school); a temp folder for the store;
+ * zero network/API use.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import {
+  COURSE_PACKAGE_MIN_SOURCE_CHARS,
+  COURSE_TREE_MAX_AGE_MS,
+  pageMark,
+  type AssignmentRef,
+  type CourseNode,
+  type CourseSource,
+  type CourseSourceContext,
+  type CourseTree,
+  type DocumentText
+} from '../../electron/services/autofill/portal/course-source'
+import {
+  ASSIGNMENT_PAGE_ID,
+  authorYearRefsIn,
+  isOutsideMaterialLink,
+  isSameItemAddress,
+  namedUnitsIn,
+  selectForAssignment
+} from '../../electron/services/autofill/portal/course-select'
+import { CourseSnapshotStore, courseSnapshotKey } from '../../electron/services/autofill/portal/course-snapshot-store'
+import {
+  detectMissingQuestion,
+  gatherCourseFirstContext,
+  instructionsHoldQuestion,
+  spreadExtract
+} from '../../electron/services/autofill/portal/course-first-grounding'
+import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
+import type { TestSuite } from './suites'
+
+const ORIGIN = 'https://lms.example.edu'
+const COURSE_URL = `${ORIGIN}/course/501/home`
+const COURSE = 'ECON 101 Principles of Something'
+const T0 = Date.UTC(2026, 10, 1)
+
+function n(p: Partial<CourseNode> & Pick<CourseNode, 'id' | 'kind' | 'title'>): CourseNode {
+  return { parentId: null, order: 0, readable: p.kind === 'file', ...p }
+}
+
+const LONG_SERIES_INSTRUCTIONS =
+  'Module 1 Video Reflection: each module ends with a short video reflection. Record a three to five minute ' +
+  'video in which you explain one idea from the module in your own words, connect it to something you have ' +
+  'seen in your own life, and pose one question you still have. Upload the video file or a share link to the ' +
+  'module folder. Reflections are graded on clarity, use of course concepts and the connection you draw.'
+
+function courseTree(readAt = T0): CourseTree {
+  const nodes: CourseNode[] = [
+    n({ id: 'module:start', kind: 'module', title: 'Start Here', order: 0 }),
+    n({ id: 'file:syllabus', parentId: 'module:start', kind: 'file', title: 'Course Syllabus', fileName: 'syllabus.pdf', url: `${ORIGIN}/content/501/view?topic=1` }),
+    n({ id: 'quiz:syllabus', parentId: 'module:start', kind: 'quiz', title: 'Syllabus Quiz', readable: true, order: 1 }),
+    n({ id: 'file:paper-rubric', kind: 'file', title: 'Research Paper Rubric', order: 1 }),
+    n({ id: 'module:m1', kind: 'module', title: 'Module 1: Introduction', order: 2, description: LONG_SERIES_INSTRUCTIONS }),
+    n({ id: 'assignment:vr1', parentId: 'module:m1', kind: 'assignment', title: 'Module 1 Video Reflection', readable: false, url: `${ORIGIN}/dropbox/view?db=11&ou=501` }),
+    n({ id: 'file:m1-slides', parentId: 'module:m1', kind: 'file', title: 'Module 1 Lecture Slides', fileName: 'm1.pptx', order: 1 }),
+    n({ id: 'module:w3', kind: 'module', title: 'Week 3: Supply', order: 3 }),
+    n({ id: 'file:w3a', parentId: 'module:w3', kind: 'file', title: 'Supply Curves Reading' }),
+    n({ id: 'module:w5', kind: 'module', title: 'Week 5: Demand', order: 4 }),
+    n({ id: 'file:w5a', parentId: 'module:w5', kind: 'file', title: 'Demand Shifts Reading' }),
+    n({
+      id: 'module:m8',
+      kind: 'module',
+      title: 'Module 8: Labor Markets',
+      order: 5,
+      description: 'This module covers labor markets. Answer the question posted on the class board.',
+      descriptionLinks: [{ text: 'Class board', href: 'https://board.example.org/b/labor-q' }]
+    }),
+    n({ id: 'assignment:vr8', parentId: 'module:m8', kind: 'assignment', title: 'Module 8 Video Reflection', readable: false, url: `${ORIGIN}/dropbox/view?db=18&ou=501` }),
+    n({ id: 'file:m8a', parentId: 'module:m8', kind: 'file', title: 'Labor Supply Notes', order: 1 }),
+    n({ id: 'file:m8-key', parentId: 'module:m8', kind: 'file', title: 'Answer Key', order: 2, hidden: true }),
+    n({ id: 'checklist:m8', parentId: 'module:m8', kind: 'checklist', title: 'Module 8 Checklist', order: 3, readable: true, description: 'Mark each item done.' }),
+    n({ id: 'link:m8', parentId: 'module:m8', kind: 'link', title: 'Labor statistics portal', order: 4, url: 'https://data.example.gov/labor', readable: false }),
+    n({ id: 'module:m8-sub', parentId: 'module:m8', kind: 'module', title: 'Module 8 Extra Readings', order: 5 }),
+    n({ id: 'file:m8-sub-a', parentId: 'module:m8-sub', kind: 'file', title: 'Minimum Wage Case' }),
+    n({ id: 'module:w9', kind: 'module', title: 'Week 9: Policy', order: 6 }),
+    n({ id: 'file:w9a', parentId: 'module:w9', kind: 'file', title: 'Policy Tools Reading' }),
+    n({ id: 'module:w12', kind: 'module', title: 'Week 12: Review', order: 7, hidden: true }),
+    n({ id: 'file:w12a', parentId: 'module:w12', kind: 'file', title: 'Review Sheet' }),
+    n({ id: 'module:refs', kind: 'module', title: 'Readings Library', order: 8 }),
+    n({ id: 'file:okafor19', parentId: 'module:refs', kind: 'file', title: 'Wages and Work', fileName: 'Okafor_2019_Wages.pdf' }),
+    n({ id: 'file:okafor15', parentId: 'module:refs', kind: 'file', title: 'Okafor 2015 Early Work', order: 1 }),
+    n({ id: 'file:lindqvist', parentId: 'module:refs', kind: 'file', title: 'Lindqvist and Moreau 2021 - Unions', order: 2 }),
+    n({ id: 'file:field-notes', parentId: 'module:refs', kind: 'file', title: 'Field Notes Assignment', fileName: 'Field Notes Assignment.docx', order: 3 })
+  ]
+  return { version: 1, sourceId: 'fake', courseName: COURSE, courseUrl: COURSE_URL, readAt, nodes }
+}
+
+function ref(p: Partial<AssignmentRef> & Pick<AssignmentRef, 'title'>): AssignmentRef {
+  return { url: `${ORIGIN}/elsewhere/0`, pageText: '', isDeliverable: true, ...p }
+}
+
+function rolesOf(sel: ReturnType<typeof selectForAssignment>): string[] {
+  return sel.picks.map((p) => `${p.role}:${p.nodeId}:${p.part}`)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+function addressCases(): void {
+  const nodeUrl = `${ORIGIN}/dropbox/view?db=18&ou=501`
+  assert.equal(isSameItemAddress(nodeUrl, `${ORIGIN}/dropbox/view?ou=501&isprv=0&db=18`), true, 'extra parameters in the assignment address are fine')
+  assert.equal(isSameItemAddress(nodeUrl, `${ORIGIN}/dropbox/view?db=19&ou=501`), false, 'a different id is another item')
+  assert.equal(isSameItemAddress(nodeUrl, `${ORIGIN}/dropbox/view?ou=501`), false, 'a missing node parameter is another item')
+  assert.equal(isSameItemAddress(nodeUrl, `https://other.example.edu/dropbox/view?db=18&ou=501`), false, 'other origin')
+  assert.equal(isSameItemAddress(`${ORIGIN}/a/b/`, `${ORIGIN}/a/b?x=1`), true, 'no node parameters: path decides')
+
+  const t = courseTree()
+  const byAddress = selectForAssignment(t, ref({ title: 'Something else entirely', url: `${ORIGIN}/dropbox/view?ou=501&db=18&isprv=0` }))
+  assert.deepEqual(byAddress.placement, { nodeId: 'assignment:vr8', moduleId: 'module:m8', how: 'address' })
+
+  const tAlt = courseTree()
+  tAlt.nodes.find((x) => x.id === 'file:m8a')!.altUrls = [`${ORIGIN}/viewer/open?file=88`]
+  const byAlt = selectForAssignment(tAlt, ref({ title: 'Anything', url: `${ORIGIN}/viewer/open?file=88&page=2` }))
+  assert.deepEqual(byAlt.placement, { nodeId: 'file:m8a', moduleId: 'module:m8', how: 'address' }, 'an alternative address places too')
+  assert.equal(byAlt.picks[0].nodeId, 'file:m8a')
+  assert.equal(byAlt.picks[0].role, 'instructions')
+
+  const byTitle = selectForAssignment(t, ref({ title: 'Module 8 Video Reflection - Assignment' }))
+  assert.deepEqual(byTitle.placement, { nodeId: 'assignment:vr8', moduleId: 'module:m8', how: 'title' })
+
+  const byNumber = selectForAssignment(t, ref({ title: 'Module 8 Quiz' }))
+  assert.deepEqual(byNumber.placement, { nodeId: null, moduleId: 'module:m8', how: 'number' }, 'outer module wins over its same-number sub-module')
+  const byPageNumber = selectForAssignment(t, ref({ title: 'Short Journal', pageText: 'Week 5 journal\nWrite a page.' }))
+  assert.deepEqual(byPageNumber.placement, { nodeId: null, moduleId: 'module:w5', how: 'number' }, 'number from the first lines of the page')
+  const hiddenNumber = selectForAssignment(t, ref({ title: 'Week 12 Journal' }))
+  assert.equal(hiddenNumber.placement.how, 'none', 'a hidden module is never a placement')
+  const none = selectForAssignment(t, ref({ title: 'Week 6 Journal' }))
+  assert.deepEqual(none.placement, { nodeId: null, moduleId: null, how: 'none' })
+  assert.equal(none.picks.some((p) => p.role === 'unit-material'), false)
+}
+
+function thinWeeklyCase(): void {
+  const t = courseTree()
+  const sel = selectForAssignment(
+    t,
+    ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501`, pageText: 'Submit your reflection here.' })
+  )
+  const roles = rolesOf(sel)
+  assert.deepEqual(roles, [
+    'unit-instructions:module:m8:description',
+    'series-instructions:module:m1:description',
+    'unit-material:file:m8a:content',
+    'unit-material:file:m8-sub-a:content',
+    'syllabus:file:syllabus:content'
+  ])
+  assert.ok(sel.picks.every((p) => p.reason.length > 10 && /\.$/.test(p.reason)), 'every pick has a plain one-sentence reason')
+  assert.ok(!roles.some((r) => /m8-key|checklist/.test(r)), 'hidden and checklist nodes never picked')
+  assert.ok(!roles.some((r) => /quiz:syllabus/.test(r)), 'a quiz named for the syllabus is not the syllabus')
+  // Not thin: no series pick
+  const full = selectForAssignment(t, ref({ title: 'Module 8 Video Reflection', pageText: LONG_SERIES_INSTRUCTIONS.replace('Module 1', 'Module 8') + ' '.repeat(3) + 'x'.repeat(200) }))
+  assert.equal(full.picks.some((p) => p.role === 'series-instructions'), false)
+  // Thick enough but refers back: the series is still picked
+  const back = selectForAssignment(t, ref({ title: 'Module 8 Video Reflection', pageText: `${'Labor markets in depth. '.repeat(25)}Follow the same instructions as the first reflection.` }))
+  assert.equal(back.picks.some((p) => p.role === 'series-instructions' && p.nodeId === 'module:m1'), true)
+
+  // No node of its own for the series: the phrase inside an earlier module's description
+  const t2 = courseTree()
+  t2.nodes = t2.nodes.filter((x) => x.id !== 'assignment:vr1')
+  const phrase = selectForAssignment(t2, ref({ title: 'Module 8 Video Reflection', pageText: '' }))
+  assert.equal(phrase.picks.some((p) => p.role === 'series-instructions' && p.nodeId === 'module:m1'), true, 'series found through the phrase in Module 1’s description')
+}
+
+function fileHandoutCase(): void {
+  const sel = selectForAssignment(courseTree(), ref({ title: 'Field Notes Assignment', pageText: 'See attached.' }))
+  assert.equal(sel.placement.how, 'title')
+  assert.equal(sel.picks[0].nodeId, 'file:field-notes')
+  assert.equal(sel.picks[0].role, 'instructions')
+  assert.equal(sel.picks[0].part, 'content')
+  // The handout found when the checklist item is a separate upload folder
+  const t = courseTree()
+  t.nodes.push(n({ id: 'assignment:fn-up', kind: 'assignment', title: 'Field Notes Upload Folder', order: 9, readable: false, description: 'Upload here.' }))
+  const sel2 = selectForAssignment(t, ref({ title: 'Field Notes Upload Folder', url: `${ORIGIN}/x` }))
+  assert.equal(sel2.placement.nodeId, 'assignment:fn-up')
+  assert.ok(sel2.picks.some((p) => p.role === 'instructions' && p.nodeId === 'file:field-notes'), 'handout with the same core title is the instructions')
+}
+
+function unitNamingCase(): void {
+  assert.deepEqual(namedUnitsIn('Use the readings from Weeks 3, 5 and 9.').map((u) => `${u.label} ${u.n}`), ['week 3', 'week 5', 'week 9'])
+  assert.deepEqual(namedUnitsIn('Modules 2–4 and Chapter 7').map((u) => `${u.label} ${u.n}`), ['module 2', 'module 3', 'module 4', 'chapter 7'])
+  assert.deepEqual(namedUnitsIn('Week 3 and Week 5; Ch. 11').map((u) => `${u.label} ${u.n}`), ['week 3', 'week 5', 'chapter 11'])
+  assert.deepEqual(namedUnitsIn('Module 2 and Topic 4').map((u) => `${u.label} ${u.n}`), ['module 2', 'topic 4'], '"Topic" is not a range word')
+  assert.deepEqual(namedUnitsIn('Week 3 to Week 5').map((u) => `${u.label} ${u.n}`), ['week 3', 'week 4', 'week 5'])
+
+  const t = courseTree()
+  t.nodes.push(n({ id: 'assignment:final', kind: 'assignment', title: 'Final Project', order: 10, readable: false, description: 'Build your final project on the readings from Weeks 3, 5 and 9 and the Week 12 review.' }))
+  const sel = selectForAssignment(t, ref({ title: 'Final Project', pageText: 'Final project page.' }))
+  const named = sel.picks.filter((p) => p.role === 'named').map((p) => p.nodeId)
+  assert.deepEqual(named, ['file:w3a', 'file:w5a', 'file:w9a'], 'files of the named weeks, never the hidden one')
+  assert.ok(sel.picks.find((p) => p.nodeId === 'file:w5a')!.reason.includes('Week 5'))
+}
+
+function authorYearCase(): void {
+  const refs = authorYearRefsIn('Compare Okafor (2019) with Lindqvist and Moreau 2021. Due December 2025, Fall 2025 term (UN 2015).')
+  assert.deepEqual(refs.map((r) => `${r.surnames.join('+')} ${r.year}`), ['Okafor 2019', 'Lindqvist+Moreau 2021'])
+  const sel = selectForAssignment(courseTree(), ref({ title: 'Wage Essay', pageText: 'Compare Okafor (2019) with Lindqvist and Moreau 2021 in 800 words.' }))
+  const named = sel.picks.filter((p) => p.role === 'named').map((p) => p.nodeId)
+  assert.deepEqual(named, ['file:okafor19', 'file:lindqvist'], 'surname + year; a title with another year is not picked')
+  // Title naming (two significant words, unit prefix and extension ignored)
+  const sel2 = selectForAssignment(courseTree(), ref({ title: 'Short Response', pageText: 'Read the supply curves reading and the Labor Supply Notes before you write.' }))
+  assert.deepEqual(sel2.picks.filter((p) => p.role === 'named').map((p) => p.nodeId), ['file:w3a', 'file:m8a'])
+}
+
+function rubricCase(): void {
+  const sel = selectForAssignment(courseTree(), ref({ title: 'Research Paper', pageText: 'Write a research paper.' }))
+  assert.deepEqual(sel.picks.filter((p) => p.role === 'rubric').map((p) => p.nodeId), ['file:paper-rubric'], 'course-level rubric sharing title words')
+  const other = selectForAssignment(courseTree(), ref({ title: 'Lab Report', pageText: 'Write it.' }))
+  assert.equal(other.picks.some((p) => p.role === 'rubric'), false)
+}
+
+function outsideLinksCase(): void {
+  const t = courseTree()
+  const vr8 = t.nodes.find((x) => x.id === 'assignment:vr8')!
+  vr8.descriptionLinks = [{ text: 'Shared prompt', href: 'https://docs.google.com/document/d/abc/edit' }]
+  vr8.description = 'See the shared prompt.'
+  const pageLinks = [
+    { text: 'Sign in', href: 'https://login.example.org/signin' },
+    { text: 'Privacy', href: 'https://www.example.org/privacy' },
+    { text: 'Follow us', href: 'https://www.facebook.com/example' },
+    { text: 'Get the app', href: 'https://apps.apple.com/app/x' },
+    { text: 'Course home', href: `${ORIGIN}/course/501/home` },
+    { text: 'Mail', href: 'mailto:prof@example.edu' },
+    ...Array.from({ length: 10 }, (_, i) => ({ text: `Article ${i}`, href: `https://journal${i}.example.org/a?id=${i}` })),
+    { text: 'Again the board', href: 'https://board.example.org/b/labor-q' }
+  ]
+  const sel = selectForAssignment(t, ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501`, pageText: 'Post.', pageLinks }))
+  const hrefs = sel.outsideLinks.map((l) => l.href)
+  assert.equal(hrefs.length, 8, 'capped at 8')
+  assert.equal(hrefs[0], 'https://docs.google.com/document/d/abc/edit', 'own description first')
+  assert.equal(hrefs[1], 'https://board.example.org/b/labor-q', 'then the unit description')
+  assert.equal(hrefs[2], 'https://data.example.gov/labor', 'then link nodes in the module')
+  assert.equal(sel.outsideLinks[0].fromNodeId, 'assignment:vr8')
+  assert.equal(sel.outsideLinks[1].fromNodeId, 'module:m8')
+  assert.equal(sel.outsideLinks[3].fromNodeId, ASSIGNMENT_PAGE_ID)
+  assert.ok(!hrefs.some((h) => /login|privacy|facebook|apple|lms\.example|mailto/.test(h)), 'service, social, store, same-site and non-http links are filtered')
+  assert.equal(new Set(hrefs).size, hrefs.length, 'no address twice')
+  assert.equal(isOutsideMaterialLink({ text: 'Doc', href: `${ORIGIN}/x` }, COURSE_URL), false)
+  assert.equal(isOutsideMaterialLink({ text: 'Help', href: 'https://help.example.com/article/1' }, COURSE_URL), false)
+  assert.equal(isOutsideMaterialLink({ text: 'Study', href: 'https://research.example.org/authors/okafor' }, COURSE_URL), true)
+}
+
+// ── Store ─────────────────────────────────────────────────────────────────────────────────────
+
+function doc(text: string, extra: Partial<DocumentText> = {}): DocumentText {
+  return { text, quality: 'text', kind: 'pdf', byteLength: text.length, ...extra }
+}
+
+function storeCases(dir: string): void {
+  const store = new CourseSnapshotStore(dir)
+  assert.equal(store.loadTree(COURSE), null)
+  const t = courseTree()
+  assert.equal(store.saveTree(t), true)
+  assert.deepEqual(store.loadTree(COURSE), t, 'tree round trip')
+  assert.ok(store.courseDir(COURSE).endsWith(join('course-snapshots', courseSnapshotKey(COURSE))))
+  assert.equal(courseSnapshotKey('ECON 101: Principles!'), 'econ-101-principles')
+  store.saveItem(COURSE, { nodeId: 'file:w3a', doc: doc('Supply text.') })
+  assert.equal(store.loadItem(COURSE, 'file:w3a')?.doc.text, 'Supply text.', 'item round trip')
+  assert.equal(store.loadItem(COURSE, 'file:w5a'), null)
+  // Damaged files are "not saved"
+  const itemsDir = join(store.courseDir(COURSE), 'items')
+  const [itemFile] = readdirSync(itemsDir)
+  writeFileSync(join(itemsDir, itemFile), '{"nodeId": "file:w3a", "doc": ', 'utf8')
+  assert.equal(store.loadItem(COURSE, 'file:w3a'), null, 'damaged item → null, never a throw')
+  writeFileSync(join(store.courseDir(COURSE), 'tree.json'), 'not json', 'utf8')
+  assert.equal(store.loadTree(COURSE), null, 'damaged tree → null')
+  writeFileSync(join(store.courseDir(COURSE), 'tree.json'), JSON.stringify({ version: 2, nodes: [] }), 'utf8')
+  assert.equal(store.loadTree(COURSE), null, 'foreign shape → null')
+  // A tree from a newer read drops items saved under the older one; the same read keeps them
+  store.saveTree(t)
+  store.saveItem(COURSE, { nodeId: 'file:w3a', doc: doc('Supply text.') })
+  store.saveTree(t)
+  assert.ok(store.loadItem(COURSE, 'file:w3a'), 'same tree saved again keeps items')
+  store.saveTree(courseTree(T0 + 1000))
+  assert.equal(store.loadItem(COURSE, 'file:w3a'), null, 'items of an older tree are not reused')
+  assert.equal(readdirSync(store.courseDir(COURSE)).some((f) => f.endsWith('.tmp')), false, 'no temp files left')
+  store.clearCourse(COURSE)
+  assert.equal(store.loadTree(COURSE), null)
+}
+
+// ── gatherCourseFirstContext ─────────────────────────────────────────────────────────────────
+
+interface FakeCalls {
+  list: number
+  read: string[]
+}
+
+function fakeSource(opts: { tree: () => CourseTree | null; docs: Record<string, DocumentText | null>; serves?: boolean; calls: FakeCalls }): CourseSource {
+  return {
+    id: 'fake',
+    canServe: (u) => (opts.serves ?? true) && u.startsWith(ORIGIN),
+    listCourse: async () => {
+      opts.calls.list++
+      return opts.tree()
+    },
+    readItem: async (_t, node) => {
+      opts.calls.read.push(node.id)
+      const d = opts.docs[node.id]
+      return d ? { nodeId: node.id, doc: d } : null
+    }
+  }
+}
+
+function ctx(logs: string[]): CourseSourceContext {
+  return {
+    fetch: {
+      get: async () => {
+        throw new Error('no network in tests')
+      }
+    },
+    readDocument: async () => ({ text: '', quality: 'empty', kind: 'unknown', byteLength: 0 }),
+    signal: new AbortController().signal,
+    onLog: (_lvl, msg) => logs.push(msg)
+  }
+}
+
+const PARA = (label: string, k: number): string => `${label} paragraph ${k}. ${'Wages respond to supply and demand in the labor market. '.repeat(4)}`
+
+async function gatherCases(dir: string): Promise<void> {
+  const course = { name: COURSE, courseUrl: COURSE_URL }
+  const vr8: AssignmentRef = ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501&isprv=0`, pageText: 'Submit your reflection here.' })
+  const docs: Record<string, DocumentText | null> = {
+    'file:m8a': doc('Labor supply notes. Workers choose hours by comparing wages with leisure.'),
+    'file:m8-sub-a': doc('', { quality: 'scanned', imagePages: 3 }),
+    'file:syllabus': doc('Syllabus. Video reflections must be 3-5 minutes and cite one course concept.')
+  }
+
+  // No serving connector → null
+  {
+    const calls: FakeCalls = { list: 0, read: [] }
+    const store = new CourseSnapshotStore(join(dir, 'a'))
+    const r = await gatherCourseFirstContext({ course, assignment: vr8, sources: [fakeSource({ tree: courseTree, docs, serves: false, calls })], ctx: ctx([]), store })
+    assert.equal(r, null)
+    assert.equal(calls.list, 0)
+    // Serves, but the tree cannot be read and none is saved → null
+    const r2 = await gatherCourseFirstContext({ course, assignment: vr8, sources: [fakeSource({ tree: () => null, docs, calls })], ctx: ctx([]), store })
+    assert.equal(r2, null)
+    // A connector that throws never makes this throw
+    const throwing: CourseSource = { id: 'boom', canServe: () => { throw new Error('x') }, listCourse: async () => null, readItem: async () => null }
+    assert.equal(await gatherCourseFirstContext({ course, assignment: vr8, sources: [throwing], ctx: ctx([]), store }), null)
+  }
+
+  // The thin weekly reflection, end to end
+  const store = new CourseSnapshotStore(join(dir, 'b'))
+  const calls: FakeCalls = { list: 0, read: [] }
+  const logs: string[] = []
+  let readOutsideCalls = 0
+  const now = T0 + 60_000
+  const r = await gatherCourseFirstContext({
+    course,
+    assignment: vr8,
+    sources: [fakeSource({ tree: courseTree, docs, calls })],
+    ctx: ctx(logs),
+    store,
+    now: () => now,
+    readOutside: async (link) => {
+      readOutsideCalls++
+      return link.href.includes('board.example.org') ? null : { title: 'Labor statistics', text: 'Unemployment was 4 percent in the invented series.', how: 'text' }
+    }
+  })
+  assert.ok(r, 'a result')
+  assert.equal(calls.list, 1)
+  assert.equal(r.placement.how, 'address')
+  assert.equal(r.fetchedCount, 3, 'three items fetched now (the scanned one counts: it was fetched)')
+  assert.deepEqual(
+    r.packed.map((s) => `${s.role}|${s.sourceKind}|${s.title}`),
+    [
+      'unit-instructions|instructions|Module 8: Labor Markets (module description)',
+      'series-instructions|instructions|Module 1: Introduction (module description)',
+      'unit-material|reading|Labor Supply Notes',
+      'outside|reading|Labor statistics',
+      'syllabus|syllabus|Course Syllabus'
+    ].sort((a, b) => order(a) - order(b))
+  )
+  assert.ok(r.left.some((l) => l.title === 'Minimum Wage Case' && /scanned/.test(l.why)), 'scanned without text → left')
+  assert.ok(r.left.some((l) => l.role === 'outside' && l.title === 'Class board'), 'unread board → left')
+  assert.equal(readOutsideCalls, 2)
+  assert.equal(r.missingQuestion, undefined, 'an outside page was read: not confident the question is missing')
+  assert.deepEqual(r.sources, r.packed.map((s) => ({ title: s.title, sourceKind: s.sourceKind })))
+  // Logs: plain, no addresses with query strings, no long body text
+  assert.ok(logs.some((l) => /placed by address/.test(l)))
+  assert.ok(!logs.some((l) => /\?db=|https?:\/\//.test(l)), 'no addresses in the log')
+  assert.ok(!logs.some((l) => l.includes(LONG_SERIES_INSTRUCTIONS.slice(0, 80))), 'no long body text in the log')
+
+  // The block parses with the eval's package reader: titles and whole bodies come back
+  const blocks = parsePackageBlocks(`<reference_context>\nCourse: X\n${r.block}\n</reference_context>`)
+  const material = blocks.filter((b) => b.kind === 'material')
+  assert.equal(material.length, 1)
+  assert.equal(material[0].title, COURSE)
+  const srcs = splitMaterialSources(material[0].text)
+  assert.deepEqual(srcs.map((s) => s.title), r.packed.map((s) => s.title))
+  assert.equal(srcs.find((s) => s.title.startsWith('Module 1'))!.text, LONG_SERIES_INSTRUCTIONS, 'whole body, not cut')
+  assert.equal(srcs.find((s) => s.title === 'Course Syllabus')!.kind, 'syllabus')
+
+  // Second call: fresh saved tree used (no list), saved items reused (no reads)
+  calls.read = []
+  const r2 = await gatherCourseFirstContext({ course, assignment: vr8, sources: [fakeSource({ tree: courseTree, docs, calls })], ctx: ctx([]), store, now: () => now + 1000 })
+  assert.equal(calls.list, 1, 'saved tree younger than the max age is used')
+  assert.deepEqual(calls.read, [], 'saved items reused, including the unreadable one')
+  assert.equal(r2!.fetchedCount, 0)
+  assert.deepEqual(r2!.missingQuestion, { where: 'a post board linked from the module' }, 'no outside page read: the question on the board is missing')
+  assert.ok(r2!.left.some((l) => l.role === 'outside' && /not read/.test(l.why)))
+
+  // Stale tree → read again; read fails → the older tree is used and logged
+  const staleNow = T0 + COURSE_TREE_MAX_AGE_MS + 1
+  const refreshed = await gatherCourseFirstContext({ course, assignment: vr8, sources: [fakeSource({ tree: () => courseTree(staleNow), docs, calls })], ctx: ctx([]), store, now: () => staleNow })
+  assert.equal(calls.list, 2, 'stale tree read again')
+  assert.equal(store.loadTree(COURSE)!.readAt, staleNow, 'the new tree is saved')
+  assert.ok(refreshed!.fetchedCount > 0, 'items are fetched again under the new tree')
+  const fbLogs: string[] = []
+  const later = staleNow + COURSE_TREE_MAX_AGE_MS + 1
+  const fallback = await gatherCourseFirstContext({ course, assignment: vr8, sources: [fakeSource({ tree: () => null, docs, calls })], ctx: ctx(fbLogs), store, now: () => later })
+  assert.equal(calls.list, 3)
+  assert.ok(fallback && fallback.packed.length > 0, 'older tree used when the read fails')
+  assert.ok(fbLogs.some((l) => /saved one/.test(l)))
+}
+
+/** Expected packing rank of a "role|kind|title" line (instruction roles, boards, named, readings, unit, syllabus). */
+function order(line: string): number {
+  const [role, kind] = line.split('|')
+  const rank: Record<string, number> = { instructions: 0, 'unit-instructions': 1, 'series-instructions': 2, rubric: 3, named: 5, 'unit-material': 7, syllabus: 8 }
+  return role === 'outside' ? (kind === 'board' ? 4 : 6) : rank[role]
+}
+
+async function qualityAndBudgetCases(dir: string): Promise<void> {
+  const course = { name: 'BIOL 200 Invented', courseUrl: COURSE_URL }
+  const instructions = `Lab report instructions. ${'Describe the method and the result in full sentences. '.repeat(20)}`
+  // ~900 characters a page, 12 pages: larger than what a 6,000-character budget leaves
+  const pages = Array.from({ length: 12 }, (_, i) => `${pageMark(i + 1)}\n${PARA(`Page ${i + 1}`, i).repeat(4)}`).join('\n')
+  const tree: CourseTree = {
+    version: 1,
+    sourceId: 'fake',
+    courseName: course.name,
+    courseUrl: COURSE_URL,
+    readAt: T0,
+    nodes: [
+      n({ id: 'module:w2', kind: 'module', title: 'Week 2: Cells' }),
+      n({ id: 'assignment:lab', parentId: 'module:w2', kind: 'assignment', title: 'Week 2 Lab Report', readable: false, description: instructions }),
+      n({ id: 'file:rubric', parentId: 'module:w2', kind: 'file', title: 'Lab Report Rubric', order: 1 }),
+      n({ id: 'file:viewer', parentId: 'module:w2', kind: 'file', title: 'Cell Diagram', order: 2 }),
+      n({ id: 'file:video', parentId: 'module:w2', kind: 'file', title: 'Microscope Video', order: 3 }),
+      n({ id: 'file:broken', parentId: 'module:w2', kind: 'file', title: 'Old Handout', order: 4 }),
+      n({ id: 'file:missing', parentId: 'module:w2', kind: 'file', title: 'Moved File', order: 5 }),
+      n({ id: 'file:big', parentId: 'module:w2', kind: 'file', title: 'Cell Biology Textbook Chapter', order: 6 }),
+      n({ id: 'file:dup', parentId: 'module:w2', kind: 'file', title: 'Rubric Copy Notes', order: 7 }),
+      n({ id: 'file:after', parentId: 'module:w2', kind: 'file', title: 'Membranes Reading', order: 8 }),
+      n({ id: 'file:syl', kind: 'file', title: 'Syllabus', order: 1 })
+    ]
+  }
+  const rubricText = 'Rubric. Method 10 points. Result 10 points. Discussion 10 points.'
+  const docs: Record<string, DocumentText | null> = {
+    'file:rubric': doc(rubricText),
+    'file:viewer': doc('PDF.js viewer Thumbnails Document Outline Attachments Layers Highlight all Match case'),
+    'file:video': { text: '', quality: 'media', kind: 'unknown', byteLength: 1000 },
+    'file:broken': { text: '', quality: 'unreadable', kind: 'pdf', byteLength: 1000 },
+    'file:missing': null,
+    'file:big': doc(pages, { pages: 12 }),
+    'file:dup': doc(rubricText),
+    'file:after': doc('Membranes are lipid bilayers.'),
+    'file:syl': doc('Syllabus: labs are due Fridays.')
+  }
+  const assignment = ref({ title: 'Week 2 Lab Report', url: `${ORIGIN}/nowhere`, pageText: '' })
+  const calls: FakeCalls = { list: 0, read: [] }
+  const run = (budget: number, sub: string): ReturnType<typeof gatherCourseFirstContext> =>
+    gatherCourseFirstContext({ course, assignment, sources: [fakeSource({ tree: () => tree, docs, calls })], ctx: ctx([]), store: new CourseSnapshotStore(join(dir, sub)), now: () => T0, budgetChars: budget })
+
+  // Big budget: everything whole; quality gate sends bad sources to `left`
+  const roomy = (await run(1_000_000, 'q1'))!
+  assert.ok(roomy.packed.every((s) => s.whole))
+  const leftWhy = Object.fromEntries(roomy.left.map((l) => [l.title, l.why]))
+  assert.match(leftWhy['Cell Diagram'], /viewer/)
+  assert.match(leftWhy['Microscope Video'], /audio, video/)
+  assert.match(leftWhy['Old Handout'], /no readable text/)
+  assert.match(leftWhy['Moved File'], /could not be fetched/)
+  assert.equal(roomy.packed.some((s) => s.title === 'Rubric Copy Notes'), false, 'identical text not repeated')
+  assert.deepEqual(roomy.packed.map((s) => s.role), ['instructions', 'rubric', 'unit-material', 'unit-material', 'syllabus'])
+  assert.equal(roomy.packed[0].title, 'Week 2 Lab Report')
+
+  // Tight budget: instructions and rubric whole, the textbook chapter spread with its note, later ones dropped
+  const budget = 6_000
+  const tight = (await run(budget, 'q2'))!
+  assert.ok(tight.block.length <= budget, `block within budget (${tight.block.length})`)
+  assert.deepEqual(tight.packed.map((s) => [s.title, s.whole]), [
+    ['Week 2 Lab Report', true],
+    ['Lab Report Rubric', true],
+    ['Cell Biology Textbook Chapter', false]
+  ])
+  assert.ok(tight.left.some((l) => l.title === 'Membranes Reading' && l.why === 'over the size budget'))
+  assert.ok(tight.left.some((l) => l.title === 'Syllabus' && l.why === 'over the size budget'))
+  const srcs = splitMaterialSources(parsePackageBlocks(tight.block)[0].text)
+  const chapter = srcs.find((s) => s.title === 'Cell Biology Textbook Chapter')!.text
+  assert.match(chapter, /^\[\[page 1\]\]/, 'starts with the first page')
+  assert.match(chapter, /\[\[page 12\]\]/, 'holds the last page')
+  assert.match(chapter, /\[\[page [5-8]\]\]/, 'holds a middle page')
+  assert.match(chapter, /\[Extract: [\d,]+ of [\d,]+ characters of this document were left out/, 'says how much was left out')
+  assert.equal(srcs.find((s) => s.title === 'Week 2 Lab Report')!.text, instructions.trim(), 'instructions whole')
+
+  // Too little left for a spread: the source and every later one go to `left`
+  const instrCost = instructions.length + rubricText.length + 300
+  const small = (await run(instrCost + COURSE_PACKAGE_MIN_SOURCE_CHARS - 500, 'q3'))!
+  assert.deepEqual(small.packed.map((s) => s.title), ['Week 2 Lab Report', 'Lab Report Rubric'])
+  assert.ok(['Cell Biology Textbook Chapter', 'Membranes Reading', 'Syllabus'].every((t) => small.left.some((l) => l.title === t && l.why === 'over the size budget')))
+
+  // Instruction roles go first whatever their size: a large rubric is still packed before material
+  const bigRubric = (await gatherCourseFirstContext({
+    course,
+    assignment,
+    sources: [fakeSource({ tree: () => tree, docs: { ...docs, 'file:rubric': doc(`Rubric. ${'Criterion with points. '.repeat(400)}`) }, calls })],
+    ctx: ctx([]),
+    store: new CourseSnapshotStore(join(dir, 'q4')),
+    now: () => T0,
+    budgetChars: 14_000
+  }))!
+  assert.deepEqual(bigRubric.packed.slice(0, 2).map((s) => [s.role, s.whole]), [['instructions', true], ['rubric', true]])
+
+  // Empty selection → empty block
+  const emptyTree: CourseTree = { ...tree, nodes: [n({ id: 'module:x', kind: 'module', title: 'Week 1' })] }
+  const empty = (await gatherCourseFirstContext({ course: { ...course, name: 'Empty Course' }, assignment: ref({ title: 'Nothing Here' }), sources: [fakeSource({ tree: () => emptyTree, docs: {}, calls })], ctx: ctx([]), store: new CourseSnapshotStore(join(dir, 'q5')), now: () => T0 }))!
+  assert.equal(empty.block, '')
+  assert.deepEqual(empty.sources, [])
+}
+
+function spreadCase(): void {
+  const text = Array.from({ length: 30 }, (_, i) => PARA('P', i)).join('\n\n')
+  const ex = spreadExtract(text, 2500)
+  assert.ok(ex.body.length <= 2500)
+  assert.match(ex.body, /^P paragraph 0\./)
+  assert.match(ex.body, /P paragraph 29\./)
+  assert.match(ex.body, /P paragraph 1[3-6]\./)
+  assert.match(ex.body, /whole passages from its start, middle and end\.\]$/)
+  // One giant paragraph is still given in pieces, never empty
+  const one = spreadExtract('word '.repeat(5000), 3000)
+  assert.ok(one.includedChars > 1000 && one.body.length <= 3000)
+}
+
+function missingQuestionCases(): void {
+  const yes = [
+    { t: 'Answer the question posted on the class board in a 3-minute video.', o: ['unit'] as const, w: 'a post board linked from the module' },
+    { t: 'Record a video that responds to your assigned question.', o: [] as const, w: 'the question assigned to you, which is not in the course material' },
+    { t: 'Click the link above to find this week’s discussion question, then reply in 200 words.', o: ['assignment'] as const, w: 'a page linked from the assignment' }
+  ]
+  for (const c of yes) {
+    assert.deepEqual(detectMissingQuestion({ instructionsText: c.t, linkOrigins: [...c.o], outsideReadOk: false }), { where: c.w }, c.t)
+  }
+  const no: Array<{ t: string; read?: boolean }> = [
+    { t: 'Answer the question posted on the class board.', read: true },
+    { t: 'Answer the question below. How do minimum wages change employment in a competitive market?' },
+    { t: 'Prompt: Describe how a rise in wages changes the hours a worker chooses to supply.' },
+    { t: 'Write a 500-word essay on labor markets. Questions? Email me.' },
+    { t: 'Questions posted in the forum are answered within a day. Write your essay on wages.' }
+  ]
+  for (const c of no) {
+    assert.equal(detectMissingQuestion({ instructionsText: c.t, linkOrigins: ['unit'], outsideReadOk: Boolean(c.read) }), undefined, c.t)
+  }
+  assert.equal(instructionsHoldQuestion('Any questions? Let me know.'), false)
+  assert.equal(instructionsHoldQuestion('Why do firms hire fewer workers when wages rise?'), true)
+}
+
+export const suite: TestSuite = {
+  name: 'course-first grounding (place, select, pack whole)',
+  run: async (sctx) => {
+    const dir = mkdtempSync(join(tmpdir(), 'course-first-test-'))
+    try {
+      sctx.step?.('addresses and placement')
+      addressCases()
+      sctx.step?.('thin weekly item → unit + series + syllabus')
+      thinWeeklyCase()
+      fileHandoutCase()
+      unitNamingCase()
+      authorYearCase()
+      rubricCase()
+      outsideLinksCase()
+      sctx.step?.('snapshot store')
+      storeCases(join(dir, 'store'))
+      sctx.step?.('gather: tree, reads, block')
+      await gatherCases(dir)
+      sctx.step?.('quality gate and budget')
+      await qualityAndBudgetCases(dir)
+      spreadCase()
+      missingQuestionCases()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    console.log('  ✓ course-first: address/title/number placement, unit + series + syllabus, file handout, named units/authors/titles, rubric, outside links, store, tree refresh/fallback, quality gate, budget spread, block parse, missing question')
+  }
+}
