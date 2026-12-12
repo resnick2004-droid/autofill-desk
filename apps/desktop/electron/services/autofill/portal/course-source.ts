@@ -70,8 +70,15 @@ export interface CourseNode {
   description?: string
   /** Addresses found in the description's markup (post boards, shared documents, readings). */
   descriptionLinks?: CourseLink[]
-  /** The address the student would open for this node (absolute), when there is one. */
+  /**
+   * The address the student would open for this node (absolute), when there is one. A connector
+   * keeps only the query parameters that identify the item, so that "same item" can be decided
+   * generically: same origin and path, and every parameter of the node's address present with the
+   * same value in the other address.
+   */
   url?: string
+  /** Other addresses that open the same item (a link form, a viewer form). Same rule as `url`. */
+  altUrls?: string[]
   /** For a file: its name with extension, when the tree gives it. */
   fileName?: string
   /**
