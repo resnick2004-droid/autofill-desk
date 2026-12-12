@@ -124,7 +124,7 @@ export const suite: TestSuite = {
       assert.equal(classifyLlmCall(req("You plan searches for a university student's assignment that asks for outside sources.")), 'research')
       assert.equal(classifyLlmCall(req('You are a voice-fidelity copy editor. Your ONLY job')), 'voice-polish')
       assert.equal(classifyLlmCall(req('You are a helpful assistant. Do exactly what the user asks.')), 'other')
-      assert.deepEqual(DEFAULT_RECORD_PURPOSES, ['requirements'])
+      assert.deepEqual(DEFAULT_RECORD_PURPOSES, ['requirements', 'stated-format'])
 
       // 2. Real call sites through the tap (replay mode, empty cassette)
       const tap = createEvalTap({ caseId: 'unit', cassette: null, mode: 'replay' })

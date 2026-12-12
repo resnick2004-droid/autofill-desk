@@ -11,7 +11,9 @@
  *   npm run eval -- --root <dir> --runs <dir>
  *   npm run eval -- --record[=requirements,material-reader]
  *                                          record helper answers once with the app's own key
- *                                          (bare --record = requirements); answers stay stand-ins
+ *                                          (bare --record = requirements, stated-format; a call with
+ *                                          a saved answer is replayed, only the others reach the
+ *                                          model); answers stay stand-ins
  *   npm run eval -- --synthetic           the invented cases in a temp folder (regression guard);
  *                                          the temp folder (set + run) is deleted afterwards unless
  *                                          --keep is given (with --runs, only the set is deleted)
@@ -35,7 +37,9 @@ import { writeSyntheticSet } from './synthetic-set'
 const PORT = Number(process.env.EVAL_HARNESS_PORT || 17931)
 const BASE = `http://127.0.0.1:${PORT}`
 const APP_DATA = join(homedir(), 'Library', 'Application Support', '@copilot', 'desktop')
-const RECORDABLE: LlmCallPurpose[] = ['requirements', 'coverage-judge', 'navigation', 'ranking', 'material-reader', 'research', 'voice-polish', 'other']
+/** Bare `--record`: the purposes the tap records by default (eval/llm-tap.ts DEFAULT_RECORD_PURPOSES). */
+const RECORD_DEFAULT: LlmCallPurpose[] = ['requirements', 'stated-format']
+const RECORDABLE: LlmCallPurpose[] = ['requirements', 'stated-format', 'coverage-judge', 'navigation', 'ranking', 'material-reader', 'research', 'voice-polish', 'other']
 const PLACEHOLDER_KEY = 'AIzaEVAL-placeholder-not-a-real-key'
 
 interface Args {
@@ -63,12 +67,12 @@ function parseArgs(argv: string[]): Args {
     else if (arg === '--synthetic') a.synthetic = true
     else if (arg === '--keep') a.keep = true
     else if (arg === '--messy') a.messy = true
-    else if (arg === '--record') a.record = ['requirements']
+    else if (arg === '--record') a.record = [...RECORD_DEFAULT]
     else if (arg.startsWith('--record=')) {
       const list = arg.slice('--record='.length).split(',').map((s) => s.trim()).filter(Boolean)
       const bad = list.filter((p) => !RECORDABLE.includes(p as LlmCallPurpose))
       if (bad.length) throw new Error(`--record: unknown purpose(s) ${bad.join(', ')} (one of ${RECORDABLE.join(', ')})`)
-      a.record = list.length ? (list as LlmCallPurpose[]) : ['requirements']
+      a.record = list.length ? (list as LlmCallPurpose[]) : [...RECORD_DEFAULT]
     } else throw new Error(`unknown argument ${arg}`)
   }
   if (a.messy && a.record) throw new Error('--messy runs in replay only: record helper answers without it')

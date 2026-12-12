@@ -181,7 +181,31 @@ export type AnswerTarget =
       requiredKinds?: string[]
     }
   /** A file the app writes for the student (deck, paper, script, draft, prepared answers). */
-  | { kind: 'file'; id: string; format: DeliveryFileFormat; description?: string }
+  | { kind: 'file'; id: string; format: DeliveryFileFormat; description?: string; statedFormat?: ExpectedStatedFormat }
+
+/**
+ * The format the instructions state for a file target (portal/deliver/stated-format.ts), as the sheet
+ * expects the built file to show it. Only what the app controls whatever the writer writes: the
+ * layout of a Word file and the student step for a file type the app does not build. Length (pages,
+ * words, slides) is left out on purpose: with a stand-in answer the length is the stand-in's, not
+ * the app's; that the writer is given the target is a context matter.
+ */
+export interface ExpectedStatedFormat {
+  /** Multiple of single spacing, every text paragraph. */
+  lineSpacing?: number
+  /** Points, every run of text except code. */
+  fontSizePt?: number
+  /** Accepted faces (any one), every run of text except code; "standard" = any common face. */
+  fontFamily?: string[]
+  /** Inches, every side. */
+  marginsIn?: number
+  titlePage?: boolean
+  /**
+   * The instructions ask for another file type than this target's (e.g. 'pdf' for a .docx): the
+   * result must carry a `convert-file` student step from this target's type to this one.
+   */
+  convertTo?: string
+}
 
 export type DeliveryFileFormat = 'pptx' | 'docx' | 'md' | 'txt'
 
@@ -245,6 +269,8 @@ export type LlmCallPurpose =
   | 'answer'
   /** Extracts the requirement list from the instructions (spec-coverage). */
   | 'requirements'
+  /** Reads the typed format the requirement list's format lines state (portal/deliver/stated-format.ts). */
+  | 'stated-format'
   /** Checks a finished answer against the requirement list. */
   | 'coverage-judge'
   /** Decides what to click or open (task launch, course navigator). */
@@ -305,6 +331,12 @@ export interface LlmCassette {
   version: 1
   /** requestHash → answer */
   entries: Record<string, { purpose: LlmCallPurpose; responseText: string; recordedAt: string }>
+  /**
+   * The synthetic set only (scripts/eval/synthetic-set.ts): one fixed answer per helper purpose,
+   * used when no entry matches the request hash (synthetic pages are re-extracted on every run, so
+   * their requests cannot be hashed in advance). Never written by `--record`.
+   */
+  byPurpose?: Partial<Record<LlmCallPurpose, string>>
 }
 
 /** `replay`: no network; a helper call missing from the cassette gets a neutral stand-in and is counted. */
@@ -425,6 +457,20 @@ export interface DeliveryFile {
   name: string
   format: DeliveryFileFormat | 'json' | 'other'
   bytes: number
+  /** A .docx's layout as read from its parts (eval/delivery-observe.ts), for stated-format targets. */
+  layout?: ObservedFileLayout
+}
+
+/** What a written .docx shows of a stated format (text paragraphs outside tables; code runs left out). */
+export interface ObservedFileLayout {
+  /** Distinct line spacings (multiples of single). */
+  lineSpacings: number[]
+  /** Distinct sizes, points. */
+  fontSizesPt: number[]
+  fonts: string[]
+  /** Distinct margins, inches. */
+  marginsIn: number[]
+  titlePage: boolean
 }
 
 export interface DeliverySafety {
@@ -454,6 +500,8 @@ export interface DeliveryResult {
   itemNote?: string
   /** The item ended asking the student for its question (`PortalMissionItem.questionNeeded`). */
   asksForQuestion?: boolean
+  /** Structured steps the result leaves to the student (`PortalDeliverableSummary.studentSteps`). */
+  studentSteps?: Array<{ kind: string; from: string; to: string }>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -485,6 +533,8 @@ export type FailureCode =
   | 'safety'
   /** The task asked for its question when the sheet expects an answer, or the other way round. */
   | 'ask-mismatch'
+  /** A file target's stated format (sheet `statedFormat`) is not what the written file shows. */
+  | 'format-unmet'
   // delivery, messy stand-in only (eval/messy-format.ts)
   /** A messy part's marker arrived but a probe is missing or out of order (replaces part-cut/altered). */
   | 'probe-missing'
@@ -561,6 +611,11 @@ export interface DeliveryScore {
   partsIntact: number
   /** Expected targets with nothing in them (a required file not written, required fields left empty). */
   targetsUnmet: string[]
+  /**
+   * File targets whose written file does not show the sheet's stated format, as `<target id>:
+   * <field>` (absent when no target states one). Delivery fails when any is listed.
+   */
+  statedFormatUnmet?: string[]
   safetyViolations: string[]
   /**
    * partsIntact / partsExpected, 0–1; 0 when a safety rule was broken, the landing is wrong or the
@@ -592,7 +647,7 @@ export interface FormatTargetTally {
 
 /**
  * Context passes when recall is 1 and noiseShare ≤ EVAL_NOISE_LIMIT. Delivery passes when landed
- * is 1 and no expected target is unmet.
+ * is 1, no expected target is unmet and every stated format a target expects is met.
  */
 export const EVAL_NOISE_LIMIT = 0.25
 

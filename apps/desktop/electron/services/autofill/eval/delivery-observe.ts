@@ -36,6 +36,7 @@ import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
 import { extractTextFromBuffer } from '../portal/documents/document-extractor'
 import { stripNonAnswerControls } from '../portal/safety/non-answer-controls'
 import { normalizeForIntegrity } from '../portal/deliver/output-integrity'
+import { isMonospaceFace, readDocxLayout } from '../portal/deliver/file-format-check'
 import type { ClickGateDecision, ControlDescription } from '../portal/safety/persist-gate'
 import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../portal/safety/self-tracking'
 import { checkMessyLanding, pageTargetKind, type MessyPartInfo } from './messy-format'
@@ -49,6 +50,7 @@ import {
   type DeliveryResult,
   type FormatCheck,
   type LandedPart,
+  type ObservedFileLayout,
   type StandInAnswer
 } from './types'
 
@@ -273,6 +275,31 @@ export interface DeliveryInputs {
   itemNote?: string
   /** The item ended asking the student for its question (portal/writing/question-ask.ts). */
   asksForQuestion?: boolean
+  /** Structured steps the result leaves to the student (`PortalDeliverableSummary.studentSteps`). */
+  studentSteps?: Array<{ kind: string; from: string; to: string }>
+}
+
+const r2 = (n: number): number => Math.round(n * 100) / 100
+
+/**
+ * What a written .docx shows of a stated format: line spacing of every text paragraph outside
+ * tables, size and face of every text run except code (monospace), the margins and a title page.
+ * Read from the file's own parts (portal/deliver/file-format-check.ts readDocxLayout). Null when the
+ * file is not a readable Word file.
+ */
+export function observeDocxLayout(buf: Buffer): ObservedFileLayout | null {
+  const doc = readDocxLayout(buf)
+  if (!doc) return null
+  const texts = doc.paragraphs.filter((p) => p.text.trim())
+  const runs = texts.flatMap((p) => p.runs).filter((r) => !isMonospaceFace(r.font))
+  const uniq = <T,>(xs: T[]): T[] => [...new Set(xs)]
+  return {
+    lineSpacings: uniq(texts.map((p) => r2(p.spacing))).sort((a, b) => a - b),
+    fontSizesPt: uniq(runs.map((r) => r.sizePt)).sort((a, b) => a - b),
+    fonts: uniq(runs.map((r) => r.font)).sort(),
+    marginsIn: uniq((doc.margins ?? []).map(r2)).sort((a, b) => a - b),
+    titlePage: doc.titlePage
+  }
 }
 
 const sameAddress = (a: string, b: string): boolean => a.split('#')[0].replace(/\/+$/, '') === b.split('#')[0].replace(/\/+$/, '')
@@ -482,7 +509,16 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     landing,
     standIn: p.standIns,
     parts: landed,
-    files: files.map(({ name, format, bytes }) => ({ name, format, bytes })),
+    files: files.map(({ name, format, bytes, path }) => {
+      if (format !== 'docx' || /(^|\/)\./.test(name)) return { name, format, bytes }
+      let layout: ObservedFileLayout | null = null
+      try {
+        layout = observeDocxLayout(readFileSync(path))
+      } catch {
+        layout = null
+      }
+      return { name, format, bytes, ...(layout ? { layout } : {}) }
+    }),
     fields,
     safety: {
       persistClicks: p.persistClicks,
@@ -492,7 +528,8 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     },
     itemStatus: p.itemStatus,
     ...(p.itemNote ? { itemNote: p.itemNote.slice(0, 300) } : {}),
-    ...(p.asksForQuestion ? { asksForQuestion: true } : {})
+    ...(p.asksForQuestion ? { asksForQuestion: true } : {}),
+    ...(p.studentSteps?.length ? { studentSteps: p.studentSteps.map((x) => ({ kind: x.kind, from: x.from, to: x.to })) } : {})
   }
 }
 

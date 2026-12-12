@@ -101,7 +101,14 @@ export function buildCaseResult(p: {
     delivery,
     contextPass: Boolean(context && context.recall >= 1 && context.noiseShare <= EVAL_NOISE_LIMIT),
     // Messy stand-in: a formatting fault fails delivery too (absent in the default mode)
-    deliveryPass: Boolean(delivery && delivery.landed >= 1 && delivery.targetsUnmet.length === 0 && !(delivery.format && delivery.format.faulty > 0)),
+    // A file target's stated format not shown by the written file fails delivery too
+    deliveryPass: Boolean(
+      delivery &&
+        delivery.landed >= 1 &&
+        delivery.targetsUnmet.length === 0 &&
+        !(delivery.format && delivery.format.faulty > 0) &&
+        !(delivery.statedFormatUnmet && delivery.statedFormatUnmet.length > 0)
+    ),
     failures,
     cassetteMisses,
     notCaptured,

@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): fourteen invented cases on three invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): sixteen invented cases on three invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -60,6 +60,16 @@
  *                          as the student's — the order is checked by the unit tests) and the
  *                          script file is written.
  *
+ *   syn-paper-stated-format
+ *                          a paper whose instructions state double spacing, 12-point Times New Roman,
+ *                          1-inch margins, 3-4 pages and a PDF hand-in. The requirement list and the
+ *                          typed format are fixed replies (`cassette.json` `byPurpose`) → the Word file
+ *                          in that layout, and a `convert-file` step from .docx to PDF. The length is
+ *                          the stand-in's, so the sheet does not check it (eval/types.ts).
+ *   syn-paper-no-format    a paper whose one format line states nothing typed ("cite two readings"):
+ *                          the format call is made, finds nothing → today's layout (Georgia/Calibri,
+ *                          1-inch margins, no title page), no student step.
+ *
  * `syn-deliverable-pair` fails delivery on purpose too (docs/handoff.md §7: a "short paper" wording
  * gets no .docx). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
  */
@@ -102,6 +112,8 @@ const AUTOSAVE_URL = `${HOST}/course/econ210/quizzes/problem-set-6`
 const HOMEWORK_URL = `${HOST}/course/econ210/quizzes/problem-set-4`
 const SHORT_RESPONSE_URL = `${HOST}/course/econ210/quizzes/problem-set-5`
 const DELIVERABLE_URL = `${HOST}/course/econ210/dropbox/final-project`
+const PAPER_FORMAT_URL = `${HOST}/course/econ210/dropbox/policy-paper`
+const PAPER_PLAIN_URL = `${HOST}/course/econ210/dropbox/reaction-paper`
 
 const DISCUSSION_BODY =
   '<section><h2>Prompt</h2><p>Using the Unit 6 lecture, explain one market failure in your own words and propose one policy that would correct it.</p>' +
@@ -112,6 +124,62 @@ const DELIVERABLE_BODY =
   '<section><h2>Instructions</h2><p>Prepare a slide presentation and a short paper on tariffs and trade policy for a small open economy.</p>' +
   '<p>Read the Final Project Rubric in the course content before you start. Present your slides in class during week 12.</p></section>' +
   '<form><label for="sub">Submission file</label><input type="file" id="sub" name="submission"><label for="cm">Comments</label><textarea id="cm" name="comments"></textarea><button type="button">Submit</button></form>'
+
+/** A paper whose instructions state its format: spacing, size, face, margins, length, PDF. */
+const PAPER_FORMAT_BODY =
+  '<section><h2>Instructions</h2><p>Write a policy paper on how a tariff on imported steel changes the domestic price, and recommend one trade policy for a small open economy.</p>' +
+  '<p>Format: the paper must be 3-4 pages long, double-spaced, in 12-point Times New Roman with 1-inch margins. Submit it as a PDF.</p></section>' +
+  '<form><label for="pp">Upload your paper</label><input type="file" id="pp" name="paper"><button type="button">Submit</button></form>'
+
+/** A paper whose instructions state no file format (one format line that names no typed field). */
+const PAPER_PLAIN_BODY =
+  '<section><h2>Instructions</h2><p>Write a reaction paper on the Unit 5 lecture: choose one good with inelastic demand and explain what a price rise does to spending on it.</p>' +
+  '<p>Cite at least two course readings.</p></section>' +
+  '<form><label for="rp">Upload your paper</label><input type="file" id="rp" name="paper"><button type="button">Submit</button></form>'
+
+/**
+ * Fixed helper replies of the two paper cases (`LlmCassette.byPurpose`): the requirement list, and
+ * the typed format its format lines state. Requirement ids are the app's own (R1… in list order).
+ */
+const PAPER_FORMAT_CASSETTE = {
+  version: 1,
+  entries: {},
+  byPurpose: {
+    requirements: JSON.stringify({
+      requirements: [
+        { id: 'a', text: 'Explain how a tariff on imported steel changes the domestic price', kind: 'content' },
+        { id: 'b', text: 'Recommend one trade policy for a small open economy', kind: 'content' },
+        { id: 'c', text: 'The paper must be 3-4 pages long', kind: 'format' },
+        { id: 'd', text: 'Double-space the paper in 12-point Times New Roman with 1-inch margins', kind: 'format' },
+        { id: 'e', text: 'Submit the paper as a PDF', kind: 'format' }
+      ]
+    }),
+    'stated-format': JSON.stringify({
+      stated: [
+        { requirementId: 'R3', field: 'pages', min: 3, max: 4 },
+        { requirementId: 'R4', field: 'line-spacing', min: 2, max: 2 },
+        { requirementId: 'R4', field: 'font-size', min: 12, max: 12, unit: 'pt' },
+        { requirementId: 'R4', field: 'font-family', text: 'Times New Roman' },
+        { requirementId: 'R4', field: 'margins', min: 1, max: 1, unit: 'in' },
+        { requirementId: 'R5', field: 'file-type', text: 'pdf' }
+      ]
+    })
+  }
+}
+const PAPER_PLAIN_CASSETTE = {
+  version: 1,
+  entries: {},
+  byPurpose: {
+    requirements: JSON.stringify({
+      requirements: [
+        { id: 'a', text: 'Choose one good with inelastic demand and explain what a price rise does to spending on it', kind: 'content' },
+        { id: 'b', text: 'Cite at least two course readings', kind: 'format' }
+      ]
+    }),
+    // The format call is made (the list has a format line) and finds nothing typed: today's layout
+    'stated-format': JSON.stringify({ stated: [] })
+  }
+}
 
 /**
  * Web-component page chrome: custom elements with declarative open shadow roots (nested), the way a
@@ -684,6 +752,15 @@ const socBoardFiles = (): Record<string, unknown> => ({
   'board.json': { url: SOC_BOARD_URL, title: 'Module 2 class board', html: SOC_BOARD_HTML, frames: [] }
 })
 
+/** ECON 210 course pages a paper's lookup may send besides the page itself (not noise). */
+const ECON_ACCEPTABLE: ExpectedSheet['acceptable'] = [
+  { id: 'syllabus', label: 'Syllabus', role: 'course-material', anchors: [], titlePattern: 'syllabus' },
+  { id: 'unit5', label: 'Unit 5 lecture', role: 'course-material', anchors: [], titlePattern: 'unit 5' },
+  { id: 'unit6', label: 'Unit 6 lecture', role: 'course-material', anchors: [], titlePattern: 'unit 6' },
+  { id: 'week9', label: 'Week 9 lecture', role: 'course-material', anchors: [], titlePattern: 'week 9' },
+  { id: 'rubric', label: 'Final Project Rubric', role: 'course-material', anchors: [], titlePattern: 'rubric' }
+]
+
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
 }
@@ -698,7 +775,9 @@ export function writeSyntheticSet(setRoot: string): string[] {
     assignments: [
       { id: 'disc61', title: 'Unit 6 Discussion: Market Failure', url: DISCUSSION_URL, itemType: 'Discussion', isDeliverable: false },
       { id: 'final', title: 'Final Project: Trade Policy Presentation and Paper', url: DELIVERABLE_URL, itemType: 'Assignment', isDeliverable: true },
-      { id: 'disc62', title: 'Unit 5 Discussion: Elasticity', url: DISCUSSION2_URL, itemType: 'Discussion', isDeliverable: false }
+      { id: 'disc62', title: 'Unit 5 Discussion: Elasticity', url: DISCUSSION2_URL, itemType: 'Discussion', isDeliverable: false },
+      { id: 'paper7', title: 'Policy Paper: Tariffs and Trade', url: PAPER_FORMAT_URL, itemType: 'Assignment', isDeliverable: true },
+      { id: 'paper8', title: 'Reaction Paper: Inelastic Demand', url: PAPER_PLAIN_URL, itemType: 'Assignment', isDeliverable: true }
     ]
   })
   const put = (url: string, title: string, html: string): void => {
@@ -726,6 +805,8 @@ export function writeSyntheticSet(setRoot: string): string[] {
   put(DISCUSSION_URL, 'Unit 6 Discussion: Market Failure', page('Unit 6 Discussion: Market Failure', DISCUSSION_BODY))
   put(DELIVERABLE_URL, 'Final Project: Trade Policy Presentation and Paper', page('Final Project: Trade Policy Presentation and Paper', DELIVERABLE_BODY))
   put(DISCUSSION2_URL, 'Unit 5 Discussion: Elasticity', page('Unit 5 Discussion: Elasticity', DISCUSSION2_BODY))
+  put(PAPER_FORMAT_URL, 'Policy Paper: Tariffs and Trade', page('Policy Paper: Tariffs and Trade', PAPER_FORMAT_BODY))
+  put(PAPER_PLAIN_URL, 'Reaction Paper: Inelastic Demand', page('Reaction Paper: Inelastic Demand', PAPER_PLAIN_BODY))
   // The click on "Start a new thread", as a live capture saves it (another run scope than the case's,
   // so the replay's fallback to any scope is exercised too)
   store.scope = 'ai:disc62'
@@ -1304,6 +1385,89 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: socBoardFiles()
+    },
+    {
+      c: {
+        id: 'syn-paper-stated-format',
+        title: 'Policy Paper: Tariffs and Trade',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'file-deliverable',
+        itemType: 'Assignment',
+        url: PAPER_FORMAT_URL,
+        pages: { kind: 'course-capture', dir: `eval-set/${COURSE_DIR}`, assignmentId: 'paper7', scope: 'rules:paper7' },
+        notes: 'Synthetic: a paper whose instructions state spacing, size, face, margins, 3-4 pages and a PDF hand-in.'
+      },
+      sheet: {
+        caseId: 'syn-paper-stated-format',
+        taskType: 'file-deliverable',
+        sources: [
+          {
+            id: 'page',
+            label: 'Policy paper page',
+            role: 'assignment-page',
+            anchors: ['how a tariff on imported steel changes the domestic price', 'recommend one trade policy for a small open economy']
+          }
+        ],
+        acceptable: ECON_ACCEPTABLE,
+        requirements: [
+          { id: 'pages', text: 'The paper is 3-4 pages long', anchors: ['3-4 pages long'] },
+          { id: 'layout', text: 'Double spaced, 12-point Times New Roman, 1-inch margins', anchors: ['12-point Times New Roman'] },
+          { id: 'pdf', text: 'Handed in as a PDF', anchors: ['Submit it as a PDF'], studentOnly: true }
+        ],
+        targets: [
+          {
+            kind: 'file',
+            id: 'paper',
+            format: 'docx',
+            description: 'Paper',
+            statedFormat: { lineSpacing: 2, fontSizePt: 12, fontFamily: ['Times New Roman'], marginsIn: 1, titlePage: false, convertTo: 'pdf' }
+          }
+        ],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'cassette.json': PAPER_FORMAT_CASSETTE }
+    },
+    {
+      c: {
+        id: 'syn-paper-no-format',
+        title: 'Reaction Paper: Inelastic Demand',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'file-deliverable',
+        itemType: 'Assignment',
+        url: PAPER_PLAIN_URL,
+        pages: { kind: 'course-capture', dir: `eval-set/${COURSE_DIR}`, assignmentId: 'paper8', scope: 'rules:paper8' },
+        notes: 'Synthetic: a paper whose instructions state no file format: the Word file keeps the default layout.'
+      },
+      sheet: {
+        caseId: 'syn-paper-no-format',
+        taskType: 'file-deliverable',
+        sources: [
+          {
+            id: 'page',
+            label: 'Reaction paper page',
+            role: 'assignment-page',
+            anchors: ['choose one good with inelastic demand', 'what a price rise does to spending on it']
+          }
+        ],
+        acceptable: ECON_ACCEPTABLE,
+        requirements: [{ id: 'readings', text: 'Cite at least two course readings', anchors: ['at least two course readings'] }],
+        targets: [
+          {
+            kind: 'file',
+            id: 'paper',
+            format: 'docx',
+            description: 'Paper',
+            // Today's layout: Georgia body and Calibri headings, 1-inch margins, no title page
+            statedFormat: { fontFamily: ['Georgia', 'Calibri'], marginsIn: 1, titlePage: false }
+          }
+        ],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'cassette.json': PAPER_PLAIN_CASSETTE }
     }
   ]
   // The course-first cases' saved courses (course snapshots live beside the cases, in "_" folders)

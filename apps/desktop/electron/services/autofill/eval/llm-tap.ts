@@ -9,10 +9,14 @@
  *     a cassette miss
  *   - any other purpose           → the neutral stand-in in every mode (not a miss)
  *
- * The record list defaults to `requirements` only: saved course captures are path-dependent, and a
- * recorded ranking/navigation answer would change which pages the lookup opens (orchestrator,
- * 2026-12-11). `material-reader` answers are replayed from the cassette when present even when not
- * listed (a missing one is then not a miss).
+ * The record list defaults to `requirements` and `stated-format`: saved course captures are
+ * path-dependent, and a recorded ranking/navigation answer would change which pages the lookup opens
+ * (orchestrator, 2026-12-11). `stated-format` is asked only with the requirement list's own format
+ * lines, so its request is fixed once the requirement reply is saved; with no saved reply it gets
+ * the neutral "nothing stated" (today's defaults) and counts as a miss. `material-reader` answers
+ * are replayed from the cassette when present even when not listed (a missing one is then not a
+ * miss). A cassette's `byPurpose` answers (the synthetic set only) stand in for any request of that
+ * purpose the hash entries do not hold.
  */
 import { createHash } from 'node:crypto'
 import { DOM_SYSTEM_INSTRUCTION } from '../dom-solver'
@@ -31,12 +35,13 @@ import {
   SYSTEM_INSTRUCTION as SCANNED_NOTES_SYSTEM
 } from '../portal/documents/scanned-document-reader'
 import { EXTRACTION_SYSTEM, JUDGE_SYSTEM as COVERAGE_JUDGE_SYSTEM } from '../portal/deliver/spec-coverage'
+import { STATED_FORMAT_SYSTEM } from '../portal/deliver/stated-format'
 import { SYSTEM_INSTRUCTION as VISION_SYSTEM } from '../vision'
 import { buildStandInResponse, type StandInPartDetail } from './stand-in'
 import type { EvalLlmMode, LlmCallPurpose, LlmCassette, RecordedLlmCall, StandInAnswer, StandInStyle } from './types'
 
 /** Purposes recorded (and replayed from the cassette) when the caller names none. */
-export const DEFAULT_RECORD_PURPOSES: LlmCallPurpose[] = ['requirements']
+export const DEFAULT_RECORD_PURPOSES: LlmCallPurpose[] = ['requirements', 'stated-format']
 /** Purposes whose cassette entry is used when present, even when not in the record list. */
 const CASSETTE_IF_PRESENT: LlmCallPurpose[] = ['material-reader']
 
@@ -50,6 +55,7 @@ const startsWith = (s: string, prefix: string): boolean => s.startsWith(prefix)
  *                   stages + refineDeliverableFromFeedback), vision.ts (screenshot fill, not on the
  *                   checklist item path)
  *   requirements    spec-coverage prepareSpecPlan (also via writing-coverage prepareWritingPlan)
+ *   stated-format   stated-format extractStatedFormat (via prepareSpecPlan, deliverables only)
  *   coverage-judge  spec-coverage checkSpecCoverage (also via writing-coverage checkWrittenPost)
  *   navigation      portal-autopilot decideUniversalTaskStep / decideDiscoveryTargets /
  *                   scoutPortalDashboard, ai-course-navigator, course-discovery decideExternalLaunchStep
@@ -68,6 +74,7 @@ export function classifyLlmCall(req: Pick<LlmJsonRequest, 'systemInstruction' | 
   if (startsWith(sys, 'You are the Academic Deliverable Builder inside AutoFill Desk')) return 'answer'
   if (sys === VISION_SYSTEM) return 'answer'
   if (sys === EXTRACTION_SYSTEM) return 'requirements'
+  if (sys === STATED_FORMAT_SYSTEM) return 'stated-format'
   if (sys === COVERAGE_JUDGE_SYSTEM) return 'coverage-judge'
   if (
     sys === TASK_STEP_SYSTEM_INSTRUCTION ||
@@ -160,7 +167,11 @@ export interface EvalTap {
 
 export function createEvalTap(opts: EvalTapOptions): EvalTap {
   const listed = new Set<LlmCallPurpose>((opts.recordPurposes?.length ? opts.recordPurposes : DEFAULT_RECORD_PURPOSES).filter((p) => p !== 'answer'))
-  const cassette: LlmCassette = { version: 1, entries: { ...(opts.cassette?.entries ?? {}) } }
+  const cassette: LlmCassette = {
+    version: 1,
+    entries: { ...(opts.cassette?.entries ?? {}) },
+    ...(opts.cassette?.byPurpose ? { byPurpose: { ...opts.cassette.byPurpose } } : {})
+  }
   const calls: RecordedLlmCall[] = []
   const standIns: StandInAnswer[] = []
   const details: StandInPartDetail[] = []
@@ -191,9 +202,14 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
       standIns.push({ seq: n, parts: s.parts.map(({ fieldKind: _k, optionLabel: _o, slot: _s, optionSlot: _os, ...p }) => p) })
       details.push(...s.parts)
     } else {
-      const entry = listed.has(purpose) || CASSETTE_IF_PRESENT.includes(purpose) ? cassette.entries[hash] : undefined
+      const usesCassette = listed.has(purpose) || CASSETTE_IF_PRESENT.includes(purpose)
+      const entry = usesCassette ? cassette.entries[hash] : undefined
+      const fixed = usesCassette ? cassette.byPurpose?.[purpose] : undefined
       if (entry) {
         text = entry.responseText
+        answeredBy = 'cassette'
+      } else if (fixed !== undefined) {
+        text = fixed
         answeredBy = 'cassette'
       } else if (listed.has(purpose) && opts.mode === 'record' && opts.live) {
         try {

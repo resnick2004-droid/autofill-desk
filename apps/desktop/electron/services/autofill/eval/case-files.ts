@@ -130,6 +130,34 @@ function checkMinAnchors(v: unknown, n: number, at: string, errors: string[]): v
   else if ((v as number) > n) errors.push(`${at}.minAnchors is more than the number of anchors (${n})`)
 }
 
+const STATED_FORMAT_KEYS = ['lineSpacing', 'fontSizePt', 'fontFamily', 'marginsIn', 'titlePage', 'convertTo']
+
+/** A file target's stated-format expectation (types.ts `ExpectedStatedFormat`). */
+function checkStatedFormat(v: unknown, format: unknown, at: string, errors: string[]): void {
+  if (!isObj(v)) {
+    errors.push(`${at} must be an object`)
+    return
+  }
+  const unknownKeys = Object.keys(v).filter((k) => !STATED_FORMAT_KEYS.includes(k))
+  if (unknownKeys.length) errors.push(`${at} has unknown field(s): ${unknownKeys.join(', ')} (one of ${STATED_FORMAT_KEYS.join(', ')}; lengths are not checked on stand-in files)`)
+  const positive = (key: string, lo: number, hi: number): void => {
+    const n = v[key]
+    if (n === undefined) return
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < lo || n > hi) errors.push(`${at}.${key} must be a number from ${lo} to ${hi}`)
+  }
+  positive('lineSpacing', 1, 3)
+  positive('fontSizePt', 6, 32)
+  positive('marginsIn', 0.25, 3)
+  if (v.fontFamily !== undefined && (!isStrArr(v.fontFamily) || v.fontFamily.length === 0)) errors.push(`${at}.fontFamily must be a non-empty list of names`)
+  checkBool(v.titlePage, `${at}.titlePage`, errors)
+  if (v.convertTo !== undefined) {
+    if (!isStr(v.convertTo)) errors.push(`${at}.convertTo must be a file type`)
+    else if (v.convertTo === format) errors.push(`${at}.convertTo is the target's own format`)
+  }
+  const layout = ['lineSpacing', 'fontSizePt', 'fontFamily', 'marginsIn', 'titlePage'].some((k) => v[k] !== undefined)
+  if (layout && format !== 'docx') errors.push(`${at}: layout fields are checked on .docx targets only`)
+}
+
 function checkId(id: unknown, at: string, errors: string[], ids: Map<string, string>): void {
   if (!isStr(id)) {
     errors.push(`${at}.id is required`)
@@ -250,6 +278,7 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
       } else if (t.kind === 'file') {
         if (!FILE_FORMATS.includes(t.format as (typeof FILE_FORMATS)[number])) errors.push(`${at}.format must be one of: ${FILE_FORMATS.join(', ')}`)
         checkOptStr(t.description, `${at}.description`, errors)
+        if (t.statedFormat !== undefined) checkStatedFormat(t.statedFormat, t.format, `${at}.statedFormat`, errors)
       } else {
         errors.push(`${at}.kind must be "page-fields" or "file"`)
       }

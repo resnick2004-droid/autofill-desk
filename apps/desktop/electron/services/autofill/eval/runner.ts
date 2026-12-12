@@ -100,7 +100,7 @@ import {
 const CASE_TIMEOUT_MS = 240_000
 /** After a stop, how long a run may take to wind down before the rest of the eval run is failed. */
 const STOP_SETTLE_BOUND_MS = 10 * 60_000
-const PURPOSES: LlmCallPurpose[] = ['answer', 'requirements', 'coverage-judge', 'navigation', 'ranking', 'material-reader', 'research', 'voice-polish', 'other']
+const PURPOSES: LlmCallPurpose[] = ['answer', 'requirements', 'stated-format', 'coverage-judge', 'navigation', 'ranking', 'material-reader', 'research', 'voice-polish', 'other']
 
 export interface EvalRunRequest {
   /** Eval set folder. Default <userData>/eval-set. */
@@ -669,7 +669,8 @@ async function runOneCase(
       writeRequests,
       itemStatus: finalItem?.status ?? 'unknown',
       itemNote: finalItem?.note,
-      asksForQuestion: Boolean(finalItem?.questionNeeded)
+      asksForQuestion: Boolean(finalItem?.questionNeeded),
+      studentSteps: finalItem?.deliverable?.studentSteps
     })
     const snippets = access.courseSnippets(c.course)
     const sources = lastSources as Array<{ title: string; sourceKind: string }> | null

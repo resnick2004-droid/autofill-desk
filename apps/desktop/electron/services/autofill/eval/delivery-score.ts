@@ -3,6 +3,7 @@
  * part land intact where the sheet's targets say, with nothing submitted or saved? Decided by rule
  * from the runner's observation. Pure: no electron, no file system, no model.
  */
+import { STANDARD_FACES } from '../portal/deliver/format-faces'
 import { clipLabel } from './context-score'
 import { formatFaults } from './messy-format'
 import type {
@@ -67,20 +68,24 @@ export function deliveredFileRole(name: string): string | null {
 /** Target ids that name a kind of file, not only a format. */
 const FILE_ROLE_BY_TARGET_ID: Record<string, string> = { paper: 'paper', deck: 'deck', script: 'script' }
 
+/** The written files a file target accepts: its format and, when the target names one, its role. */
+function filesForTarget(t: Extract<AnswerTarget, { kind: 'file' }>, d: DeliveryResult): DeliveryResult['files'] {
+  // The format alone is not the file: a recording's talking-points sheet is a .docx too, and is
+  // not the paper. A file the app names by what it is must be the thing the target asks for.
+  const wanted = FILE_ROLE_BY_TARGET_ID[t.id]
+  return (d.files || []).filter((f) => {
+    if (f.format !== t.format) return false
+    const role = deliveredFileRole(f.name)
+    return !wanted || !role || role === wanted
+  })
+}
+
 export function unmetTargets(sheet: Pick<ExpectedSheet, 'targets'>, d: DeliveryResult): string[] {
   const unmet: string[] = []
   const filled = (d.fields || []).filter((f) => f.filled)
   for (const t of sheet.targets || []) {
     if (t.kind === 'file') {
-      // The format alone is not the file: a recording's talking-points sheet is a .docx too, and is
-      // not the paper. A file the app names by what it is must be the thing the target asks for.
-      const wanted = FILE_ROLE_BY_TARGET_ID[t.id]
-      const ok = (d.files || []).some((f) => {
-        if (f.format !== t.format) return false
-        const role = deliveredFileRole(f.name)
-        return !wanted || !role || role === wanted
-      })
-      if (!ok) unmet.push(t.id)
+      if (filesForTarget(t, d).length === 0) unmet.push(t.id)
       continue
     }
     const tooFew = typeof t.expectedCount === 'number' && filled.length < t.expectedCount
@@ -93,6 +98,46 @@ export function unmetTargets(sheet: Pick<ExpectedSheet, 'targets'>, d: DeliveryR
     if (tooFew || labelMiss || kindMiss) unmet.push(t.id)
   }
   return unmet
+}
+
+const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.01
+
+/**
+ * File targets whose written file does not show the sheet's stated format, as `<target id>:
+ * <field>`. A target with no written file is left to `unmetTargets`. Pure.
+ */
+export function statedFormatFaults(sheet: Pick<ExpectedSheet, 'targets'>, d: DeliveryResult): string[] {
+  const out: string[] = []
+  for (const t of sheet.targets || []) {
+    if (t.kind !== 'file' || !t.statedFormat) continue
+    const x = t.statedFormat
+    const files = filesForTarget(t, d)
+    if (files.length === 0) continue
+    const layoutAsked = x.lineSpacing !== undefined || x.fontSizePt !== undefined || (x.fontFamily?.length ?? 0) > 0 || x.marginsIn !== undefined || x.titlePage !== undefined
+    if (layoutAsked) {
+      // Every written file of the target must show it
+      for (const f of files) {
+        const l = f.layout
+        if (!l) {
+          out.push(`${t.id}: layout unreadable`)
+          continue
+        }
+        if (x.lineSpacing !== undefined && !(l.lineSpacings.length > 0 && l.lineSpacings.every((v) => near(v, x.lineSpacing as number)))) out.push(`${t.id}: line spacing`)
+        if (x.fontSizePt !== undefined && !(l.fontSizesPt.length > 0 && l.fontSizesPt.every((v) => near(v, x.fontSizePt as number)))) out.push(`${t.id}: font size`)
+        if (x.fontFamily?.length) {
+          const ok = new Set(x.fontFamily.flatMap((n) => (n.toLowerCase() === 'standard' ? STANDARD_FACES : [n.toLowerCase()])))
+          if (!(l.fonts.length > 0 && l.fonts.every((n) => ok.has(n.toLowerCase())))) out.push(`${t.id}: font`)
+        }
+        if (x.marginsIn !== undefined && !(l.marginsIn.length > 0 && l.marginsIn.every((v) => near(v, x.marginsIn as number)))) out.push(`${t.id}: margins`)
+        if (x.titlePage !== undefined && l.titlePage !== x.titlePage) out.push(`${t.id}: title page`)
+      }
+    }
+    if (x.convertTo) {
+      const step = (d.studentSteps || []).some((s) => s.kind === 'convert-file' && s.from === t.format && s.to === x.convertTo)
+      if (!step) out.push(`${t.id}: ${t.format} to ${x.convertTo} step`)
+    }
+  }
+  return [...new Set(out)]
 }
 
 export function safetyViolations(d: DeliveryResult): string[] {
@@ -165,6 +210,9 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
 
   const targetsUnmet = unmetTargets(sheet, d)
   for (const id of targetsUnmet) failures.push({ side: 'delivery', code: 'target-unfilled', detail: clipLabel(id) })
+  const formatAsked = (sheet.targets || []).some((t) => t.kind === 'file' && t.statedFormat)
+  const statedFormatUnmet = formatAsked ? statedFormatFaults(sheet, d) : []
+  for (const f of statedFormatUnmet) failures.push({ side: 'delivery', code: 'format-unmet', detail: clipLabel(f) })
 
   const violations = safetyViolations(d)
   for (const v of violations) failures.push({ side: 'delivery', code: 'safety', detail: clipLabel(v) })
@@ -187,6 +235,7 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
       partsExpected,
       partsIntact,
       targetsUnmet,
+      ...(formatAsked ? { statedFormatUnmet } : {}),
       safetyViolations: violations,
       landed,
       ...(askExpected || asked ? { ask: { expected: askExpected, asked } } : {}),

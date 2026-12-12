@@ -338,6 +338,7 @@ const NEUTRAL_REASON = 'eval neutral stand-in'
 /**
  * The neutral answer per helper purpose — what keeps the caller on its ordinary path:
  *   requirements    → an empty requirement list (the caller treats it as "no checkable requirements")
+ *   stated-format   → nothing stated (the file keeps today's layout)
  *   coverage-judge  → every listed requirement "covered" (no repair loop runs on stand-in text)
  *   navigation      → "done" / "stop" (no click, no open)
  *   ranking         → no picks and no verdict (the caller keeps its rule order)
@@ -350,6 +351,8 @@ export function neutralResponseText(req: Pick<LlmJsonRequest, 'promptText'>, pur
   switch (purpose) {
     case 'requirements':
       return JSON.stringify({ requirements: [] })
+    case 'stated-format':
+      return JSON.stringify({ stated: [] })
     case 'coverage-judge': {
       const block = /<requirements>\n([\s\S]*?)\n<\/requirements>/.exec(req.promptText)?.[1] || ''
       const ids = [...block.matchAll(/^(R\d+)\./gm)].map((m) => m[1])
