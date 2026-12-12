@@ -77,6 +77,43 @@ function portalSession() {
   return ses
 }
 
+/**
+ * A portal's sign-in usually lives in SESSION cookies (no expiry): a browser drops them when it
+ * closes, which is why a student's own Chrome keeps them only while it stays open or restores its
+ * tabs. An app-owned profile has to do the same on purpose, or the student signs in again at every
+ * start. This gives each session cookie an expiry (two weeks) so the profile keeps it; the portal's
+ * own idle time-out still ends the session on its side. No password is ever stored.
+ */
+let keptSessionCookies = 0
+async function keepSessionCookies() {
+  const ses = portalSession()
+  const until = Math.floor(Date.now() / 1000) + 14 * 86400
+  let n = 0
+  for (const c of await ses.cookies.get({})) {
+    if (!c.session) continue
+    const host = String(c.domain || '').replace(/^\./, '')
+    try {
+      await ses.cookies.set({
+        url: `${c.secure ? 'https' : 'http'}://${host}${c.path || '/'}`,
+        name: c.name,
+        value: c.value,
+        ...(c.hostOnly ? {} : { domain: c.domain }),
+        path: c.path,
+        secure: c.secure,
+        httpOnly: c.httpOnly,
+        sameSite: c.sameSite,
+        expirationDate: until
+      })
+      n++
+    } catch {
+      /* a cookie the store refuses is left as it was */
+    }
+  }
+  keptSessionCookies += n
+  await ses.cookies.flushStore().catch(() => {})
+  return n
+}
+
 function track(win) {
   const n = nextWin++
   wins.set(n, win)
@@ -165,6 +202,18 @@ const COUNT_SCRIPT = `(function(){
   })
 })()`
 
+// Counts, control kinds and notice words of one frame. The only text returned is the first 60
+// characters, digits masked.
+const FRAME_SCRIPT = `(function(){
+  var d=document, t=(d.body&&d.body.innerText||'').replace(/\\s+/g,' ').trim();
+  var kinds={}; var ins=d.querySelectorAll('input,textarea,select,button');
+  for(var i=0;i<ins.length;i++){var k=(ins[i].tagName.toLowerCase()==='input'?('input:'+(ins[i].type||'text')):ins[i].tagName.toLowerCase());kinds[k]=(kinds[k]||0)+1}
+  var words=['cookie','cookies','new window','new tab','pop-up','popup','blocked','browser','supported','launch','continue','sign in','log in','error','loading','redirect','open','click here','enable','third-party','session','expired','javascript'];
+  var low=t.toLowerCase(), seen=[]; for(var j=0;j<words.length;j++){if(low.indexOf(words[j])>=0)seen.push(words[j])}
+  var forms=d.querySelectorAll('form'), fa=[]; for(var f=0;f<forms.length;f++){var a='';try{a=new URL(forms[f].action,location.href);a=a.host+a.pathname}catch(e){a=''}fa.push({action:String(a).slice(0,70),method:(forms[f].method||'get'),target:forms[f].target||''})}
+  return JSON.stringify({textChars:t.length, first60:t.slice(0,60).replace(/[0-9]/g,'#'), noticeWords:seen, controls:kinds, forms:fa, title:(d.title||'').slice(0,40), ready:d.readyState})
+})()`
+
 async function probe(win) {
   const wc = win.webContents
   const out = { place: place(wc.getURL()), loading: wc.isLoading() }
@@ -211,8 +260,7 @@ async function probe(win) {
     out.accessibility = { error: String(e && e.message).slice(0, 80) }
   }
   try {
-    const u = new URL(wc.getURL())
-    out.cookiesForSite = (await portalSession().cookies.get({ domain: u.hostname.split('.').slice(-2).join('.') })).length
+    out.cookiesForSite = (await portalSession().cookies.get({ url: wc.getURL() })).length
   } catch {
     out.cookiesForSite = 0
   }
@@ -241,7 +289,7 @@ function startControl() {
     const win = wins.get(Number(u.searchParams.get('win') || [...wins.keys()][0]))
     try {
       if (u.pathname === '/state') {
-        return send(200, { profile: 'app-owned (persist:portal)', userAgent: uaKind(), windows: [...wins].map(([n, w]) => ({ win: n, place: place(w.webContents.getURL()), loading: w.webContents.isLoading() })), downloads })
+        return send(200, { profile: 'app-owned (persist:portal)', userAgent: uaKind(), sessionCookiesKept: keptSessionCookies, windows: [...wins].map(([n, w]) => ({ win: n, place: place(w.webContents.getURL()), loading: w.webContents.isLoading() })), downloads })
       }
       if (u.pathname === '/goto') {
         if (!win) return send(404, { error: 'no such window' })
@@ -256,6 +304,23 @@ function startControl() {
       if (u.pathname === '/probe') {
         if (!win) return send(404, { error: 'no such window' })
         return send(200, await probe(win))
+      }
+      if (u.pathname === '/frames') {
+        // What each frame is, without its text: host + path, counts, which kinds of control it holds,
+        // which plain words of a short system notice it shows (never more than 60 characters of text).
+        if (!win) return send(404, { error: 'no such window' })
+        const wc = win.webContents
+        const out = []
+        for (const f of wc.mainFrame.framesInSubtree) {
+          let info = null
+          try {
+            info = JSON.parse(await f.executeJavaScript(FRAME_SCRIPT, true))
+          } catch {
+            info = null
+          }
+          out.push({ top: f === wc.mainFrame, place: place(f.url), readable: Boolean(info), ...(info || {}) })
+        }
+        return send(200, out)
       }
       if (u.pathname === '/quit') {
         send(200, { ok: true })
@@ -324,9 +389,14 @@ async function selfTest() {
       res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `spike_session=kept; Max-Age=86400; Path=/` })
       res.end('<p>cookie set</p>')
     },
+    '/setsession': (_q, res) => {
+      res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `spike_signin=1; Path=/; HttpOnly` })
+      res.end('<p>session cookie set (no expiry)</p>')
+    },
     '/hascookie': (req, res) => {
       res.writeHead(200, { 'content-type': 'text/html' })
-      res.end(`<p id="c">${/spike_session=kept/.test(req.headers.cookie || '') ? 'yes' : 'no'}</p>`)
+      const c = req.headers.cookie || ''
+      res.end(`<p id="c">${/spike_session=kept/.test(c) ? 'yes' : 'no'}</p><p id="s">${/spike_signin=1/.test(c) ? 'yes' : 'no'}</p>`)
     }
   })
   // Another origin (localhost vs 127.0.0.1 are different sites to the browser): an outside tool in a frame
@@ -434,9 +504,14 @@ async function selfTest() {
   if (flag('--after-restart')) {
     await go('/hascookie')
     const has = await wc.executeJavaScript(`document.getElementById('c').textContent`, true).catch(() => '')
-    check('sign-in cookie kept across a restart', has === 'yes', String(has))
+    check('a cookie with an expiry is kept across a restart', has === 'yes', String(has))
+    const hasSession = await wc.executeJavaScript(`document.getElementById('s').textContent`, true).catch(() => '')
+    const want = flag('--kept') ? 'yes' : 'no'
+    check(flag('--kept') ? 'a session-only sign-in cookie is kept once the app keeps it' : 'a session-only sign-in cookie is lost on restart by default', hasSession === want, String(hasSession))
   } else {
     await go('/setcookie')
+    await go('/setsession')
+    if (flag('--keep')) await keepSessionCookies()
     await portalSession().cookies.flushStore()
     check('cookie set for the restart check', true, 'run again with --selftest --after-restart')
   }
@@ -464,5 +539,17 @@ app.whenReady().then(() => {
   }
   openWindow(url, true)
   startControl()
+  if (!flag('--no-keep-session')) {
+    setInterval(() => void keepSessionCookies().catch(() => {}), 20_000)
+    let leaving = false
+    app.on('before-quit', (e) => {
+      if (leaving) return
+      leaving = true
+      e.preventDefault()
+      void keepSessionCookies()
+        .catch(() => {})
+        .then(() => app.quit())
+    })
+  }
   console.log(`portal browser open (app-owned profile). control: http://127.0.0.1:${CONTROL_PORT}/state`)
 })
