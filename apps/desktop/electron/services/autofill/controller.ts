@@ -1929,6 +1929,7 @@ export class AutoFillController {
       const tab = appStart ? appStart.tab : await detectActiveBrowserTab()
       if (!tab) return { ok: false, error: 'no browser tab to read through' }
       const now = Date.now()
+      const evidence: Record<string, Record<string, number>> = {}
       const detail: Array<{
         course: string
         source: string
@@ -1944,7 +1945,20 @@ export class AutoFillController {
           detail.push({ course: c.name, source: 'none', nodes: 0, activities: 0, served: false, items: [] })
           continue
         }
-        const due = await readClassDue(source, { name: c.name, courseUrl: c.courseUrl }, this.courseDueContext(tab, c.courseUrl, ctl.signal), now)
+        const dueCtx = this.courseDueContext(tab, c.courseUrl, ctl.signal)
+        const due = await readClassDue(source, { name: c.name, courseUrl: c.courseUrl }, dueCtx, now)
+        // The states compared with a second record of the student, where the portal keeps one
+        const second = due.read.items && source.dueEvidence ? await source.dueEvidence({ name: c.name, courseUrl: c.courseUrl }, dueCtx, due.read.items).catch(() => null) : null
+        if (second && due.read.items) {
+          const has = new Set(second.withResult)
+          const tally: Record<string, number> = {}
+          for (const i of due.read.items.filter((x) => second.known.includes(x.id))) {
+            const k = `${courseDueState(i)} · ${has.has(i.id) ? 'has a result' : 'no result'}`
+            tally[k] = (tally[k] ?? 0) + 1
+          }
+          evidence[c.name] = tally
+          this.log('info', `[Bench] ${c.name}: states against the student's own results — ${Object.entries(tally).map(([k, n]) => `${k}: ${n}`).join(' | ') || 'nothing to compare'}`)
+        }
         detail.push({
           course: c.name,
           source: due.read.items ? source.id : `${source.id}: not read`,
@@ -1966,7 +1980,7 @@ export class AutoFillController {
       const outDir = join(app.getPath('userData'), 'benchmark', 'course-first-live')
       const out = join(outDir, 'due-list.json')
       mkdirSync(outDir, { recursive: true, mode: 0o700 })
-      writeFileSync(out, JSON.stringify({ at: new Date(now).toISOString(), courses: detail }, null, 1), { mode: 0o600 })
+      writeFileSync(out, JSON.stringify({ at: new Date(now).toISOString(), courses: detail, evidence }, null, 1), { mode: 0o600 })
       const count = (items: (typeof detail)[number]['items'], state: string): number => items.filter((i) => i.state === state).length
       return {
         ok: true,

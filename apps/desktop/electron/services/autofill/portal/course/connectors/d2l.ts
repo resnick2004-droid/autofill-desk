@@ -1134,6 +1134,39 @@ export function applyD2lScheduledItems(
   return { items: out, joined, unmatched }
 }
 
+/**
+ * A second record of the student, for checks only (`CourseSource.dueEvidence`): the student's own
+ * grade entries, joined to quizzes and upload folders by their grade item.
+ *   GET …/quizzes/ (+ `Next` pages), …/dropbox/folders/, …/grades/values/myGradeValues/
+ */
+async function dueEvidence(
+  course: { name: string; courseUrl: string },
+  ctx: CourseSourceContext,
+  items: CourseDueItem[]
+): Promise<{ known: string[]; withResult: string[] } | null> {
+  const where = d2lCourseFromUrl(course.courseUrl)
+  if (!where || ctx.signal.aborted) return null
+  const r = makeReader(ctx)
+  try {
+    const version = await discoverVersion(where.origin, r)
+    const base = apiBase(where.origin, version, where.ou)
+    const [quizzes, folders, grades] = await Promise.all([
+      readObjectPages<{ QuizId?: number | string; GradeItemId?: number | string | null }>(`${base}/quizzes/`, 'quizzes', where.origin, r),
+      readList<{ Id?: number | string; GradeItemId?: number | string | null }>(`${base}/dropbox/folders/`, 'upload folders', r, asArray),
+      readList<{ GradeObjectIdentifier?: number | string }>(`${base}/grades/values/myGradeValues/`, 'own grade entries', r, asArray)
+    ])
+    if (ctx.signal.aborted) return null
+    const graded = new Set(grades.map((g) => idOf(g?.GradeObjectIdentifier)).filter(Boolean))
+    const gradeItemOf = new Map<string, string>()
+    for (const q of quizzes ?? []) if (idOf(q?.QuizId) && idOf(q?.GradeItemId)) gradeItemOf.set(`quiz:${idOf(q.QuizId)}`, idOf(q.GradeItemId))
+    for (const f of folders) if (idOf(f?.Id) && idOf(f?.GradeItemId)) gradeItemOf.set(`assignment:${idOf(f.Id)}`, idOf(f.GradeItemId))
+    const known = items.filter((i) => gradeItemOf.has(i.id)).map((i) => i.id)
+    return { known, withResult: known.filter((id) => graded.has(gradeItemOf.get(id) || '')) }
+  } catch {
+    return null
+  }
+}
+
 async function listDue(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, given?: CourseTree): Promise<CourseDueItem[] | null> {
   const where = d2lCourseFromUrl(given?.courseUrl || course.courseUrl)
   if (!where || ctx.signal.aborted) return null
@@ -1160,5 +1193,6 @@ export const d2lCourseSource: CourseSource = {
   canServe: (courseUrl: string) => d2lCourseFromUrl(courseUrl) !== null,
   listCourse,
   readItem,
-  listDue
+  listDue,
+  dueEvidence
 }

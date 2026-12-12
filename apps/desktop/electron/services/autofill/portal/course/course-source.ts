@@ -253,6 +253,18 @@ export interface CourseSource {
    * one (no second read). null when the course could not be read. GET only, like everything here.
    */
   listDue?(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, tree?: CourseTree): Promise<CourseDueItem[] | null>
+  /**
+   * Optional, for checks only (never the checklist): a second, independent record the portal keeps
+   * of the student, to compare `listDue`'s states with — which of these items it can speak for
+   * (`known`) and which of those carry a result of the student's own (`withResult`: a grade entry).
+   * A result is not proof of work handed in (an instructor can enter one for missed work), so it
+   * never decides what is listed. null when it cannot be read. GET only.
+   */
+  dueEvidence?(
+    course: { name: string; courseUrl: string },
+    ctx: CourseSourceContext,
+    items: CourseDueItem[]
+  ): Promise<{ known: string[]; withResult: string[] } | null>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
