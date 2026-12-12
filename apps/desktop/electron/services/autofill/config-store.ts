@@ -14,6 +14,7 @@ import {
   type AutoFillOverlayPosition,
   type AutoFillSpeed,
   type AutoFillTheme,
+  type BrowserTransport,
   type KeybindActionId,
   type KeybindMap,
   type PortalSource,
@@ -68,6 +69,7 @@ const VALID_ACCENTS: ReadonlySet<string> = new Set<AutoFillAccent>([
   'rose',
   'amber'
 ])
+const VALID_BROWSER_TRANSPORTS: ReadonlySet<string> = new Set<BrowserTransport>(['student-browser', 'app-browser'])
 const VALID_OVERLAY_POS: ReadonlySet<string> = new Set<AutoFillOverlayPosition>([
   'bottom-center',
   'top-right',
@@ -104,6 +106,8 @@ interface AutoFillConfigFile {
   portalHomeUrl: string
   hideWindowWhileFilling: boolean
   listenerEnabled: boolean
+  /** Browser driven when no tab is named (browser/transport.ts). Default the student's own browser. */
+  browserTransport: BrowserTransport
 }
 
 export interface AutoFillSettings {
@@ -127,6 +131,7 @@ export interface AutoFillSettings {
   portalHomeUrl: string
   hideWindowWhileFilling: boolean
   listenerEnabled: boolean
+  browserTransport: BrowserTransport
 }
 
 const DEFAULTS: AutoFillConfigFile = {
@@ -150,7 +155,8 @@ const DEFAULTS: AutoFillConfigFile = {
   portalSources: [],
   portalHomeUrl: '',
   hideWindowWhileFilling: true,
-  listenerEnabled: false
+  listenerEnabled: false,
+  browserTransport: 'student-browser'
 }
 
 export class AutoFillConfigStore {
@@ -278,7 +284,11 @@ export class AutoFillConfigStore {
           ? parsed.hideWindowWhileFilling
           : DEFAULTS.hideWindowWhileFilling,
       listenerEnabled:
-        typeof parsed.listenerEnabled === 'boolean' ? parsed.listenerEnabled : DEFAULTS.listenerEnabled
+        typeof parsed.listenerEnabled === 'boolean' ? parsed.listenerEnabled : DEFAULTS.listenerEnabled,
+      browserTransport:
+        typeof parsed.browserTransport === 'string' && VALID_BROWSER_TRANSPORTS.has(parsed.browserTransport)
+          ? (parsed.browserTransport as BrowserTransport)
+          : DEFAULTS.browserTransport
     }
     return this.data
   }
@@ -317,7 +327,8 @@ export class AutoFillConfigStore {
       portalSources,
       portalHomeUrl,
       hideWindowWhileFilling,
-      listenerEnabled
+      listenerEnabled,
+      browserTransport
     } = this.load()
     return {
       profile,
@@ -339,7 +350,8 @@ export class AutoFillConfigStore {
       portalSources: portalSources.map((s) => ({ ...s })),
       portalHomeUrl,
       hideWindowWhileFilling,
-      listenerEnabled
+      listenerEnabled,
+      browserTransport
     }
   }
 
@@ -360,6 +372,9 @@ export class AutoFillConfigStore {
       } else {
         delete nextPatch.portalHomeUrl
       }
+    }
+    if ('browserTransport' in nextPatch && !VALID_BROWSER_TRANSPORTS.has(String(nextPatch.browserTransport))) {
+      delete nextPatch.browserTransport
     }
     if (nextPatch.keybinds) {
       nextPatch.keybinds = { ...current.keybinds, ...nextPatch.keybinds }

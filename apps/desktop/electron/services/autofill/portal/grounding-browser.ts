@@ -14,7 +14,7 @@ import {
   executeInLockedTab,
   navigateBrowserTabAndWait,
   openNewBrowserTab
-} from '../browser/transport-applescript'
+} from '../browser/transport'
 import type { BrowserTabTarget } from '../browser/types'
 import { fetchPublicDocument, type BrowserAttachmentFetchResult } from './document-extractor'
 

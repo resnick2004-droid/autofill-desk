@@ -9,7 +9,7 @@ import {
   captureExternalPortalScout,
   executeInLockedTab,
   openNewBrowserTab
-} from '../browser/transport-applescript'
+} from '../browser/transport'
 import type { BrowserTabTarget, DomPageSnapshot, EmbeddedFrameScan } from '../browser/types'
 import {
   buildEmbeddedFrameScanScript,

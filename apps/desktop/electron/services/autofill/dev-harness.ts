@@ -4,7 +4,9 @@ import { dirname } from 'path'
 import { app } from 'electron'
 import type { PortalCompletionMode } from '@copilot/shared'
 import type { HudWindowManager } from '../window'
+import { openPortalSignInWindow } from './browser/transport'
 import type { AutoFillController } from './controller'
+import { redactUrlForTrace } from './flight-recorder'
 import { getEvalStatus, startEvalRun, type EvalRunRequest } from './eval/runner'
 import { evalIsolationProblem } from './eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from './mock-browser'
@@ -136,6 +138,32 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
 
       if (req.method === 'GET' && urlPath === '/student/browser/info') {
         return sendJson(200, { ok: true, target: mockBrowser.getTarget() })
+      }
+
+      // Browser transport (roadmap A4): which browser target-less calls drive — read or set
+      if (urlPath === '/browser/transport' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'POST') {
+          const payload = await readJsonBody<{ transport?: string }>(req)
+          if (payload.transport !== 'student-browser' && payload.transport !== 'app-browser') {
+            return sendJson(400, { ok: false, error: 'transport must be "student-browser" or "app-browser"' })
+          }
+          autofill.setBrowserTransport(payload.transport)
+        }
+        return sendJson(200, { ok: true, transport: autofill.getBrowserTransport() })
+      }
+
+      // The app browser's visible sign-in window (the student signs in by hand; nothing is typed)
+      if (req.method === 'POST' && urlPath === '/browser/sign-in') {
+        const payload = await readJsonBody<{ url?: string }>(req)
+        if (!payload.url || !/^https:\/\//i.test(payload.url)) {
+          return sendJson(400, { ok: false, error: 'An https url is required' })
+        }
+        const tab = openPortalSignInWindow(payload.url)
+        if (!tab) return sendJson(400, { ok: false, error: 'The sign-in window could not be opened' })
+        return sendJson(200, {
+          ok: true,
+          tab: { appName: tab.appName, engine: tab.engine, windowId: tab.windowId, tabId: tab.tabId, url: redactUrlForTrace(tab.url) }
+        })
       }
 
       if (req.method === 'POST' && urlPath === '/student/ui') {

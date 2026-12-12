@@ -9,6 +9,7 @@
     "start": "electron-vite preview",
     "build": "npm run typecheck && electron-vite build",
     "read:doc": "npx esbuild scripts/read-document.ts --bundle --platform=node --external:electron --log-level=warning --outfile=out/read-document.cjs && ELECTRON_RUN_AS_NODE=1 ../../node_modules/.bin/electron out/read-document.cjs",
+    "test:transport": "npx esbuild scripts/transport-selftest/selftest.ts --bundle --platform=node --external:electron --log-level=warning --outfile=out/transport-selftest.cjs && node scripts/transport-selftest/run.cjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",

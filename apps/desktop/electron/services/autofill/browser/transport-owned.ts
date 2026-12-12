@@ -1,0 +1,988 @@
+/**
+ * The app's own browser (roadmap A4; decision 2026-12-12 "Transport spike result"): Electron windows
+ * on one persistent session (`persist:portal`), driven directly instead of through AppleScript.
+ * The same thirteen operations as browser/transport-applescript.ts with the same return contracts;
+ * browser/transport.ts routes a target with `engine: 'app'` here.
+ *
+ *  - Identity: a tab is a window. `appName: 'AutoFill Desk'`, `engine: 'app'`, `windowId` = the
+ *    BrowserWindow id, `tabId` = its webContents id. All the app's windows count as one browser
+ *    window when tabs are listed.
+ *  - Windows are never shown, except the sign-in window (`openPortalSignInWindow`), a tab put in
+ *    front on purpose, and a page's own new window when its opener is shown. The student signs in by
+ *    hand; the app never types, reads or stores a password. The browser keeps its own identity (the
+ *    user agent is not rewritten).
+ *  - A page's new window (a link with a target, a tool launch that opens an EMPTY named window and
+ *    then sends its form into it) becomes a new tab in the same session. http(s) and an empty start
+ *    are allowed, every other scheme is refused (`decideWindowOpen`).
+ *  - Session-only sign-in cookies get a two-week expiry and are written out on a timer and on quit
+ *    (`keepSessionCookies`), so the sign-in survives a restart; the portal's own idle time-out still
+ *    ends the session on its side.
+ *  - Page pop-ups (alert, confirm, prompt, leave-page) arrive as debugger events. They are REPORTED
+ *    through browser/page-dialog.ts (the tab is marked frozen, calls to it fail fast with
+ *    PageDialogBlockedError) and NEVER answered here. Other windows keep working meanwhile.
+ *  - Never navigate away from text the app filled and the student hasn't sent (same rule as the
+ *    AppleScript transport: a new tab instead, or skip).
+ *  - Offline eval runs never drive it (`isEvalMode()`, same guard as AppleScript).
+ *  - `electron` is required lazily, behind a small injected host (`setOwnedBrowserHost`), so modules
+ *    that import the routing layer load under plain node and tests can use fakes.
+ */
+import type {
+  BrowserWindow,
+  BrowserWindowConstructorOptions,
+  DownloadItem,
+  Session,
+  WebContents
+} from 'electron'
+import { existsSync, mkdirSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
+import { isEvalMode } from '../eval/eval-mode'
+import { redactUrlForTrace } from '../flight-recorder'
+import {
+  buildClickNavElementScript,
+  buildPortalScoutScript,
+  buildUniversalActionMapScript
+} from '../portal/page-scripts'
+import type { PortalScoutSnapshot, UniversalActionMap } from '../portal/types'
+import {
+  buildUnsavedAppWorkScript,
+  classifyFrozenTab,
+  clearFrozenTab,
+  frozenTabTitle,
+  isScriptTimeout,
+  markTabFrozen,
+  notifyUnsavedWorkProtected,
+  PageDialogBlockedError,
+  tabKey,
+  UnsavedAppWorkError
+} from './page-dialog'
+import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
+import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
+
+export const APP_BROWSER_NAME = 'AutoFill Desk'
+export const APP_BROWSER_ENGINE: BrowserEngine = 'app'
+export const PORTAL_PARTITION = 'persist:portal'
+
+/** Same as the AppleScript transport's script timeout (browser/transport-applescript.ts). */
+const SCRIPT_TIMEOUT_MS = 15_000
+const SESSION_COOKIE_KEEP_SECONDS = 14 * 86_400
+const EVAL_BLOCKED = 'The app browser is disabled during an offline eval run'
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Host: the Electron surface, injected (tests use a fake)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface OwnedBrowserHost {
+  /** The persistent portal session (`persist:portal`). */
+  portalSession(): Session
+  createWindow(options: BrowserWindowConstructorOptions): BrowserWindow
+  /** Registers a handler for the app's `before-quit`. */
+  onBeforeQuit(handler: (event: { preventDefault(): void }) => void): void
+  quit(): void
+  /** Where a file the page downloads is saved (a browser's own downloads folder by default). */
+  downloadsDir(): string
+}
+
+function electronHost(): OwnedBrowserHost {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const electron = require('electron') as typeof import('electron')
+  return {
+    portalSession: () => electron.session.fromPartition(PORTAL_PARTITION),
+    createWindow: (options) => new electron.BrowserWindow(options),
+    onBeforeQuit: (handler) => {
+      electron.app.on('before-quit', handler)
+    },
+    quit: () => electron.app.quit(),
+    downloadsDir: () => electron.app.getPath('downloads')
+  }
+}
+
+let host: OwnedBrowserHost | null = null
+
+/** Replaces the Electron host (tests); null goes back to the real one on next use. */
+export function setOwnedBrowserHost(next: OwnedBrowserHost | null): void {
+  host = next
+  preparedSession = null
+}
+
+function getHost(): OwnedBrowserHost {
+  // eval seam (docs/quality/process.md §0): an offline eval run never drives a real browser
+  if (isEvalMode()) throw new Error(EVAL_BLOCKED)
+  if (!host) host = electronHost()
+  return host
+}
+
+export interface OwnedTransportOptions {
+  /** How often session-only cookies are given an expiry and written out. Default 30 s. */
+  keepCookiesEveryMs?: number
+  /** Folder downloads are saved to; default the host's downloads folder. */
+  downloadDir?: string
+}
+
+const options: Required<Pick<OwnedTransportOptions, 'keepCookiesEveryMs'>> & OwnedTransportOptions = {
+  keepCookiesEveryMs: 30_000
+}
+
+/** Set before first use (the self-test points downloads at a temp folder and shortens the timer). */
+export function configureOwnedTransport(next: OwnedTransportOptions): void {
+  Object.assign(options, next)
+  if (keeperTimer && next.keepCookiesEveryMs) {
+    clearInterval(keeperTimer)
+    keeperTimer = null
+    startCookieKeeper()
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Session: downloads, kept sign-in cookies
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface OwnedDownload {
+  /** Address without its query (redactUrlForTrace) */
+  url: string
+  mime: string
+  path: string
+  bytes: number
+  state: 'started' | 'completed' | 'cancelled' | 'interrupted'
+}
+
+const downloads: OwnedDownload[] = []
+let preparedSession: Session | null = null
+
+/** The app browser's session (created and prepared on first use). */
+export function getOwnedPortalSession(): Session {
+  const h = getHost()
+  const ses = h.portalSession()
+  if (preparedSession === ses) return ses
+  preparedSession = ses
+  ses.on('will-download', (_e: unknown, item: DownloadItem) => onDownload(item))
+  startCookieKeeper()
+  installQuitHook()
+  return ses
+}
+
+function onDownload(item: DownloadItem): void {
+  const dir = options.downloadDir || getHost().downloadsDir()
+  try {
+    mkdirSync(dir, { recursive: true })
+  } catch {
+    // the save below reports the failure
+  }
+  const name = basename(item.getFilename() || 'download') || 'download'
+  const ext = extname(name)
+  const stem = name.slice(0, name.length - ext.length) || 'download'
+  let to = join(dir, name)
+  for (let i = 1; existsSync(to) && i < 1000; i++) to = join(dir, `${stem} (${i})${ext}`)
+  item.setSavePath(to)
+  const rec: OwnedDownload = { url: redactUrlForTrace(item.getURL()), mime: item.getMimeType(), path: to, bytes: 0, state: 'started' }
+  downloads.push(rec)
+  item.once('done', (_e: unknown, state: 'completed' | 'cancelled' | 'interrupted') => {
+    rec.state = state
+    rec.bytes = item.getReceivedBytes()
+    console.log(`[AppBrowser] download ${state}: ${rec.url} (${rec.bytes} bytes)`)
+  })
+}
+
+/** Files pages saved through the app browser, oldest first. */
+export function listOwnedDownloads(): OwnedDownload[] {
+  return downloads.map((d) => ({ ...d }))
+}
+
+/**
+ * A portal's sign-in usually lives in SESSION cookies (no expiry), which a browser drops when it
+ * closes. This gives each one a two-week expiry so the profile keeps it, and writes the store out.
+ * No password is ever stored. Returns how many cookies were kept.
+ */
+export async function keepSessionCookies(): Promise<number> {
+  const ses = getOwnedPortalSession()
+  const until = Math.floor(Date.now() / 1000) + SESSION_COOKIE_KEEP_SECONDS
+  let n = 0
+  for (const c of await ses.cookies.get({})) {
+    if (!c.session) continue
+    const cookieHost = String(c.domain || '').replace(/^\./, '')
+    try {
+      await ses.cookies.set({
+        url: `${c.secure ? 'https' : 'http'}://${cookieHost}${c.path || '/'}`,
+        name: c.name,
+        value: c.value,
+        ...(c.hostOnly ? {} : { domain: c.domain }),
+        path: c.path,
+        secure: c.secure,
+        httpOnly: c.httpOnly,
+        sameSite: c.sameSite,
+        expirationDate: until
+      })
+      n++
+    } catch {
+      // a cookie the store refuses is left as it was
+    }
+  }
+  await ses.cookies.flushStore().catch(() => undefined)
+  return n
+}
+
+let keeperTimer: ReturnType<typeof setInterval> | null = null
+let quitHookInstalled = false
+
+function startCookieKeeper(): void {
+  if (keeperTimer) return
+  keeperTimer = setInterval(() => void keepSessionCookies().catch(() => undefined), options.keepCookiesEveryMs)
+  keeperTimer.unref?.()
+}
+
+function installQuitHook(): void {
+  if (quitHookInstalled) return
+  quitHookInstalled = true
+  const h = getHost()
+  let leaving = false
+  h.onBeforeQuit((event) => {
+    if (leaving) return
+    leaving = true
+    event.preventDefault()
+    if (keeperTimer) clearInterval(keeperTimer)
+    keeperTimer = null
+    const bounded = new Promise<void>((r) => setTimeout(r, 4000))
+    void Promise.race([keepSessionCookies().catch(() => 0), bounded]).finally(() => h.quit())
+  })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Tabs (one window each)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+interface OwnedTab {
+  win: BrowserWindow
+  wc: WebContents
+  windowId: string
+  tabId: string
+  openerTabId: string | null
+  createdAt: number
+  lastActive: number
+  /** A page pop-up waiting for the student (never answered by the app). */
+  dialog: { type: string } | null
+  /** When the page last raised a leave-page prompt (0 = never). */
+  leavePromptAt: number
+}
+
+const tabs = new Map<string, OwnedTab>()
+const childListeners = new Set<(child: OwnedTab) => void>()
+
+export type OwnedPageDialogListener = (info: { tabTitle: string; type: string; target: BrowserTabTarget }) => void
+let dialogListener: OwnedPageDialogListener | null = null
+
+/** Called when a page in the app browser opens a pop-up (it is left open for the student). */
+export function onOwnedPageDialog(listener: OwnedPageDialogListener | null): void {
+  dialogListener = listener
+}
+
+/**
+ * The window-open rule: http(s) and an empty start (`''`, `about:blank` — a tool launch opens an
+ * empty named window, then sends its form into it) are allowed; every other scheme is refused. Pure.
+ */
+export function decideWindowOpen(url: string): 'allow' | 'deny' {
+  const u = String(url ?? '').trim()
+  if (u === '' || u.toLowerCase() === 'about:blank') return 'allow'
+  try {
+    const protocol = new URL(u).protocol
+    return protocol === 'http:' || protocol === 'https:' ? 'allow' : 'deny'
+  } catch {
+    return 'deny'
+  }
+}
+
+/** An address the app itself may load into one of its tabs. Pure. */
+export function isLoadableAddress(url: string): boolean {
+  try {
+    const protocol = new URL(url).protocol
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function windowOptions(show: boolean): BrowserWindowConstructorOptions {
+  return {
+    width: 1180,
+    height: 860,
+    show,
+    title: APP_BROWSER_NAME,
+    webPreferences: {
+      session: getOwnedPortalSession(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      // a window that is never shown still runs its page's timers at full speed
+      backgroundThrottling: false
+    }
+  }
+}
+
+function targetOf(tab: OwnedTab): BrowserTabTarget {
+  let url = ''
+  let title = ''
+  try {
+    url = tab.wc.getURL()
+    title = tab.wc.getTitle()
+  } catch {
+    // destroyed meanwhile
+  }
+  return { appName: APP_BROWSER_NAME, engine: APP_BROWSER_ENGINE, windowId: tab.windowId, tabId: tab.tabId, url, title }
+}
+
+function track(win: BrowserWindow, openerTabId: string | null): OwnedTab {
+  const wc = win.webContents
+  const tab: OwnedTab = {
+    win,
+    wc,
+    windowId: String(win.id),
+    tabId: String(wc.id),
+    openerTabId,
+    createdAt: Date.now(),
+    lastActive: Date.now(),
+    dialog: null,
+    leavePromptAt: 0
+  }
+  const key = tabKey({ appName: APP_BROWSER_NAME, windowId: tab.windowId, tabId: tab.tabId })
+  tabs.set(tab.tabId, tab)
+  win.on('focus', () => {
+    tab.lastActive = Date.now()
+  })
+  win.on('closed', () => {
+    tabs.delete(tab.tabId)
+    clearFrozenTab(key)
+  })
+
+  // A page's own pop-up: with the debugger attached it arrives as an event instead of freezing the
+  // app. It is reported (frozen-tab path) and never answered.
+  try {
+    wc.debugger.attach('1.3')
+    wc.debugger.on('message', (_e: unknown, method: string, params: { type?: string }) => {
+      if (method === 'Page.javascriptDialogOpening') {
+        const type = String(params?.type || 'dialog')
+        tab.dialog = { type }
+        if (type === 'beforeunload') tab.leavePromptAt = Date.now()
+        const t = targetOf(tab)
+        markTabFrozen(key, t.title)
+        console.warn(
+          type === 'beforeunload'
+            ? `[AppBrowser] leave-page prompt in "${t.title}" — the page is kept, never left`
+            : `[AppBrowser] page pop-up (${type}) in "${t.title}" — left for the student to answer`
+        )
+        try {
+          dialogListener?.({ tabTitle: t.title, type, target: t })
+        } catch {
+          // reporting only
+        }
+      } else if (method === 'Page.javascriptDialogClosed') {
+        tab.dialog = null
+        clearFrozenTab(key)
+      }
+    })
+    void wc.debugger.sendCommand('Page.enable').catch(() => undefined)
+  } catch {
+    // no debugger (e.g. developer tools open): pop-ups fall back to the browser's own box
+  }
+
+  wc.setWindowOpenHandler(({ url }) => {
+    if (decideWindowOpen(url) === 'deny') {
+      console.warn(`[AppBrowser] refused a new window to a non-web address`)
+      return { action: 'deny' }
+    }
+    return { action: 'allow', overrideBrowserWindowOptions: windowOptions(!win.isDestroyed() && win.isVisible()) }
+  })
+  wc.on('did-create-window', (child: BrowserWindow) => {
+    const c = track(child, tab.tabId)
+    for (const l of [...childListeners]) {
+      try {
+        l(c)
+      } catch {
+        // a listener's failure is its own
+      }
+    }
+  })
+  return tab
+}
+
+function liveTab(target: { tabId: string }): OwnedTab | null {
+  const tab = tabs.get(String(target.tabId))
+  if (!tab) return null
+  if (tab.win.isDestroyed() || tab.wc.isDestroyed()) {
+    tabs.delete(tab.tabId)
+    return null
+  }
+  return tab
+}
+
+function openWindow(url: string, show: boolean, openerTabId: string | null = null): OwnedTab {
+  const win = getHost().createWindow(windowOptions(show))
+  const tab = track(win, openerTabId)
+  if (url) void win.loadURL(url).catch(() => undefined)
+  return tab
+}
+
+/**
+ * Opens a VISIBLE window of the app browser at `url` (https only) for the student to sign in by hand,
+ * in the same session every other app-browser tab uses. Returns the tab, or null.
+ */
+export function openPortalSignInWindow(url: string): BrowserTabTarget | null {
+  if (isEvalMode()) return null
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') return null
+  const tab = openWindow(parsed.href, true)
+  tab.lastActive = Date.now()
+  console.log(`[AppBrowser] sign-in window opened at ${redactUrlForTrace(parsed.href)}`)
+  return { ...targetOf(tab), url: targetOf(tab).url || parsed.href }
+}
+
+/** Closes every app-browser window (tests; the app's quit closes them anyway). */
+export function closeAllOwnedTabs(): void {
+  for (const tab of [...tabs.values()]) {
+    try {
+      if (!tab.win.isDestroyed()) tab.win.destroy()
+    } catch {
+      // already gone
+    }
+  }
+  tabs.clear()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Scripts
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+function timeoutError(ms: number): Error {
+  const err = new Error(`The page script timed out after ${Math.round(ms / 1000)} s`) as Error & { killed?: boolean }
+  err.killed = true
+  return err
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(timeoutError(ms)), ms)
+    p.then(
+      (v) => {
+        clearTimeout(t)
+        resolve(v)
+      },
+      (e) => {
+        clearTimeout(t)
+        reject(e)
+      }
+    )
+  })
+}
+
+/** A script's value as the string the AppleScript transport returns (its output, trimmed). Pure. */
+export function scriptResultText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value)
+  try {
+    return (JSON.stringify(value) ?? '').trim()
+  } catch {
+    return String(value).trim()
+  }
+}
+
+/**
+ * Runs a single-expression script in the tab's page and returns its string result (no 32 MB limit).
+ * A page pop-up, or a timeout while the tab still answers but its page doesn't, is a frozen tab →
+ * PageDialogBlockedError (browser/page-dialog.ts).
+ */
+export async function executeInLockedTab(target: BrowserTabTarget, jsSource: string): Promise<string> {
+  getHost()
+  const tab = liveTab(target)
+  if (!tab) throw new Error('That app browser tab is closed')
+  const key = tabKey(target)
+  if (tab.dialog) {
+    const title = targetOf(tab).title || target.title
+    markTabFrozen(key, title)
+    throw new PageDialogBlockedError(title)
+  }
+  const frozen = frozenTabTitle(key)
+  if (frozen !== null) throw new PageDialogBlockedError(frozen || target.title)
+  try {
+    const out = await withTimeout(tab.wc.executeJavaScript(jsSource, true) as Promise<unknown>, SCRIPT_TIMEOUT_MS)
+    clearFrozenTab(key)
+    return scriptResultText(out)
+  } catch (err) {
+    if (!isScriptTimeout(err)) throw err
+    const probe = await probeFrozenTab(tab)
+    if (tab.dialog || classifyFrozenTab(probe) === 'dialog') {
+      const title = probe.title || target.title
+      markTabFrozen(key, title)
+      throw new PageDialogBlockedError(title)
+    }
+    throw err
+  }
+}
+
+/** After a timeout: does the tab still answer (title), and does its page run a one-line script? */
+async function probeFrozenTab(tab: OwnedTab): Promise<{ propertyAnswered: boolean; scriptAnswered: boolean; title: string }> {
+  if (tab.wc.isDestroyed()) return { propertyAnswered: false, scriptAnswered: false, title: '' }
+  const title = tab.wc.getTitle()
+  let scriptAnswered = false
+  try {
+    await withTimeout(tab.wc.executeJavaScript('1', true) as Promise<unknown>, 3000)
+    scriptAnswered = true
+  } catch {
+    scriptAnswered = false
+  }
+  return { propertyAnswered: true, scriptAnswered, title }
+}
+
+/** Boxes the app filled that still hold unsaved text in this tab (0 when unknown). */
+export async function countUnsavedAppWork(target: BrowserTabTarget): Promise<number> {
+  try {
+    const raw = await executeInLockedTab(target, buildUnsavedAppWorkScript())
+    const n = Number(raw)
+    return Number.isFinite(n) ? n : 0
+  } catch (err) {
+    if (err instanceof PageDialogBlockedError) throw err
+    return 0
+  }
+}
+
+/** The app browser has no permission or setting to point the student at: any failure is plain. */
+export function classifyOwnedTransportError(error: unknown, browserName: string): Extract<DomCaptureOutcome, { ok: false }> {
+  const raw = error instanceof Error ? error.message : String(error)
+  return { ok: false, reason: 'error', browserName, message: raw.slice(0, 220) }
+}
+
+/**
+ * Runs a single-expression script in EVERY frame of the tab, other origins included (read directly,
+ * no hop through the top page). Results in frame order, the top page first.
+ */
+export async function executeInOwnedFrames(
+  target: BrowserTabTarget,
+  jsSource: string
+): Promise<Array<{ url: string; top: boolean; result: string | null; error?: string }>> {
+  getHost()
+  const tab = liveTab(target)
+  if (!tab) throw new Error('That app browser tab is closed')
+  if (tab.dialog) throw new PageDialogBlockedError(targetOf(tab).title || target.title)
+  const out: Array<{ url: string; top: boolean; result: string | null; error?: string }> = []
+  const main = tab.wc.mainFrame
+  for (const f of main.framesInSubtree) {
+    try {
+      const v = await withTimeout(f.executeJavaScript(jsSource, true) as Promise<unknown>, SCRIPT_TIMEOUT_MS)
+      out.push({ url: f.url, top: f === main, result: scriptResultText(v) })
+    } catch (err) {
+      out.push({ url: f.url, top: f === main, result: null, error: err instanceof Error ? err.message.slice(0, 120) : 'failed' })
+    }
+  }
+  return out
+}
+
+/** The accessibility tree as the browser computes it, counted by role (ignored nodes left out). */
+export async function readOwnedAccessibilityRoles(target: BrowserTabTarget): Promise<{ nodes: number; named: number; byRole: Record<string, number> } | null> {
+  getHost()
+  const tab = liveTab(target)
+  if (!tab) return null
+  try {
+    await tab.wc.debugger.sendCommand('Accessibility.enable')
+    const tree = (await tab.wc.debugger.sendCommand('Accessibility.getFullAXTree')) as {
+      nodes?: Array<{ ignored?: boolean; role?: { value?: string }; name?: { value?: string } }>
+    }
+    const byRole: Record<string, number> = {}
+    let nodes = 0
+    let named = 0
+    for (const node of tree.nodes || []) {
+      if (node.ignored) continue
+      const role = node.role?.value || 'none'
+      byRole[role] = (byRole[role] || 0) + 1
+      nodes++
+      if (node.name?.value) named++
+    }
+    return { nodes, named, byRole }
+  } catch {
+    return null
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Waiting for a page
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Structural state only: ready state, address, text length, a sign-in hand-off form, a busy page. */
+const PAGE_STATE_SCRIPT = `(function(){
+  var b = (document.body && document.body.innerText ? document.body.innerText : '').trim();
+  return JSON.stringify({
+    ready: document.readyState,
+    url: window.location.href,
+    title: document.title || '',
+    textLen: b.length,
+    hasAutoForm: !!document.querySelector('input[name="SAMLResponse"], input[name="id_token"], input[name="oauth_signature"], input[name="lti_message_type"]'),
+    busy: !!document.querySelector('[aria-busy="true"], [role="progressbar"]') && b.length < 320
+  });
+})()`
+
+async function pause(ms: number, signal: AbortSignal): Promise<void> {
+  await new Promise<void>((r) => {
+    if (signal.aborted) return r()
+    const onAbort = (): void => {
+      clearTimeout(t)
+      r()
+    }
+    const t = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      r()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * Waits until the tab's page has settled: the browser is not loading, the document is complete,
+ * the address is a web address (an empty start is still loading), no sign-in hand-off form or busy
+ * marker, and the address and text length are the same on consecutive reads. Returns the tab as it
+ * then is (as it last was on time-out). A page pop-up stops the wait (`rethrowDialog` throws it).
+ */
+async function waitForOwnedReady(
+  target: BrowserTabTarget,
+  signal: AbortSignal,
+  timeoutMs: number,
+  rethrowDialog: boolean
+): Promise<BrowserTabTarget> {
+  const deadline = Date.now() + timeoutMs
+  let stableUrl = ''
+  let stableTextLen = 0
+  let stableHits = 0
+  let last = target
+  while (!signal.aborted && Date.now() < deadline) {
+    await pause(350, signal)
+    if (signal.aborted) break
+    const tab = liveTab(target)
+    if (!tab) return last
+    last = { ...targetOf(tab), url: targetOf(tab).url || last.url, title: targetOf(tab).title || last.title }
+    if (tab.dialog) {
+      if (rethrowDialog) throw new PageDialogBlockedError(last.title)
+      return last
+    }
+    if (tab.wc.isLoading()) {
+      stableUrl = ''
+      stableHits = 0
+      continue
+    }
+    try {
+      const st = JSON.parse(await executeInLockedTab(target, PAGE_STATE_SCRIPT)) as {
+        ready?: string
+        url?: string
+        title?: string
+        textLen?: number
+        hasAutoForm?: boolean
+        busy?: boolean
+      }
+      const curUrl = st.url || ''
+      const textLen = st.textLen ?? 0
+      if (st.ready !== 'complete' || !isLoadableAddress(curUrl) || st.hasAutoForm || st.busy) {
+        stableUrl = ''
+        stableHits = 0
+        continue
+      }
+      last = { ...last, url: curUrl, title: st.title || last.title }
+      const settled = Math.abs(textLen - stableTextLen) <= 25
+      if (curUrl === stableUrl && settled) {
+        stableHits += 1
+        // The browser says loading is over; a near-empty page needs a few more quiet reads
+        if (stableHits >= (textLen > 40 ? 2 : 4)) return last
+      } else {
+        stableUrl = curUrl
+        stableTextLen = textLen
+        stableHits = 1
+      }
+    } catch (err) {
+      if (err instanceof PageDialogBlockedError && rethrowDialog) throw err
+      stableUrl = ''
+      stableHits = 0
+    }
+  }
+  return last
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The thirteen operations (same contracts as browser/transport-applescript.ts)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The app-browser tab the student or the app used last (a focused window first); null if none. */
+export async function detectActiveBrowserTab(): Promise<BrowserTabTarget | null> {
+  if (isEvalMode()) return null
+  const live = [...tabs.values()].map((t) => liveTab(t)).filter((t): t is OwnedTab => Boolean(t))
+  const focused = live.find((t) => {
+    try {
+      return t.win.isFocused()
+    } catch {
+      return false
+    }
+  })
+  const pick =
+    focused && isLoadableAddress(focused.wc.getURL())
+      ? focused
+      : live.filter((t) => isLoadableAddress(t.wc.getURL())).sort((a, b) => b.lastActive - a.lastActive)[0]
+  return pick ? targetOf(pick) : null
+}
+
+/** Every open app-browser tab (all its windows count as one browser window). */
+export async function listBrowserWindowTabs(
+  _appName: string,
+  _engine: BrowserEngine,
+  _windowId?: string
+): Promise<BrowserTabTarget[]> {
+  if (isEvalMode()) return []
+  return [...tabs.values()]
+    .map((t) => liveTab(t))
+    .filter((t): t is OwnedTab => Boolean(t))
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map(targetOf)
+    .filter((t) => Boolean(t.url))
+}
+
+export async function findMatchingOpenBrowserTab(
+  baseTarget: BrowserTabTarget,
+  hints: OpenTabMatchHints
+): Promise<BrowserTabTarget | null> {
+  const list = await listBrowserWindowTabs(baseTarget.appName, baseTarget.engine, baseTarget.windowId)
+  return matchOpenTab(list, hints)
+}
+
+export async function captureExternalPortalScout(
+  existingTarget?: BrowserTabTarget | null
+): Promise<{ target: BrowserTabTarget; scout: PortalScoutSnapshot } | null> {
+  if (isEvalMode()) return null
+  const target = existingTarget ?? (await detectActiveBrowserTab())
+  if (!target || !isLoadableAddress(target.url)) return null
+  try {
+    await executeInLockedTab(
+      target,
+      `(function(){var y=window.scrollY||0;var h=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);window.scrollTo(0,h);window.scrollTo(0,y);return '1';})()`
+    ).catch(() => undefined)
+    const raw = await executeInLockedTab(target, buildPortalScoutScript())
+    if (!raw) return null
+    const scout = JSON.parse(raw) as PortalScoutSnapshot
+    return { target: { ...target, url: scout.url || target.url, title: scout.title || target.title }, scout }
+  } catch {
+    return null
+  }
+}
+
+export async function captureBrowserUniversalActionMap(target: BrowserTabTarget): Promise<UniversalActionMap | null> {
+  try {
+    const raw = await executeInLockedTab(target, buildUniversalActionMapScript())
+    if (!raw) return null
+    return JSON.parse(raw) as UniversalActionMap
+  } catch {
+    return null
+  }
+}
+
+/** Navigate an app-browser tab and wait until the NEW page has settled. */
+export async function navigateBrowserTabAndWait(
+  target: BrowserTabTarget,
+  url: string,
+  signal: AbortSignal,
+  timeoutMs = 18_000,
+  onUnsavedWork: 'new-tab' | 'skip' = 'new-tab'
+): Promise<BrowserTabTarget | null> {
+  if (isEvalMode() || signal.aborted) return null
+  if (!isLoadableAddress(url)) return null
+  const tab = liveTab(target)
+  if (!tab) return null
+
+  // Never navigate away from text the app filled and the student hasn't sent (browser/page-dialog.ts)
+  const unsaved = await countUnsavedAppWork(target)
+  if (unsaved > 0) {
+    if (onUnsavedWork === 'skip') {
+      notifyUnsavedWorkProtected({ tabTitle: target.title, writtenCount: unsaved, action: 'skipped' })
+      return null
+    }
+    const fresh = await openNewBrowserTab(target, url, signal, timeoutMs)
+    if (!fresh) throw new UnsavedAppWorkError(target.title, unsaved)
+    notifyUnsavedWorkProtected({ tabTitle: target.title, writtenCount: unsaved, action: 'new-tab' })
+    return fresh
+  }
+
+  tab.lastActive = Date.now()
+  const startedAt = Date.now()
+  const prevUrl = tab.wc.getURL()
+  const deadline = Date.now() + timeoutMs
+  await loadInTab(tab, url, deadline, signal)
+  if (signal.aborted) return null
+  // A leave-page prompt held the navigation: Electron keeps the page (the answer that discards
+  // nothing). The tab was not navigated — reported as the frozen-tab case, as on AppleScript.
+  if (tab.leavePromptAt >= startedAt) {
+    for (let i = 0; i < 10 && tab.dialog && liveTab(tab); i++) await pause(50, signal)
+    if (liveTab(tab) && tab.wc.getURL() === prevUrl) throw new PageDialogBlockedError(targetOf(tab).title || target.title)
+  }
+  const ready = await waitForOwnedReady(target, signal, Math.max(1500, deadline - Date.now()), true)
+  if (signal.aborted) return null
+  if (!liveTab(target)) return null
+  return isLoadableAddress(ready.url) ? ready : { ...target, url }
+}
+
+/**
+ * Starts loading `url` and waits for the load (redirects included) to finish, a page pop-up to open
+ * (a leave-page prompt holds the load), the tab to close, a stop, or the deadline.
+ */
+async function loadInTab(tab: OwnedTab, url: string, deadline: number, signal: AbortSignal): Promise<void> {
+  let settled = false
+  void tab.wc.loadURL(url).then(
+    () => {
+      settled = true
+    },
+    () => {
+      // superseded by a redirect the page made, or failed: the settle wait below decides
+      settled = true
+    }
+  )
+  while (!settled && !signal.aborted && Date.now() < deadline && liveTab(tab) && !tab.dialog) {
+    await pause(150, signal)
+  }
+}
+
+/** Opens `url` in a new (not shown) app-browser tab and waits until it has settled. */
+export async function openNewBrowserTab(
+  _baseTarget: BrowserTabTarget,
+  url: string,
+  signal: AbortSignal,
+  timeoutMs = 14_000
+): Promise<BrowserTabTarget | null> {
+  if (isEvalMode() || signal.aborted) return null
+  if (!isLoadableAddress(url)) return null
+  try {
+    const tab = openWindow('', false)
+    const deadline = Date.now() + timeoutMs
+    await loadInTab(tab, url, deadline, signal)
+    const created: BrowserTabTarget = { ...targetOf(tab), url: targetOf(tab).url || url }
+    return await waitForOwnedReady(created, signal, Math.max(1500, deadline - Date.now()), false)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Click a tagged [data-af-nav="E#"] element and follow where it leads: a new window the page opens
+ * (seen as it is created — `did-create-window` — not by polling tab lists; a tool launch's empty
+ * window counts once its form has landed in it), or the same tab navigating.
+ */
+export async function clickAndFollowNewTab(
+  target: BrowserTabTarget,
+  elementId: string,
+  signal: AbortSignal
+): Promise<{ ok: boolean; target: BrowserTabTarget; openedNewTab: boolean; label?: string; navigated: boolean }> {
+  if (isEvalMode() || signal.aborted) return { ok: false, target, openedNewTab: false, navigated: false }
+  const tab = liveTab(target)
+  if (!tab) return { ok: false, target, openedNewTab: false, navigated: false }
+
+  const children: OwnedTab[] = []
+  const descends = (c: OwnedTab): boolean => {
+    // a window the page opened, or one a window it opened opened in turn
+    for (let t: OwnedTab | undefined = c, i = 0; t && i < 8; i++) {
+      if (t.openerTabId === tab.tabId) return true
+      t = t.openerTabId ? tabs.get(t.openerTabId) : undefined
+    }
+    return false
+  }
+  const listener = (c: OwnedTab): void => {
+    if (descends(c)) children.push(c)
+  }
+  childListeners.add(listener)
+  const prevUrl = tab.wc.getURL() || target.url
+  try {
+    const raw = await executeInLockedTab(target, buildClickNavElementScript(elementId, { preferSameTab: true }))
+    const parsed = raw
+      ? (JSON.parse(raw) as { ok?: boolean; label?: string; href?: string; openedUrl?: string })
+      : { ok: false }
+    if (!parsed.ok) return { ok: false, target, openedNewTab: false, navigated: false }
+
+    const deadline = Date.now() + 6000
+    while (!signal.aborted && Date.now() < deadline) {
+      await pause(200, signal)
+      if (signal.aborted) break
+      const spawned = children.find((c) => liveTab(c))
+      if (spawned) {
+        const readyTab = await waitForOwnedReady(targetOf(spawned), signal, 18_000, false)
+        return { ok: true, target: readyTab, openedNewTab: true, label: parsed.label, navigated: true }
+      }
+      const curUrl = liveTab(target) ? tab.wc.getURL() : ''
+      if (curUrl && curUrl !== prevUrl) {
+        const readyTab = await waitForOwnedReady({ ...target, url: curUrl }, signal, 14_000, false)
+        return { ok: true, target: readyTab, openedNewTab: false, label: parsed.label, navigated: true }
+      }
+    }
+
+    const fallbackUrl =
+      (parsed.openedUrl && isLoadableAddress(parsed.openedUrl) ? parsed.openedUrl : '') ||
+      (parsed.href && parsed.href !== prevUrl && isLoadableAddress(parsed.href) ? parsed.href : '')
+    if (fallbackUrl && !signal.aborted) {
+      const nav = await navigateBrowserTabAndWait(target, fallbackUrl, signal, 11_000)
+      if (nav) return { ok: true, target: nav, openedNewTab: false, label: parsed.label, navigated: true }
+    }
+    return { ok: true, target, openedNewTab: false, label: parsed.label, navigated: false }
+  } catch {
+    return { ok: false, target, openedNewTab: false, navigated: false }
+  } finally {
+    childListeners.delete(listener)
+  }
+}
+
+/** Shows the tab's window (the page then reports itself visible). */
+export async function bringBrowserTabToFront(target: BrowserTabTarget): Promise<'visible' | 'hidden' | 'unknown'> {
+  if (isEvalMode()) return 'unknown'
+  const tab = liveTab(target)
+  if (!tab) return 'unknown'
+  try {
+    tab.win.show()
+    tab.lastActive = Date.now()
+    return 'visible'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
+ * Closes a tab the app opened. A tab still holding text the app filled and the student hasn't sent,
+ * or one frozen by a page pop-up, is not closed: it is shown instead, for the student.
+ */
+export async function closeBrowserTab(target: BrowserTabTarget): Promise<void> {
+  if (isEvalMode()) return
+  const tab = liveTab(target)
+  if (!tab) return
+  let unsaved = 0
+  let frozen = false
+  try {
+    unsaved = await countUnsavedAppWork(target)
+  } catch {
+    frozen = true
+  }
+  if (unsaved > 0 || frozen || tab.dialog) {
+    if (unsaved > 0) notifyUnsavedWorkProtected({ tabTitle: target.title, writtenCount: unsaved, action: 'skipped' })
+    try {
+      tab.win.show()
+    } catch {
+      // gone
+    }
+    return
+  }
+  try {
+    tab.win.destroy()
+  } catch {
+    // already closed
+  }
+}
+
+/** Plain error outcome for a failure in the app browser (no OS permission is involved). */
+export const classifyAppleScriptError = classifyOwnedTransportError
+
+/** Whether a stored target belongs to the app browser (pure). */
+export function isOwnedTarget(t: { engine?: string; appName?: string } | null | undefined): boolean {
+  return Boolean(t && t.engine === APP_BROWSER_ENGINE)
+}
+
+/** Tab key → whether a pop-up is open there (tests and status). */
+export function ownedTabHasDialog(target: { tabId: string }): boolean {
+  return Boolean(liveTab(target)?.dialog)
+}

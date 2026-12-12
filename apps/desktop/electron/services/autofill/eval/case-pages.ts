@@ -24,7 +24,7 @@ import {
   normalizeCaptureUrl,
   type ItemAct
 } from '../bench/course-capture'
-import { executeInLockedTab, navigateBrowserTabAndWait } from '../browser/transport-applescript'
+import { executeInLockedTab, navigateBrowserTabAndWait } from '../browser/transport'
 import type { GroundingBrowser } from '../portal/grounding-browser'
 import type { EvalCase } from './types'
 

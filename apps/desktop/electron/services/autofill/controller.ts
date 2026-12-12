@@ -72,6 +72,7 @@ import {
   AUTOFILL_DEFAULT_HOTKEY,
   DEFAULT_KEYBINDS,
   type AppOperatingMode,
+  type BrowserTransport,
   type AutoFillAccent,
   type AutoFillAnswerStyle,
   type AutoFillLogEntry,
@@ -138,6 +139,7 @@ import {
   type DomPageSnapshot,
   type DomVisualConfig
 } from './browser-dom'
+import { getActiveBrowserTransport, setActiveBrowserTransport } from './browser/transport'
 import { onUnsavedWorkProtected, PageDialogBlockedError } from './browser/page-dialog'
 import {
   AUTOSAVE_PAGE_POLICY,
@@ -388,6 +390,7 @@ export class AutoFillController {
 
   init(): void {
     const settings = this.store.getSettings()
+    setActiveBrowserTransport(settings.browserTransport)
     setLlmAttemptObserver((e) => this.onLlmAttempt(e))
     this.loadPersistedMission()
     this.overlay.setVisibilityListener(() => {
@@ -417,6 +420,19 @@ export class AutoFillController {
       theme: settings.theme,
       hotkeyHint: settings.hotkey.replace('CommandOrControl', process.platform === 'darwin' ? '⌘' : 'Ctrl')
     })
+  }
+
+  /** Which browser the app drives when no tab is named (browser/transport.ts). */
+  getBrowserTransport(): BrowserTransport {
+    return getActiveBrowserTransport()
+  }
+
+  /** Persists and applies the `browserTransport` setting (dev harness only for now; no UI yet). */
+  setBrowserTransport(next: BrowserTransport): BrowserTransport {
+    const saved = this.store.update({ browserTransport: next }).browserTransport
+    setActiveBrowserTransport(saved)
+    this.log('info', `Browser transport: ${saved === 'app-browser' ? "the app's own browser" : "the student's browser"}`)
+    return saved
   }
 
   dispose(): void {

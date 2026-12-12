@@ -32,6 +32,25 @@ Useful renderer calls (`script` runs in the desk window):
 it is sent none: a harness run is an agent's run (`agentRunMode` in `portal/persist-gate.ts`). Only
 the owner lifts that, by starting the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
 
+### Browser transport (app's own browser vs. the student's browser)
+
+```bash
+curl -s http://127.0.0.1:17923/browser/transport                       # {"transport":"student-browser"}
+curl -s -X POST http://127.0.0.1:17923/browser/transport -H 'Content-Type: application/json' \
+  -d '{"transport":"app-browser"}'                                      # or "student-browser" (default)
+curl -s -X POST http://127.0.0.1:17923/browser/sign-in -H 'Content-Type: application/json' \
+  -d '{"url":"https://…"}'                                              # visible sign-in window (https only)
+```
+
+- `browserTransport` is saved in `config.json`. It decides only calls that name no tab (finding the
+  active tab, a scout with no tab); a tab of the app's browser always goes to the app's browser and a
+  tab of the student's browser always to AppleScript (`browser/transport.ts`).
+- The sign-in window opens in the app's own session (`persist:portal`). The student signs in by hand;
+  the app never types, reads or stores a password. Every other app-browser window is never shown.
+- Local check of the app browser itself, no app and no outside site:
+  `npm run test:transport` (its own throwaway profile under the OS temp folder, two phases with a
+  restart in between).
+
 ## 3. Watch the run
 
 Filter the app log for `[Grounding]`, `[Mission]`, `[Autopilot]`, errors and `429`. New deliverables land

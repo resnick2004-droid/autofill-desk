@@ -37,6 +37,7 @@ import { suite as textRecognitionSuite } from './text-recognition.test'
 import { suite as groundingChecksSuite } from './grounding-checks.test'
 import { suite as markupSuite } from './markup.test'
 import { suite as courseSoFarSuite } from './course-so-far.test'
+import { suite as browserTransportSuite } from './browser-transport.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -83,4 +84,5 @@ export const SUITES: TestSuite[] = [
   groundingChecksSuite,
   markupSuite,
   courseSoFarSuite,
+  browserTransportSuite,
 ]

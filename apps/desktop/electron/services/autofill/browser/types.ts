@@ -36,14 +36,20 @@ export const DEFAULT_VISUAL: DomVisualConfig = {
  *  - Verifies every filled value / checked state by reading the DOM back after filling.
  */
 
-export type BrowserEngine = 'chromium' | 'safari'
+/**
+ * 'chromium' / 'safari': a tab of the student's own browser, driven through AppleScript
+ * (browser/transport-applescript.ts). 'app': a tab of the app's own browser — an Electron window on
+ * the app's persistent portal session (browser/transport-owned.ts). browser/transport.ts routes by it.
+ */
+export type BrowserEngine = 'chromium' | 'safari' | 'app'
 
 export interface BrowserTabTarget {
+  /** The browser's name; 'AutoFill Desk' for a tab of the app's own browser */
   appName: string
   engine: BrowserEngine
-  /** Chromium numeric window id (or Safari window index) */
+  /** Chromium numeric window id (or Safari window index; the BrowserWindow id for an 'app' tab) */
   windowId: string
-  /** Chromium numeric tab id (or Safari tab index) */
+  /** Chromium numeric tab id (or Safari tab index; the webContents id for an 'app' tab) */
   tabId: string
   url: string
   title: string

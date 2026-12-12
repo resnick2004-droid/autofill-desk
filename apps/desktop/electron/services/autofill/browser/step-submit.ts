@@ -27,7 +27,7 @@ import {
   classifyAppleScriptError,
   detectActiveBrowserTab,
   executeInLockedTab
-} from './transport-applescript'
+} from './transport'
 
 export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
   if (process.platform !== 'darwin') {

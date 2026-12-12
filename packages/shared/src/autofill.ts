@@ -112,6 +112,11 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
 }
 
 export type AppOperatingMode = 'assignment' | 'stealth' | 'both'
+/**
+ * Which browser the app drives when no particular tab is named: the student's own browser through
+ * AppleScript (default), or the app's own browser windows on a persistent session (roadmap A4).
+ */
+export type BrowserTransport = 'student-browser' | 'app-browser'
 export type AutoFillAnswerStyle = 'concise' | 'match-page' | 'detailed'
 export type AutoFillSpeed = 'smooth' | 'fast' | 'instant'
 export type AutoFillTheme = 'dark' | 'midnight' | 'light'
