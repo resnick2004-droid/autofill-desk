@@ -4,6 +4,80 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Night round: sign-in step, field descriptions, Step-by-Step gate, a "next" that saves, the ask for the question (design record)
+
+No owner decision in this entry; five pieces were built by builders in worktrees or by the
+orchestrator, each judged on the whole set. State after it: **24 cases · context pass 17/24 ·
+sources 95/113 · requirement lines 214/221 · noise 2% · delivery 24/24 plain and messy ·
+synthetic 13/13 · transport self-test 42/42 + 3/3.**
+
+- **Sign-in and wiring for the app's own browser (A4 part 2, `4f5706f`).** Settings → Your School:
+  which browser, the portal's address (https only), "Sign in to your school". Signed in or not is
+  read from outcomes, never a site's markup: the portal's home page is opened in a tab never shown;
+  it is signed out when the page settles on another registrable site or shows a drawn password
+  field in any frame. A sweep or run starts from the app's own most recent tab on the portal, else
+  a new tab never shown; signed out → nothing starts and the status bar offers the sign-in (never
+  opened by itself). Connectors read an app tab's course through the session, with no tab. A page
+  pop-up in an app window is shown on the status bar; only the status bar's handler holds the
+  function that answers it (claimable once), and only the student's click calls it; a leave-page
+  prompt is not answerable. Builder's choices: the registrable site is the host's last two labels
+  (three under a two-letter country code with a short second level) because no public-suffix list
+  ships with the app; a call to a tab waits up to five minutes for the student's answer. Known
+  limit: a portal whose own sign-in page shows no password field at first would read as signed in.
+- **Accessible descriptions and page instructions (`40a12f3`, then `5fcfedd`; bucket A).** The
+  homework tool's requirement lines were missing because they sit where only assistive technology
+  reads them: an input's format hint in a hidden tooltip its `aria-describedby` names, a figure's
+  long description in a hidden part of its caption, picture choices described the same way, and
+  the assignment's own instruction paragraph outside every question. The extractor now carries
+  these by structure (ARIA references read whether shown or not, as the accessibility standard
+  does; no keyword rules): `description="…"` on the field and figure markers, and
+  `<assignment_instructions source="page">` in every answer call. The whole set then showed three
+  gaps the builder's version left, each fixed generally: (1) instructions were collected only on
+  pages with per-question submit controls — without them the question blocks are the field-holding
+  branches of the fields' nearest common container and the siblings built like them; (2) for the
+  instructions, hidden now means hidden from the accessibility tree — opacity alone does not hide,
+  so a panel the page says is open but caught before its opening animation ran (a tab in the
+  background) is read; (3) a description named by the `figure` element itself belongs to the one
+  picture it holds, also when the picture has an empty alt or did not load. A call whose page
+  excerpt already holds the instructions does not get them twice. Context pass 14/24 → 17/24; the
+  three ECON 321 cases pass. Not done: ARIA widgets (`role="radio"`, `role="option"`) are still
+  not reported as fields.
+- **Step-by-Step never makes the final submit (`c66d4cb`).** The policy table gained a derived
+  cell, `persistScope` (none · question · any). The extractor marks a question block's submit
+  control `question` only when the page has at least two blocks that each hold answer fields and
+  their own submit control; one block, the form/main/body fallback or a control outside every
+  block is page-level or unknown, and the gate treats both alike. Step-by-Step clicks only
+  `question` controls and ends "…Submitting the whole assignment is left to you". The controller's
+  per-question submit loop used to skip the gate and now goes through it. Consequences the
+  builder chose conservatively: Step-by-Step no longer starts a graded attempt itself, and a
+  one-question-per-page "Check Answer" is left to the student. The eval refuses submit modes by
+  design, so this is covered by invented-page tests through the real extractor, action map and
+  gate, not by an eval case. A test now reads `controller.ts` and fails if any gate call passes a
+  hand-built description (the payment flag had no test of its own).
+- **A "next" that posts a form of answers saves (`410ea07`; found by the gate builder).** A
+  wizard's "Next Question" is the submit control of a POST form holding the step's answer; the
+  label rules read it as navigation, so Review First clicked it and saved the step on the server —
+  against the test-phase rule. Structure now decides first: the submit control of a POST form
+  that holds a field the student can fill is persisting, whatever its label. Only Auto-Fill &
+  Submit clicks it. A GET form and a control with no form are judged as before. Effect to know: in
+  Review First a multi-page quiz is filled on its first page and the "next" is left to the student.
+- **The ask for the question (R2 leftover (e), `8138e92`).**
+  When the question sits on an outside page that could not be read and the student has not given
+  it, the task stops before any writer call: status "Needs the question", a box in the checklist
+  row ("Type or paste the question here", "Use this question"), the status bar in a new
+  "needs you" state. The question is kept on the task through the same path as the topic hint and
+  goes first in the package, marked as given by the student. `detectMissingQuestion` is unchanged.
+  The eval gained an expected outcome (`asks-for-question`) and two failure codes
+  (`wrote-without-question`, `ask-mismatch`); no real case stops today. Limits: the stop applies to
+  course-first results only (the fallback lookup never reports a missing question); a click that
+  reveals an answer box can happen before the stop (it saves nothing); the box and the status-bar
+  state were typechecked and built, not seen rendered.
+- **Process notes.** Builders' shells refused some command forms (the word "eval" in a path, inline
+  heredocs, chained commands); they re-ran the same steps as plain commands or scratchpad scripts
+  and said so. Two builders could not re-run the synthetic eval after their last edit; the
+  orchestrator ran every gate on the merged tree itself. One builder symlinked the main checkout's
+  `node_modules` into its worktree for the gate and removed it before committing.
+
 ## 2026-12-12 — Transport and mode gates merged: what the builders found (design record)
 
 - **Transport (A4 part 1, `f115f70`).** Routed per tab: a tab of the app's own browser never

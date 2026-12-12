@@ -504,6 +504,25 @@ six named readings now total more than one call holds, so the two longest arrive
 of them no longer meets its anchor count: the "larger than one call" cause, not this rule.
 Delivery unchanged (23/24 plain and messy); synthetic 7/7.
 
+### What the page says only to assistive technology (2026-12-12, 24 cases)
+
+Whole set, offline, same sheets. Each row is the set after that change.
+
+| Change | Context pass | Requirement lines | Noise | Delivery (plain / messy) |
+|---|---|---|---|---|
+| Before (after the prepared-answers fix) | 14/24 | 209/221 | 2% | 24/24 / 24/24 |
+| Descriptions named by `aria-describedby` / `aria-details`; page instructions on pages with per-question submits (`40a12f3`) | 15/24 | 210/221 | 2% | 24/24 / 24/24 |
+| Opacity does not hide page instructions | 15/24 | 210/221 | 2% | 24/24 / 24/24 |
+| Question blocks without per-question submits (the fields' common container) | 16/24 | 212/221 | 2% | 24/24 / 24/24 |
+| A description named by the `figure` itself (`5fcfedd`) | 17/24 | 214/221 | 2% | 24/24 / 24/24 |
+| Step-by-Step scope, a "next" that saves, the ask for the question | 17/24 | 214/221 | 2% | 24/24 / 24/24 |
+
+The second row moved nothing on its own: the two pages it was meant for have no per-question
+submit control left, so the instructions were never collected there; the third row's rule is what
+reads them once they are. Largest single call unchanged (about 80,500 tokens of the 100,000
+budget). Still failing context: the six click-navigation regression cases and paper 2. The seven
+requirement lines still missing are all in those cases.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

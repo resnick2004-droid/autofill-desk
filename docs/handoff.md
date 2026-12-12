@@ -177,7 +177,22 @@ and 23/24 plain and messy, synthetic 10/10 (decisions.md "Transport and mode gat
 **Delivery 24/24 (2026-12-12, plain and messy):** the prepared-answers file now carries a
 choice as the option's text and a checkbox as its label with "Tick this box" (it wrote the app's
 option id, and nothing at all for a checkbox).
-**Update 2026-12-12: context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
+**State after the night round of 2026-12-12: 24 cases · context pass 17/24 · sources 95/113 ·
+requirement lines 214/221 · noise 2% · delivery 24/24 plain and messy · synthetic 13/13 ·
+transport self-test 42/42 + 3/3** (decisions.md "Night round"). Merged, all local, nothing
+pushed: the sign-in step and wiring for the app's own browser (`4f5706f`, A4 part 2); what a
+homework page says only to assistive technology, and its own instructions, reach the model
+(`40a12f3`, `5fcfedd` — ECON 321 ×3 now pass); Step-by-Step never makes the final submit, read
+from structure (`c66d4cb`); a "next" that posts a form of answers counts as saving (`410ea07`);
+the task asks the student for a question it could not read (`8138e92`). **Seven still fail
+context:** the six click-navigation regression cases (ECON 320 ×5, the final project) and paper 2
+(its topic is named in prose). **What needs the owner next:** sign in once in the app's own
+browser (Settings → Your School, then "Use AutoFill Desk's browser") so the whole set can be
+captured through it and one Review First run made; a signed-in Canvas user and the file-read
+decision for A5. **Next unblocked work:** A6's page-script package (one compiled package in
+place of the inline script strings; ARIA widgets as fields; structure in place of the label word
+lists), then A7.
+**Update 2026-12-12 (earlier): context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier
 state. **What still fails context (13 cases), by root cause:** the

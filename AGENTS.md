@@ -183,6 +183,18 @@ synthetic regression case so no other platform with that pattern can hit it agai
   rich-text box, paragraphs, lists, links and runs in a Word file, runs on a slide. A plain box takes
   the text as written; math stays literal; text that cannot be carried whole is written unchanged
   (`format/markup.ts`)
+- What a page says only to assistive technology (an input's format hint in a hidden tooltip, a
+  figure's long description in a hidden part of its caption, described picture choices — named by
+  `aria-describedby` / `aria-details` on the control, the image or its `figure`): read whether shown
+  or not, carried at the field's or figure's marker. The page's own instructions outside the
+  question blocks go into every answer call; hidden there means hidden from the accessibility tree
+  (opacity alone does not hide: a panel caught before its opening animation ran is read)
+  (`browser/dom-extractor.ts`)
+- Controls that send answers whatever they are called (the submit control of a POST form that
+  holds answer fields: a wizard's "Next", "Continue", an arrow): they save, so only a submit mode
+  clicks them; and a mode that checks single questions clicks a submit control only when the
+  page's structure shows it belongs to one question block (`portal/persist-gate.ts`,
+  `policy/execution-policy.ts` `persistScope`)
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard
