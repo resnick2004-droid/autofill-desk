@@ -517,6 +517,55 @@ export interface AutoFillOverlayState {
   signInAction?: boolean
   /** A page's pop-up waiting for the student's answer (shown in place of the progress line) */
   pagePopup?: PagePopupPrompt | null
+  /** Structured position for the status bar (see `AutoFillProgressWhere`, declared below) */
+  where?: AutoFillProgressWhere
+}
+
+/**
+ * The step of a task in words a student can picture (principle 11): what the app is doing now.
+ * `finding-work` is a sweep; the rest are the steps of one task, in the order they happen.
+ */
+export type AutoFillProgressStep =
+  | 'finding-work'
+  | 'reading-course'
+  | 'reading-document'
+  | 'reading-assignment'
+  | 'writing'
+  | 'filling'
+  | 'checking'
+  | 'waiting'
+
+/** Why a step is taking long. The interface turns the code into a sentence; no prose travels here. */
+export type AutoFillSlowReason = 'scanned-pages' | 'many-documents' | 'large-document' | 'rate-limit' | 'slow-site'
+
+/**
+ * Where the app is, for the student: which course and task, which step of how many, which item
+ * (a document, a question) of how many, which page of how many, since when, and why it is slow.
+ * Every field but `step` is optional: the harness fills in what it knows and never invents a
+ * count. `title` / `detail` of the payload stay the one-line summary for the status bar.
+ */
+export interface AutoFillProgressWhere {
+  step: AutoFillProgressStep
+  /** The course as the student knows it ("ECON 320") */
+  course?: string
+  /** The assignment's name */
+  task?: string
+  /** Position of the task in this run (1-based) and how many tasks the run holds */
+  taskIndex?: number
+  taskTotal?: number
+  /** The thing being worked on now: a document's title, a question's label */
+  item?: string
+  /** Item N of M within the step (document 12 of 31, question 3 of 10); 1-based */
+  itemIndex?: number
+  itemTotal?: number
+  /** Page N of M within the item (a scanned reading) */
+  page?: number
+  pageTotal?: number
+  /** When this step began (ms since epoch) */
+  stepStartedAt?: number
+  /** When the task began (ms since epoch) */
+  taskStartedAt?: number
+  slowBecause?: AutoFillSlowReason
 }
 
 export interface AutoFillProgressPayload {
@@ -526,6 +575,8 @@ export interface AutoFillProgressPayload {
   detail: string
   completed: number
   total: number
+  /** Structured position; absent when idle and from code paths that do not report it yet */
+  where?: AutoFillProgressWhere
 }
 
 export interface QuickDeliverableRecord {
