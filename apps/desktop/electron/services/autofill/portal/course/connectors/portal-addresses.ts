@@ -1,7 +1,8 @@
 /**
  * What the portal connectors know about their portals' addresses, decided from the address alone
  * (no request): a course's home page, an address that serves a stored file without a file name
- * extension, and an address that is a reminder or a hand-in folder rather than course material.
+ * extension, an address that is a reminder or a hand-in folder rather than course material, and a
+ * hand-off address on the way to a tool.
  *
  * The only place the generic readers' address rules name a portal. It imports nothing, so the
  * generic readers (the scout's course links, the click-navigation fallback, the saved-course
@@ -22,6 +23,8 @@ interface PortalAddressForms {
   storedFile?: RegExp
   /** A calendar entry, a hand-in folder or its upload page: a reminder of the work, never material. */
   reminder?: RegExp
+  /** A stop on the way to a tool or a sign-in (the browser wait never settles there). */
+  handOff?: RegExp
 }
 
 const FORMS: PortalAddressForms[] = [
@@ -30,7 +33,8 @@ const FORMS: PortalAddressForms[] = [
     id: 'd2l',
     courseHome: /\/d2l\/home\/\d+/i,
     storedFile: /\/(?:content\/enforced\/|d2l\/common\/viewFile)/i,
-    reminder: /\/(?:detailsview|folder_submit|dropbox)\b/i
+    reminder: /\/(?:detailsview|folder_submit|dropbox)\b/i,
+    handOff: /quicklink\.d2l/i
   },
   {
     // Blackboard Learn: its stored-file address only; its course reader is not built yet
@@ -52,4 +56,9 @@ export function isPortalStoredFile(url: string): boolean {
 /** A calendar entry or hand-in folder address on a portal a connector knows (never material). */
 export function isPortalReminderAddress(url: string): boolean {
   return FORMS.some((f) => Boolean(f.reminder && f.reminder.test(url)))
+}
+
+/** A hand-off address on a portal a connector knows (a tool launch on its way). */
+export function isPortalHandOff(url: string): boolean {
+  return FORMS.some((f) => Boolean(f.handOff && f.handOff.test(url)))
 }

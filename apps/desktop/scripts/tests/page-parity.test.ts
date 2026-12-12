@@ -737,6 +737,11 @@ const EXPECTED_DIFFERENCES: ExpectedDifference[] = [
     script: 'navigation state',
     page: /^invented .*\/state\/(?:loading|wait|saml|es-spinner|es-refresh|ja-status)$/,
     why: 'a short page whose only sign of waiting was an English loading message ("Loading…", "Please wait", "Signing in") no longer counts as loading; structure (busy/progress marker, timed redirect, status region, spinner, hand-off form) does, in any language'
+  },
+  {
+    script: 'navigation state',
+    page: /^invented .*\/state\/es-handoff$/,
+    why: 'a hand-off form is also read by its shape (a short page\'s POST form with only hidden fields), not only by standard protocol field names'
   }
 ]
 
@@ -1279,7 +1284,8 @@ const STATE_PAGES: Record<string, string> = {
   // B8: waiting shown by structure only, in other languages
   'es-spinner': `<!DOCTYPE html><html><head><style>@keyframes g{to{transform:rotate(360deg)}}.r{width:20px;height:20px;border:2px solid #888;animation:g 1s linear infinite}</style></head><body><div class="r"></div><p>Cargando…</p></body></html>`,
   'es-refresh': `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="30; url=/state/empty"></head><body><p>Redirigiendo a la herramienta…</p></body></html>`,
-  'ja-status': `<!DOCTYPE html><html><body><div role="status">読み込み中です</div></body></html>`
+  'ja-status': `<!DOCTYPE html><html><body><div role="status">読み込み中です</div></body></html>`,
+  'es-handoff': `<!DOCTYPE html><html><body><p>Conectando…</p><form method="post" action="/state/empty"><input type="hidden" name="ficha" value="a1"></form></body></html>`
 }
 
 const VOICE_PAGE = `<!DOCTYPE html><html><head><title>Week 6 discussion</title></head><body>

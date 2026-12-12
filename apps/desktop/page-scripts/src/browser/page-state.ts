@@ -25,6 +25,29 @@ export function pageState(): string {
   })
 }
 
+/**
+ * A hand-off form that posts itself, whatever its fields are called: a POST form whose controls are
+ * all hidden (at least one hidden field, nothing a person could fill or press) on a page with
+ * little text. Sign-in and tool-launch hand-offs of any product look like this.
+ */
+function hasHandOffForm(): boolean {
+  const forms: any = document.querySelectorAll('form')
+  for (let i = 0; i < forms.length && i < 20; i++) {
+    const f = forms[i]
+    if (String(f.getAttribute('method') || '').toLowerCase() !== 'post') continue
+    const controls: any = f.querySelectorAll('input, select, textarea, button')
+    let hidden = 0
+    let shown = 0
+    for (let k = 0; k < controls.length; k++) {
+      const c = controls[k]
+      if (c.tagName === 'INPUT' && String(c.type).toLowerCase() === 'hidden') hidden++
+      else if (c.getClientRects().length > 0 && getComputedStyle(c).visibility !== 'hidden') shown++
+    }
+    if (hidden > 0 && shown === 0) return true
+  }
+  return false
+}
+
 /** A timed redirect (`<meta http-equiv="refresh">`): the page is a stop on the way. */
 function hasTimedRedirect(): boolean {
   const metas = document.querySelectorAll('meta[http-equiv]')
@@ -68,15 +91,16 @@ function endlessAnimationShown(): boolean {
 
 /**
  * The student's-browser wait after a navigation (electron/.../browser/transport-applescript.ts
- * `navigateBrowserTabAndWait`): as `pageState`, and a page with little text that says by its
+ * `navigateBrowserTabAndWait`): as `pageState` (a hand-off form also by its shape: a short page's
+ * POST form with only hidden fields), and a page with little text that says by its
  * structure that it is still on its way: a busy or progress marker, a timed redirect, a status
  * region holding all its text, or a spinner (an endless animation). No words are read, so a
  * "Cargando…" page counts as a "Loading…" one does.
  */
 export function navigationState(): string {
   const bodyTxt = (document.body && document.body.innerText ? document.body.innerText : '').trim()
-  const hasAutoForm = !!document.querySelector(AUTO_FORM_SELECTOR)
   const short = bodyTxt.length < 320
+  const hasAutoForm = !!document.querySelector(AUTO_FORM_SELECTOR) || (short && hasHandOffForm())
   const waiting =
     short && (!!document.querySelector(BUSY_SELECTOR) || hasTimedRedirect() || statusOnly(bodyTxt) || endlessAnimationShown())
   return JSON.stringify({

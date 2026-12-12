@@ -23,6 +23,7 @@ import {
 } from './page-dialog'
 import { PAGE_NAVIGATION_STATE, PAGE_SCROLL_HYDRATE } from './page-bundle.generated'
 import { pageScriptCall } from './page-script-call'
+import { isPortalHandOff } from '../portal/course/connectors/portal-addresses'
 import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
 
 const execFileAsync = promisify(execFile)
@@ -556,11 +557,12 @@ async function waitForTabReady(
       }
       const curUrl = parsed.url || ''
       const textLen = parsed.textLen ?? 0
+      // A hand-off on the way (sign-in or tool launch): a self-posting form (by its fields or its
+      // shape), a standard protocol's address, or a portal's own hand-off address (its connector's)
       const isIntermediateLti =
         Boolean(parsed.hasAutoForm) ||
-        /launchlti|lti\/launch|lti13|quicklink\.d2l|sso\/redirect|saml|\/wa-auth\/|\/oidc\/|\/oauth2?\/authorize|\/idp\/|\/auth\/callback/i.test(
-          curUrl
-        )
+        /launchlti|lti\/launch|lti13|sso\/redirect|saml|\/oidc\/|\/oauth2?\/authorize|\/idp\/|\/auth\/callback/i.test(curUrl) ||
+        isPortalHandOff(curUrl)
       if (
         parsed.ready === 'complete' &&
         curUrl &&

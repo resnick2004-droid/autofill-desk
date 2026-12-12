@@ -11,7 +11,7 @@ import type { BrowserWindow } from 'electron'
 import { PAGE_MATERIAL_PAGE, PAGE_NAVIGATION_STATE } from '../../electron/services/autofill/browser/page-bundle.generated'
 import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../../electron/services/autofill/portal/course/connectors/shared-documents'
-import { isPortalCourseHome, isPortalReminderAddress, isPortalStoredFile } from '../../electron/services/autofill/portal/course/connectors/portal-addresses'
+import { isPortalCourseHome, isPortalHandOff, isPortalReminderAddress, isPortalStoredFile } from '../../electron/services/autofill/portal/course/connectors/portal-addresses'
 import { buildMaterialPageExtractorScript, isDocumentLink } from '../../electron/services/autofill/portal/fallback/reactive-grounding'
 import { extractCourseLinks } from '../../electron/services/autofill/portal/mission/page-scripts'
 import type { PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
@@ -170,6 +170,32 @@ async function stillOnItsWay(ctx: SuiteContext): Promise<void> {
   assert.equal(await state(`<!DOCTYPE html><html><body><div role="status">Guardado</div><main><p>${'Contenido. '.repeat(8)}</p></main></body></html>`), false, 'a status line beside the page text')
   // The one behaviour given up: an English loading message with no structure at all
   assert.equal(await state(`<!DOCTYPE html><html><body><p>Loading…</p></body></html>`), false)
+
+  // A hand-off form that posts itself, whatever its fields are called (an invented tool's sign-in)
+  const handOff = async (html: string): Promise<boolean> => {
+    await load(win, html)
+    return (await run<{ hasAutoForm: boolean }>(win, pageScriptCall(PAGE_NAVIGATION_STATE))).hasAutoForm
+  }
+  assert.equal(
+    await handOff(`<!DOCTYPE html><html><body><p>Conectando con la herramienta…</p><form method="POST" action="/herramienta/entrada"><input type="hidden" name="ficha" value="a1"><input type="hidden" name="sello" value="b2"></form></body></html>`),
+    true,
+    'a short page\'s POST form with only hidden fields'
+  )
+  assert.equal(
+    await handOff(`<!DOCTYPE html><html><body><form method="post" action="/salir"><input type="hidden" name="csrf" value="x"><button>Cerrar sesión</button></form></body></html>`),
+    false,
+    'a form with a control a person presses is not a hand-off'
+  )
+  assert.equal(await handOff(`<!DOCTYPE html><html><body><form><input type="hidden" name="a" value="1"></form><p>Hola</p></body></html>`), false, 'a GET form is not one')
+  assert.equal(
+    await handOff(`<!DOCTYPE html><html><body><form method="post"><input type="hidden" name="a" value="1"></form><p>${'Texto de la página. '.repeat(30)}</p></body></html>`),
+    false,
+    'a page with real text is not a hand-off stop'
+  )
+  assert.equal(await handOff(`<!DOCTYPE html><html><body><form><input type="hidden" name="lti_message_type" value="x"></form></body></html>`), true, 'a standard protocol field (as before)')
+  // A portal's own hand-off address is its connector's knowledge; a tool's is read by the form's shape
+  assert.equal(isPortalHandOff('https://learn.school.edu/d2l/common/dialogs/quickLink/quickLink.d2l?ou=1&type=lti'), true)
+  assert.equal(isPortalHandOff('https://herramienta.ejemplo.net/wa-auth/entrada'), false)
   win.destroy()
 }
 
