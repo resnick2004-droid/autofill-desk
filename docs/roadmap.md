@@ -8,6 +8,10 @@ milestones needs a failing scorecard line or an owner request.
 decisions.md). R0–R2 are done except R2's open items, which stay listed under R2; R3 (the eval
 round) runs when the owner asks. M1–M3 are done or absorbed; M4–M6 wait.
 
+**Proposed, awaiting the owner's approval (2026-12-12):** [product/polish-plan.md](product/polish-plan.md)
+— the path to a polished product: D2L end to end, the interface and workflow redesign, the quality
+proof, then Canvas, Blackboard, Moodle and shipping. Nothing in its parts B–G starts before approval.
+
 ## Approved order (owner, 2026-12-11)
 
 | # | Milestone | Exit |
