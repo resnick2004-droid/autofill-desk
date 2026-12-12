@@ -99,7 +99,9 @@ nothing from `electron/`):
   `describe-nav-control` (`bench/course-capture.ts`) and `replay-inject-frames`
   (`scripts/quality/case-replay.ts`); and, for the eval only, `eval-aria-behaviour` (below),
   `eval-control-dump` (`eval/delivery-observe.ts`), `eval-act-probe` (`eval/act-probe.ts`) and
-  `eval-define-custom-elements` (`eval/case-pages.ts`, written into a saved page as a script tag).
+  `eval-define-custom-elements` (`eval/case-pages.ts`, written into a saved page as a script tag);
+  for the dev harness only, `tab-fields` (`browser/tab-fields.ts`: the answer fields the app stamped
+  in its own tab, read only).
 - `submit/`, `browser/`, `course/`, `grounding/`, `writing/`, `eval/`, `bench/`, `quality/` — the
   logic of those entries, one module per caller area (the entries only call it).
 - `field-extractor/` — the extractor's logic in modules (context, constants, dom, descriptions,

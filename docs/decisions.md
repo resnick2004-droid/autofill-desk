@@ -4,6 +4,32 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — What a Review First run showed, fixed generally
+
+A live Review First run (a discussion post; an upload-folder project built as a deck and a script;
+a paper built as a Word file) worked, and showed the app describing its own work wrongly. Fixed for
+every task, not those three:
+
+- **The record matches the task.** A task's result now lists the files it made on every path, and a
+  task that only made files no longer claims it filled page fields. The task's own scorecard calls
+  a task that ended by building files a deliverable (it had called the project "open writing" with
+  "no files built" because an editor was opened earlier on the page).
+- **A post is never lost.** The whole text the app wrote into a discussion's boxes is kept with the
+  result, with a Copy button per box, so a closed tab does not mean writing it again.
+- **The note says what is left, from what was made.** "Record the presentation" is said only for a
+  deck with its script or a video task, never for a paper. A requirement asking for another file
+  type (a paper as PDF) is not yet told to the student: the requirement list has no typed file type.
+- **One click never redoes finished work.** Start counts only tasks still to do; finished ones are
+  counted apart and redone only from their own row ("Do it again"). The main process chooses the
+  same way.
+- **One folder per assignment.** Files go to a folder named after the course and the assignment
+  (not the title the model invents, which made ten folders for one project); a rerun replaces its
+  earlier files there and touches nothing else.
+- **Tests never write into Documents.** The deliverables folder is set in one place; the simulated
+  student, the eval and the unit run use throwaway folders.
+- **Rows read at any width**, and the developer harness can now see the app's own browser tab (a
+  picture, and the fields it filled with their formatting), read only.
+
 ## 2026-12-12 — Three live Review First runs on the real portal (plan B4): all match their expected scorecard; nine defects found, none about safety
 
 Expected results were written down before each run. Run through the app's own browser, Review

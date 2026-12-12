@@ -25,9 +25,33 @@ Useful renderer calls (`script` runs in the desk window):
 - `window.autofillApi.runDailySweep()` — scan the portal and rebuild the checklist
 - `window.autofillApi.bulkUpdateMissionItems(ids, { selected: false })`
 - `window.autofillApi.updateMissionItem(id, { selected: true, completionMode: 'fill-and-review' })`
-- `window.autofillApi.runMission()` — returns immediately; watch the log
+- `window.autofillApi.runMission()` — returns immediately; watch the log. It runs the checked tasks
+  still to do: a finished task (ready for review, done, prepared) is left out.
+- `window.autofillApi.runMission({ itemIds: [id] })` — runs exactly that task again, finished or not
+  (the row's "Do it again")
 
-`POST /student/screenshot` captures the app. **Never call `/student/reset`** — it wipes real state.
+`POST /student/screenshot` captures the app (`target`: `desk` · `overlay` · `hud` · `browser` (the mock
+browser) · `portal-tab`). **Never call `/student/reset`** — it wipes real state.
+
+### Seeing the app's own browser tab (read only)
+
+```bash
+curl -s -X POST http://127.0.0.1:17923/student/screenshot -H 'Content-Type: application/json' \
+  -d '{"target":"portal-tab","outPath":"/tmp/…/tab.png"}'   # the page of the tab the last task worked in
+curl -s http://127.0.0.1:17923/browser/tab-fields         # the answer fields the app sees in that tab
+```
+
+- Both read the app-browser tab the last task worked in, else the app tab used most recently (404 when
+  the app browser has no tab on a web address; the student's own browser is not reachable this way).
+  The tab is not shown, not brought forward and not changed (`capturePage` with `stayHidden`).
+- `tab-fields` lists the controls the app's own last read stamped (`data-af-id`): per field its label,
+  kind, whether it is a rich-text box, the length of its text and its first 60 characters (never
+  more), whether the app wrote it, and for a rich-text box the counts of paragraphs, list items and
+  links and `rawMarkdown` (its text still shows `**`, `#`, `- `, `[..](..)` marks: the box got the raw
+  text instead of its formatting). `stamped: false` means the app has not read that page yet. A tab
+  held by a page pop-up answers 409 (nothing runs there until the student answers it).
+- In-page code: the page-script entry `tab-fields` (`page-scripts/src/browser/tab-fields.ts`). Dev
+  builds only, like the rest of the harness. Covered by `npm run test:transport` on a local page.
 `POST /run-cengage` (an older scoped helper) runs **Review First** whatever mode it is sent, and when
 it is sent none: a harness run is an agent's run (`agentRunMode` in `portal/safety/persist-gate.ts`). Only
 the owner lifts that, by starting the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
