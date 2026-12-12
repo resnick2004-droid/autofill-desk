@@ -39,7 +39,10 @@ export default defineConfig({
       outDir: 'out/main',
       rollupOptions: {
         input: {
-          index: resolve(__dirname, 'electron/main.ts')
+          index: resolve(__dirname, 'electron/main.ts'),
+          // The page-picture thread of text recognition (portal/documents/text-recognition.ts finds
+          // `out/main/ocr-pictures-worker.js` next to the bundle): scans are decoded off the main thread
+          'ocr-pictures-worker': resolve(__dirname, 'electron/services/autofill/portal/documents/page-picture-worker.ts')
         }
       }
     }

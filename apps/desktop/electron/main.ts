@@ -1,3 +1,4 @@
+import { join } from 'path'
 import { app, clipboard, screen } from 'electron'
 import {
   AUTOFILL_CHANNELS,
@@ -19,7 +20,7 @@ import { startDevHarnessServer } from './services/autofill/dev-harness'
 import { isEvalMode } from './services/autofill/eval/eval-mode'
 import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
-import { shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
+import { configureSavedRecognition, shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
 import {
@@ -36,6 +37,10 @@ import { HudWindowManager } from './services/window'
 if (!app.isPackaged && process.env.AUTOFILL_DEV_USER_DATA) {
   app.setPath('userData', process.env.AUTOFILL_DEV_USER_DATA)
 }
+
+// Scans recognised on this computer are kept (by file content and engine version) so a course's
+// readings are recognised once; AUTOFILL_OCR_CACHE_DIR, when set (the eval), is used instead
+configureSavedRecognition({ dir: join(app.getPath('userData'), 'ocr-results') })
 
 const config = loadAppConfig()
 const store = new PreferencesStore()

@@ -2,28 +2,34 @@
  * Local text recognition for scanned PDFs: pages that are pictures with no text layer come back as
  * text. Runs on the student's computer: free, no key, no model request, nothing downloaded.
  *
- * - Page pictures come from pdf.js itself, without a canvas: the page's drawing instructions
- *   (`getOperatorList`) are walked for the pictures it paints (JPEG, Flate, CCITT, and JBIG2 / JPEG
- *   2000 through pdf.js's own WebAssembly decoders, read from disk), each already decoded by pdf.js,
- *   and they are laid onto one grey page in display orientation (the page's /Rotate and every
- *   picture's placement applied) at about the scan's own resolution. Vector drawings and text-layer
- *   text are not drawn: the text layer is read by document-reader.ts, and a page that is only
- *   vector outlines of letters is not a scan. Repeated tiles (`…Repeat`, `…Group` operators, used
- *   for patterns and Type 3 glyphs) are skipped.
- * - Recognition is Tesseract (tesseract.js, WebAssembly, Apache-2.0) in a worker thread, with the
- *   English LSTM model shipped as an npm package (@tesseract.js-data/eng, `4.0.0_best_int`, 2.9 MB),
- *   read from disk. The thread is started on first need, reused for every later page and document,
- *   and stopped after a quiet spell, on cancel/timeout (a running page is not waited for: the thread
- *   is terminated), or by `shutdownTextRecognition()`.
+ * Nothing of it runs long in the app's main thread (measured: a 300 dpi page held that thread
+ * 0.1–0.4 s at a time when everything ran there; see scripts/tests/ocr-responsiveness.test.ts):
+ * - Page pictures (page-picture.ts: pdf.js decodes the page's pictures and they are laid onto one
+ *   grey page) are made in the page-picture thread (page-picture-worker.ts), one page ahead of the
+ *   recogniser. When that thread cannot be started (a bundle built without it) they are made in the
+ *   calling thread, exactly as before; the picture, and so the text, is the same either way.
+ * - Recognition is Tesseract (tesseract.js, WebAssembly, Apache-2.0) in its own worker threads, with
+ *   the English LSTM model shipped as an npm package (@tesseract.js-data/eng, `4.0.0_best_int`,
+ *   2.9 MB), read from disk. Up to `OCR_LIMITS.engines` documents are recognised at once, one engine
+ *   each; each engine is started on first need, reused for every later page and document, and
+ *   stopped after a quiet spell, on cancel/timeout (a running page is not waited for: the thread is
+ *   terminated), or by `shutdownTextRecognition()`.
+ * - Results are saved (by the file's content and the engine version) so a scan is recognised once
+ *   on this computer: see `configureSavedRecognition`.
  * - Never throws. Never logs page text.
  */
 import { createHash } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'fs'
 import { createRequire } from 'module'
+import { availableParallelism } from 'os'
 import { join } from 'path'
 import * as workerThreads from 'worker_threads'
 import type { Worker as NodeWorker } from 'worker_threads'
-import { findCMapDir, findWasmDir, loadPdfJs, LocalBinaryData, type PdfJsModule } from './pdfjs-node'
+import { openPicturePdf, pagePicture, toPgm, type PagePicture, type PictureLimits } from './page-picture'
+import type { PictureReply, PictureRequest } from './page-picture-worker'
+import { loadPdfJs } from './pdfjs-node'
+
+export { pagePicture, type PagePicture } from './page-picture'
 
 export interface RecognizedPdf {
   /** Index = page - 1; '' when the page was not recognised or had nothing readable. */
@@ -48,8 +54,13 @@ export interface RecognizedPdf {
 export const OCR_LIMITS = {
   /** Pages recognised per document at most (a long book chapter; a whole scanned book is cut here). */
   maxPages: 60,
-  /** Wall-clock budget for one document (waiting for another document's turn included). */
+  /** Wall-clock budget for one document, from the moment it has an engine (waiting for one is not counted). */
   budgetMs: 180_000,
+  /**
+   * Documents recognised at once, one engine thread each (≈ 0.15 GB each): two on a computer with
+   * four or more cores, else one. Pages of one document are always done in order by one engine.
+   */
+  engines: safeParallelism() >= 4 ? 2 : 1,
   /** One page (picture + recognition) at most; a stuck page stops the document with `time`. */
   pageMs: 45_000,
   /** Starting the engine (thread, WebAssembly core, language model). */
@@ -72,317 +83,14 @@ export const OCR_LIMITS = {
   idleShutdownMs: 60_000
 }
 
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-// Page pictures (pdf.js, no canvas)
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-
-type Matrix = [number, number, number, number, number, number]
-
-/** m1 × m2: apply m2 first, then m1 (pdf.js `Util.transform`). */
-function mul(m1: number[], m2: number[]): Matrix {
-  return [
-    m1[0] * m2[0] + m1[2] * m2[1],
-    m1[1] * m2[0] + m1[3] * m2[1],
-    m1[0] * m2[2] + m1[2] * m2[3],
-    m1[1] * m2[2] + m1[3] * m2[3],
-    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
-    m1[1] * m2[4] + m1[3] * m2[5] + m1[5]
-  ]
-}
-
-/** A decoded picture as grey levels, 0 = black. For a stencil mask, 0 = paint, 255 = leave. */
-interface Gray {
-  width: number
-  height: number
-  data: Uint8Array
-}
-
-interface Draw {
-  pic: Gray
-  mask: boolean
-  /** Unit square (picture) → page space. */
-  ctm: Matrix
-}
-
-/** pdf.js decoded image data as the display layer receives it (ImageKind 1/2/3). */
-interface PdfImageData {
-  width: number
-  height: number
-  kind?: number
-  data?: Uint8Array | Uint8ClampedArray | string
-  bitmap?: unknown
-}
-
-function unpackBits(data: ArrayLike<number>, width: number, height: number): Uint8Array {
-  const out = new Uint8Array(width * height)
-  const stride = (width + 7) >> 3
-  for (let y = 0; y < height; y++) {
-    const row = y * stride
-    const o = y * width
-    for (let x = 0; x < width; x++) out[o + x] = data[row + (x >> 3)] & (0x80 >> (x & 7)) ? 255 : 0
+function safeParallelism(): number {
+  try {
+    return availableParallelism()
+  } catch {
+    return 1
   }
-  return out
 }
 
-/** pdf.js image data → grey. null for shapes this does not handle (an ImageBitmap). */
-function toGray(img: PdfImageData, ImageKind: { GRAYSCALE_1BPP: number; RGB_24BPP: number; RGBA_32BPP: number }): Gray | null {
-  const { width, height, data } = img
-  if (!width || !height || !data || typeof data === 'string') return null
-  const n = width * height
-  if (img.kind === ImageKind.GRAYSCALE_1BPP) return { width, height, data: unpackBits(data, width, height) }
-  const out = new Uint8Array(n)
-  if (img.kind === ImageKind.RGB_24BPP && data.length >= n * 3) {
-    for (let i = 0, j = 0; i < n; i++, j += 3) out[i] = (data[j] * 77 + data[j + 1] * 150 + data[j + 2] * 29) >> 8
-    return { width, height, data: out }
-  }
-  if (img.kind === ImageKind.RGBA_32BPP && data.length >= n * 4) {
-    for (let i = 0, j = 0; i < n; i++, j += 4) {
-      const y = (data[j] * 77 + data[j + 1] * 150 + data[j + 2] * 29) >> 8
-      const a = data[j + 3]
-      out[i] = (y * a + 255 * (255 - a)) / 255 // over white paper
-    }
-    return { width, height, data: out }
-  }
-  return null
-}
-
-/** A stencil mask's bits: bit 0 paints (pdf.js has already applied /Decode). */
-function maskToGray(img: PdfImageData): Gray | null {
-  const { width, height, data } = img
-  if (!width || !height || !data || typeof data === 'string') return null
-  if (data.length < ((width + 7) >> 3) * height) return null
-  return { width, height, data: unpackBits(data, width, height) }
-}
-
-function objData(objs: { get: (id: string, cb: (d: unknown) => void, err?: (e: unknown) => void) => unknown }, id: string, ms: number): Promise<unknown> {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(null), ms)
-    try {
-      objs.get(
-        id,
-        (d) => {
-          clearTimeout(t)
-          resolve(d)
-        },
-        () => {
-          clearTimeout(t)
-          resolve(null)
-        }
-      )
-    } catch {
-      clearTimeout(t)
-      resolve(null)
-    }
-  })
-}
-
-type PdfPage = Awaited<ReturnType<Awaited<ReturnType<PdfJsModule['getDocument']>['promise']>['getPage']>>
-
-/** The pictures a page paints, each with its placement. */
-async function pageDraws(page: PdfPage, pdfjs: PdfJsModule): Promise<Draw[]> {
-  const { OPS, ImageKind } = pdfjs
-  const ops = await page.getOperatorList({ intent: 'display', annotationMode: pdfjs.AnnotationMode.DISABLE })
-  const draws: Draw[] = []
-  let ctm: Matrix = [1, 0, 0, 1, 0, 0]
-  const stack: Matrix[] = []
-  const lookup = (id: unknown): Promise<unknown> => {
-    if (typeof id !== 'string') return Promise.resolve(null)
-    const objs = (id.startsWith('g_') ? page.commonObjs : page.objs) as unknown as Parameters<typeof objData>[0]
-    return objData(objs, id, 5_000)
-  }
-  for (let i = 0; i < ops.fnArray.length; i++) {
-    const fn = ops.fnArray[i]
-    const args = ops.argsArray[i] as unknown[]
-    switch (fn) {
-      case OPS.save:
-        stack.push(ctm)
-        break
-      case OPS.restore:
-        ctm = stack.pop() ?? ctm
-        break
-      case OPS.transform:
-        if (Array.isArray(args) && args.length >= 6) ctm = mul(ctm, args as number[])
-        break
-      case OPS.paintFormXObjectBegin: {
-        stack.push(ctm)
-        const m = args?.[0]
-        if (Array.isArray(m) || ArrayBuffer.isView(m)) ctm = mul(ctm, Array.from(m as ArrayLike<number>))
-        break
-      }
-      case OPS.paintFormXObjectEnd:
-        ctm = stack.pop() ?? ctm
-        break
-      case OPS.beginGroup: {
-        stack.push(ctm)
-        const m = (args?.[0] as { matrix?: number[] } | undefined)?.matrix
-        if (m && m.length >= 6) ctm = mul(ctm, Array.from(m))
-        break
-      }
-      case OPS.endGroup:
-        ctm = stack.pop() ?? ctm
-        break
-      case OPS.paintImageXObject:
-      case OPS.paintInlineImageXObject: {
-        const raw = (fn === OPS.paintImageXObject ? await lookup(args?.[0]) : args?.[0]) as PdfImageData | null
-        const pic = raw ? toGray(raw, ImageKind) : null
-        if (pic) draws.push({ pic, mask: false, ctm })
-        break
-      }
-      case OPS.paintImageMaskXObject: {
-        let raw = args?.[0] as PdfImageData | null
-        if (raw && typeof raw.data === 'string') raw = (await lookup(raw.data)) as PdfImageData | null
-        const pic = raw ? maskToGray(raw) : null
-        if (pic) draws.push({ pic, mask: true, ctm })
-        break
-      }
-      default:
-        break
-    }
-  }
-  return draws
-}
-
-export interface PagePicture {
-  /** Grey levels, 0 = black, row by row. */
-  data: Uint8Array
-  width: number
-  height: number
-  dpi: number
-  /** Share of dark pixels. */
-  ink: number
-}
-
-/**
- * Lays a page's pictures onto one grey page in display orientation. Only the area the pictures
- * cover is laid out (margins outside every picture carry nothing to read). null when the page
- * paints no picture.
- */
-export async function pagePicture(page: PdfPage, pdfjs: PdfJsModule): Promise<PagePicture | null> {
-  const draws = await pageDraws(page, pdfjs)
-  if (draws.length === 0) return null
-  const vp1 = page.getViewport({ scale: 1 })
-  const pageArea = vp1.width * vp1.height
-
-  // The scan's own resolution: the densest picture among those that cover a real part of the page.
-  let density = 0
-  for (const d of draws) {
-    const m = mul(vp1.transform, d.ctm)
-    const area = Math.abs(m[0] * m[3] - m[1] * m[2])
-    if (area < pageArea * 0.02) continue
-    const du = Math.hypot(m[0], m[1])
-    const dv = Math.hypot(m[2], m[3])
-    if (du > 0 && dv > 0) density = Math.max(density, d.pic.width / du, d.pic.height / dv)
-  }
-  if (density === 0) return null
-  let scale = Math.min(Math.max(density, OCR_LIMITS.minDpi / 72), OCR_LIMITS.maxDpi / 72)
-
-  // The covered area (in scale-1 device units), clipped to the page.
-  let bx0 = Infinity
-  let by0 = Infinity
-  let bx1 = -Infinity
-  let by1 = -Infinity
-  for (const d of draws) {
-    const m = mul(vp1.transform, d.ctm)
-    for (const [u, v] of [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1]
-    ]) {
-      const x = m[0] * u + m[2] * v + m[4]
-      const y = m[1] * u + m[3] * v + m[5]
-      bx0 = Math.min(bx0, x)
-      by0 = Math.min(by0, y)
-      bx1 = Math.max(bx1, x)
-      by1 = Math.max(by1, y)
-    }
-  }
-  bx0 = Math.max(0, bx0)
-  by0 = Math.max(0, by0)
-  bx1 = Math.min(vp1.width, bx1)
-  by1 = Math.min(vp1.height, by1)
-  if (bx1 - bx0 < 1 || by1 - by0 < 1) return null
-  const covered = (bx1 - bx0) * (by1 - by0)
-  if (covered * scale * scale > OCR_LIMITS.maxPagePixels) scale = Math.sqrt(OCR_LIMITS.maxPagePixels / covered)
-
-  const W = Math.max(1, Math.floor((bx1 - bx0) * scale))
-  const H = Math.max(1, Math.floor((by1 - by0) * scale))
-  const out = new Uint8Array(W * H).fill(255)
-  // Page space → output pixels: the viewport, then scale, then shift to the covered area.
-  const toOut: Matrix = [scale, 0, 0, scale, -bx0 * scale, -by0 * scale]
-  for (const d of draws) {
-    const m = mul(toOut, mul(vp1.transform, d.ctm))
-    const det = m[0] * m[3] - m[1] * m[2]
-    if (Math.abs(det) < 1e-9) continue
-    // Output (X, Y) → unit square (u, v).
-    const ia = m[3] / det
-    const ib = -m[1] / det
-    const ic = -m[2] / det
-    const id = m[0] / det
-    let x0 = Infinity
-    let y0 = Infinity
-    let x1 = -Infinity
-    let y1 = -Infinity
-    for (const [u, v] of [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1]
-    ]) {
-      const x = m[0] * u + m[2] * v + m[4]
-      const y = m[1] * u + m[3] * v + m[5]
-      x0 = Math.min(x0, x)
-      y0 = Math.min(y0, y)
-      x1 = Math.max(x1, x)
-      y1 = Math.max(y1, y)
-    }
-    const X0 = Math.max(0, Math.floor(x0))
-    const Y0 = Math.max(0, Math.floor(y0))
-    const X1 = Math.min(W, Math.ceil(x1))
-    const Y1 = Math.min(H, Math.ceil(y1))
-    const { width: w, height: h, data: src } = d.pic
-    for (let Y = Y0; Y < Y1; Y++) {
-      const py = Y + 0.5 - m[5]
-      let px = X0 + 0.5 - m[4]
-      let u = ia * px + ic * py
-      let v = ib * px + id * py
-      const row = Y * W
-      for (let X = X0; X < X1; X++, u += ia, v += ib) {
-        if (u < 0 || u >= 1 || v < 0 || v >= 1) continue
-        // Bilinear sample; picture row 0 is the top (v = 1).
-        const sx = u * w - 0.5
-        const sy = (1 - v) * h - 0.5
-        let xa = Math.floor(sx)
-        let ya = Math.floor(sy)
-        const fx = sx - xa
-        const fy = sy - ya
-        let xb = xa + 1
-        let yb = ya + 1
-        if (xa < 0) xa = 0
-        if (ya < 0) ya = 0
-        if (xb >= w) xb = w - 1
-        if (yb >= h) yb = h - 1
-        const top = src[ya * w + xa] * (1 - fx) + src[ya * w + xb] * fx
-        const bottom = src[yb * w + xa] * (1 - fx) + src[yb * w + xb] * fx
-        const g = top * (1 - fy) + bottom * fy
-        const o = row + X
-        if (d.mask) {
-          if (g < out[o]) out[o] = g
-        } else out[o] = g
-      }
-      px = 0
-    }
-  }
-  let dark = 0
-  for (let i = 0; i < out.length; i++) if (out[i] < 128) dark++
-  return { data: out, width: W, height: H, dpi: Math.round(scale * 72), ink: dark / out.length }
-}
-
-/** Binary PGM (P5): a format the recogniser's image reader (Leptonica) reads natively. */
-function toPgm(p: PagePicture): Buffer {
-  const head = Buffer.from(`P5\n${p.width} ${p.height}\n255\n`, 'latin1')
-  return Buffer.concat([head, Buffer.from(p.data.buffer, p.data.byteOffset, p.data.byteLength)])
-}
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The engine
@@ -399,17 +107,87 @@ interface Engine {
   isDead: boolean
 }
 
-/** The running engine, and the start in progress (at most one of each). */
-let current: Engine | null = null
-let starting: Promise<Engine | null> | null = null
+/**
+ * One engine per slot. A document holds a slot from its first page to its last; documents beyond
+ * the slots wait their turn (in the order they asked). Each slot's engine is started on first need
+ * and reused by every later document that holds the slot.
+ */
+interface Slot {
+  current: Engine | null
+  starting: Promise<Engine | null> | null
+  busy: boolean
+}
+const slots: Slot[] = []
+/** Documents waiting for a slot, first come first served; each takes one if it can. */
+const waiting: Array<() => boolean> = []
 let idleTimer: ReturnType<typeof setTimeout> | null = null
-/** Documents are recognised one at a time (one engine thread). */
-let turn: Promise<void> = Promise.resolve()
 
 /** Counters for tests and timing runs: what recognition has cost so far in this process. */
-const counters = { documents: 0, engineStarts: 0, enginePages: 0, savedHits: 0 }
-export function textRecognitionStats(): { documents: number; engineStarts: number; enginePages: number; savedHits: number } {
+const counters = { documents: 0, engineStarts: 0, enginePages: 0, savedHits: 0, threadPictures: 0, mostAtOnce: 0 }
+export function textRecognitionStats(): {
+  documents: number
+  engineStarts: number
+  enginePages: number
+  savedHits: number
+  /** Page pictures laid out in the page-picture thread (not in the calling thread). */
+  threadPictures: number
+  /** Most documents recognised at the same moment so far. */
+  mostAtOnce: number
+} {
   return { ...counters }
+}
+
+function engineSlots(): number {
+  return Math.max(1, Math.floor(OCR_LIMITS.engines))
+}
+
+/** A free slot taken now, or null when every slot is busy. */
+function takeSlot(): Slot | null {
+  let slot = slots.find((s) => !s.busy)
+  if (!slot && slots.length < engineSlots()) {
+    slot = { current: null, starting: null, busy: false }
+    slots.push(slot)
+  }
+  if (!slot) return null
+  slot.busy = true
+  counters.mostAtOnce = Math.max(counters.mostAtOnce, slots.filter((s) => s.busy).length)
+  return slot
+}
+
+/** Waits for a free slot; null on a cancel. The slot is the caller's until `releaseSlot`. */
+function acquireSlot(signal: AbortSignal | undefined): Promise<Slot | null> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(null)
+    if (waiting.length === 0) {
+      const slot = takeSlot()
+      if (slot) return resolve(slot)
+    }
+    const entry = (): boolean => {
+      const slot = takeSlot()
+      if (!slot) return false
+      signal?.removeEventListener('abort', onAbort)
+      resolve(slot)
+      return true
+    }
+    const onAbort = (): void => {
+      const i = waiting.indexOf(entry)
+      if (i >= 0) waiting.splice(i, 1)
+      resolve(null)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    waiting.push(entry)
+  })
+}
+
+function releaseSlot(slot: Slot): void {
+  slot.busy = false
+  // A slot beyond the current limit (lowered since it was made) is retired with its engine
+  const i = slots.indexOf(slot)
+  if (i >= engineSlots()) {
+    slots.splice(i, 1)
+    void killSlot(slot)
+  }
+  while (waiting.length > 0 && waiting[0]()) waiting.shift()
 }
 
 /** The English model: shipped next to the bundle (`tessdata/`), else the npm package's folder. */
@@ -523,7 +301,7 @@ async function startEngine(): Promise<Engine | null> {
   const onGone = (): void => {
     engine.isDead = true
     markDead()
-    if (current === engine) current = null
+    for (const s of slots) if (s.current === engine) s.current = null
   }
   if (thread && typeof thread.on === 'function') {
     // A crashed thread (out of memory in WebAssembly) must not become an uncaught error.
@@ -548,7 +326,7 @@ async function startEngine(): Promise<Engine | null> {
 
 function stopEngine(engine: Engine): void {
   engine.isDead = true
-  if (current === engine) current = null
+  for (const s of slots) if (s.current === engine) s.current = null
   try {
     void engine.worker.terminate().catch(() => {})
   } catch {
@@ -556,29 +334,36 @@ function stopEngine(engine: Engine): void {
   }
 }
 
-/** The running engine, started on first need. A failed start is tried again next time, not cached. */
-function getEngine(): Promise<Engine | null> {
-  if (current && !current.isDead) return Promise.resolve(current)
-  if (!starting) {
-    starting = startEngine()
+/** The slot's engine, started on first need. A failed start is tried again next time, not cached. */
+function getEngine(slot: Slot): Promise<Engine | null> {
+  if (slot.current && !slot.current.isDead) return Promise.resolve(slot.current)
+  if (!slot.starting) {
+    slot.starting = startEngine()
       .catch(() => null)
       .then((e) => {
-        starting = null
-        current = e
+        slot.starting = null
+        slot.current = e
         return e
       })
   }
-  return starting
+  return slot.starting
 }
 
-/** Stops the engine now (and one being started, once it is up). */
-async function killEngine(): Promise<void> {
-  if (current) stopEngine(current)
-  const s = starting
+/** Stops a slot's engine now (and one being started, once it is up). */
+async function killSlot(slot: Slot): Promise<void> {
+  if (slot.current) stopEngine(slot.current)
+  const s = slot.starting
   if (s) {
     const e = await s
     if (e) stopEngine(e)
   }
+}
+
+/** Stops every engine and the page-picture thread. */
+async function killEngine(): Promise<void> {
+  pictureThread?.stop()
+  pictureThread = null
+  await Promise.all(slots.map((s) => killSlot(s)))
 }
 
 /** The thread holds the process open only while it has work. */
@@ -593,6 +378,10 @@ function holdProcess(engine: Engine, hold: boolean): void {
 
 function scheduleIdleStop(): void {
   if (idleTimer) clearTimeout(idleTimer)
+  if (slots.some((s) => s.busy)) {
+    idleTimer = null
+    return
+  }
   idleTimer = setTimeout(() => {
     idleTimer = null
     void killEngine()
@@ -648,48 +437,304 @@ function tidy(text: string): string {
     .trim()
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Page pictures: in the page-picture thread when it can be started, else in this thread
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The page-picture thread's script, built next to the bundle (electron.vite.config.ts, test command). */
+export const PICTURE_WORKER_FILE = 'ocr-pictures-worker.js'
+
+function findPictureWorkerScript(): string | null {
+  const candidates = [join(__dirname, PICTURE_WORKER_FILE), join(__dirname, '..', PICTURE_WORKER_FILE)]
+  return candidates.find((p) => existsSync(p)) ?? null
+}
+
+/** Tests only: false keeps pictures in the calling thread, true requires the thread, null is normal. */
+let pictureThreadMode: boolean | null = null
+export function setPictureThreadForTest(mode: boolean | null): void {
+  pictureThreadMode = mode
+  pictureThreadBroken = 0
+}
+
+/** Starts of the thread that died before answering anything; after two the thread is not tried again. */
+let pictureThreadBroken = 0
+
+type ThreadAnswer = PictureReply | 'gone'
+
+class PictureThread {
+  private readonly worker: NodeWorker
+  private readonly pending = new Map<string, (r: ThreadAnswer) => void>()
+  dead = false
+  answered = false
+
+  constructor(script: string) {
+    this.worker = new workerThreads.Worker(script)
+    this.worker.unref()
+    this.worker.on('message', (m: PictureReply) => {
+      this.answered = true
+      const key = m.op === 'picture' ? `p:${m.id}:${m.req}` : `o:${m.id}`
+      const done = this.pending.get(key)
+      this.pending.delete(key)
+      this.holdProcess()
+      done?.(m)
+    })
+    // A thread that fails (a decoder out of memory) must not become an uncaught error
+    this.worker.on('error', () => this.gone())
+    this.worker.on('exit', () => this.gone())
+  }
+
+  /** The thread holds the process open only while an answer is awaited. */
+  private holdProcess(): void {
+    try {
+      if (this.pending.size > 0) this.worker.ref()
+      else this.worker.unref()
+    } catch {
+      /* gone */
+    }
+  }
+
+  private gone(): void {
+    if (this.dead) return
+    this.dead = true
+    if (!this.answered) pictureThreadBroken++
+    if (pictureThread === this) pictureThread = null
+    const waiting = [...this.pending.values()]
+    this.pending.clear()
+    for (const done of waiting) done('gone')
+  }
+
+  request(msg: PictureRequest, key: string, transfer: ArrayBuffer[] = []): Promise<ThreadAnswer> {
+    if (this.dead) return Promise.resolve('gone')
+    return new Promise((resolve) => {
+      this.pending.set(key, resolve)
+      this.holdProcess()
+      try {
+        this.worker.postMessage(msg, transfer)
+      } catch {
+        this.pending.delete(key)
+        resolve('gone')
+      }
+    })
+  }
+
+  post(msg: PictureRequest): void {
+    if (this.dead) return
+    try {
+      this.worker.postMessage(msg)
+    } catch {
+      /* gone */
+    }
+  }
+
+  stop(): void {
+    void this.worker.terminate().catch(() => undefined)
+    this.gone()
+  }
+}
+
+let pictureThread: PictureThread | null = null
+
+function getPictureThread(): PictureThread | null {
+  if (pictureThreadMode === false || (pictureThreadMode === null && pictureThreadBroken >= 2)) return null
+  if (pictureThread && !pictureThread.dead) return pictureThread
+  const script = findPictureWorkerScript()
+  if (!script) return null
+  try {
+    pictureThread = new PictureThread(script)
+  } catch {
+    pictureThread = null
+  }
+  return pictureThread
+}
+
+/** An open PDF that gives its page pictures. */
+interface PictureDoc {
+  pages: number
+  /** True when the pictures are made in the page-picture thread (then the next page can be asked early). */
+  offThread: boolean
+  /** The page's picture; null when it has none, is damaged, or took longer than `ms`. */
+  picture(n: number, ms: number): Promise<PagePicture | null>
+  close(): Promise<void>
+}
+
+function within<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve('timeout'), Math.max(1, ms))
+    p.then(
+      (v) => {
+        clearTimeout(t)
+        resolve(v)
+      },
+      () => {
+        clearTimeout(t)
+        resolve('timeout')
+      }
+    )
+  })
+}
+
+let nextDocId = 0
+let nextRequestId = 0
+
+function pictureLimits(): PictureLimits {
+  return { minDpi: OCR_LIMITS.minDpi, maxDpi: OCR_LIMITS.maxDpi, maxPagePixels: OCR_LIMITS.maxPagePixels }
+}
+
+/**
+ * The PDF opened in the page-picture thread. 'no-thread' when the thread cannot be had (the caller
+ * then makes the pictures itself); null when the PDF did not open in time or at all.
+ */
+async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | null | 'no-thread'> {
+  let thread: PictureThread | null = null
+  let id = 0
+  let pages = 0
+  /** Opens (or opens again, after the thread was stopped) the document in the thread. */
+  const ensureOpen = async (wait: number): Promise<'ok' | 'failed' | 'timeout' | 'no-thread'> => {
+    if (thread && !thread.dead && id) return 'ok'
+    const t = getPictureThread()
+    if (!t) return 'no-thread'
+    const myId = ++nextDocId
+    const copy = new Uint8Array(bytes)
+    const r = await within(t.request({ op: 'open', id: myId, bytes: copy }, `o:${myId}`, [copy.buffer as ArrayBuffer]), wait)
+    if (r === 'timeout') {
+      // A PDF that holds the thread holds every document behind it: the thread is stopped
+      t.stop()
+      return 'timeout'
+    }
+    if (r === 'gone') return t.answered ? 'failed' : 'no-thread'
+    if (r.op !== 'opened') return 'failed'
+    thread = t
+    id = myId
+    pages = r.pages
+    return 'ok'
+  }
+  const first = await ensureOpen(ms)
+  if (first === 'no-thread') return 'no-thread'
+  if (first !== 'ok') return null
+  return {
+    pages,
+    offThread: true,
+    picture: async (n, pageMs) => {
+      const started = Date.now()
+      if ((await ensureOpen(Math.min(OCR_LIMITS.openMs, pageMs))) !== 'ok' || !thread) return null
+      const req = ++nextRequestId
+      const r = await within(thread.request({ op: 'picture', id, req, n, limits: pictureLimits() }, `p:${id}:${req}`), Math.max(1, pageMs - (Date.now() - started)))
+      if (r === 'timeout') {
+        thread.stop()
+        return null
+      }
+      if (r === 'gone' || r.op !== 'picture' || !r.pic) return null
+      counters.threadPictures++
+      return r.pic
+    },
+    close: async () => {
+      if (thread && id) thread.post({ op: 'close', id })
+    }
+  }
+}
+
+/** The PDF opened in this thread (pdf.js's same-thread worker): the way pictures were made before the thread. */
+async function openHere(bytes: Buffer, ms: number): Promise<PictureDoc | null> {
+  const pdfjs = await loadPdfJs()
+  const task = openPicturePdf(pdfjs, bytes)
+  const destroy = async (): Promise<void> => {
+    try {
+      await settleWithin(task.destroy(), 5_000)
+    } catch {
+      /* already gone */
+    }
+  }
+  const doc = await settleWithin(task.promise, ms)
+  if (!doc) {
+    await destroy()
+    return null
+  }
+  return {
+    pages: doc.numPages,
+    offThread: false,
+    picture: async (n, pageMs) => {
+      try {
+        const page = await settleWithin(doc.getPage(n), pageMs)
+        if (!page) return null
+        const pic = await settleWithin(pagePicture(page, pdfjs, pictureLimits()), pageMs)
+        page.cleanup()
+        return pic
+      } catch {
+        return null // one damaged page does not lose the rest
+      }
+    },
+    close: destroy
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Recognition of a PDF's pages
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
+export interface RecognizeOptions {
+  signal?: AbortSignal
+  maxPages?: number
+  budgetMs?: number
+  /** After each page: pages done of the pages that will be done. */
+  onPage?: (done: number, of: number) => void
+  /** Once, when recognition of this document really begins (not for a saved result): pages it will do. */
+  onStart?: (of: number) => void
+}
+
 /**
- * Recognises the given pages (1-based) of a PDF. Pages are done in order, one at a time, yielding
- * to the event loop between them. Stops at `maxPages` pages, at `budgetMs`, or on `signal`, saying
- * why in `stoppedBy`. null only when the engine cannot start at all (pages with no picture or a
- * blank picture never start it).
+ * Recognises the given pages (1-based) of a PDF. Pages are done in order, one at a time per
+ * document (several documents at once, one engine each, up to `OCR_LIMITS.engines`). Stops at
+ * `maxPages` pages, at `budgetMs` (counted from the moment the document has an engine), or on
+ * `signal`, saying why in `stoppedBy`. null only when the engine cannot start at all (pages with no
+ * picture or a blank picture never start it).
  */
-export async function recognizePdfPages(
-  bytes: Buffer,
-  pageNumbers: number[],
-  opts: { signal?: AbortSignal; maxPages?: number; budgetMs?: number; onPage?: (done: number, of: number) => void } = {}
-): Promise<RecognizedPdf | null> {
+export async function recognizePdfPages(bytes: Buffer, pageNumbers: number[], opts: RecognizeOptions = {}): Promise<RecognizedPdf | null> {
   const saved = savedResultPath(bytes, pageNumbers, opts.maxPages)
   if (saved) {
-    const hit = readSavedResult(saved)
+    const hit = readSavedResult(saved.path)
     if (hit) {
       counters.savedHits++
+      if (saved.capBytes !== null) touch(saved.path)
       return { ...hit, ms: 0 }
     }
   }
   const fresh = await recognizeNow(bytes, pageNumbers, opts)
   // Only a result that does not depend on this run's clock is saved: every asked page done, or
   // stopped at the page limit. One cut short by time, a cancel or the engine is done again.
-  if (saved && fresh && (!fresh.stoppedBy || fresh.stoppedBy === 'pages')) writeSavedResult(saved, fresh)
+  if (saved && fresh && (!fresh.stoppedBy || fresh.stoppedBy === 'pages')) {
+    writeSavedResult(saved.path, fresh)
+    if (saved.capBytes !== null) pruneSavedResults(saved.dir, saved.capBytes)
+  }
   return fresh
 }
 
 /**
- * Saved results (off unless `AUTOFILL_OCR_CACHE_DIR` names a folder; the eval command sets it to a
- * private folder so a whole-set run does not recognise the same scans again each time). The app
- * itself does not need it: it saves a read document with the course. The file name is a hash of
- * the PDF's bytes, the pages asked for, the limits that shape the result and the engine version,
- * so a changed file, limit or engine is recognised afresh.
+ * Saved results. The app keeps them by default in a folder under its own data folder
+ * (`configureSavedRecognition`, called at start by main.ts), at most `OCR_SAVED_RESULTS_MAX_BYTES`;
+ * past that the results used least recently go first. `AUTOFILL_OCR_CACHE_DIR` names another folder
+ * instead, kept whole (the eval command sets it to a private folder so a whole-set run does not
+ * recognise the same scans again each time). Nothing is saved when neither is set (tests). The file
+ * name is a hash of the PDF's bytes, the pages asked for, the limits that shape the result and the
+ * engine version, so a changed file, limit or engine is recognised afresh. Only recognised text
+ * and counts are written, only there; nothing of it is logged.
  */
 const SAVED_RESULT_VERSION = 'tesseract.js-7.0.0/eng-1.0.0/r1'
 
-function savedResultPath(bytes: Buffer, pageNumbers: number[], maxPages: number | undefined): string | null {
-  const dir = process.env.AUTOFILL_OCR_CACHE_DIR
-  if (!dir) return null
+/** Size of the app's saved-results folder at most (a 60-page dense scan's result is ≈ 0.2 MB). */
+export const OCR_SAVED_RESULTS_MAX_BYTES = 256 * 1024 * 1024
+
+let savedDefault: { dir: string; capBytes: number } | null = null
+
+/** Where the app keeps saved results (null: nowhere). `AUTOFILL_OCR_CACHE_DIR`, when set, wins. */
+export function configureSavedRecognition(opts: { dir: string | null; maxBytes?: number }): void {
+  savedDefault = opts.dir ? { dir: opts.dir, capBytes: Math.max(0, opts.maxBytes ?? OCR_SAVED_RESULTS_MAX_BYTES) } : null
+}
+
+function savedResultPath(bytes: Buffer, pageNumbers: number[], maxPages: number | undefined): { path: string; dir: string; capBytes: number | null } | null {
+  const envDir = process.env.AUTOFILL_OCR_CACHE_DIR
+  const where = envDir ? { dir: envDir, capBytes: null } : savedDefault
+  if (!where) return null
   const h = createHash('sha256')
   h.update(bytes)
   h.update(
@@ -704,7 +749,7 @@ function savedResultPath(bytes: Buffer, pageNumbers: number[], maxPages: number 
       minPageConfidence: OCR_LIMITS.minPageConfidence
     })
   )
-  return join(dir, `${h.digest('hex')}.json`)
+  return { path: join(where.dir, `${h.digest('hex')}.json`), dir: where.dir, capBytes: where.capBytes }
 }
 
 function readSavedResult(path: string): RecognizedPdf | null {
@@ -729,11 +774,51 @@ function writeSavedResult(path: string, r: RecognizedPdf): void {
   }
 }
 
-async function recognizeNow(
-  bytes: Buffer,
-  pageNumbers: number[],
-  opts: { signal?: AbortSignal; maxPages?: number; budgetMs?: number; onPage?: (done: number, of: number) => void } = {}
-): Promise<RecognizedPdf | null> {
+/** A saved result just used: its time is now, so the ones used least recently are pruned first. */
+function touch(path: string): void {
+  try {
+    const now = new Date()
+    utimesSync(path, now, now)
+  } catch {
+    /* gone meanwhile */
+  }
+}
+
+/** Removes the results used least recently until the folder holds at most `capBytes`. */
+export function pruneSavedResults(dir: string, capBytes: number): number {
+  let removed = 0
+  try {
+    const files = readdirSync(dir)
+      .filter((f) => /^[0-9a-f]{64}\.json$/.test(f))
+      .map((f) => {
+        try {
+          const s = statSync(join(dir, f))
+          return { path: join(dir, f), size: s.size, at: s.mtimeMs }
+        } catch {
+          return null
+        }
+      })
+      .filter((x): x is { path: string; size: number; at: number } => x !== null)
+    let total = files.reduce((sum, f) => sum + f.size, 0)
+    if (total <= capBytes) return 0
+    files.sort((a, b) => a.at - b.at || (a.path < b.path ? -1 : 1))
+    for (const f of files) {
+      if (total <= capBytes) break
+      try {
+        unlinkSync(f.path)
+        total -= f.size
+        removed++
+      } catch {
+        /* gone meanwhile */
+      }
+    }
+  } catch {
+    /* no folder yet */
+  }
+  return removed
+}
+
+async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: RecognizeOptions = {}): Promise<RecognizedPdf | null> {
   const started = Date.now()
   counters.documents++
   const signal = opts.signal
@@ -744,38 +829,27 @@ async function recognizeNow(
     if (r) r.ms = Date.now() - started
     return r
   }
-  const left = (): number => budgetMs - (Date.now() - started)
 
-  // Wait for this document's turn.
-  let release: () => void = () => {}
-  const mine = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const before = turn
-  turn = before.then(() => mine)
   if (idleTimer) {
     clearTimeout(idleTimer)
     idleTimer = null
   }
+  // Wait for an engine. The time spent waiting for other documents is not this document's: its
+  // budget starts when it has an engine, so reading several documents at once never cuts one short
+  // that a one-at-a-time read would have finished.
+  const slot = await acquireSlot(signal)
+  if (!slot) {
+    scheduleIdleStop()
+    return finish({ ...result, stoppedBy: 'cancel' })
+  }
+  const ownStart = Date.now()
+  const left = (): number => budgetMs - (Date.now() - ownStart)
   try {
-    const waited = await new Promise<'go' | 'cancel' | 'time'>((resolve) => {
-      if (signal?.aborted) return resolve('cancel')
-      const done = (v: 'go' | 'cancel' | 'time'): void => {
-        clearTimeout(t)
-        signal?.removeEventListener('abort', onAbort)
-        resolve(v)
-      }
-      const onAbort = (): void => done('cancel')
-      const t = setTimeout(() => done('time'), Math.max(1, left()))
-      signal?.addEventListener('abort', onAbort, { once: true })
-      void before.then(() => done('go'))
-    })
-    if (waited !== 'go') return finish({ ...result, stoppedBy: waited })
-    return finish(await recognizeInTurn(bytes, pageNumbers, { signal, maxPages, left, onPage: opts.onPage, result }))
+    return finish(await recognizeInTurn(bytes, pageNumbers, { signal, maxPages, left, onPage: opts.onPage, onStart: opts.onStart, result, slot }))
   } catch {
     return finish({ ...result, stoppedBy: 'engine' })
   } finally {
-    release()
+    releaseSlot(slot)
     scheduleIdleStop()
   }
 }
@@ -783,55 +857,44 @@ async function recognizeNow(
 async function recognizeInTurn(
   bytes: Buffer,
   pageNumbers: number[],
-  o: { signal?: AbortSignal; maxPages: number; left: () => number; onPage?: (done: number, of: number) => void; result: RecognizedPdf }
+  o: {
+    signal?: AbortSignal
+    maxPages: number
+    left: () => number
+    onPage?: (done: number, of: number) => void
+    onStart?: (of: number) => void
+    result: RecognizedPdf
+    slot: Slot
+  }
 ): Promise<RecognizedPdf | null> {
   const { signal, result } = o
-  let pdfjs: PdfJsModule
+  if (signal?.aborted) return { ...result, stoppedBy: 'cancel' }
+
+  const openMs = Math.min(OCR_LIMITS.openMs, Math.max(1, o.left()))
+  let doc: PictureDoc | null
   try {
-    pdfjs = await loadPdfJs()
+    const inThread = await openInThread(bytes, openMs)
+    doc = inThread === 'no-thread' ? (pictureThreadMode === true ? null : await openHere(bytes, openMs)) : inThread
   } catch {
     return { ...result, stoppedBy: 'engine' }
   }
-  if (signal?.aborted) return { ...result, stoppedBy: 'cancel' }
-
-  const data = new Uint8Array(bytes.length)
-  data.set(bytes)
-  const wasmDir = findWasmDir()
-  const cMapDir = findCMapDir()
-  const task = pdfjs.getDocument({
-    data,
-    verbosity: pdfjs.VerbosityLevel.ERRORS,
-    isEvalSupported: false,
-    disableFontFace: true,
-    useSystemFonts: false,
-    // Picture decoders for JBIG2 / JPEG 2000 (read from disk by LocalBinaryData).
-    useWasm: !!wasmDir,
-    wasmUrl: wasmDir ? 'local-wasm/' : undefined,
-    isOffscreenCanvasSupported: false,
-    isImageDecoderSupported: false,
-    stopAtErrors: false,
-    disableAutoFetch: true,
-    disableStream: true,
-    disableRange: true,
-    useWorkerFetch: false,
-    cMapPacked: true,
-    cMapUrl: cMapDir ? 'local-cmaps/' : undefined,
-    BinaryDataFactory: LocalBinaryData as never
-  } as Parameters<PdfJsModule['getDocument']>[0])
+  if (!doc) return { ...result, stoppedBy: signal?.aborted ? 'cancel' : o.left() <= 0 ? 'time' : 'engine' }
 
   const texts: string[] = []
   let confSum = 0
   let confPages = 0
   try {
-    const doc = await settleWithin(task.promise, Math.min(OCR_LIMITS.openMs, Math.max(1, o.left())))
-    if (!doc) return { ...result, stoppedBy: signal?.aborted ? 'cancel' : o.left() <= 0 ? 'time' : 'engine' }
-    const total = doc.numPages
+    const total = doc.pages
     for (let i = 0; i < total; i++) texts.push('')
     result.pagesTotal = total
     result.pageTexts = texts
     const pages = [...new Set(pageNumbers.filter((n) => Number.isInteger(n) && n >= 1 && n <= total))].sort((a, b) => a - b)
     const of = Math.min(pages.length, o.maxPages)
-    for (const n of pages) {
+    if (of > 0) o.onStart?.(of)
+    // In the thread, the next page's picture is made while this page is recognised
+    let early: { n: number; pic: Promise<PagePicture | null> } | null = null
+    for (let k = 0; k < pages.length; k++) {
+      const n = pages[k]
       await new Promise<void>((resolve) => setImmediate(resolve))
       if (signal?.aborted) return { ...result, stoppedBy: 'cancel' }
       if (result.pagesRecognized >= o.maxPages) return { ...result, stoppedBy: 'pages' }
@@ -839,20 +902,17 @@ async function recognizeInTurn(
       if (pageLeft <= 0) return { ...result, stoppedBy: 'time' }
       const pageStarted = Date.now()
 
-      let pic: PagePicture | null = null
-      try {
-        const page = await settleWithin(doc.getPage(n), pageLeft)
-        if (page) {
-          pic = await settleWithin(pagePicture(page, pdfjs), pageLeft)
-          page.cleanup()
-        }
-      } catch {
-        pic = null // one damaged page does not lose the rest
-      }
+      const asked = early && early.n === n ? early.pic : doc.picture(n, pageLeft)
+      early = null
+      let pic = await settleWithin(asked, pageLeft)
       if (signal?.aborted) return { ...result, stoppedBy: 'cancel' }
+      if (doc.offThread && k + 1 < pages.length && result.pagesRecognized + 1 < o.maxPages) {
+        const next = pages[k + 1]
+        early = { n: next, pic: doc.picture(next, Math.min(OCR_LIMITS.pageMs, Math.max(1, o.left()))) }
+      }
 
       if (pic && pic.ink >= OCR_LIMITS.minInkShare) {
-        const engine = await settleWithin(getEngine(), Math.min(OCR_LIMITS.startMs, Math.max(1, o.left())))
+        const engine = await settleWithin(getEngine(o.slot), Math.min(OCR_LIMITS.startMs, Math.max(1, o.left())))
         if (!engine) {
           if (result.pagesRecognized === 0 && !signal?.aborted && o.left() > 0) return null
           return { ...result, stoppedBy: signal?.aborted ? 'cancel' : o.left() <= 0 ? 'time' : 'engine' }
@@ -860,6 +920,7 @@ async function recognizeInTurn(
         const ms = Math.min(OCR_LIMITS.pageMs - (Date.now() - pageStarted), o.left())
         if (ms <= 0) return { ...result, stoppedBy: 'time' }
         const outcome = await recognizePicture(engine, pic, ms, signal)
+        pic = null
         if (outcome.kind !== 'done') return { ...result, stoppedBy: outcome.kind }
         confSum += outcome.confidence
         confPages++
@@ -871,10 +932,6 @@ async function recognizeInTurn(
     }
     return result
   } finally {
-    try {
-      await settleWithin(task.destroy(), 5_000)
-    } catch {
-      /* already gone */
-    }
+    await doc.close()
   }
 }
