@@ -25,24 +25,67 @@ export function pageState(): string {
   })
 }
 
+/** A timed redirect (`<meta http-equiv="refresh">`): the page is a stop on the way. */
+function hasTimedRedirect(): boolean {
+  const metas = document.querySelectorAll('meta[http-equiv]')
+  for (let i = 0; i < metas.length; i++) {
+    if (String(metas[i].getAttribute('http-equiv') || '').toLowerCase() === 'refresh') return true
+  }
+  return false
+}
+
+/** A status region (`role=status` / `role=alert` / `aria-live`) that holds the page's whole text. */
+function statusOnly(bodyTxt: string): boolean {
+  if (!bodyTxt) return false
+  const regions: any = document.querySelectorAll('[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])')
+  for (let i = 0; i < regions.length; i++) {
+    const t = String(regions[i].innerText || '').trim()
+    if (t && t.length >= bodyTxt.length * 0.8) return true
+  }
+  return false
+}
+
+/** An endless animation running on a shown element: a spinner (CSS animation or transition). */
+function endlessAnimationShown(): boolean {
+  const all: any[] = typeof (document as any).getAnimations === 'function' ? (document as any).getAnimations() : []
+  for (let i = 0; i < all.length && i < 200; i++) {
+    const a = all[i]
+    try {
+      if (a.playState !== 'running') continue
+      const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null
+      if (!timing || timing.iterations !== Infinity) continue
+      const el = a.effect.target
+      if (!el || !el.getClientRects || el.getClientRects().length === 0) continue
+      const cs = getComputedStyle(el)
+      if (cs.visibility === 'hidden' || cs.display === 'none') continue
+      return true
+    } catch (e) {
+      /* an animation this engine cannot describe: not counted */
+    }
+  }
+  return false
+}
+
 /**
  * The student's-browser wait after a navigation (electron/.../browser/transport-applescript.ts
- * `navigateBrowserTabAndWait`): as `pageState`, and a page whose only text is a loading message.
+ * `navigateBrowserTabAndWait`): as `pageState`, and a page with little text that says by its
+ * structure that it is still on its way: a busy or progress marker, a timed redirect, a status
+ * region holding all its text, or a spinner (an endless animation). No words are read, so a
+ * "Cargando…" page counts as a "Loading…" one does.
  */
 export function navigationState(): string {
   const bodyTxt = (document.body && document.body.innerText ? document.body.innerText : '').trim()
   const hasAutoForm = !!document.querySelector(AUTO_FORM_SELECTOR)
-  const hasBusy = !!document.querySelector(BUSY_SELECTOR)
-  const looksLoading =
-    bodyTxt.length < 320 &&
-    /^(?:\s*(?:loading|redirecting|launching|please wait|signing in|authenticating|one moment|connecting)[\.…!\s]*)+$/i.test(bodyTxt)
+  const short = bodyTxt.length < 320
+  const waiting =
+    short && (!!document.querySelector(BUSY_SELECTOR) || hasTimedRedirect() || statusOnly(bodyTxt) || endlessAnimationShown())
   return JSON.stringify({
     ready: document.readyState,
     url: window.location.href,
     title: document.title || '',
     textLen: bodyTxt.length,
     hasAutoForm: hasAutoForm,
-    isLoading: (hasBusy && bodyTxt.length < 320) || looksLoading
+    isLoading: waiting
   })
 }
 

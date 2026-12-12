@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import type { BrowserWindow } from 'electron'
-import { PAGE_MATERIAL_PAGE } from '../../electron/services/autofill/browser/page-bundle.generated'
+import { PAGE_MATERIAL_PAGE, PAGE_NAVIGATION_STATE } from '../../electron/services/autofill/browser/page-bundle.generated'
 import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../../electron/services/autofill/portal/course/connectors/shared-documents'
 import { isPortalCourseHome, isPortalReminderAddress, isPortalStoredFile } from '../../electron/services/autofill/portal/course/connectors/portal-addresses'
@@ -148,11 +148,37 @@ function portalAddresses(): void {
   assert.equal(isDocumentLink('https://aula.ejemplo.es/attachments/42/tarea'), true, 'the generic /attachments/ convention')
 }
 
+// ── 4. A page still on its way: structure, not loading words ───────────────────────────────────
+
+async function stillOnItsWay(ctx: SuiteContext): Promise<void> {
+  const win = ctx.newWindow()
+  const state = async (html: string): Promise<boolean> => {
+    await load(win, html)
+    await new Promise((r) => setTimeout(r, 120)) // let a CSS animation start
+    return (await run<{ isLoading: boolean }>(win, pageScriptCall(PAGE_NAVIGATION_STATE))).isLoading
+  }
+  const SPIN = '<style>@keyframes girar{to{transform:rotate(360deg)}}.rueda{width:24px;height:24px;border:3px solid #999;animation:girar 1s linear infinite}</style>'
+  // Waiting, in Spanish and Japanese, by structure alone
+  assert.equal(await state(`<!DOCTYPE html><html><head>${SPIN}</head><body><div class="rueda"></div><p>Cargando, un momento por favor…</p></body></html>`), true, 'a spinner')
+  assert.equal(await state(`<!DOCTYPE html><html><head><meta http-equiv="Refresh" content="3; url=/destino"></head><body><p>Redirigiendo a la herramienta del curso…</p></body></html>`), true, 'a timed redirect')
+  assert.equal(await state(`<!DOCTYPE html><html><body><div role="status">読み込み中です。しばらくお待ちください。</div></body></html>`), true, 'a status region holding the whole text')
+  assert.equal(await state(`<!DOCTYPE html><html><body><div aria-busy="true">Bitte warten</div></body></html>`), true, 'a busy marker (as before)')
+  // Not waiting
+  assert.equal(await state(`<!DOCTYPE html><html><body><h1>Página no encontrada</h1><a href="/">Volver al inicio</a></body></html>`), false, 'a short page with nothing that says it is on its way')
+  assert.equal(await state(`<!DOCTYPE html><html><head>${SPIN}</head><body><div class="rueda" style="display:none"></div><p>Cargando…</p></body></html>`), false, 'a hidden spinner')
+  assert.equal(await state(`<!DOCTYPE html><html><head>${SPIN}</head><body><div class="rueda"></div><p>${'Texto real de la lectura. '.repeat(20)}</p></body></html>`), false, 'a spinner beside real text')
+  assert.equal(await state(`<!DOCTYPE html><html><body><div role="status">Guardado</div><main><p>${'Contenido. '.repeat(8)}</p></main></body></html>`), false, 'a status line beside the page text')
+  // The one behaviour given up: an English loading message with no structure at all
+  assert.equal(await state(`<!DOCTYPE html><html><body><p>Loading…</p></body></html>`), false)
+  win.destroy()
+}
+
 export const suite: TestSuite = {
-  name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors',
+  name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors, a page on its way by structure',
   async run(ctx) {
     await materialContent(ctx)
     await sharedDocuments(ctx)
     portalAddresses()
+    await stillOnItsWay(ctx)
   }
 }
