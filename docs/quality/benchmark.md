@@ -24,7 +24,7 @@ outside homework tool), ANTH/SUST 335 (2 assignments given as files).
 | Task type | Cases | Context pass | Mean recall | Mean noise | Delivery pass | Mean landed |
 |---|---|---|---|---|---|---|
 | auto-graded (homework) | 3 | 0/3 | 88% | 0% | 2/3 | 79% |
-| file-deliverable (papers) | 3 | 0/3 | 54% | 0% | 2/3 | 89% |
+| file-deliverable (papers) | 3 | 0/3 | 53% | 0% | 2/3 | 89% |
 | open-writing | 8 | 2/8 | 63% | 5% | 7/8 | 88% |
 | presentation / recorded video | 6 | 0/6 | 22% | 0% | 2/6 | 44% |
 | **All** | 20 | 2/20 | 53% | 2% | 13/20 | 73% |
@@ -33,7 +33,7 @@ outside homework tool), ANTH/SUST 335 (2 assignments given as files).
 |---|---|---|---|---|---|
 | ECON 320 | 7 | 2/7 | 76% | 7/7 | 100% |
 | ECON 321 (outside homework tool) | 3 | 0/3 | 88% | 2/3 | 79% |
-| ECON/WGSS 361 | 8 | 0/8 | 33% | 4/8 | 58% |
+| ECON/WGSS 361 | 8 | 0/8 | 32% | 4/8 | 58% |
 | ANTH/SUST 335 | 2 | 0/2 | 6% | 0/2 | 33% |
 
 | What the scorer saw | Cases |
@@ -56,6 +56,12 @@ counted failure types). All are bucket A unless marked D:
   video reflections: the instructions sit in the module's description, the question on an outside
   board, the rules in the syllabus. For 3 of 4 the app did not recognise the page as a task and
   wrote nothing; the fourth got none of its sources.
+  *Later the same day:* the boards of three modules were saved and added to those cases as required
+  sources (11 boards; most drew their posts only in a visible tab — about 850 characters in a
+  background tab, 7–12 thousand in a visible one), and one requirement about AI use was removed from
+  a paper's sheet (owner decisions, decisions.md). The table above is the re-run with those sheets:
+  totals unchanged, two rows moved by one point. Two modules' pages hold no board link; for those
+  the expected behaviour is to ask the student for the question.
 - **An assignment given as a file is not read.** ANTH/SUST 335: the app saw the document viewer's
   buttons instead of the file's text, took both assignments for recorded talks and built a slide
   script (recall 5–7%; wrong kind of file, D).

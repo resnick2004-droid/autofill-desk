@@ -5,7 +5,8 @@
 //
 //   node apps/desktop/scripts/page-corpus/capture.mjs --items pm_12_1,pm_12_2   # URLs from the saved checklist
 //   node apps/desktop/scripts/page-corpus/capture.mjs --url https://…  --name my-page
-//   options: --settle <seconds> (default 8)
+//   options: --settle <seconds> (default 8) · --front (keep the new tab visible while it settles:
+//            some pages render their content only in a visible tab; the previous tab is restored)
 //
 // Output: ~/Library/Application Support/@copilot/desktop/page-corpus/<name>.json
 // URLs are never printed with their query string (it can carry session ids).
@@ -67,7 +68,7 @@ mkdirSync(work, { recursive: true })
 try {
   execFileSync(
     'osascript',
-    [join(here, 'capture-pages.applescript'), join(here, 'capture-page.js'), work, String(settle), ...targets.map((t) => t.url)],
+    [join(here, 'capture-pages.applescript'), join(here, 'capture-page.js'), work, String(settle), args.includes('--front') ? 'front' : 'back', ...targets.map((t) => t.url)],
     { maxBuffer: 1 << 20, timeout: (settle + 30) * 1000 * targets.length }
   )
   targets.forEach((t, i) => {

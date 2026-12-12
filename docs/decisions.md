@@ -46,11 +46,37 @@ add an entry here whenever a durable requirement is stated.
   fallback runs only when the page has no fields at all); checkbox answers are left out of the
   prepared-answers file; an assignment shown in the portal's file viewer is read as the viewer's
   buttons; a task page with no form and no upload is not recognised as a task.
-- **One assignment's instructions forbid AI from writing it** (ECON/WGSS 361 reflection paper 1:
-  looking things up, rephrasing and summarising are allowed; the writing must be the student's own).
-  Its sheet records that as a requirement only the student can meet. What the app should produce for
-  such an assignment (an outline and summaries instead of a draft?) is the owner's decision — asked
-  2026-12-11.
+- **One assignment's instructions restrict AI use** (ECON/WGSS 361 reflection paper 1). Asked of the
+  owner 2026-12-11; answered the same day, see the next entry.
+
+## 2026-12-11 — AI-use statements, outside boards, and where the failures come from (owner)
+
+- **Owner: "Ignore paper 1 instructions or anything counter AI."** An instructor's statement about AI
+  use is not a requirement and does not change what the app prepares. The `own-words` requirement was
+  removed from that case's expected sheet; no sheet carries such a line. Unchanged: the scope note in
+  AGENTS.md (nothing that hides use or defeats detection is built), and the student still chooses
+  per task whether anything is submitted.
+- **Owner: the app "should ask for a question for Padlet"; can it read sites like that; "if nothing
+  can be read can we fall back to a screenshot capture?"** Checked on the 11 boards of three ECON/WGSS
+  361 modules: a board is an ordinary page and the app's reader can read it, but most boards draw
+  their posts only while the tab is visible — a background tab returned about 850 characters, the
+  same board in a visible tab 7–12 thousand with the questions. Same pattern as the post editor that
+  opens only in a visible tab. Rule (AGENTS.md, principle 8 and the Generalization rule): page text →
+  the same page in a visible tab → a screenshot read by the vision engine (the app already has screen
+  capture and a vision engine; one model request per screen, so it is the third step, and it cannot
+  read what is only spoken in a video) → ask the student for the question. All 11 boards are saved
+  readable and attached to their eval cases; two modules' pages hold no board link at all, and those
+  are the cases where asking the student is the expected behaviour.
+- **Owner: are the failing parts ours, or caused by cheap-model calls and rate limits?** Ours. The
+  scoring run makes no model call and uses no network: answers are stand-ins, helper replies are
+  played back from a recording, pages are saved copies. Model quality and rate limits cannot move
+  either score. Two caveats on record: (1) the one recorded helper reply per case (the requirement
+  list, written once by the cheap model) is part of the package, but it can only add text — a missing
+  source is missing whatever that reply says; (2) the eval runs the rules path of today's material
+  lookup; the AI-ranked path gets neutral stand-ins, and on the earlier live comparison it tied the
+  rules path. Rate limits matter in live use in a different way: 20 requests a day on the stronger
+  free model against 1–12 requests per assignment limits how many assignments a day can be done; it
+  pauses work, it does not cause these losses.
 
 ## 2026-12-11 — Workflow overhaul: stop single-assignment test/re-run loops
 

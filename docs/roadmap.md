@@ -65,7 +65,9 @@ For each assignment the package is then **selected, not searched for**:
 Known gaps R2 must close because the baseline shows them (all bucket A): sources cut to a few thousand
 characters by fixed caps; the built-in PDF reader returning almost nothing for a third of one course's
 text PDFs; image-only (scanned) readings; instructions that live in a module description rather than
-on the assignment's page.
+on the assignment's page; a question that lives on an outside board, which most boards draw only in a
+visible tab (owner, 2026-12-11: page text → visible tab → screenshot read → ask the student for the
+question; AGENTS.md Generalization rule).
 
 **Exit:** the context score is higher than the baseline on the whole set (both parts), the delivery
 score has not fallen, and no call is over the budget; the ranker, navigator and judge are

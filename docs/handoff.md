@@ -99,6 +99,9 @@ Full capability list with evidence levels: [product/capabilities.md](product/cap
   on the real account) and **never do anything that costs money**. Stop only for a hard limit, a
   step the owner must do (sign in), a refused tool permission, or an irreversible deletion.
 
+- **AI-use statements are not requirements**, and **outside boards are read, or the student is asked
+  for the question** (both in AGENTS.md principle 8; decisions.md, entry "AI-use statements, outside boards, …").
+
 Everything else in AGENTS.md still holds, in particular: **submit nothing and change nothing that
 persists on the owner's real account**, say what you're about to do on the owner's screen, never call
 `/student/reset`, never print keys or URL query strings, keep captured pages and student text out of
@@ -114,8 +117,11 @@ is taken ([quality/benchmark.md](quality/benchmark.md) Part 1: 20 cases, context
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
 case ids using the script in section 7). Apply the owner's corrections to the `expected.json` files,
-set `ownerConfirmed`, re-run `npm run eval`, update benchmark.md. Two owner decisions are open
-(section 9). R2 is built against the sheets, so do not start the build before this.
+set `ownerConfirmed`, re-run `npm run eval`, update benchmark.md. The owner answered the sample with
+two corrections (AI-use statements are not requirements; the board question must be read or asked
+for), both applied to the sheets; an explicit "confirmed" has not been given, so `ownerConfirmed`
+stays unset. Condition 1 (sheets drafted and shown before the build) is met, so R2 may proceed;
+later sheet corrections change the scores, not the design.
 
 **Next 2 — R2, course-first** (roadmap R2 has the design: place the assignment in the course tree,
 take instructions from where they are, send the week's material whole, select by rule with no extra
@@ -243,11 +249,10 @@ Per milestone:
 2. ~~Which second course and homework tasks go into the eval set.~~ Decided 2026-12-11: ECON 321 and
    ECON/WGSS 361 required, ECON 320 not the majority.
 3. **Sheets to confirm** — 4 sample sheets were given to the owner on 2026-12-11; waiting.
-4. **An assignment whose instructions forbid AI writing** (ECON/WGSS 361 paper 1 allows look-up,
-   rephrasing and summarising only): should the app prepare an outline and source summaries instead of
-   a draft, and say why? Recommended: yes.
-5. **Recorded video reflections whose question is on an outside board**: is a speaking script still
-   the right thing to prepare when the question itself cannot be read, or should the app first ask
-   the student for the question?
+4. ~~An assignment whose instructions restrict AI use.~~ Decided 2026-12-11: such statements are not
+   requirements and change nothing about what the app prepares (AGENTS.md principle 8).
+5. ~~Video reflections whose question is on an outside board.~~ Decided 2026-12-11: read the board
+   (page text → visible tab → screenshot read), and ask the student for the question when nothing can
+   be read (AGENTS.md principle 8 and Generalization rule). R2 builds this ladder.
 6. The free key's real per-minute token limits (visible only in the provider's console) — the eval
    uses a cautious working budget until they are known.

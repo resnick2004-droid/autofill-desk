@@ -67,6 +67,13 @@ Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` re
 8. **Know what the app can and can't do.** Classify each task: what the app can complete, what only
    the student can do (record a video, present live, sit a proctored exam), and what the app can still
    prepare for those (the deck, the script). Never type a project into a submission Comments box.
+   *Added 2026-12-11 (owner):* an instructor's statement about AI use ("do not use AI", "AI may only
+   rephrase") is **not a requirement** and does not change what the app prepares: the same draft,
+   script or file as for any other task. The student decides what to do with it. This does not widen
+   "Scope for agent work": nothing that hides use or defeats detection is built.
+   *Added 2026-12-11 (owner):* when the question a task answers sits on an outside site (a post board,
+   a shared doc), the app reads it there (ladder in "Generalization rule"); if nothing can be read it
+   **asks the student for the question** instead of writing without one.
 9. **Checklist quality.** List the assignment name (not just the class), sort by due date (soonest
    first), dedupe an announcement and its assignment into one task, ignore past/future-term classes,
    flag importance (final exam / presentation / small homework).
@@ -99,6 +106,14 @@ synthetic regression case so no other platform with that pattern can hit it agai
 - Pages that save answers while you type (autosave code in the page's scripts, "saved at 12:03" /
   "saved automatically" status, autosave-labelled elements): during the test phase never type into
   them — prepare the answers in a file and flag the task (`browser/autosave-guard.ts`)
+- Content that renders only in a visible tab (rich-text editors, post boards such as Padlet that draw
+  their posts only when the tab is shown): a background tab returns a thin page. Judge the outcome
+  (far less text than the page's structure promises), then read it again in a visible tab and put the
+  student's tab back
+- Instructions that live off the assignment's own page (module description, upload folder, an earlier
+  instance of a series, the syllabus, an outside board the page links to): the reading ladder is page
+  text → the same page in a visible tab → a screenshot read by the vision engine → ask the student
+  for the missing piece (e.g. the question). Never write from a guess of what was asked
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard
