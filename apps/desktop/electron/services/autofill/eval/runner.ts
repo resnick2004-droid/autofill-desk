@@ -92,7 +92,8 @@ import {
   type EvalLlmMode,
   type ExpectedSheet,
   type LlmCallPurpose,
-  type LlmCassette
+  type LlmCassette,
+  type StandInStyle
 } from './types'
 
 /** A case is stopped after this much working time (rate-limit pauses in record mode excluded). */
@@ -114,6 +115,11 @@ export interface EvalRunRequest {
   runId?: string
   /** Short git revision of the code that runs (the eval command passes it). */
   codeRev?: string
+  /**
+   * 'messy': answer calls get the messy-format stand-in (eval/messy-format.ts) and delivery adds the
+   * formatting checks. Default 'plain'. Replay only: the same cassette serves both styles.
+   */
+  standInStyle?: StandInStyle
 }
 
 export interface EvalRunStatus {
@@ -237,11 +243,14 @@ export function startEvalRun(access: EvalControllerAccess, req: EvalRunRequest):
   if (status.running) return { ok: false, error: 'an eval run is already running' }
   if (poisoned) return { ok: false, error: `an earlier case never stopped (${poisoned}); restart the app` }
   const llmMode: EvalLlmMode = req.llmMode === 'record' ? 'record' : 'replay'
+  const standInStyle: StandInStyle = req.standInStyle === 'messy' ? 'messy' : 'plain'
+  // A recording made in messy mode would key helper answers to messy text: record in plain mode only
+  if (standInStyle === 'messy' && llmMode === 'record') return { ok: false, error: 'record helper answers without the messy stand-in (plain mode)' }
   const recordPurposes = (req.recordPurposes ?? []).filter((p) => PURPOSES.includes(p) && p !== 'answer')
   const runId = (req.runId && /^[A-Za-z0-9._-]{1,80}$/.test(req.runId) ? req.runId : null) ?? new Date().toISOString().replace(/[:.]/g, '-')
   installLifetimeGuards(access)
   status = { running: true, runId, total: 0, done: 0, problems: [] }
-  void runAll(access, { ...req, llmMode, recordPurposes: recordPurposes.length ? recordPurposes : DEFAULT_RECORD_PURPOSES }, runId)
+  void runAll(access, { ...req, llmMode, standInStyle, recordPurposes: recordPurposes.length ? recordPurposes : DEFAULT_RECORD_PURPOSES }, runId)
     .catch((err: unknown) => {
       status.error = errorDetail(err instanceof Error ? err.message : String(err))
     })
@@ -289,7 +298,11 @@ function makeLiveCall(): ((req: LlmJsonRequest) => Promise<LlmJsonResponse>) | n
   }
 }
 
-async function runAll(access: EvalControllerAccess, req: EvalRunRequest & { llmMode: EvalLlmMode; recordPurposes: LlmCallPurpose[] }, runId: string): Promise<void> {
+async function runAll(
+  access: EvalControllerAccess,
+  req: EvalRunRequest & { llmMode: EvalLlmMode; recordPurposes: LlmCallPurpose[]; standInStyle: StandInStyle },
+  runId: string
+): Promise<void> {
   const userData = app.getPath('userData')
   const root = req.root || join(userData, EVAL_SET_DIR)
   const runsRoot = req.runsRoot || join(userData, EVAL_RUNS_DIR)
@@ -305,7 +318,7 @@ async function runAll(access: EvalControllerAccess, req: EvalRunRequest & { llmM
   status.total = cases.length
   const live = req.llmMode === 'record' ? makeLiveCall() : null
   if (req.llmMode === 'record' && !live) throw new Error('record mode needs the API key saved in the app (Settings → General)')
-  log(`run ${runId}: ${cases.length} case(s), ${req.llmMode}${req.llmMode === 'record' ? ` (${req.recordPurposes.join(', ')})` : ''}`)
+  log(`run ${runId}: ${cases.length} case(s), ${req.llmMode}${req.llmMode === 'record' ? ` (${req.recordPurposes.join(', ')})` : ''}${req.standInStyle === 'messy' ? ', messy stand-in' : ''}`)
 
   const results: CaseResult[] = []
   for (const { case: c, sheet } of cases) {
@@ -329,6 +342,7 @@ async function runAll(access: EvalControllerAccess, req: EvalRunRequest & { llmM
         caseOut,
         llmMode: req.llmMode,
         recordPurposes: req.recordPurposes,
+        standInStyle: req.standInStyle,
         live
       })
       log(`case ${c.id}: ${result.error ? 'run error' : `${result.failures.length} note(s)`} in ${(result.ms / 1000).toFixed(1)} s`)
@@ -340,7 +354,13 @@ async function runAll(access: EvalControllerAccess, req: EvalRunRequest & { llmM
   if (stray.modelCalls || stray.fetches || stray.writes) {
     log(`outside any case: ${stray.modelCalls} model call(s), ${stray.fetches} fetch(es), ${stray.writes} write request(s) — all refused or neutral`)
   }
-  const summary = summarize(results, { runId, startedAt, codeRev: (req.codeRev || 'unknown').slice(0, 40), llmMode: req.llmMode })
+  const summary = summarize(results, {
+    runId,
+    startedAt,
+    codeRev: (req.codeRev || 'unknown').slice(0, 40),
+    llmMode: req.llmMode,
+    ...(req.standInStyle === 'messy' ? { standInStyle: 'messy' as const } : {})
+  })
   const summaryPath = join(runDir, 'summary.json')
   writeJson(summaryPath, summary)
   status.summaryPath = summaryPath
@@ -429,6 +449,7 @@ async function runOneCase(
     caseOut: string
     llmMode: EvalLlmMode
     recordPurposes: LlmCallPurpose[]
+    standInStyle: StandInStyle
     live: ((req: LlmJsonRequest) => Promise<LlmJsonResponse>) | null
   }
 ): Promise<CaseResult> {
@@ -483,6 +504,7 @@ async function runOneCase(
     mode: p.llmMode,
     live: p.live ?? undefined,
     recordPurposes: p.recordPurposes,
+    standInStyle: p.standInStyle,
     onLog: log,
     // The page still carries the ids this request was built from: pin each answered field to its
     // control now (ids are re-assigned on the next read)

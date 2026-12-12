@@ -244,7 +244,8 @@ npm run corpus:replay        # replay captured real portal pages through the ext
 npm run eval                 # THE MEASURE: context + delivery scores on the whole private eval set,
                              # offline (saved pages, stand-in answers, 0 network). Options after `--`:
                              # --synthetic (built-in set, ~10 s, part of the gate) · --case <id> ·
-                             # --record (one-time: save helper-call replies with the app's free key)
+                             # --record (one-time: save helper-call replies with the app's free key) ·
+                             # --messy (formatted stand-in answers + formatting checks on delivery)
 ```
 
 Verification gate before calling a change done: `npm run test:autofill && npm run typecheck`

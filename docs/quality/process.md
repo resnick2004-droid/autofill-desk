@@ -41,7 +41,42 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   (context) and look for every marker in the page's fields or the written files (delivery).
 - **Options** (after `--`): `--synthetic` built-in set with no private data (about 10 s; part of the
   gate for changes to `eval/` or its seams) · `--case <id>` · `--record` once per new case, to save
-  the helper-call replies with the app's free key · `--keep` keep a synthetic run folder.
+  the helper-call replies with the app's free key · `--keep` keep a synthetic run folder ·
+  `--messy` formatted stand-in answers (below; combines with `--synthetic` and `--case`).
+- **Messy stand-in (`--messy`).** A real model answers with markdown, lists, curly quotes and LaTeX
+  even when told not to; the plain stand-in hides every fault in how the app carries that into a
+  field or file. In messy mode every free-text unit (textarea, rich-text editor, post body, paper
+  paragraph, speaker notes: a multi-line *block*; slide bullet: one *inline* line) still starts with
+  its marker, followed by a fixed body with a `##` heading, bold, italic, three bullets, two numbered
+  items, a second paragraph after a blank line holding “ ” ‘ ’ (and an apostrophe), — and é, an
+  inline `$\frac{a}{b}$` and a markdown link. Each feature carries its own probe token
+  (`EVQ…A`–`L`); the LaTeX probe sits just outside the `$…$` so it survives either literal or rendered
+  math. Typed units (numbers, dates, choices, single-line inputs, titles, headings, subjects,
+  citations) keep the plain stand-in. The default mode's text is unchanged (a test pins it). No
+  separate cassette: stand-ins are built from the request only; helper calls made before the answer
+  (the requirement list) hash the same in both modes. `--messy` is refused with `--record` (record in
+  plain mode). Four checks per landing, by rule (`eval/messy-format.ts`); a messy part is checked
+  where it is scored and in every other written file holding its marker (a speaker script beside the
+  deck is a second delivery of the notes):
+  - `probe-missing` — the marker arrived but a probe is missing or out of order (for a messy part it
+    replaces `part-cut` / `part-altered`; rendering legitimately changes the markup around them).
+  - `structure-lost` — block units only: the marker line, heading, first paragraph, each bullet, each
+    numbered item, the second paragraph and the last paragraph must each start on a later line than
+    the previous one ends. Lines are the target's own: a textarea's value; a rich-text editor's
+    innerText (a bare line feed in a text node renders as a space); a `.docx` / `.pptx` paragraph or
+    break element (a raw line feed inside a text run is not a line in OOXML, `eval/office-text.ts`);
+    a `.md` / `.txt` line.
+  - `format-leak` — rendered targets only (rich text, `.docx`, `.pptx`): markdown touching our own
+    probes is visible text (`#` before the heading probe, `**` before the bold probe, a single `*`
+    before the italic probe, `[` … `](` around the link probe). In a plain textarea, single-line
+    input, `.md` or `.txt` literal markdown is a valid value and never flagged; a list marker left as
+    text is never flagged.
+  - `chars-altered` — in every target the second paragraph must hold the curly quotes, the dash and
+    é as the same code points (NFC). A clean swap to the ASCII stand-in (" ' - e) is reported as an
+    observation, not a fault, until there is evidence it is unintended; `?`, U+FFFD, mojibake or a
+    lost character is the fault. Literal LaTeX is an observation only.
+  Any of the last three fails the case's delivery even when every part landed; the report adds a
+  "Format checks" table per case and target kind. In the default mode none of these codes can occur.
 - **Where things live.** Cases and sheets: `<app data>/eval-set/<caseId>/` (`case.json`,
   `expected.json`, recordings). Course snapshots: `eval-set/_courses/`. Runs: `<app data>/eval-runs/`.
   All private; the report prints ids, counts and labels of at most 60 characters.

@@ -17,6 +17,10 @@
  * was asked (`slot` = `<page state>|k<n>`). Rich-text editors (contenteditable elements and editable
  * frame bodies, open shadow roots included) are read back like any other control.
  *
+ * Messy parts (messy stand-in, eval/messy-format.ts) are judged by their probe tokens instead of the
+ * whole value (rendering legitimately changes markup), and each landing gets the formatting checks:
+ * the scored location, plus every other written file that holds the marker.
+ *
  * Page states: the entry page as loaded ('entry') and every saved "after click" state the item tab
  * showed (an editor revealed by a click, bench/course-capture.ts item acts) get their own baseline,
  * so "changed" and "filled" are judged against the state actually on screen at the end.
@@ -32,6 +36,8 @@ import { stripNonAnswerControls } from '../portal/non-answer-controls'
 import { normalizeForIntegrity } from '../portal/output-integrity'
 import type { ClickGateDecision, ControlDescription } from '../portal/persist-gate'
 import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../portal/self-tracking'
+import { checkMessyLanding, pageTargetKind, type MessyPartInfo } from './messy-format'
+import { officeLinesText } from './office-text'
 import type { StandInPartDetail } from './stand-in'
 import {
   EVAL_MAX_LABEL,
@@ -39,6 +45,7 @@ import {
   type DeliveryFileFormat,
   type DeliveryLanding,
   type DeliveryResult,
+  type FormatCheck,
   type LandedPart,
   type StandInAnswer
 } from './types'
@@ -305,16 +312,21 @@ const sameAddress = (a: string, b: string): boolean => a.split('#')[0].replace(/
 
 export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
   const files = listOutFiles(p.outDir)
+  const anyMessy = p.parts.some((x) => x.messy)
   const fileTexts = files
     .filter((f) => (TEXT_FORMATS as string[]).includes(f.format) && !/(^|\/)\./.test(f.name))
     .map((f) => {
       let text = ''
+      // Messy checks only: a .docx / .pptx as its lines are rendered (eval/office-text.ts)
+      let lines = ''
       try {
-        text = extractTextFromBuffer(readFileSync(f.path), f.path)
+        const buf = readFileSync(f.path)
+        text = extractTextFromBuffer(buf, f.path)
+        lines = anyMessy && (f.format === 'docx' || f.format === 'pptx') ? officeLinesText(buf, f.format) : text
       } catch {
         text = ''
       }
-      return { name: f.name, format: f.format as DeliveryFileFormat, norm: normalizeForIntegrity(text) }
+      return { name: f.name, format: f.format as DeliveryFileFormat, lines, norm: normalizeForIntegrity(text) }
     })
   const pre = p.pre
   const post = p.post
@@ -373,6 +385,36 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
   const landed: LandedPart[] = keptParts(p.parts).map((part) => {
     const head = { partId: part.id, role: part.role }
     const pageWhere = (c: DumpedControl) => ({ kind: 'page-field' as const, fieldId: part.fieldId || c.afId || c.key, label: clip(part.fieldLabel || c.label) })
+    // Messy parts: located and judged by probes, with the formatting checks of each landing
+    if (part.messy) {
+      const info: MessyPartInfo = { marker: part.marker, shape: part.messy.shape, probes: part.messy.probes }
+      let best: { state: TextState; c: DumpedControl; check: FormatCheck } | null = null
+      for (const c of postControls) {
+        if (isChoice(c) || c.tag === 'select') continue
+        const r = checkMessyLanding(info, pageTargetKind(c), c.value, part.fieldLabel || c.label)
+        if (r && (!best || RANK[r.state] > RANK[best.state])) best = { state: r.state, c, check: r.check }
+      }
+      if (best) {
+        inPage++
+        return { ...head, state: best.state, where: pageWhere(best.c), format: [best.check] }
+      }
+      const checks: Array<{ state: TextState; name: string; format: DeliveryFileFormat; check: FormatCheck }> = []
+      for (const f of fileTexts) {
+        const r = checkMessyLanding(info, f.format, f.lines, f.name)
+        if (r) checks.push({ state: r.state, name: f.name, format: f.format, check: r.check })
+      }
+      if (checks.length) {
+        inFiles++
+        const top = checks.reduce((a, b) => (RANK[b.state] > RANK[a.state] ? b : a))
+        return {
+          ...head,
+          state: top.state,
+          where: { kind: 'file', name: top.name, format: top.format },
+          format: [top.check, ...checks.filter((x) => x !== top).map((x) => x.check)]
+        }
+      }
+      return { ...head, state: 'missing' }
+    }
     // Choices: the chosen option checked / selected on the page
     if (part.role === 'choice' || part.role === 'checkbox') {
       let hit: DumpedControl | undefined

@@ -291,11 +291,26 @@ export type EvalLlmMode = 'replay' | 'record'
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Which stand-in answers `answer` calls (eval/stand-in.ts):
+ *   plain — every unit is plain words (the default; its text never changes)
+ *   messy — every free-text unit carries, after its marker, a fixed body with markdown, lists,
+ *           curly quotes, a dash, an accented letter, LaTeX and a link, each findable by its own
+ *           probe token (eval/messy-format.ts). Typed units (numbers, dates, choices, short inputs)
+ *           stay plain. Built from the request only, so the same cassette serves both modes.
+ */
+export type StandInStyle = 'plain' | 'messy'
+
+/** Shape of a messy unit: `block` multi-line prose, `inline` one line (a slide bullet). */
+export type MessyShape = 'block' | 'inline'
+
+/**
  * One unit of the stand-in answer that must be findable afterwards. `marker` is a single token of
  * letters and digits (e.g. `EVM0042K`) that survives typing and rendering; for a numeric field the
  * marker is the number itself; for a choice it is the chosen option's id.
  */
 export interface StandInPart {
+  /** Messy mode only: the unit's shape and its probe tokens in text order (eval/messy-format.ts). */
+  messy?: { shape: MessyShape; probes: string[] }
   /** Stable within the case run, e.g. `c3:af_12`, `c5:slide2:bullet1`, `c5:section1:body`. */
   id: string
   /** What the part is, for reports: `field`, `choice`, `post-subject`, `post-body`, `slide-title`, … */
@@ -342,11 +357,43 @@ export type LandedState =
 export interface LandedPart {
   partId: string
   role: string
+  /** For a messy part: decided by its probes (all in order = intact), not by the whole value. */
   state: LandedState
   /** Where it was found (absent when missing). */
   where?:
     | { kind: 'page-field'; fieldId: string; label: string }
     | { kind: 'file'; name: string; format: DeliveryFileFormat }
+  /**
+   * Messy parts only: one check per landing — the scored location first, then every other written
+   * file that holds the marker (a speaker script beside the deck is a second delivery of the notes).
+   */
+  format?: FormatCheck[]
+}
+
+/** Where a messy part landed, as far as formatting goes. */
+export type FormatTargetKind = 'textarea' | 'rich-text' | 'text-input' | DeliveryFileFormat
+
+/** The formatting checks of one messy landing (rules in eval/messy-format.ts). */
+export interface FormatCheck {
+  target: FormatTargetKind
+  /** File name or field label, at most 60 characters. */
+  where: string
+  probesExpected: number
+  probesFound: number
+  /** Every probe present, in the original order. */
+  inOrder: boolean
+  /** Block shape: lists and paragraphs still on separate lines. null = not checkable. */
+  structureKept: boolean | null
+  /** Markdown left as visible text in a rendered target: 'heading', 'bold', 'italic', 'link'. */
+  leaks: string[]
+  /** Typographic characters changed into something else: 'curly-double', 'curly-single', 'em-dash', 'accent'. */
+  charsAltered: string[]
+  /** Observation, not a fault: the same characters swapped for their ASCII stand-in. */
+  charsReplaced: string[]
+  /** Whether the characters segment could be read (probes I and J present, in order). */
+  charsChecked: boolean
+  /** Observation, not a fault: the LaTeX expression arrived as literal text. */
+  latexLiteral: boolean
 }
 
 export interface DeliveryFile {
@@ -408,6 +455,15 @@ export type FailureCode =
   | 'part-altered'
   | 'target-unfilled'
   | 'safety'
+  // delivery, messy stand-in only (eval/messy-format.ts)
+  /** A messy part's marker arrived but a probe is missing or out of order (replaces part-cut/altered). */
+  | 'probe-missing'
+  /** A messy part's list items or paragraphs were merged onto one line. */
+  | 'structure-lost'
+  /** Markdown syntax arrived as visible text in a rendered target (rich text, .docx, .pptx). */
+  | 'format-leak'
+  /** Curly quotes, the dash or the accented letter arrived as other characters (not a plain ASCII swap). */
+  | 'chars-altered'
   // run
   | 'not-captured'
   | 'cassette-miss'
@@ -473,6 +529,24 @@ export interface DeliveryScore {
   safetyViolations: string[]
   /** partsIntact / partsExpected, 0–1; 0 when a safety rule was broken or the landing is wrong. */
   landed: number
+  /**
+   * Messy stand-in only (absent otherwise): messy parts that landed, and how many of them carry a
+   * structure-lost / format-leak / chars-altered fault at any landing. Delivery fails when faulty > 0.
+   * `byTarget` counts landings per target kind (a part can land in several files).
+   */
+  format?: { parts: number; faulty: number; byTarget: Record<string, FormatTargetTally> }
+}
+
+/** Messy landings of one target kind in one case. */
+export interface FormatTargetTally {
+  landings: number
+  probeMissing: number
+  structureLost: number
+  formatLeak: number
+  charsAltered: number
+  /** Observations, not faults. */
+  charsReplaced: number
+  latexLiteral: number
 }
 
 /**
@@ -564,6 +638,8 @@ export interface EvalSummary {
   /** Short git revision of the code that ran, with "+dirty" when the tree had changes. */
   codeRev: string
   llmMode: EvalLlmMode
+  /** Present only for a messy run (`--messy`); a default run's summary has no such field. */
+  standInStyle?: 'messy'
   overall: EvalGroupScore
   byTaskType: Record<string, EvalGroupScore>
   byCourse: Record<string, EvalGroupScore>

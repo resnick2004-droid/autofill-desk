@@ -33,7 +33,7 @@ import {
 import { EXTRACTION_SYSTEM, JUDGE_SYSTEM as COVERAGE_JUDGE_SYSTEM } from '../portal/spec-coverage'
 import { SYSTEM_INSTRUCTION as VISION_SYSTEM } from '../vision'
 import { buildStandInResponse, type StandInPartDetail } from './stand-in'
-import type { EvalLlmMode, LlmCallPurpose, LlmCassette, RecordedLlmCall, StandInAnswer } from './types'
+import type { EvalLlmMode, LlmCallPurpose, LlmCassette, RecordedLlmCall, StandInAnswer, StandInStyle } from './types'
 
 /** Purposes recorded (and replayed from the cassette) when the caller names none. */
 export const DEFAULT_RECORD_PURPOSES: LlmCallPurpose[] = ['requirements']
@@ -127,6 +127,8 @@ export interface EvalTapOptions {
    * request was built from: maps a field / option id to its page control (`<state>|k<n>`).
    */
   resolveSlots?: (req: LlmJsonRequest) => Promise<SlotResolver | null>
+  /** Which stand-in answers `answer` calls (default 'plain'). Helper calls are not affected. */
+  standInStyle?: StandInStyle
 }
 
 /** Field / option id → page control, as read from the page when the solver was asked. */
@@ -164,7 +166,7 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
     let webSources: LlmWebSource[] | undefined = req.webSearch ? [] : undefined
 
     if (purpose === 'answer') {
-      const s = buildStandInResponse(req, purpose, n)
+      const s = buildStandInResponse(req, purpose, n, opts.standInStyle ?? 'plain')
       text = s.text
       const slotOf = s.parts.some((p) => p.fieldId) && opts.resolveSlots ? await opts.resolveSlots(req).catch(() => null) : null
       if (slotOf) {

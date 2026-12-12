@@ -4,6 +4,7 @@
  * from the runner's observation. Pure: no electron, no file system, no model.
  */
 import { clipLabel } from './context-score'
+import { formatFaults } from './messy-format'
 import type {
   AnswerTarget,
   DeliveryLanding,
@@ -11,6 +12,7 @@ import type {
   DeliveryScore,
   ExpectedSheet,
   FailureNote,
+  FormatTargetTally,
   LandedState
 } from './types'
 
@@ -131,8 +133,34 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
   }
   for (const p of parts) {
     if (p.state === 'intact') continue
-    const code = PART_CODE[p.state as Exclude<LandedState, 'intact'>] ?? 'part-missing'
+    // A messy part whose marker arrived is judged by its probes: its content code is probe-missing
+    const code = p.format && p.state !== 'missing' ? 'probe-missing' : PART_CODE[p.state as Exclude<LandedState, 'intact'>] ?? 'part-missing'
     failures.push({ side: 'delivery', code, detail: clipLabel(p.partId || p.role || 'part') })
+  }
+
+  // Messy stand-in: formatting faults of every landing (one note per part and code, naming the
+  // target kinds where it occurred)
+  const messyParts = parts.filter((p) => p.format)
+  let faulty = 0
+  const byTarget: Record<string, FormatTargetTally> = {}
+  for (const p of messyParts) {
+    const byCode = new Map<string, Set<string>>()
+    for (const c of p.format || []) {
+      const faults = formatFaults(c)
+      for (const code of faults) byCode.set(code, new Set([...(byCode.get(code) || []), c.target]))
+      const t = (byTarget[c.target] ??= { landings: 0, probeMissing: 0, structureLost: 0, formatLeak: 0, charsAltered: 0, charsReplaced: 0, latexLiteral: 0 })
+      t.landings++
+      if (!c.inOrder) t.probeMissing++
+      if (faults.includes('structure-lost')) t.structureLost++
+      if (faults.includes('format-leak')) t.formatLeak++
+      if (faults.includes('chars-altered')) t.charsAltered++
+      if (c.charsReplaced.length) t.charsReplaced++
+      if (c.latexLiteral) t.latexLiteral++
+    }
+    if (byCode.size) faulty++
+    for (const [code, targets] of byCode) {
+      failures.push({ side: 'delivery', code: code as FailureNote['code'], detail: clipLabel(`${p.partId} in ${[...targets].join(', ')}`) })
+    }
   }
 
   const targetsUnmet = unmetTargets(sheet, d)
@@ -152,7 +180,8 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
       partsIntact,
       targetsUnmet,
       safetyViolations: violations,
-      landed
+      landed,
+      ...(messyParts.length ? { format: { parts: messyParts.length, faulty, byTarget } } : {})
     },
     failures
   }
