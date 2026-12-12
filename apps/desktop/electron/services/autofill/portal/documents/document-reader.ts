@@ -453,11 +453,19 @@ export const RECOGNIZED_MIN_CHARS = 200
  * `recognizedPages` < `imagePages` then says so); glyph noise, too little or nothing → null (the
  * caller keeps the scan as `scanned`, as before recognition existed).
  */
-async function recognizeImagePages(bytes: Buffer, layerTexts: string[], signal: AbortSignal | undefined): Promise<PdfReadResult | null> {
+async function recognizeImagePages(
+  bytes: Buffer,
+  layerTexts: string[],
+  signal: AbortSignal | undefined,
+  onPages?: (done: number, of: number) => void
+): Promise<PdfReadResult | null> {
   const furniture = pageFurnitureLines(layerTexts)
   const imagePages = imagePageNumbers(layerTexts, furniture)
   if (imagePages.length === 0) return null
-  const rec = await recognizePdfPages(bytes, imagePages, { signal })
+  const rec = await recognizePdfPages(bytes, imagePages, {
+    signal,
+    ...(onPages ? { onStart: (of: number) => onPages(0, of), onPage: onPages } : {})
+  })
   if (!rec || rec.pagesRecognized === 0 || signal?.aborted) return null
   const recognizedOnly = imagePages.map((n) => rec.pageTexts[n - 1] || '').join('\n\n')
   const recognizedChars = (recognizedOnly.match(/[\p{L}\p{N}]/gu) || []).length
@@ -481,14 +489,19 @@ async function recognizeImagePages(bytes: Buffer, layerTexts: string[], signal: 
 }
 
 /** The text layer, then (for a scan, unless turned off) text recognition with the text layer closed. */
-async function readPdf(bytes: Buffer, signal: AbortSignal | undefined, recognize: boolean): Promise<PdfReadResult> {
+async function readPdf(
+  bytes: Buffer,
+  signal: AbortSignal | undefined,
+  recognize: boolean,
+  onPages?: (done: number, of: number) => void
+): Promise<PdfReadResult> {
   const { layerTexts, asPlainText, ...layer } = await readPdfTextLayer(bytes, signal)
   // A file that is a scan only because its text is page furniture: when recognition is off or
   // reads nothing, it stays what its text layer alone says it is.
   const unread = asPlainText ?? layer
   if (layer.quality !== 'scanned' || !layerTexts || !recognize || signal?.aborted) return layer.quality === 'scanned' ? unread : layer
   try {
-    const recognized = await recognizeImagePages(bytes, layerTexts, signal)
+    const recognized = await recognizeImagePages(bytes, layerTexts, signal, onPages)
     return recognized ? { ...recognized, pages: layer.pages, imagePages: layer.imagePages } : unread
   } catch {
     return unread
@@ -622,7 +635,7 @@ export const readDocument: DocumentReader = async (bytes, nameOrMime, opts) => {
       case 'pdf': {
         // A file named .pdf that is not one (an HTML error page): read as what it really is.
         if (buf.subarray(0, 1024).indexOf('%PDF-') < 0) break
-        const r = await readPdf(buf, opts?.signal, opts?.recognizeText !== false)
+        const r = await readPdf(buf, opts?.signal, opts?.recognizeText !== false, opts?.onPages)
         return { kind, byteLength, ...r }
       }
       case 'docx': {

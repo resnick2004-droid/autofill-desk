@@ -16,7 +16,7 @@ import { canvasCourseSource } from './connectors/canvas'
 import { d2lCourseSource } from './connectors/d2l'
 import { gatherCourseFirstContext } from './course-first-grounding'
 import type { CourseSnapshotStore } from './course-snapshot-store'
-import type { CourseFirstResult, CourseLink, CourseSource, PortalFetch } from './course-source'
+import type { CourseFirstResult, CourseLink, CourseReadProgress, CourseSource, PortalFetch } from './course-source'
 import { toDirectDocumentUrl } from '../documents/document-extractor'
 import { readDocument } from '../documents/document-reader'
 import type { GroundingBrowser } from '../fallback/grounding-browser'
@@ -68,6 +68,8 @@ export interface CourseContextDeps {
   /** Reads the visible tab as a picture (one model request). Live only. */
   readScreen?: (tab: BrowserTabTarget, signal: AbortSignal) => Promise<string | null>
   onLog?: (level: 'info' | 'warn', msg: string) => void
+  /** Where the read is (course tree, document N of M, scanned page N of M), for the progress line */
+  onProgress?: (where: CourseReadProgress) => void
 }
 
 export interface CourseContextRequest {
@@ -218,7 +220,8 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
       ctx: { fetch, readDocument, signal: req.signal, onLog: (lvl, msg) => log?.(lvl, `[Course] ${msg}`) },
       store: deps.store,
       readOutside,
-      ...(req.studentQuestion ? { studentQuestion: req.studentQuestion } : {})
+      ...(req.studentQuestion ? { studentQuestion: req.studentQuestion } : {}),
+      ...(deps.onProgress ? { onProgress: deps.onProgress } : {})
     })
   } finally {
     if (ownTab) await browser.close(ownTab).catch(() => undefined)

@@ -14,6 +14,7 @@ import {
   isStaleRead,
   COURSE_PACKAGE_CHAR_BUDGET,
   COURSE_PACKAGE_MIN_SOURCE_CHARS,
+  COURSE_READ_CONCURRENCY,
   COURSE_SO_FAR_MAX_NEW_READS,
   COURSE_THIN_MATERIAL_CHARS,
   COURSE_TREE_MAX_AGE_MS,
@@ -29,6 +30,7 @@ import {
   type CoursePackageSourceKind,
   type CoursePick,
   type CoursePickRole,
+  type CourseReadProgress,
   type CourseSource,
   type CourseSourceContext,
   type CourseTree,
@@ -389,6 +391,8 @@ export async function gatherCourseFirstContext(p: {
    * the missing-question decision reads, so that decision is the same with or without it.
    */
   studentQuestion?: string
+  /** Where the read is, for the student's progress line. Reported only: nothing read changes with it. */
+  onProgress?: (where: CourseReadProgress) => void
 }): Promise<CourseFirstResult | null> {
   const log = (level: 'info' | 'warn', msg: string): void => {
     try {
@@ -397,17 +401,30 @@ export async function gatherCourseFirstContext(p: {
       /* a logger must never break grounding */
     }
   }
+  const progress = (where: CourseReadProgress): void => {
+    try {
+      p.onProgress?.(where)
+    } catch {
+      /* a progress line must never break grounding */
+    }
+  }
+  /** Reads started ahead and not used when the read ends: stopped, never saved. */
+  const unused: Array<() => void> = []
   try {
-    return await gather(p, log)
+    return await gather(p, log, progress, unused)
   } catch (e) {
     log('warn', `stopped on an unexpected error (${errText(e)}); the older lookup will be used`)
     return null
+  } finally {
+    for (const stop of unused) stop()
   }
 }
 
 async function gather(
   p: Parameters<typeof gatherCourseFirstContext>[0],
-  log: (level: 'info' | 'warn', msg: string) => void
+  log: (level: 'info' | 'warn', msg: string) => void,
+  progress: (where: CourseReadProgress) => void,
+  unused: Array<() => void>
 ): Promise<CourseFirstResult | null> {
   const now = p.now ?? Date.now
   const budget = Math.max(0, Math.floor(p.budgetChars ?? COURSE_PACKAGE_CHAR_BUDGET))
@@ -432,6 +449,7 @@ async function gather(
     log('info', `using the saved course tree (${saved.nodes.length} items, read ${Math.round((now() - saved.readAt) / 60000)} min ago)`)
   } else {
     let fresh: CourseTree | null = null
+    progress({ kind: 'tree' })
     try {
       fresh = await source.listCourse(p.course, p.ctx)
     } catch (e) {
@@ -453,25 +471,100 @@ async function gather(
   // ── 2. Place and select
   const byId = new Map(tree.nodes.map((n) => [n.id, n]))
   let fetchedCount = 0
+  /**
+   * Reads run up to COURSE_READ_CONCURRENCY at a time: the loops below start the next items' reads
+   * early (`readAhead`) and use each result in their own order (`readContent`), so what is saved,
+   * counted and packed is what one-at-a-time reading gives. A read started early and never used is
+   * stopped and its result dropped, unsaved.
+   */
+  type Started = { promise: Promise<{ item: CourseItemContent | null; error?: unknown }>; stop: () => void; startedAt: number }
+  const inflight = new Map<string, Started>()
+  const needsRead = new Map<string, boolean>()
+  /** Whether the item has to be fetched (nothing saved, or a scan an older reader saved unread). */
+  const mustFetch = (node: CourseNode): boolean => {
+    let v = needsRead.get(node.id)
+    if (v === undefined) {
+      const saved = p.store.loadItem(courseName, node.id)
+      v = !saved || isStaleRead(saved)
+      needsRead.set(node.id, v)
+    }
+    return v
+  }
+  /** The item the student's progress line follows: the one the reading order is waiting for. */
+  let following: { nodeId: string; title: string; index: number; total: number } | null = null
+  const lastPages = new Map<string, { page: number; pageTotal: number }>()
+  const reportPages = (nodeId: string): void => {
+    const pg = lastPages.get(nodeId)
+    if (pg && following && following.nodeId === nodeId) {
+      progress({ kind: 'pages', title: following.title, index: following.index, total: following.total, page: pg.page, pageTotal: pg.pageTotal })
+    }
+  }
+  const startRead = (node: CourseNode): Started => {
+    const running = inflight.get(node.id)
+    if (running) return running
+    const stopper = new AbortController()
+    const signal = AbortSignal.any([p.ctx.signal, stopper.signal])
+    const ctx: CourseSourceContext = {
+      ...p.ctx,
+      signal,
+      readDocument: (bytes, nameOrMime, opts) =>
+        p.ctx.readDocument(bytes, nameOrMime, {
+          ...opts,
+          onPages: (done, of) => {
+            lastPages.set(node.id, { page: done, pageTotal: of })
+            reportPages(node.id)
+          }
+        })
+    }
+    const started: Started = {
+      promise: source.readItem(tree, node, ctx).then(
+        (item) => ({ item }),
+        (error: unknown) => ({ item: null, error })
+      ),
+      stop: () => stopper.abort(),
+      startedAt: now()
+    }
+    inflight.set(node.id, started)
+    return started
+  }
+  unused.push(() => {
+    for (const r of inflight.values()) r.stop()
+    inflight.clear()
+  })
+  /** Starts the reads of the next items that need one, keeping at most COURSE_READ_CONCURRENCY going. */
+  const readAhead = (nodes: Array<CourseNode | undefined>, mayStart = Infinity): void => {
+    if (p.ctx.signal.aborted) return
+    let started = 0
+    for (const node of nodes) {
+      if (inflight.size >= COURSE_READ_CONCURRENCY || started >= mayStart) break
+      if (!node || inflight.has(node.id) || !mustFetch(node)) continue
+      startRead(node)
+      started++
+    }
+  }
   /** One item's content: the saved copy, else fetched now and saved whatever its quality. */
-  const readContent = async (node: CourseNode, title: string): Promise<CourseItemContent | null> => {
+  const readContent = async (node: CourseNode, title: string, at?: { index: number; total: number }): Promise<CourseItemContent | null> => {
+    if (at) {
+      following = { nodeId: node.id, title, index: at.index, total: at.total }
+      progress({ kind: 'document', title, index: at.index, total: at.total })
+    }
     let item: CourseItemContent | null = p.store.loadItem(courseName, node.id)
     // A scan saved unread (or barely read) by an older reader is read again, once
     const staleScan = Boolean(item && isStaleRead(item))
     if ((item && !staleScan) || p.ctx.signal.aborted) return item
-    const startedAt = now()
-    try {
-      item = await source.readItem(tree, node, p.ctx)
-    } catch (e) {
-      log('warn', `reading “${title}” failed (${errText(e)})`)
-      item = null
-    }
+    const read = inflight.get(node.id) ?? startRead(node)
+    reportPages(node.id)
+    const got = await read.promise
+    inflight.delete(node.id)
+    needsRead.delete(node.id)
+    if (got.error !== undefined) log('warn', `reading “${title}” failed (${errText(got.error)})`)
+    item = got.item
     if (item) {
       fetchedCount++
       // Saved whatever its quality, so an unreadable item is not fetched again while this tree is in use
       if (!p.store.saveItem(courseName, { ...item, nodeId: node.id, readerVersion: DOCUMENT_READER_VERSION })) log('warn', `“${title}” could not be saved on this computer`)
       if (item.doc?.recognizedPages) {
-        log('info', `“${title}” is a scan: read ${item.doc.recognizedPages} of ${item.doc.imagePages ?? item.doc.recognizedPages} page(s) by text recognition on this computer (${Math.round((now() - startedAt) / 1000)} s); saved, so it is not done again`)
+        log('info', `“${title}” is a scan: read ${item.doc.recognizedPages} of ${item.doc.imagePages ?? item.doc.recognizedPages} page(s) by text recognition on this computer (${Math.round((now() - read.startedAt) / 1000)} s); saved, so it is not done again`)
       }
     }
     return item
@@ -482,10 +575,12 @@ async function gather(
   const ownDocs = selection.picks.filter((x) => x.role === 'instructions' && x.part === 'content')
   if (ownDocs.length > 0 && !p.assignment.instructionsText) {
     const texts: string[] = []
-    for (const pick of ownDocs) {
+    const ownNodes = ownDocs.map((x) => byId.get(x.nodeId))
+    for (const [i, pick] of ownDocs.entries()) {
       const node = byId.get(pick.nodeId)
       if (!node) continue
-      const item = await readContent(node, oneLine(node.title))
+      readAhead(ownNodes.slice(i))
+      const item = await readContent(node, oneLine(node.title), { index: i + 1, total: ownDocs.length })
       if (item?.doc && !qualityProblem(item.doc)) texts.push(item.doc.text)
     }
     if (texts.length > 0) {
@@ -560,6 +655,8 @@ async function gather(
   }
   const pageDocLinks: Array<{ text: string; href: string; fromNodeId: string; fromTitle: string }> = []
 
+  const contentPicks = selection.picks.filter((x) => x.part !== 'description')
+  const contentNodes = contentPicks.map((x) => byId.get(x.nodeId))
   for (const pick of selection.picks) {
     const node = byId.get(pick.nodeId)
     if (!node) continue
@@ -578,7 +675,9 @@ async function gather(
       left.push({ title, role: pick.role, why: 'stopped before it was read', nodeId: node.id })
       continue
     }
-    const item = await readContent(node, title)
+    const at = contentPicks.indexOf(pick)
+    readAhead(contentNodes.slice(at))
+    const item = await readContent(node, title, { index: at + 1, total: contentPicks.length })
     if (!item || !item.doc) {
       left.push({ title, role: pick.role, why: 'it could not be fetched from the portal', nodeId: node.id })
       continue
@@ -658,6 +757,8 @@ async function gather(
     }
     let page: Awaited<ReturnType<OutsidePageReader>> = null
     outsideOpened++
+    following = null
+    progress({ kind: 'document', title: label, index: linksInOrder.indexOf(link) + 1, total: linksInOrder.length })
     try {
       const plain: CourseLink = { text: link.text, href: link.href }
       page = await p.readOutside(plain, p.ctx.signal)
@@ -810,7 +911,9 @@ async function gather(
     let newReads = 0
     let unread = 0
     let linkedDocs = 0
-    for (const id of soFar.nodeIds) {
+    const soFarNodes = soFar.nodeIds.map((id) => byId.get(id))
+    const picksRead = contentPicks.length
+    for (const [i, id] of soFar.nodeIds.entries()) {
       const node = byId.get(id)
       if (!node) continue
       const saved = Boolean(p.store.loadItem(courseName, node.id))
@@ -820,7 +923,9 @@ async function gather(
       }
       const title = oneLine(node.title) || oneLine(node.fileName || '') || 'Untitled item'
       const before = fetchedCount
-      const item = await readContent(node, title)
+      // Reads started early stay within what may still be read anew
+      readAhead(soFarNodes.slice(i), Math.max(0, COURSE_SO_FAR_MAX_NEW_READS - newReads - inflight.size))
+      const item = await readContent(node, title, { index: picksRead + i + 1, total: picksRead + soFar.nodeIds.length })
       if (fetchedCount > before) newReads++
       if (!item?.doc || qualityProblem(item.doc)) continue
       const text = sanitizeBody(item.doc.text)

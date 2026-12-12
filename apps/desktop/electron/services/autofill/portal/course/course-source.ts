@@ -151,9 +151,23 @@ export interface DocumentText {
 export type DocumentReader = (
   bytes: Buffer,
   nameOrMime: string,
-  /** `recognizeText: false` skips local text recognition of scanned pages (default: on). */
-  opts?: { signal?: AbortSignal; baseUrl?: string; recognizeText?: boolean }
+  /**
+   * `recognizeText: false` skips local text recognition of scanned pages (default: on).
+   * `onPages(done, of)`: while scanned pages are recognised — (0, of) when recognition begins, then
+   * after each page. Not called for a document with nothing to recognise or a saved result.
+   */
+  opts?: { signal?: AbortSignal; baseUrl?: string; recognizeText?: boolean; onPages?: (done: number, of: number) => void }
 ) => Promise<DocumentText>
+
+/**
+ * Where a course-first read is, for the student's progress line (principle 11). Counts are the
+ * read's own lists, never estimates: `index` of `total` items of the phase being read (the
+ * assignment's own documents, then its picks, then the course so far, then outside pages).
+ */
+export type CourseReadProgress =
+  | { kind: 'tree' }
+  | { kind: 'document'; title: string; index: number; total: number }
+  | { kind: 'pages'; title: string; index: number; total: number; page: number; pageTotal: number }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The connector interface
@@ -358,6 +372,13 @@ export const COURSE_THIN_MATERIAL_CHARS = 1_500
 
 /** Most documents of the course so far read anew in one run (saved ones are free). */
 export const COURSE_SO_FAR_MAX_NEW_READS = 40
+
+/**
+ * Course items read at the same time (fetch and read; scanned pages then share the recognition
+ * engines, text-recognition.ts). Results are used in the selection's order whatever order they
+ * finish in, so the package is the same as reading one at a time.
+ */
+export const COURSE_READ_CONCURRENCY = 3
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The package
