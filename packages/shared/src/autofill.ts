@@ -303,7 +303,29 @@ export interface PortalTaskResult {
   sources: Array<{ title: string; sourceKind: string }>
   /** The first lines of the text the app wrote (a post, a reply), when it wrote prose */
   draftStart?: string
+  /**
+   * The files this run made (a deck, a paper, a script, a post or answers saved to a file), with the
+   * folder and the deliverable's kind. Absent when the run made no file.
+   */
+  files?: PortalDeliverableSummary['files']
+  folderPath?: string
+  fileKind?: PortalDeliverableKind
+  /**
+   * A writing task (discussion post, open-ended answer): the whole text the app wrote into each
+   * writing field of the page, so the student can copy it if the page's editor is closed or lost.
+   * Bounded per task (`writtenCut` when the last text was cut). Never sent anywhere.
+   */
+  written?: PortalTaskWrittenText[]
+  writtenCut?: boolean
   finishedAt: number
+}
+
+/** One writing field's text as the app wrote it into the page (`PortalTaskResult.written`). */
+export interface PortalTaskWrittenText {
+  /** The field's label on the page */
+  label: string
+  /** The text as it stands in the field: a rich-text box's text without the writer's markup marks */
+  text: string
 }
 export type PortalPacingMode = 'human' | 'balanced' | 'express'
 
@@ -521,6 +543,26 @@ export interface PortalMissionPlan {
   items: PortalMissionItem[]
   /** Enrolled courses spotted on the portal that had 0 assignments and aren't mapped yet */
   silentCourses?: SilentCourseHint[]
+}
+
+/** What a Start runs (`runMission`): no ids → the checked tasks still to do (`isTaskFinished`). */
+export interface PortalRunMissionOptions {
+  /** Run exactly these tasks, finished or not (the row's "Do it again") */
+  itemIds?: string[]
+}
+
+/**
+ * A task the last run finished: ready for the student's review, done, skipped, or set aside with its
+ * work prepared for the student (files made or answers worked out) and nothing it still waits on.
+ * Start leaves it out; the student redoes it from its row, by name (`PortalRunMissionOptions`).
+ */
+export function isTaskFinished(
+  item: Pick<PortalMissionItem, 'status' | 'result' | 'questionNeeded' | 'pagePopupBlocked'>
+): boolean {
+  if (item.status === 'ready-review' || item.status === 'completed' || item.status === 'skipped') return true
+  if (item.status !== 'flagged' || item.questionNeeded || item.pagePopupBlocked) return false
+  const r = item.result
+  return Boolean(r && (r.prepared > 0 || (r.files?.length ?? 0) > 0))
 }
 
 export interface PortalItemPatch {
@@ -860,7 +902,8 @@ export interface AutoFillBridgeApi {
   clearCourseMap: () => Promise<AutoFillState>
   attachCourseNotes: (courseName: string) => Promise<{ ok: boolean; added?: number; state: AutoFillState; error?: string }>
   clearCourseNotes: (courseName: string) => Promise<AutoFillState>
-  runMission: () => Promise<void>
+  /** Start: the checked tasks still to do; `itemIds` redoes exactly those tasks, finished or not. */
+  runMission: (opts?: PortalRunMissionOptions) => Promise<void>
   updateMissionItem: (itemId: string, patch: PortalItemPatch) => Promise<PortalMissionPlan | null>
   bulkUpdateMissionItems: (
     itemIds: string[],

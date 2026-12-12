@@ -6,17 +6,23 @@
  *   has, so a per-task choice is never overwritten.
  * - `buildTaskResult`: what a finished task did, from facts the run already holds (answers typed,
  *   answers prepared into a file, whether anything was sent, the course sources given to the
- *   writer, the first lines of what it wrote). Never read back out of the note text.
+ *   writer, the first lines of what it wrote, the files it made, and a writing task's whole text
+ *   as written into the page). Never read back out of the note text.
  *
  * Pure (no Electron), tested in scripts/tests/task-modes.test.ts.
  */
 import {
   DEFAULT_COMPLETION_MODE_CHOICES,
+  isTaskFinished,
+  type PortalRunMissionOptions,
   type DefaultCompletionMode,
   type PortalCompletionMode,
+  type PortalDeliverableSummary,
   type PortalMissionItem,
-  type PortalTaskResult
+  type PortalTaskResult,
+  type PortalTaskWrittenText
 } from '@copilot/shared'
+import { hasFormatting, markupPlainText, parseMarkup } from '../../format/markup'
 
 export function isDefaultCompletionMode(v: unknown): v is DefaultCompletionMode {
   return typeof v === 'string' && (DEFAULT_COMPLETION_MODE_CHOICES as readonly string[]).includes(v)
@@ -71,6 +77,70 @@ export interface TaskOutcomeFacts {
   sources: Array<{ title: string; sourceKind: string }>
   /** What the app wrote, when it wrote prose (a post typed into the editor or saved to a file) */
   draft: string
+  /**
+   * A writing task only: each writing field the app wrote into on the page, with the text as the
+   * writer gave it and the field's kind (a rich-text box shows the text without markup marks).
+   */
+  written?: Array<{ label: string; value: string; kind?: string }>
+}
+
+/** Most characters of written text kept with one task's result (`PortalTaskResult.written`). */
+export const WRITTEN_TEXT_MAX_CHARS = 40_000
+
+/** A field's text as it stands on the page: a rich-text box shows the writer's markup as formatting. */
+function textAsWritten(value: string, kind?: string): string {
+  const v = String(value || '')
+  if (kind !== 'contenteditable') return v
+  const blocks = parseMarkup(v)
+  if (!blocks || blocks.length === 0 || !hasFormatting(blocks, v)) return v
+  return markupPlainText(blocks, { numbers: true, links: true })
+}
+
+/** The written texts, in order, within `max` characters in all (the last one cut at a word). */
+export function boundWrittenTexts(
+  written: Array<{ label: string; value: string; kind?: string }>,
+  max = WRITTEN_TEXT_MAX_CHARS
+): { written: PortalTaskWrittenText[]; cut: boolean } {
+  const out: PortalTaskWrittenText[] = []
+  let room = max
+  let cut = false
+  for (const w of written) {
+    const text = textAsWritten(w.value, w.kind).trim()
+    if (!text) continue
+    if (room <= 0) {
+      cut = true
+      break
+    }
+    if (text.length <= room) {
+      out.push({ label: String(w.label || '').trim(), text })
+      room -= text.length
+      continue
+    }
+    const head = text.slice(0, room)
+    const at = head.lastIndexOf(' ')
+    out.push({ label: String(w.label || '').trim(), text: `${(at > room * 0.6 ? head.slice(0, at) : head).trimEnd()}…` })
+    cut = true
+    break
+  }
+  return { written: out, cut }
+}
+
+/**
+ * A deliverable that is presented or recorded: a slide deck with its speaker script, or a video
+ * task's script. Read from the deliverable's kind and the files made, never from the title.
+ */
+export function deliverableIsPresented(d: Pick<PortalDeliverableSummary, 'kind' | 'files'>): boolean {
+  if (d.kind === 'video-script') return true
+  if (d.kind === 'study-guide') return false
+  const kinds = new Set(d.files.map((f) => f.kind))
+  return kinds.has('pptx') && kinds.has('script')
+}
+
+/** The status note of a finished deliverable: what was made and what the student does with it. */
+export function deliverableReadyNote(d: Pick<PortalDeliverableSummary, 'kind' | 'files'>, opts: { todoChecklist: boolean }): string {
+  const labels = d.files.map((f) => f.label).join(' + ')
+  const step = d.kind === 'video-script' ? ', record the video,' : deliverableIsPresented(d) ? ', give or record the presentation,' : ''
+  return `Prepared ${labels || 'deliverable'} — review${step} & upload manually (${opts.todoChecklist ? 'to-do list checkboxes untouched' : 'Comments box untouched'}).`
 }
 
 export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts, now: number): PortalTaskResult {
@@ -86,6 +156,10 @@ export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts
     if (sources.length >= 12) break
   }
   const draftStart = draftStartOf(facts.draft)
+  // The files this run made, on every path that makes one (the item's deliverable is cleared when a
+  // task starts, so what it holds now is this run's)
+  const made = item.deliverable && item.deliverable.files.length > 0 ? item.deliverable : null
+  const written = facts.written?.length ? boundWrittenTexts(facts.written) : null
   return {
     ranAs: facts.ranAs,
     ...(facts.heldBack ? { heldBack: true } : {}),
@@ -95,8 +169,24 @@ export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts
     submitted: facts.submitted,
     sources,
     ...(draftStart ? { draftStart } : {}),
+    ...(made ? { files: made.files.map((f) => ({ ...f })), folderPath: made.folderPath, fileKind: made.kind } : {}),
+    ...(written && written.written.length > 0 ? { written: written.written, ...(written.cut ? { writtenCut: true } : {}) } : {}),
     finishedAt: now
   }
+}
+
+/**
+ * What a Start runs. With no ids: the checked tasks with an address that are still to do — a task
+ * the last run finished (ready for review, done, prepared for the student) is left out, so one click
+ * never redoes finished work. With ids (a row's "Do it again"): exactly those tasks, finished or not.
+ */
+export function selectRunQueue(items: PortalMissionItem[], opts?: PortalRunMissionOptions): PortalMissionItem[] {
+  const named = opts?.itemIds?.length ? new Set(opts.itemIds) : null
+  return items.filter((i) => {
+    if (i.bucket !== 'task' || !i.url || i.status === 'running') return false
+    if (named) return named.has(i.id)
+    return i.selected && !isTaskFinished(i)
+  })
 }
 
 /** A task that ran to an end has a result; one that was stopped, skipped or never ran has none. */

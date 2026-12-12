@@ -186,7 +186,11 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_CHANNELS.COURSE_CONTEXT_CLEAR, (_event, courseName: unknown) =>
     controller.clearCourseNotes(typeof courseName === 'string' ? courseName : '')
   )
-  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION, () => void controller.runMission())
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION, (_event, opts: unknown) => {
+    const ids = opts && typeof opts === 'object' ? (opts as { itemIds?: unknown }).itemIds : undefined
+    const itemIds = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string' && x.length > 0) : undefined
+    void controller.runMission(itemIds && itemIds.length > 0 ? { itemIds } : undefined)
+  })
   ipcMain.handle(
     AUTOFILL_CHANNELS.PORTAL_UPDATE_ITEM,
     (_event, itemId: unknown, patch: unknown) =>

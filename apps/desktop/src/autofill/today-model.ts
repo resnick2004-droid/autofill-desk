@@ -1,4 +1,4 @@
-import type { PortalMissionItem, PortalMissionPlan, PortalWorkLane } from '@copilot/shared'
+import { isTaskFinished, type PortalMissionItem, type PortalMissionPlan, type PortalWorkLane } from '@copilot/shared'
 import { parseDueTsClient } from './constants'
 
 /** How the Today list reads each task, derived only from the task's own data. */
@@ -133,3 +133,117 @@ export function relativeTime(ts: number, now: number): string {
 }
 
 export const isItemDone = (i: PortalMissionItem): boolean => i.status === 'completed' || i.status === 'skipped'
+
+// ---------------------------------------------------------------- what Start runs
+
+/**
+ * The tasks Start would run: checked, with an address, not running, and not finished by the last
+ * run (ready for review, done, or prepared for the student). The main process selects the same way
+ * (`selectRunQueue` in portal/mission/task-outcome.ts), so the count and the run agree.
+ */
+export function tasksToStart(items: PortalMissionItem[]): PortalMissionItem[] {
+  return items.filter((i) => i.bucket === 'task' && i.selected && Boolean(i.url) && i.status !== 'running' && !isTaskFinished(i))
+}
+
+/**
+ * Today's main button. Something checked to start: the primary "Start N tasks". Tasks left but none
+ * checked: Start, not clickable. Nothing left to start (everything finished): plain words, no button.
+ */
+export function startButtonOf(toStart: number, stillToDo: number): { label: string; primary: boolean; disabled: boolean } {
+  if (toStart > 0) return { label: `Start ${toStart} task${toStart === 1 ? '' : 's'}`, primary: true, disabled: false }
+  if (stillToDo > 0) return { label: 'Start', primary: true, disabled: true }
+  return { label: 'Nothing left to start', primary: false, disabled: true }
+}
+
+/** The footer's count: how many of the tasks still to do are checked; finished ones are counted apart. */
+export function startCountWords(toStart: number, stillToDo: number, finished: number): string {
+  const done = finished > 0 ? `${finished} finished, waiting for you` : ''
+  if (stillToDo === 0) return done || 'Nothing left to start'
+  const head = `${toStart} of ${stillToDo} checked`
+  return done ? `${head} · ${done}` : head
+}
+
+// ---------------------------------------------------------------- the row's chips
+
+/** The kind of work a task is, read from the item's own structure (course data, lane, what was made). */
+export type WorkKind = 'discussion' | 'quiz' | 'file' | 'paper' | 'presentation' | 'video' | 'exam' | 'outside-tool'
+
+export const WORK_KIND_WORDS: Record<WorkKind, string> = {
+  discussion: 'Discussion post',
+  quiz: 'Quiz',
+  file: 'File to hand in',
+  paper: 'Paper',
+  presentation: 'Presentation',
+  video: 'Video',
+  exam: 'Exam',
+  'outside-tool': 'Outside tool'
+}
+
+/**
+ * The kind of work, from the item's own kind: the course data's activity kind (`courseDataId` is
+ * `<kind>:<id>`), else the deliverable the app made for it, else its lane. Never from its words.
+ */
+export function workKindOf(item: PortalMissionItem): WorkKind | null {
+  const dataKind = (item.courseDataId || '').split(':')[0]
+  if (dataKind === 'discussion') return 'discussion'
+  if (dataKind === 'quiz') return 'quiz'
+  if (dataKind === 'tool') return 'outside-tool'
+  const lane = laneOf(item)
+  if (lane === 'copilot-prep') {
+    switch (item.result?.fileKind ?? item.deliverable?.kind) {
+      case 'paper':
+        return 'paper'
+      case 'presentation':
+      case 'mixed':
+        return 'presentation'
+      case 'video-script':
+        return 'video'
+      case 'study-guide':
+        return 'exam'
+      default:
+        return 'file'
+    }
+  }
+  if (dataKind === 'assignment') return 'file'
+  if (lane === 'student-only') return 'exam'
+  return null
+}
+
+/** True when `text` says nothing the title does not: equal to it, or contained in it (case aside). */
+function repeatsTitle(text: string, title: string): boolean {
+  const t = text.trim().toLowerCase()
+  const head = title.trim().toLowerCase()
+  return !t || t === head || head.includes(t)
+}
+
+/**
+ * The type chip: the item's own type, unless it repeats the title ("Final Project" on a row titled
+ * "Final Project"), then the kind of work; none when that repeats the title too.
+ */
+export function typeChipOf(item: PortalMissionItem): string | null {
+  const own = String(item.itemType || '').trim()
+  if (own && !repeatsTitle(own, item.title)) return own
+  const kind = workKindOf(item)
+  const words = kind ? WORK_KIND_WORDS[kind] : ''
+  return words && !repeatsTitle(words, item.title) ? words : null
+}
+
+/**
+ * The importance chip, in its own slot: shown for high and critical work. Its words are the reason
+ * when the reason is short and says something the title and the type chip do not; else the level.
+ */
+export function importanceChipOf(
+  item: PortalMissionItem,
+  typeChip: string | null
+): { label: string; tone: 'danger' | 'warn' } | null {
+  if (item.importance !== 'critical' && item.importance !== 'high') return null
+  const tone = item.importance === 'critical' ? 'danger' : 'warn'
+  const level = item.importance === 'critical' ? 'Major' : 'Important'
+  const reason = (item.importanceReason || '')
+    .split('·')
+    .map((s) => s.trim())
+    .find((s) => s && !/^(due\b|in \d|today|tonight|tomorrow|overdue)/i.test(s))
+  if (!reason || reason.length > 32 || repeatsTitle(reason, item.title)) return { label: level, tone }
+  if (typeChip && reason.toLowerCase() === typeChip.toLowerCase()) return { label: level, tone }
+  return { label: reason, tone }
+}

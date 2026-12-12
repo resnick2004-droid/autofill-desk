@@ -1,11 +1,30 @@
 import { useState } from 'react'
 import type React from 'react'
 import type { PortalMissionItem } from '@copilot/shared'
-import { heldBackLine, leftForYou, sourcesLine, whatWasDone } from '../task-view-model'
+import { copyAllText, heldBackLine, leftForYou, madeFilesOf, madeFolderOf, sourcesLine, whatWasDone, writtenTextsOf } from '../task-view-model'
 
 /** A task has a result block once it has run to an end, or when it made files */
 export function hasTaskResult(item: PortalMissionItem): boolean {
-  return Boolean(item.result) || Boolean(item.deliverable && item.deliverable.files.length > 0)
+  return Boolean(item.result) || madeFilesOf(item).length > 0
+}
+
+/** A copy button that says "Copied" for a moment after its click */
+function CopyButton({ label, text, quiet }: { label: string; text: string; quiet?: boolean }): React.JSX.Element {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      className={`af-btn af-btn--sm${quiet ? ' af-btn--quiet' : ''}`}
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1600)
+        })
+      }}
+    >
+      {copied ? 'Copied' : label}
+    </button>
+  )
 }
 
 /**
@@ -20,20 +39,27 @@ export function TaskResult({
   defaultOpen = true,
   extra,
   onOpenFile,
-  onOpenPage
+  onOpenPage,
+  onRedo,
+  redoDisabled
 }: {
   item: PortalMissionItem
   defaultOpen?: boolean
   extra?: React.ReactNode
   onOpenFile: (path: string) => void
   onOpenPage: (url: string) => void
+  /** Runs this one task again (a finished task is redone only when asked for by name) */
+  onRedo?: () => void
+  redoDisabled?: boolean
 }): React.JSX.Element {
   const [open, setOpen] = useState(defaultOpen)
   const done = whatWasDone(item)
   const left = leftForYou(item)
   const held = heldBackLine(item)
   const sources = sourcesLine(item)
-  const files = item.deliverable?.files ?? []
+  const files = madeFilesOf(item)
+  const folder = madeFolderOf(item)
+  const written = writtenTextsOf(item)
   const r = item.result
 
   if (!open) {
@@ -51,6 +77,19 @@ export function TaskResult({
     <div className="task-result" role="group" aria-label={`Result of ${item.title}`}>
       {done && <div className="task-result-done">{done}</div>}
       {r?.draftStart && <blockquote className="task-result-draft">{r.draftStart}</blockquote>}
+      {written.length > 0 && (
+        <div className="deliv-actions task-result-copy">
+          {written.map((w, i) => (
+            <CopyButton
+              key={`${i}:${w.label}`}
+              label={written.length === 1 ? 'Copy the text' : `Copy ${w.label || `text ${i + 1}`}`}
+              text={w.text}
+            />
+          ))}
+          {written.length > 1 && <CopyButton label="Copy all" text={copyAllText(item)} quiet />}
+          {r?.writtenCut && <span className="task-result-line">The text was long: only its first part is kept here.</span>}
+        </div>
+      )}
       {held && <div className="task-result-line">{held}</div>}
       {files.length > 0 && (
         <div className="deliv-actions">
@@ -59,9 +98,11 @@ export function TaskResult({
               Open {f.label}
             </button>
           ))}
-          <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => onOpenFile(item.deliverable!.folderPath)}>
-            Show in folder
-          </button>
+          {folder && (
+            <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => onOpenFile(folder)}>
+              Show in folder
+            </button>
+          )}
         </div>
       )}
       {sources ? (
@@ -78,6 +119,11 @@ export function TaskResult({
         {item.url && (
           <button type="button" className="af-btn af-btn--sm" onClick={() => onOpenPage(item.url)}>
             Open the page
+          </button>
+        )}
+        {onRedo && (
+          <button type="button" className="af-btn af-btn--quiet af-btn--sm" disabled={redoDisabled} onClick={onRedo}>
+            Do it again
           </button>
         )}
       </div>

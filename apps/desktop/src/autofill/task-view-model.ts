@@ -2,7 +2,8 @@ import {
   PORTAL_COMPLETION_MODES,
   type AutoFillProgressStep,
   type PortalCompletionMode,
-  type PortalMissionItem
+  type PortalMissionItem,
+  type PortalTaskResult
 } from '@copilot/shared'
 import { STEP_WORDS } from './progress-words'
 
@@ -90,10 +91,23 @@ export function taskStepStates(
 const modeLabel = (m: PortalCompletionMode): string => PORTAL_COMPLETION_MODES.find((x) => x.value === m)?.label ?? m
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
+/**
+ * The files the task made, from its result record (`item.result.files`); a task with no record yet
+ * (made before the record carried files) falls back to its deliverable.
+ */
+export function madeFilesOf(item: PortalMissionItem): NonNullable<PortalTaskResult['files']> {
+  return item.result?.files ?? item.deliverable?.files ?? []
+}
+
+/** The folder the task's files are in (record first, as for the files). */
+export function madeFolderOf(item: PortalMissionItem): string {
+  return item.result?.folderPath ?? item.deliverable?.folderPath ?? ''
+}
+
 /** What the task did, in one line (null when the run recorded nothing worth saying) */
 export function whatWasDone(item: PortalMissionItem): string | null {
   const r = item.result
-  const files = item.deliverable?.files ?? []
+  const files = madeFilesOf(item)
   if (r?.submitted && item.status === 'completed') {
     return r.filled > 0 ? `Filled ${plural(r.filled, 'answer')} and submitted it` : 'Submitted it'
   }
@@ -110,7 +124,7 @@ export function whatWasDone(item: PortalMissionItem): string | null {
 /** A post written into a file for the student to paste (its editor stayed closed): prose, a file, nothing typed */
 function isPostDraft(item: PortalMissionItem): boolean {
   const r = item.result
-  return Boolean(r?.draftStart && r.filled === 0 && item.deliverable && item.deliverable.files.length > 0)
+  return Boolean(r?.draftStart && r.filled === 0 && madeFilesOf(item).length > 0)
 }
 
 /**
@@ -118,7 +132,7 @@ function isPostDraft(item: PortalMissionItem): boolean {
  * the app built for a deliverable, not to answers or a post saved to a file instead of typed.
  */
 export function fileToolsApply(item: PortalMissionItem): boolean {
-  if (!item.deliverable || item.deliverable.files.length === 0) return false
+  if (madeFilesOf(item).length === 0) return false
   const r = item.result
   return !(r && (r.prepared > 0 || isPostDraft(item)))
 }
@@ -126,22 +140,28 @@ export function fileToolsApply(item: PortalMissionItem): boolean {
 /** What is left for the student, in one sentence */
 export function leftForYou(item: PortalMissionItem): string {
   const r = item.result
-  const d = item.deliverable
+  const files = madeFilesOf(item)
+  const kind = r?.fileKind ?? item.deliverable?.kind
   if (item.questionNeeded) return 'Type the question this task answers, then start it again.'
   if (item.status === 'error') return 'It didn’t finish. Open the page and do it yourself, or start it again.'
   if (item.status === 'completed' && r?.submitted) return 'Nothing: it was submitted for you.'
-  if (d && d.files.length > 0) {
+  if (files.length > 0) {
     if (isPostDraft(item)) return 'Paste your draft from the file into the page and post it yourself.'
     if (r && r.prepared > 0 && r.filled === 0) return 'Copy the answers from the file into the page, then submit it yourself.'
-    const kinds = new Set(d.files.map((f) => f.kind))
-    if (d.kind === 'study-guide') return 'Only you can sit this; your study guide is in the file.'
-    if (d.kind === 'video-script') return 'Record the video; your script is in the file. Then upload it on the page.'
-    if (kinds.has('script')) return 'Record or give your talk; your script is in the file. Then upload what the page asks for.'
+    const kinds = new Set(files.map((f) => f.kind))
+    if (kind === 'study-guide') return 'Only you can sit this; your study guide is in the file.'
+    if (kind === 'video-script') return 'Record the video; your script is in the file. Then upload it on the page.'
+    // A talk is named only for a deck with its speaker script (a paper is not presented)
+    if (kinds.has('pptx') && kinds.has('script')) return 'Record or give your talk; your script is in the file. Then upload what the page asks for.'
     if (kinds.has('pptx') && kinds.has('docx')) return 'Check the slides and the paper, then upload them on the page.'
     if (kinds.has('pptx')) return 'Check the slides, then upload them on the page.'
     return 'Read the file, then upload it on the page.'
   }
-  if (r && r.filled > 0 && r.draftStart && !r.submitted) return 'Read your post in the page’s editor, then post it yourself.'
+  if (r && r.filled > 0 && r.draftStart && !r.submitted) {
+    return r.written?.length
+      ? 'Read your post in the page’s editor, then post it yourself. If the editor was closed, copy the text below and paste it in.'
+      : 'Read your post in the page’s editor, then post it yourself.'
+  }
   if (r && r.filled > 0) {
     return r.submitted
       ? 'Questions were checked one by one. Check the rest and press the final Submit on the page.'
@@ -156,6 +176,18 @@ export function heldBackLine(item: PortalMissionItem): string | null {
   const r = item.result
   if (!r?.heldBack) return null
   return `You chose ${modeLabel(item.completionMode)}. Submitting is off in test builds, so it ran as ${modeLabel(r.ranAs)}: nothing was sent.`
+}
+
+/** A writing task's texts as written into the page, for the result block's copy buttons */
+export function writtenTextsOf(item: PortalMissionItem): NonNullable<PortalTaskResult['written']> {
+  return item.result?.written ?? []
+}
+
+/** Every written text, one after another, each under its field's label when there are several */
+export function copyAllText(item: PortalMissionItem): string {
+  const written = writtenTextsOf(item)
+  if (written.length === 1) return written[0].text
+  return written.map((w) => (w.label ? `${w.label}\n\n${w.text}` : w.text)).join('\n\n')
 }
 
 /** "From your course: Week 3 slides · Rubric" (empty when the writing used no course material) */

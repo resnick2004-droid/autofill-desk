@@ -51,6 +51,7 @@ import { suite as courseReadAheadSuite } from './course-read-ahead.test'
 import { suite as courseDueSuite } from './course-due.test'
 import { suite as firstRunSuite } from './first-run.test'
 import { suite as taskModesSuite } from './task-modes.test'
+import { suite as reviewRunSuite } from './review-run.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -110,5 +111,6 @@ export const SUITES: TestSuite[] = [
   progressWhereSuite,
   courseDueSuite,
   firstRunSuite,
-  taskModesSuite
+  taskModesSuite,
+  reviewRunSuite
 ]

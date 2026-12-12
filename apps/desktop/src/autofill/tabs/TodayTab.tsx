@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import {
   PORTAL_COMPLETION_MODES,
+  isTaskFinished,
   type AutoFillPermissions,
   type AutoFillProgressPayload,
   type AutoFillState,
@@ -19,11 +20,16 @@ import {
   DUE_GROUP_LABELS,
   DUE_GROUP_ORDER,
   dueGroupOf,
+  importanceChipOf,
   isItemDone,
   laneOf,
   plainDue,
   relativeTime,
+  startButtonOf,
+  startCountWords,
   statusOf,
+  tasksToStart,
+  typeChipOf,
   whatAppDoes,
   type DueGroupKey
 } from '../today-model'
@@ -115,6 +121,8 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const [dismissedPerms, setDismissedPerms] = useState(false)
   const [undoToast, setUndoToast] = useState<{ message: string; snapshot: PortalMissionPlan } | null>(null)
   const [confirmSubmit, setConfirmSubmit] = useState(false)
+  // "Do it again" on a task set to Fill and Submit asks first, like Start
+  const [redoConfirm, setRedoConfirm] = useState<PortalMissionItem | null>(null)
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const isMissionRunning = mission?.status === 'running' || mission?.status === 'paused'
@@ -365,9 +373,18 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           items: visibleTasks.filter((i) => dueGroupOf(i, nowDate) === g)
         })).filter((g) => g.items.length > 0)
 
-  const selectedRunnable = activeTasks.filter((i) => i.selected && Boolean(i.url))
+  // What Start runs: checked tasks still to do; a finished one is redone only from its row (by name)
+  const selectedRunnable = tasksToStart(activeTasks)
   const willSubmit = selectedRunnable.filter((i) => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable')
-  const uncheckedTasks = activeTasks.filter((i) => !i.selected)
+  const finishedTasks = activeTasks.filter(isTaskFinished)
+  const stillToDo = activeTasks.length - finishedTasks.length
+  const startButton = startButtonOf(selectedRunnable.length, stillToDo)
+  const uncheckedTasks = activeTasks.filter((i) => !i.selected && !isTaskFinished(i))
+  const setsToSubmit = (i: PortalMissionItem): boolean => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable'
+  const redoTask = (i: PortalMissionItem): void => {
+    if (setsToSubmit(i)) setRedoConfirm(i)
+    else void api.runMission({ itemIds: [i.id] })
+  }
 
   // With the student's own browser there is nothing to set up: their open portal tab is the connection.
   // With AutoFill Desk's browser the app needs the portal's address first.
@@ -524,14 +541,14 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const renderDeliverableTools = (keyPrefix: string, title: string, deliverable: PortalDeliverableSummary, course = ''): React.JSX.Element =>
     renderDeliverable(keyPrefix, title, deliverable, course, true)
 
+  // Kind and importance each have their own chip; neither repeats the title (today-model.ts)
+  const kindChip = (item: PortalMissionItem): React.JSX.Element | null => {
+    const label = typeChipOf(item)
+    return label ? <Chip>{label}</Chip> : null
+  }
   const importanceChip = (item: PortalMissionItem): React.JSX.Element | null => {
-    if (item.importance !== 'critical' && item.importance !== 'high') return null
-    const reason = (item.importanceReason || '')
-      .split('·')
-      .map((s) => s.trim())
-      .find((s) => s && !/^(due\b|in \d|today|tonight|tomorrow|overdue)/i.test(s))
-    const label = reason && reason.length <= 32 ? reason : 'Important'
-    return <Chip tone={item.importance === 'critical' ? 'danger' : 'warn'}>{label}</Chip>
+    const chip = importanceChipOf(item, typeChipOf(item))
+    return chip ? <Chip tone={chip.tone}>{chip.label}</Chip> : null
   }
 
   const renderTaskRow = (item: PortalMissionItem): React.JSX.Element => {
@@ -557,7 +574,11 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     return (
       <div key={item.id} className={`task-row ${isCurrent && isMissionRunning ? 'is-running' : ''}`}>
         <div className="task-check">
-          {canRun ? (
+          {canRun && isTaskFinished(item) ? (
+            <span className="task-check-done" role="img" aria-label={`${item.title} is finished; Start leaves it out`} title="Finished — Start leaves it out. To redo it, use Do it again below.">
+              ✓
+            </span>
+          ) : canRun ? (
             <input
               type="checkbox"
               checked={item.selected}
@@ -581,7 +602,10 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             >
               {item.title}
             </button>
-            {importanceChip(item)}
+            <span className="task-chips">
+              {kindChip(item)}
+              {importanceChip(item)}
+            </span>
           </div>
           <div className="task-meta">
             <span className="task-course">{item.course || 'General'}</span>
@@ -698,6 +722,8 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 item={item}
                 onOpenFile={(p) => void api.openLocalPath(p)}
                 onOpenPage={(u) => void api.openPortalUrl(u)}
+                onRedo={canRun && isTaskFinished(item) ? () => redoTask(item) : undefined}
+                redoDisabled={isMissionRunning || running || confirmSubmit || Boolean(redoConfirm)}
                 extra={item.deliverable && fileToolsApply(item) ? renderDeliverableTools(item.id, item.title, item.deliverable, item.course) : null}
               />
             )}
@@ -878,6 +904,18 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             </section>
           ))}
         </div>
+        {!isMissionRunning && redoConfirm && (
+          <ModeConfirm
+            tasks={[redoConfirm]}
+            submitOff={state.submitOff}
+            onCancel={() => setRedoConfirm(null)}
+            onConfirm={() => {
+              const id = redoConfirm.id
+              setRedoConfirm(null)
+              void api.runMission({ itemIds: [id] })
+            }}
+          />
+        )}
         {!isMissionRunning && hasTasks && confirmSubmit && willSubmit.length > 0 && (
           <ModeConfirm
             tasks={willSubmit}
@@ -893,7 +931,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           <div className="run-bar">
             <div className="list-tools">
               <span className="run-bar-copy">
-                {selectedRunnable.length} of {activeTasks.length} checked · {sendSentence(willSubmit.length, state.submitOff)}
+                {startCountWords(selectedRunnable.length, stillToDo, finishedTasks.length)} · {sendSentence(willSubmit.length, state.submitOff)}
               </span>
               <button
                 type="button"
@@ -931,14 +969,18 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 Clear list
               </button>
             </div>
-            <button
-              type="button"
-              className="af-btn af-btn--primary"
-              disabled={selectedRunnable.length === 0 || running || confirmSubmit}
-              onClick={() => (willSubmit.length > 0 ? setConfirmSubmit(true) : void api.runMission())}
-            >
-              Start{selectedRunnable.length > 0 ? ` ${selectedRunnable.length} task${selectedRunnable.length === 1 ? '' : 's'}` : ''}
-            </button>
+            {startButton.primary ? (
+              <button
+                type="button"
+                className="af-btn af-btn--primary"
+                disabled={startButton.disabled || running || confirmSubmit || Boolean(redoConfirm)}
+                onClick={() => (willSubmit.length > 0 ? setConfirmSubmit(true) : void api.runMission())}
+              >
+                {startButton.label}
+              </button>
+            ) : (
+              <span className="run-bar-none">{startButton.label}</span>
+            )}
           </div>
         )}
       </>
@@ -1154,6 +1196,8 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                       defaultOpen={false}
                       onOpenFile={(p) => void api.openLocalPath(p)}
                       onOpenPage={(u) => void api.openPortalUrl(u)}
+                      onRedo={item.bucket === 'task' && item.url ? () => redoTask(item) : undefined}
+                      redoDisabled={isMissionRunning || running || confirmSubmit || Boolean(redoConfirm)}
                       extra={
                         item.deliverable && fileToolsApply(item)
                           ? renderDeliverableTools(`done-${item.id}`, item.title, item.deliverable, item.course)

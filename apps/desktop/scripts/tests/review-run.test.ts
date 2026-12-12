@@ -1,0 +1,270 @@
+/**
+ * Defects from a live Review First run (a discussion post; an upload-folder project built as a deck
+ * and a script; a paper built as a .docx), each fixed generally:
+ *  - the live scorecard of a task that ended on the file path reports it as the deliverable it was;
+ *  - the task's result record carries the files it made, never claims page fields for a file-only
+ *    task, and keeps a writing task's whole text (bounded) for the copy buttons;
+ *  - a deliverable's folder is the course and the assignment's own title, and a second run replaces
+ *    the first run's files there (only files this code wrote);
+ *  - Start never redoes finished work; "Do it again" runs a finished task by name;
+ *  - the row's chips never repeat the title, and kind and importance have a slot each;
+ *  - one seam for the deliverables root, so test launchers never write into Documents;
+ *  - a paper's note names no recording step.
+ * Zero network.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { isTaskFinished, type PortalMissionItem } from '@copilot/shared'
+import { deliverablesRoot, DELIVERABLES_DIR_ENV } from '../../electron/services/autofill/portal/deliver/deliverables-root'
+import { deliverableFolderName, writeDeliverableFiles, type DeliverableBlueprint } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import {
+  boundWrittenTexts,
+  buildTaskResult,
+  deliverableIsPresented,
+  deliverableReadyNote,
+  selectRunQueue,
+  WRITTEN_TEXT_MAX_CHARS
+} from '../../electron/services/autofill/portal/mission/task-outcome'
+import { saveWritingDraft } from '../../electron/services/autofill/portal/writing/open-writing'
+import { buildTaskScorecard, type TaskRunEvidence } from '../../electron/services/autofill/quality/scorecard'
+import { copyAllText, leftForYou, madeFilesOf, madeFolderOf, whatWasDone, writtenTextsOf } from '../../src/autofill/task-view-model'
+import { importanceChipOf, startButtonOf, startCountWords, tasksToStart, typeChipOf, workKindOf } from '../../src/autofill/today-model'
+import type { TestSuite } from './suites'
+
+function item(p: Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id'>): PortalMissionItem {
+  return {
+    title: `Task ${p.id}`,
+    course: 'ECON 320',
+    importance: 'standard',
+    importanceReason: '',
+    bucket: 'task',
+    itemType: 'Assignment',
+    workLane: 'fillable',
+    dueLabel: '',
+    summary: '',
+    url: `https://lms.example.edu/a/${p.id}`,
+    selected: true,
+    completionMode: 'fill-and-review',
+    status: 'pending',
+    filledCount: 0,
+    totalFields: 0,
+    ...p
+  }
+}
+
+const DECK_FILES = [
+  { label: 'Slide Deck (.pptx)', path: '/x/Final Project - Slides.pptx', kind: 'pptx' as const },
+  { label: 'Teleprompter Script (.md)', path: '/x/Final Project - Speaker Script.md', kind: 'script' as const }
+]
+
+function scorecardCases(): void {
+  // The project task: the app tried the writing path first (an editor was revealed), then built a
+  // deck and a script. The files decide what it ran as.
+  const run: TaskRunEvidence = {
+    title: 'Final Project',
+    course: 'ECON 320',
+    dueLabel: 'Fri',
+    completionMode: 'fill-and-review',
+    workLane: 'copilot-prep',
+    events: [
+      { event: 'writing_reveal', outcome: 'revealed' },
+      { event: 'deliverable_built', kind: 'presentation', files: DECK_FILES.map((f) => f.label) },
+      { event: 'deliverable_integrity', checked: 12, findings: [] }
+    ],
+    deliverable: { kind: 'presentation', files: DECK_FILES, humanSteps: [] },
+    finalStatus: 'ready-review',
+    filledCount: 0,
+    totalFields: 0
+  }
+  const card = buildTaskScorecard(run)
+  const classify = card.lines.find((l) => l.stage === 'classify')!
+  const render = card.lines.find((l) => l.stage === 'render')!
+  assert.ok(/task type presentation/.test(classify.reason) && !/open-writing/.test(classify.reason), `classify: ${classify.reason}`)
+  assert.notEqual(render.result, 'n/a', `render must judge the built files: ${render.reason}`)
+  assert.ok(render.reason.includes('Slide Deck (.pptx)') && render.reason.includes('2 files'), `render names the files: ${render.reason}`)
+  // A writing task saved as a draft file stays open writing (no deliverable_built event)
+  const draft = buildTaskScorecard({
+    ...run,
+    events: [{ event: 'writing_draft_only', drafted: true }],
+    deliverable: { kind: 'paper', files: [{ label: 'Draft post (.txt)', kind: 'docx' }], humanSteps: [] }
+  })
+  assert.ok(/open-writing/.test(draft.lines.find((l) => l.stage === 'classify')!.reason))
+}
+
+function resultRecordCases(): void {
+  // A file-only task: the record carries the files, and nothing claims page fields were filled
+  const project = item({
+    id: 'p',
+    title: 'Final Project',
+    workLane: 'copilot-prep',
+    status: 'ready-review',
+    deliverable: { kind: 'presentation', folderPath: '/x', files: DECK_FILES, humanSteps: [] }
+  })
+  const r = buildTaskResult(project, { ranAs: 'fill-and-review', heldBack: false, filled: 0, total: 0, prepared: 0, submitted: false, sources: [], draft: '' }, 1)
+  assert.equal(r.files?.length, 2)
+  assert.equal(r.folderPath, '/x')
+  assert.equal(r.fileKind, 'presentation')
+  assert.equal(r.filled, 0)
+  assert.equal(r.total, 0)
+  project.result = r
+  assert.deepEqual(madeFilesOf({ ...project, deliverable: undefined }), DECK_FILES, 'the result block builds from the record')
+  assert.equal(madeFolderOf({ ...project, deliverable: undefined }), '/x')
+  assert.equal(whatWasDone(project), 'Made 2 files: Slide Deck (.pptx), Teleprompter Script (.md)')
+
+  // A post saved to a file (no editor): the draft file is in the record too
+  const root = mkdtempSync(join(tmpdir(), 'af-review-run-'))
+  try {
+    const saved = saveWritingDraft({ course: 'ECON 320', title: 'Week 16 Reflection', subject: '', body: 'My post.', task: { isWriting: true, kind: 'discussion' } as never, baseDir: root })
+    const post = item({ id: 'w', status: 'flagged', deliverable: saved })
+    const rp = buildTaskResult(post, { ranAs: 'fill-and-review', heldBack: false, filled: 0, total: 0, prepared: 0, submitted: false, sources: [], draft: 'My post.' }, 1)
+    assert.equal(rp.files?.[0]?.path, saved.files[0].path)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+
+  // A discussion post typed into the editor: the whole text per writing field, markup as shown
+  const written = [
+    { label: 'Subject', value: 'Biggest takeaway', kind: 'text' },
+    { label: 'Your reply', value: '**Bold** point.\n\n- one\n- two\n\nSee [the reading](https://example.org/r).', kind: 'contenteditable' }
+  ]
+  const discussion = item({ id: 'd', title: 'Week 16: What Was Your Biggest Takeaway', status: 'ready-review' })
+  const rd = buildTaskResult(
+    discussion,
+    { ranAs: 'fill-and-review', heldBack: false, filled: 2, total: 2, prepared: 0, submitted: false, sources: [], draft: 'x', written },
+    1
+  )
+  assert.equal(rd.written?.length, 2)
+  assert.equal(rd.written?.[0].text, 'Biggest takeaway')
+  assert.ok(!rd.written?.[1].text.includes('**') && rd.written?.[1].text.includes('• one'), `rich text as shown: ${rd.written?.[1].text}`)
+  assert.equal(rd.files, undefined, 'no file, no files in the record')
+  discussion.result = rd
+  assert.equal(writtenTextsOf(discussion).length, 2)
+  assert.ok(copyAllText(discussion).startsWith('Subject\n\nBiggest takeaway\n\nYour reply\n\n'))
+  assert.ok(/copy the text below/.test(leftForYou(discussion)))
+  // Bounded: 40 000 characters a task, the last text cut at a word and marked
+  const long = boundWrittenTexts([{ label: 'Body', value: 'word '.repeat(10_000) }, { label: 'More', value: 'never kept' }])
+  assert.ok(long.cut && long.written.length === 1 && long.written[0].text.length <= WRITTEN_TEXT_MAX_CHARS + 1 && long.written[0].text.endsWith('…'))
+}
+
+function blueprint(title: string, kind: DeliverableBlueprint['kind'] = 'presentation'): DeliverableBlueprint {
+  return {
+    title,
+    subtitle: 'ECON 320',
+    kind,
+    slides: kind === 'paper' ? [] : [{ heading: 'One', bullets: ['A point.'], speakerNotes: 'Say it.' } as DeliverableBlueprint['slides'][number]],
+    sections: kind === 'paper' ? [{ heading: 'Intro', paragraphs: ['Text.'] } as DeliverableBlueprint['sections'][number]] : [],
+    citations: [],
+    humanStepsRemaining: ['Upload it.']
+  }
+}
+
+function folderCases(): void {
+  const root = mkdtempSync(join(tmpdir(), 'af-deliv-folder-'))
+  try {
+    // Two runs of one assignment: the model's titles differ, the folder does not
+    const first = writeDeliverableFiles(blueprint('Kenya M-Pesa: A Mobile Money Revolution'), 'ECON 320', root, { assignmentTitle: 'Final Project' })
+    assert.equal(basename(first.folderPath), deliverableFolderName('ECON 320', 'Final Project'))
+    writeFileSync(join(first.folderPath, 'my notes.txt'), 'the student’s own file', 'utf8')
+    const second = writeDeliverableFiles(blueprint('Mobile Money and Inclusion in East Africa'), 'ECON 320', root, { assignmentTitle: 'Final Project' })
+    assert.equal(second.folderPath, first.folderPath, 'a second run writes into the same folder')
+    assert.equal(readdirSync(root).length, 1, 'one folder for the assignment')
+    const names = readdirSync(second.folderPath).filter((n) => !n.startsWith('.'))
+    assert.ok(names.includes('my notes.txt'), 'a file this code did not write is never removed')
+    for (const f of first.files) assert.ok(!existsSync(f.path), `the first run's ${basename(f.path)} is replaced`)
+    for (const f of second.files) assert.ok(existsSync(f.path))
+    const stored = JSON.parse(readFileSync(join(second.folderPath, '.blueprint.json'), 'utf8')) as { files: Array<{ name: string; kind: string }> }
+    assert.deepEqual(stored.files.map((f) => f.name).sort(), second.files.map((f) => basename(f.path)).sort())
+
+    // A folder from before the list was kept: the names this code gives the stored title's files go
+    const legacy = join(root, 'ECON 320 - Old Paper')
+    const old = writeDeliverableFiles(blueprint('Old Model Title', 'paper'), 'ECON 320', undefined, { exactFolderPath: legacy })
+    const bpPath = join(legacy, '.blueprint.json')
+    const raw = JSON.parse(readFileSync(bpPath, 'utf8')) as Record<string, unknown>
+    delete raw.files
+    writeFileSync(bpPath, JSON.stringify(raw), 'utf8')
+    const again = writeDeliverableFiles(blueprint('New Model Title', 'paper'), 'ECON 320', undefined, { exactFolderPath: legacy })
+    assert.equal(again.folderPath, legacy, 'exactFolderPath (Refine, the eval) is kept')
+    assert.ok(!existsSync(old.files[0].path) && existsSync(again.files[0].path), 'the legacy paper is replaced by the new one')
+
+    // No assignment title given (older callers): the blueprint's title, as before
+    const plain = writeDeliverableFiles(blueprint('Standalone'), 'ECON 320', root)
+    assert.equal(basename(plain.folderPath), 'ECON 320 - Standalone')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+function rootCases(): void {
+  assert.equal(deliverablesRoot({}), join(homedir(), 'Documents', 'AutoFill Deliverables'))
+  assert.equal(deliverablesRoot({ [DELIVERABLES_DIR_ENV]: '/tmp/af-test-root' }), '/tmp/af-test-root')
+  assert.equal(deliverablesRoot({ [DELIVERABLES_DIR_ENV]: 'relative/path' }), join(homedir(), 'Documents', 'AutoFill Deliverables'), 'a relative path is not taken')
+  // This test run itself writes into a throwaway root (test-autofill.ts)
+  assert.ok(!deliverablesRoot().startsWith(join(homedir(), 'Documents')), `test run root: ${deliverablesRoot()}`)
+}
+
+function startCases(): void {
+  const done = { ranAs: 'fill-and-review' as const, filled: 2, total: 2, prepared: 0, submitted: false, sources: [], finishedAt: 1 }
+  const items = [
+    item({ id: 'review', status: 'ready-review', result: done }),
+    item({ id: 'prepared', status: 'flagged', result: { ...done, filled: 0, prepared: 3 } }),
+    item({ id: 'asks', status: 'flagged', questionNeeded: { where: 'a board' }, result: { ...done, filled: 0 } }),
+    item({ id: 'todo', status: 'pending' }),
+    item({ id: 'failed', status: 'error', result: { ...done, filled: 0 } }),
+    item({ id: 'unchecked', status: 'pending', selected: false })
+  ]
+  assert.deepEqual(items.map(isTaskFinished), [true, true, false, false, false, false])
+  const ui = tasksToStart(items).map((i) => i.id)
+  const main = selectRunQueue(items).map((i) => i.id)
+  assert.deepEqual(ui, ['asks', 'todo', 'failed'], 'Start leaves finished work out')
+  assert.deepEqual(main, ui, 'what the footer counts is what the main process runs')
+  assert.deepEqual(selectRunQueue(items, { itemIds: ['review'] }).map((i) => i.id), ['review'], 'a finished task runs again only by name')
+  assert.deepEqual(selectRunQueue(items, { itemIds: ['unchecked'] }).map((i) => i.id), ['unchecked'])
+  assert.deepEqual(startButtonOf(0, 0), { label: 'Nothing left to start', primary: false, disabled: true })
+  assert.deepEqual(startButtonOf(2, 3), { label: 'Start 2 tasks', primary: true, disabled: false })
+  assert.equal(startButtonOf(0, 1).disabled, true)
+  assert.equal(startCountWords(0, 0, 2), '2 finished, waiting for you')
+  assert.equal(startCountWords(1, 3, 2), '1 of 3 checked · 2 finished, waiting for you')
+}
+
+function chipCases(): void {
+  const project = item({ id: 'p', title: 'Final Project', itemType: 'Final Project', workLane: 'copilot-prep', importance: 'critical', importanceReason: 'Final Project · due in 3 days' })
+  const kind = typeChipOf(project)
+  assert.equal(kind, 'File to hand in', 'a type equal to the title gives way to the kind of work')
+  assert.deepEqual(importanceChipOf(project, kind), { label: 'Major', tone: 'danger' }, 'importance never repeats the title')
+  const discussion = item({ id: 'd', title: 'Week 16: What Was Your Biggest Takeaway', itemType: 'Week 16', courseDataId: 'discussion:42' })
+  assert.equal(typeChipOf(discussion), 'Discussion post', 'a type contained in the title gives way too')
+  assert.equal(workKindOf(item({ id: 'q', courseDataId: 'quiz:7' })), 'quiz')
+  assert.equal(workKindOf(item({ id: 'pp', workLane: 'copilot-prep', deliverable: { kind: 'paper', folderPath: '/x', files: [], humanSteps: [] } })), 'paper')
+  assert.equal(typeChipOf(item({ id: 'h', title: 'Homework 4', itemType: 'Quiz' })), 'Quiz', 'a type that adds something stays')
+  assert.equal(typeChipOf(item({ id: 'n', title: 'Quiz', itemType: 'Quiz' })), null, 'nothing to add: no chip')
+  const high = item({ id: 'i', title: 'Essay 2', itemType: 'Assignment', importance: 'high', importanceReason: 'Worth 30%' })
+  assert.deepEqual(importanceChipOf(high, typeChipOf(high)), { label: 'Worth 30%', tone: 'warn' })
+  assert.equal(importanceChipOf(item({ id: 's' }), null), null)
+}
+
+function noteCases(): void {
+  const paper = { kind: 'paper' as const, files: [{ label: 'Paper Draft (.docx)', path: '/x/a.docx', kind: 'docx' as const }] }
+  assert.equal(deliverableIsPresented(paper), false)
+  assert.ok(!/record/i.test(deliverableReadyNote(paper, { todoChecklist: false })), deliverableReadyNote(paper, { todoChecklist: false }))
+  const deck = { kind: 'presentation' as const, files: DECK_FILES }
+  assert.ok(/give or record the presentation/.test(deliverableReadyNote(deck, { todoChecklist: false })))
+  assert.ok(/record the video/.test(deliverableReadyNote({ kind: 'video-script', files: [] }, { todoChecklist: true })))
+  // "Left for you" for a paper names no talk
+  const p = item({ id: 'pa', workLane: 'copilot-prep', status: 'ready-review', deliverable: { ...paper, folderPath: '/x', humanSteps: [] } })
+  assert.equal(leftForYou(p), 'Read the file, then upload it on the page.')
+}
+
+export const suite: TestSuite = {
+  name: 'Review First run fixes (scorecard type, result record, folders, Start, chips, deliverables root)',
+  run: async () => {
+    scorecardCases()
+    resultRecordCases()
+    folderCases()
+    rootCases()
+    startCases()
+    chipCases()
+    noteCases()
+  }
+}

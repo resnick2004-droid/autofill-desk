@@ -244,7 +244,8 @@ function resultCases(): void {
   })
   video.result = buildTaskResult(video, { ranAs: 'fill-and-review', heldBack: false, filled: 0, total: 0, prepared: 0, submitted: false, sources: [], draft: '' }, 1)
   assert.equal(leftForYou(video), 'Record or give your talk; your script is in the file. Then upload what the page asks for.')
-  assert.equal(leftForYou({ ...video, deliverable: { ...video.deliverable!, kind: 'video-script' } }), 'Record the video; your script is in the file. Then upload it on the page.')
+  // The result block reads the kind from the record (`result.fileKind`), as the files
+  assert.equal(leftForYou({ ...video, result: { ...video.result!, fileKind: 'video-script' }, deliverable: { ...video.deliverable!, kind: 'video-script' } }), 'Record the video; your script is in the file. Then upload it on the page.')
   assert.deepEqual(video.result.sources.map((s) => s.title), ['Capstone rubric'])
   assert.equal(whatWasDone(video), 'Made 2 files: Slide Deck (.pptx), Teleprompter Script (.md)')
   assert.equal(fileToolsApply(video), true, 'a made deck keeps its teleprompter and change box')

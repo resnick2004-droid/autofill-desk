@@ -72,7 +72,7 @@ const autofillApi: AutoFillBridgeApi = {
     ipcRenderer.invoke(AUTOFILL_CHANNELS.COURSE_CONTEXT_ATTACH_FILE, courseName),
   clearCourseNotes: (courseName) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.COURSE_CONTEXT_CLEAR, courseName),
-  runMission: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION),
+  runMission: (opts) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION, opts),
   updateMissionItem: (itemId, patch) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UPDATE_ITEM, itemId, patch),
   bulkUpdateMissionItems: (itemIds, patch) =>

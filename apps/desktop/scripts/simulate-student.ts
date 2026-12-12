@@ -96,6 +96,20 @@ async function clickStart(): Promise<boolean> {
   )
 }
 
+/** A finished task's own "Do it again" (its result block on Today): the one way to redo finished work. */
+async function clickRedo(title: string): Promise<boolean> {
+  return uiEval<boolean>(
+    `(() => {
+      const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
+      const btn = row && Array.from(row.querySelectorAll('button')).find((b) => !b.disabled && (b.textContent || '').trim() === 'Do it again');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`,
+    'desk'
+  )
+}
+
 async function waitFor<T>(
   fn: () => Promise<T | null | undefined | false>,
   label: string,
@@ -146,6 +160,9 @@ function launchElectronApp(userDataDir: string): ChildProcess {
   env.DEV_HARNESS = '1'
   env.DEV_HARNESS_PORT = String(HARNESS_PORT)
   env.AUTOFILL_DEV_USER_DATA = userDataDir
+  // Files the mock tasks make go to a throwaway folder, never the student's Documents
+  // (portal/deliver/deliverables-root.ts); removed with the rest of the temp profile.
+  env.AUTOFILL_DELIVERABLES_DIR = join(userDataDir, 'deliverables')
   env.GEMINI_API_KEY = ''
 
   const child = spawn(electronBin, [appDir], {
@@ -472,12 +489,15 @@ async function run(): Promise<void> {
       if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review First row: "${rowA.slice(0, 160)}"`)
       shots.push(await screenshot('05a-review-first-result', 'desk'))
 
-      // 4B. Prepare Only: the page is left as it was; the answers go to a file
+      // 4B. Prepare Only: the page is left as it was; the answers go to a file. The quiz is finished
+      // (ready for review): Start leaves it out, and it runs again only from its own "Do it again".
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
       await selectOnlyAndSetMode(quizRe, 'prepare-only')
       const footB = await footerSentence()
       if (!/Nothing will be submitted$/.test(footB)) issues.push(`Prepare Only footer: "${footB}"`)
-      await clickStart()
+      if (!/1 finished/.test(footB)) issues.push(`The footer does not count the finished quiz apart: "${footB}"`)
+      if (await clickStart()) issues.push('Start offered to redo a finished task')
+      if (!quizA || !(await clickRedo(quizA.title))) issues.push('No "Do it again" on the finished quiz')
       const stB = await waitForIdle(30_000)
       const scB = portal.getScorecard()
       const quizB = findQuiz(stB)

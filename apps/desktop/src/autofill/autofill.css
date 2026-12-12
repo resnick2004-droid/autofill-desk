@@ -1119,6 +1119,12 @@ textarea {
   cursor: pointer;
 }
 
+.task-check-done {
+  font-size: var(--fs-sm);
+  color: var(--ok);
+  line-height: 1;
+}
+
 .task-check-none {
   width: 8px;
   height: 8px;
@@ -1148,11 +1154,31 @@ textarea {
   overflow: hidden;
 }
 
+/* Kind and importance: one slot each, after the title; they move under it before the title is cut */
+.task-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-chips:empty {
+  display: none;
+}
+
+/* The title takes the row's free space first and may run to two lines before it is cut */
 .task-title {
   font-weight: var(--fw-medium);
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  flex: 0 1 auto;
   min-width: 0;
   border: none;
   background: none;
@@ -1305,6 +1331,13 @@ textarea {
 .run-bar-copy {
   font-size: var(--fs-sm);
   color: var(--text-2);
+}
+
+/* Nothing left to start: said in words where the Start button stands, not offered as a button */
+.run-bar-none {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  white-space: nowrap;
 }
 
 /* Alerts */

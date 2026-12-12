@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
-import { homedir, tmpdir } from 'os'
+import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
@@ -58,8 +58,9 @@ import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-ba
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
+import { deliverablesRoot } from './portal/deliver/deliverables-root'
 import { classifyControl, gateControlClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
-import { applyDefaultCompletionMode, buildTaskResult, isDefaultCompletionMode, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
+import { applyDefaultCompletionMode, buildTaskResult, deliverableReadyNote, isDefaultCompletionMode, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -123,6 +124,7 @@ import {
   type KeybindActionId,
   type KeybindMap,
   type PortalItemPatch,
+  type PortalRunMissionOptions,
   type PortalDeliverableSummary,
   type PortalMissionPlan,
   type PortalPacingMode,
@@ -377,6 +379,8 @@ export class AutoFillController {
   /** Checklist items the list has already given a mode (new ones take the saved default: task-outcome.ts) */
   private readonly modeKnownItemIds = new Set<string>()
   private missionTabTarget: BrowserTabTarget | null = null
+  /** The tab the last task worked in (the dev harness reads it: `portal-tab`, `/browser/tab-fields`) */
+  private lastTaskTab: BrowserTabTarget | null = null
   /** Signed in to the school in the app's own browser (browser/app-browser-start.ts) */
   private schoolSignIn: SchoolSignInPayload = { state: 'not-set-up', checking: false }
   private schoolSignInCheck: Promise<SchoolSignInState> | null = null
@@ -1433,7 +1437,7 @@ export class AutoFillController {
   loadTeleprompterScript(input: { title: string; filePath?: string; text?: string }): AutoFillResult {
     let formattedText = ''
     if (input.filePath) {
-      const allowedRoot = resolve(join(homedir(), 'Documents', 'AutoFill Deliverables'))
+      const allowedRoot = resolve(deliverablesRoot())
       const resolved = resolve(input.filePath)
       if (!resolved.startsWith(`${allowedRoot}/`) && !resolved.startsWith(`${allowedRoot}\\`)) {
         return { ok: false, error: 'Script file path is outside the Deliverables folder.' }
@@ -2481,8 +2485,13 @@ export class AutoFillController {
     void shell.openExternal(url)
   }
 
+  /** The tab the last task worked in, for the dev harness (null before any task ran). */
+  getLastTaskTab(): BrowserTabTarget | null {
+    return this.lastTaskTab
+  }
+
   openLocalPath(filePath: string): void {
-    const allowedRoot = resolve(join(homedir(), 'Documents', 'AutoFill Deliverables'))
+    const allowedRoot = resolve(deliverablesRoot())
     const resolved = resolve(filePath)
     if (resolved !== allowedRoot && !resolved.startsWith(`${allowedRoot}/`)) return
     void shell.openPath(resolved)
@@ -2499,7 +2508,7 @@ export class AutoFillController {
       return { ok: false, error: 'No deliverable folder to refine.' }
     }
     // Same allow-list guard as openLocalPath: never write outside the deliverables root.
-    const allowedRoot = resolve(join(homedir(), 'Documents', 'AutoFill Deliverables'))
+    const allowedRoot = resolve(deliverablesRoot())
     const resolved = resolve(folderPath)
     if (resolved !== allowedRoot && !resolved.startsWith(`${allowedRoot}/`)) {
       return { ok: false, error: 'That folder is outside the AutoFill Deliverables directory.' }
@@ -5624,18 +5633,9 @@ export class AutoFillController {
     return { ok: true, itemId: target.id, title: target.title }
   }
 
-  async runMission(): Promise<void> {
+  async runMission(opts?: PortalRunMissionOptions): Promise<void> {
     if (this.run || !this.mission) return
-    const queue = this.mission.items
-      .filter(
-        (i) =>
-          i.selected &&
-          i.bucket === 'task' &&
-          Boolean(i.url) &&
-          i.status !== 'completed' &&
-          i.status !== 'skipped'
-      )
-      .sort(comparePortalItemsByDueDate)
+    const queue = selectRunQueue(this.mission.items, opts).sort(comparePortalItemsByDueDate)
     if (queue.length === 0) return
 
     const { key: apiKey } = this.store.getApiKey()
@@ -5787,7 +5787,7 @@ export class AutoFillController {
         let taskSkipped = 0
         let taskFailed = 0
         // What this task did, for its result block on Today (task-outcome.ts buildTaskResult)
-        const outcome: Pick<TaskOutcomeFacts, 'prepared' | 'submitted' | 'sources' | 'draft'> = { prepared: 0, submitted: false, sources: [], draft: '' }
+        const outcome: Pick<TaskOutcomeFacts, 'prepared' | 'submitted' | 'sources' | 'draft' | 'written'> = { prepared: 0, submitted: false, sources: [], draft: '' }
 
         try {
           // 1) Resolve destination URL — if this task belongs to an external courseware platform
@@ -5902,12 +5902,13 @@ export class AutoFillController {
             this.broadcastMission()
             continue
           }
+          this.lastTaskTab = activeTab
 
           // Open writing (discussion post, journal, short answer…): see portal/writing/open-writing.ts
           let writingTask: OpenWritingTask = detectOpenWritingTask({ title: item.title, itemType: item.itemType })
           let writingPromptText = ''
           let writingPlan: WritingPlan | null = null
-          const writingWritten: Array<{ label: string; value: string }> = []
+          const writingWritten: Array<{ label: string; value: string; kind?: string }> = []
           // Subject already in the editor when the task started (kept, not rewritten)
           let writingExistingSubject = ''
           let writingRevealTried = false
@@ -6405,14 +6406,15 @@ export class AutoFillController {
                 item.deliverable = built
                 this.logDeliverableIntegrity(built.folderPath)
                 item.status = 'ready-review'
-                item.filledCount = built.files.length
-                item.totalFields = built.files.length
+                // A file-only task fills no field on the page: the files are in the deliverable
+                item.filledCount = 0
+                item.totalFields = 0
                 const labels = built.files.map((f) => f.label).join(' + ')
+                // What the student does next comes from what was made (a deck with its script is
+                // presented; a paper is not), never from words in the title
                 item.note = isStudyGuide
                   ? `Proctored exam left untouched — prepared ${labels || 'study guide'} for your personal exam.`
-                  : `Prepared ${labels || 'deliverable'} — review${
-                      deliv.requiresRecording ? ', record presentation,' : ''
-                    } & upload manually (${todoChecklist ? 'to-do list checkboxes untouched' : 'Comments box untouched'}).`
+                  : deliverableReadyNote(built, { todoChecklist: Boolean(todoChecklist) })
                 if (coverage) item.note = `${item.note} ${coverageNotePhrase(coverage)}`
                 this.broadcastMission()
                 this.flightRecorder.record('deliverable_built', {
@@ -6931,7 +6933,7 @@ export class AutoFillController {
                   filledThisStep += 1
                   item.filledCount = taskFilled
                   taskItems.push({ label: ans.label, value: res.value, outcome: 'verified' })
-                  if (writingTask.isWriting) writingWritten.push({ label: ans.label, value: ans.value })
+                  if (writingTask.isWriting) writingWritten.push({ label: ans.label, value: ans.value, kind: origField?.kind })
                 } else {
                   taskFailed += 1
                   taskItems.push({
@@ -7172,11 +7174,14 @@ export class AutoFillController {
             continue
           }
 
+          this.lastTaskTab = activeTab
           outcome.prepared = preparedAnswers.length
           outcome.submitted = outcome.submitted || submittedFinal || submittedStepsCount > 0
           if (!outcome.draft && writingTask.isWriting) {
             outcome.draft = splitWrittenPost(writingWritten.length > 0 ? writingWritten : preparedAnswers).body
           }
+          // The whole text written into the page's writing fields, kept with the result (copyable)
+          if (writingTask.isWriting && writingWritten.length > 0) outcome.written = writingWritten
 
           // Prepare Only with nothing worked out falls through to the honest status below
           if (
