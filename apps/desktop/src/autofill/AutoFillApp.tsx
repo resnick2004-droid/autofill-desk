@@ -35,6 +35,7 @@ import { VoiceTab } from './tabs/VoiceTab'
 import { SettingsTab } from './tabs/SettingsTab'
 import { TodayTab } from './tabs/TodayTab'
 import { isItemDone } from './today-model'
+import { FirstRunSetup, useFirstRunGate } from './setup/FirstRunSetup'
 
 const NAV: Array<{ id: NavTab; label: string }> = [
   { id: 'today', label: 'Today' },
@@ -418,6 +419,9 @@ export default function AutoFillApp(): React.JSX.Element {
     }
   }
 
+  // First run (plan C3): a new install sees the three-step setup in place of Today
+  const showSetup = useFirstRunGate(state, mission, portalScanning || progress.active)
+
   const filteredKeybinds = useMemo(() => {
     const q = keybindQuery.trim().toLowerCase()
     if (!q) return KEYBIND_ROWS
@@ -560,7 +564,24 @@ export default function AutoFillApp(): React.JSX.Element {
       </aside>
 
       <main className="dash-content">
-        {tab === 'today' && (
+        {tab === 'today' && showSetup && (
+          <FirstRunSetup
+            state={state}
+            mission={mission}
+            setMission={setMission}
+            applyState={applyState}
+            progress={progress}
+            noKey={noKey}
+            portalScanning={portalScanning}
+            setPortalScanning={setPortalScanning}
+            classCandidates={classCandidates}
+            setClassCandidates={setClassCandidates}
+            patchOptions={patchOptions}
+            openSettings={openSettings}
+          />
+        )}
+
+        {tab === 'today' && !showSetup && (
           <TodayTab
             state={state}
             mission={mission}

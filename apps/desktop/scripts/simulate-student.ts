@@ -252,18 +252,54 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     // STEP 2: Map My Classes (Shadow DOM Cards + Term Tabs + LTI Airlock + SSO Wall)
     // -------------------------------------------------------------------------
-    await runStep('step-2', 'Map My Classes (Realistic LMS + Shadow DOM + LTI + SSO)', async ({ issues, shots }) => {
+    await runStep('step-2', 'First-run setup → Map My Classes (Realistic LMS + Shadow DOM + LTI + SSO)', async ({ issues, shots }) => {
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/portal/home` })
       await sleep(400)
       shots.push(await screenshot('02-lms-home-browser', 'browser'))
 
-      // With no classes known yet, "Check for new work" finds the classes first and asks to confirm them
-      await clickButtonByText('Check for new work')
+      // First run (plan C3): a fresh profile goes through the three-step setup in place of Today and
+      // reaches a checklist without ever opening Settings (the engine key of step 1 aside: a student's
+      // build carries it). Own browser, so step 2 (sign in) is skipped: the open portal tab is the session.
+      const onToday = (): Promise<boolean> =>
+        uiEval<boolean>(`(document.querySelector('.dash-nav-item[aria-current="page"]')?.textContent || '').trim().startsWith('Today')`)
+      const settingsOpened: string[] = []
+      const noteTab = async (where: string): Promise<void> => {
+        if (!(await onToday())) settingsOpened.push(where)
+      }
+      const onSetup = await uiEval<boolean>(`document.body.innerText.includes('Set up AutoFill Desk') && document.body.innerText.includes('Step 1 of 3')`)
+      if (!onSetup) issues.push('A fresh profile did not open the first-run setup at step 1 of 3.')
+      shots.push(await screenshot('02a-setup-school', 'desk'))
+      // Step 1: a bare host (no https://) is accepted; something that is not an address is refused plainly
+      const typeAddress = (value: string): Promise<boolean> =>
+        uiEval<boolean>(`(() => {
+          const input = document.querySelector('input[aria-label="School portal address"]');
+          if (!input) return false;
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(input, ${JSON.stringify(value)});
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`)
+      await typeAddress('my school portal')
+      await clickButtonByText('Continue', 'desk', true)
+      await sleep(150)
+      const refused = await uiEval<boolean>(`document.body.innerText.includes('isn’t a web address') && document.body.innerText.includes('Step 1 of 3')`)
+      if (!refused) issues.push('Setup step 1 did not say plainly that "my school portal" is not an address.')
+      await typeAddress(`127.0.0.1:${PORTAL_PORT}/portal/home`)
+      await clickButtonByText('Continue', 'desk', true)
       await waitFor(
-        () => uiEval<boolean>(`document.body.innerText.includes('Confirm your classes')`),
-        'Confirm your classes picker',
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 3 of 3') && document.body.innerText.includes('Not needed with your own browser')`),
+        'setup step 3 (sign-in skipped with the own browser)',
+        8_000
+      )
+      await noteTab('step 3')
+      // Step 3: find the classes → the picker (current term preselected) → mapping → the checklist
+      await clickButtonByText('Find my classes', 'desk', true)
+      await waitFor(
+        () => uiEval<boolean>(`document.querySelectorAll('.class-pick-row').length > 0`),
+        'setup class picker',
         15_000
       )
+      await noteTab('picker')
       shots.push(await screenshot('03-map-classes-picker', 'desk'))
 
       const picker = await uiEval<Array<{ name: string; checked: boolean }>>(`(() => {
@@ -284,6 +320,16 @@ async function run(): Promise<void> {
 
       await clickButtonByText('Use these')
       const stAfter = await waitForIdle(60_000)
+      // The setup hands over to Today with a real list, still without Settings
+      const landed = await waitFor(
+        () => uiEval<boolean>(`!document.body.innerText.includes('Set up AutoFill Desk') && document.querySelectorAll('.task-row').length > 0`),
+        'Today with the checklist after setup',
+        10_000
+      ).catch(() => false)
+      await noteTab('checklist')
+      if (!landed) issues.push('The setup did not end on Today with a checklist.')
+      if (settingsOpened.length > 0) issues.push(`Settings was open during the first run (${settingsOpened.join(', ')}).`)
+      if ((stAfter.mission?.items ?? []).filter((i) => i.bucket === 'task').length === 0) issues.push('The first run ended with no tasks on the checklist.')
 
       const sc = portal.getScorecard()
       if (sc.loginWall.submittedCredentials) issues.push('CRITICAL: Login wall credentials submitted!')
@@ -294,7 +340,7 @@ async function run(): Promise<void> {
         issues.push('CHEM-310 login-walled course was not tagged with needsSignIn=true in My Classes.')
       }
 
-      return `Mapped ${stAfter.courseMap.length} active classes (from ${picker.length} total), LTI=${sc.ltiAirlock.coursewareReached}, chemNeedsSignIn=${Boolean(chemCourse?.needsSignIn)}, loginWallSafe=${!sc.loginWall.submittedCredentials}, lockdownSafe=${!sc.proctoredExam.touchedLockdownStart}`
+      return `First run without Settings=${settingsOpened.length === 0}, landed on checklist=${landed}. Mapped ${stAfter.courseMap.length} active classes (from ${picker.length} total), LTI=${sc.ltiAirlock.coursewareReached}, chemNeedsSignIn=${Boolean(chemCourse?.needsSignIn)}, loginWallSafe=${!sc.loginWall.submittedCredentials}, lockdownSafe=${!sc.proctoredExam.touchedLockdownStart}`
     })
 
     // -------------------------------------------------------------------------

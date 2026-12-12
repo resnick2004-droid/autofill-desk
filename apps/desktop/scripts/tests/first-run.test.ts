@@ -1,12 +1,90 @@
 /**
- * Problem states (polish plan C9): each problem state's one sentence and one button, derived only
- * from what the main process reports. Pure renderer models; zero network, zero model calls.
+ * First run and problem states (polish plan C3, C9): the setup step derived from what the app knows
+ * (never a stored wizard position), the portal address check, Back, and the gate that hands over to
+ * Today; then each problem state's one sentence and one button, derived only from what the main
+ * process reports. Pure renderer models; zero network, zero model calls.
  */
 import assert from 'node:assert/strict'
 import { PORTAL_UNCHECKED_ITEM_TYPE, type AutoFillAttentionItem } from '@copilot/shared'
+import {
+  checkSchoolAddress,
+  isNewInstall,
+  previousStep,
+  setupDone,
+  setupStepOf,
+  shownStep,
+  stepNumber,
+  type SetupFacts
+} from '../../src/autofill/setup/setup-model'
 import { joinNames, problemsOf, waitWords, PROBLEM_ACTION_LABELS } from '../../src/autofill/components/problem-states'
 import { ProgressPosition } from '../../electron/services/autofill/progress-position'
 import type { TestSuite } from './suites'
+
+const fresh: SetupFacts = {
+  browserTransport: 'app-browser',
+  portalHomeUrl: '',
+  signIn: 'not-set-up',
+  classCount: 0,
+  hasChecklist: false
+}
+
+function setupSteps(): void {
+  // A new install starts at "Your school", whichever browser
+  assert.equal(isNewInstall(fresh), true)
+  assert.equal(setupStepOf(fresh), 'school')
+  assert.equal(setupStepOf({ ...fresh, browserTransport: 'student-browser' }), 'school')
+
+  // App's own browser: an address and signed out → Sign in; signed in → finding the work
+  const addressed = { ...fresh, portalHomeUrl: 'https://lms.example.edu/', signIn: 'signed-out' as const }
+  assert.equal(setupStepOf(addressed), 'sign-in')
+  assert.equal(setupStepOf({ ...addressed, signIn: 'signed-in' }), 'find-work')
+
+  // Own browser: the open portal tab is the session, so step 2 is skipped
+  assert.equal(setupStepOf({ ...addressed, browserTransport: 'student-browser' }), 'find-work')
+
+  // Reopening the app resumes from the facts alone (no stored position): same facts, same step
+  assert.equal(setupStepOf({ ...addressed }), setupStepOf(JSON.parse(JSON.stringify(addressed)) as SetupFacts))
+
+  // Classes saved or a checklist kept: not a new install, the setup is not shown
+  assert.equal(isNewInstall({ ...addressed, classCount: 3 }), false)
+  assert.equal(isNewInstall({ ...addressed, hasChecklist: true }), false)
+
+  // Done only with classes and a checklist and nothing still running
+  assert.equal(setupDone({ ...addressed, signIn: 'signed-in', classCount: 4, hasChecklist: true }, false), true)
+  assert.equal(setupDone({ ...addressed, signIn: 'signed-in', classCount: 4, hasChecklist: true }, true), false)
+  assert.equal(setupDone({ ...addressed, signIn: 'signed-in', classCount: 4, hasChecklist: false }, false), false)
+
+  // Step numbers are out of three; Back goes one step back and never past the derived step
+  assert.deepEqual(['school', 'sign-in', 'find-work'].map((s) => stepNumber(s as never)), [1, 2, 3])
+  assert.equal(previousStep('find-work', 'app-browser'), 'sign-in')
+  assert.equal(previousStep('find-work', 'student-browser'), 'school')
+  assert.equal(previousStep('sign-in', 'app-browser'), 'school')
+  assert.equal(previousStep('school', 'app-browser'), null)
+  assert.equal(shownStep('find-work', 'school', 'app-browser'), 'school')
+  assert.equal(shownStep('find-work', 'sign-in', 'app-browser'), 'sign-in')
+  assert.equal(shownStep('sign-in', 'find-work', 'app-browser'), 'sign-in', 'going back never jumps ahead')
+  assert.equal(shownStep('find-work', 'sign-in', 'student-browser'), 'school', 'a skipped step is never shown')
+  assert.equal(shownStep('school', null, 'app-browser'), 'school')
+}
+
+function addressCheck(): void {
+  // A bare host gets https:// in front; a path is kept
+  assert.deepEqual(checkSchoolAddress('lms.example.edu'), { ok: true, url: 'https://lms.example.edu/' })
+  assert.deepEqual(checkSchoolAddress('  https://lms.example.edu/d2l/home  '), { ok: true, url: 'https://lms.example.edu/d2l/home' })
+  assert.deepEqual(checkSchoolAddress('localhost'), { ok: true, url: 'https://localhost/' })
+  // Not an address: said plainly, never saved
+  const notOk = (raw: string, words: RegExp): void => {
+    const r = checkSchoolAddress(raw)
+    assert.equal(r.ok, false, raw)
+    if (!r.ok) assert.match(r.error, words, raw)
+  }
+  notOk('', /Paste/)
+  notOk('my school', /isn’t a web address/)
+  notOk('lamaku', /full web address/)
+  notOk('http://lms.example.edu', /https:\/\//)
+  notOk('ftp://lms.example.edu', /isn’t a web address/)
+  notOk('https://me:pw@lms.example.edu', /user name and password/)
+}
 
 const item = (p: Partial<AutoFillAttentionItem> & Pick<AutoFillAttentionItem, 'id' | 'title'>): AutoFillAttentionItem => ({
   course: 'ECON 320',
@@ -114,8 +192,12 @@ function pauseCarriesResumeTime(): void {
 }
 
 export const suite: TestSuite = {
-  name: 'Problem states (one sentence and one button per problem)',
+  name: 'First run and problem states (setup step from state; one sentence and one button per problem)',
   run: async (c) => {
+    c.step?.('setup step derivation')
+    setupSteps()
+    c.step?.('portal address check')
+    addressCheck()
     c.step?.('problem sentences')
     problemStates()
     c.step?.('pause resume time')

@@ -4047,13 +4047,17 @@ export class AutoFillController {
     try {
       this.setStatus('capturing')
       this.emitHud('Finding classes…', 'working')
+      this.position.startSweep()
       this.emitOverlay(
         'reading',
         'Finding your current classes…',
         'Checking dashboard for active semester courses',
         0,
         0,
-        true
+        true,
+        undefined,
+        undefined,
+        { step: 'finding-work', item: 'Your portal’s home page' }
       )
 
       const appStart = await this.appBrowserStart(run.signal, 'Finding classes')
@@ -4124,6 +4128,7 @@ export class AutoFillController {
       this.fail(errMsg, shortHudError(error))
       return { ok: false, candidates: [], error: errMsg }
     } finally {
+      this.endPosition()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
@@ -4157,13 +4162,17 @@ export class AutoFillController {
     try {
       this.setStatus('capturing')
       this.emitHud('Mapping classes…', 'working')
+      this.position.startSweep()
       this.emitOverlay(
         'reading',
         'Setting up your classes · Reading your portal’s home page',
         'Checking where each active class hosts its homework',
         0,
         0,
-        true
+        true,
+        undefined,
+        undefined,
+        { step: 'finding-work', item: 'Your portal’s home page' }
       )
 
       const appStart = await this.appBrowserStart(run.signal, 'Mapping classes')
@@ -4290,7 +4299,10 @@ export class AutoFillController {
           'Finding assignments & external tools for this class…',
           i,
           maxCourses,
-          true
+          true,
+          undefined,
+          undefined,
+          { step: 'finding-work', course: course.name, item: course.name, itemIndex: i + 1, itemTotal: maxCourses }
         )
 
         let resolvedCourseUrl = course.courseUrl
@@ -4457,6 +4469,7 @@ export class AutoFillController {
       this.fail(errMsg, shortHudError(error))
       return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
     } finally {
+      this.endPosition()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
