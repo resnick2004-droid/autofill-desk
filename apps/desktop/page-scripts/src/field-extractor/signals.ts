@@ -1,5 +1,6 @@
 /** Structural facts about a control: sensitivity, payment, and the signals that keep non-answer controls out. */
-import { afPayIsField } from '../shared/payment'
+import { isNativeFormControl, roleOf } from '../shared/aria'
+import { afPayAttrs, afPayIsField } from '../shared/payment'
 import { clean } from '../shared/text'
 import { SENSITIVE_RE } from './constants'
 import type { AnsweredControl, ControlSignals, ExtractorContext, FieldOption } from './context'
@@ -33,7 +34,8 @@ export function isSensitive(ctx: ExtractorContext, el: Element, label: string): 
     const t = (input.type || 'text').toLowerCase()
     if (t === 'password' || t === 'hidden' || t === 'file' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image') return true
   }
-  if (afPayIsField(el)) {
+  // A textbox widget (not a native field) is a payment field by the same attribute test
+  if (afPayIsField(el) || (roleOf(el) === 'textbox' && !isNativeFormControl(el) && afPayAttrs(el))) {
     ctx.paymentFieldCount++
     return true
   }

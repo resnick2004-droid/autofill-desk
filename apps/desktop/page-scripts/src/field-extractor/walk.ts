@@ -10,6 +10,8 @@ import { controlDescription, descAttr, imageDescription, imageName, imageTextMar
 import { byIdInRoot, isHidden } from './dom'
 import { captureFigureElement } from './figures'
 import { handleControl } from './controls'
+import { handleAriaWidget } from './aria-widgets'
+import { ariaWidgetRole } from '../shared/aria'
 import { extractMathAwareText, getLabelText } from './labels'
 import { noteAnswered } from './signals'
 
@@ -143,6 +145,12 @@ export function walk(ctx: ExtractorContext, node: Node | null): void {
     }
 
     if (pushMathEditor(ctx, el)) return
+
+    // ARIA widgets (radio, checkbox, listbox, combobox; switch is a setting): fields like native ones
+    if (!el.isContentEditable) {
+      const widgetRole = ariaWidgetRole(el)
+      if (widgetRole && handleAriaWidget(ctx, el, widgetRole) === 'field') return
+    }
 
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox') {
       handleControl(ctx, el)

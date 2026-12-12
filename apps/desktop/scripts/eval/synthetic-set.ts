@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): thirteen invented cases on three invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): fourteen invented cases on three invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -24,6 +24,11 @@
  *                          prepared answers file, nothing typed
  *   syn-short-response     a short-answer page: one single-line input and one plain textarea typed
  *                          into the page → page fields (the plain-textarea target of `--messy`)
+ *   syn-aria-widgets       a question page built only from ARIA widgets (a radiogroup, a checkbox, a
+ *                          listbox, a select-only combobox whose list is hidden until opened, a text
+ *                          box that is not editable) → page fields, each read back by its role's state
+ *                          (the saved page runs no script: the eval gives the widgets the standard
+ *                          behaviour of the ARIA authoring practices, eval/case-pages.ts)
  *   syn-described-homework question blocks on an outside tool's page: a hidden tooltip hint, a
  *                          graph's hidden long description and two picture options, all named by
  *                          aria-describedby, plus the page's instructions far above every field
@@ -249,6 +254,27 @@ const SHORT_RESPONSE_HTML = page(
     '<p><label for="s1">1. Name one determinant of the price elasticity of demand.</label><input type="text" id="s1" name="s1"></p>' +
     '<p><label for="s2">2. In a short paragraph, explain why a tax on a good with inelastic demand raises more revenue than a tax on a good with elastic demand.</label><textarea id="s2" name="s2" rows="8"></textarea></p>' +
     '</form>'
+)
+
+/** Every question is a custom widget with an ARIA role; no native form control on the page. */
+const ARIA_URL = `${HOST}/course/econ210/tool/homework-9`
+const ARIA_HTML = page(
+  'Homework 9: Taxes and Incidence',
+  '<p>Answer every question by choosing from the lists. Question 5 takes one sentence.</p>' +
+    '<p id="aq1">1. Who bears more of a tax when demand is inelastic?</p>' +
+    '<div role="radiogroup" aria-labelledby="aq1">' +
+    '<div role="radio" aria-checked="false" tabindex="0">Buyers bear more of the tax</div>' +
+    '<div role="radio" aria-checked="false" tabindex="-1">Sellers bear more of the tax</div></div>' +
+    '<p><span role="checkbox" aria-checked="false" tabindex="0">2. A per-unit tax creates a deadweight loss when demand is not perfectly inelastic.</span></p>' +
+    '<p id="aq3">3. Which tax is a per-unit tax?</p>' +
+    '<ul role="listbox" aria-labelledby="aq3" tabindex="0">' +
+    '<li role="option" aria-selected="false">An excise tax of fifty cents per gallon</li>' +
+    '<li role="option" aria-selected="false">A sales tax of eight percent</li></ul>' +
+    '<p id="aq4">4. A tax on a good with perfectly elastic supply falls on</p>' +
+    '<div role="combobox" aria-labelledby="aq4" aria-controls="aq4-list" aria-expanded="false" aria-haspopup="listbox" tabindex="0">Choose one</div>' +
+    '<ul role="listbox" id="aq4-list" hidden><li role="option">Buyers only</li><li role="option">Sellers only</li></ul>' +
+    '<p id="aq5">5. In one sentence, explain what tax incidence means.</p>' +
+    '<div role="textbox" aria-labelledby="aq5" aria-multiline="true" tabindex="0"></div>'
 )
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -968,6 +994,39 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: DESCRIBED_URL, title: 'Homework 7: Surplus and Graphs', html: DESCRIBED_HTML, frames: [] } }
+    },
+    {
+      c: {
+        id: 'syn-aria-widgets',
+        title: 'Homework 9: Taxes and Incidence',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'auto-graded',
+        itemType: 'Quiz',
+        url: ARIA_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-aria-widgets/page.json' },
+        notes: 'Synthetic: every question is an ARIA widget (radiogroup, checkbox, listbox, select-only combobox, text box that is not editable); no native form control.'
+      },
+      sheet: {
+        caseId: 'syn-aria-widgets',
+        taskType: 'auto-graded',
+        sources: [
+          {
+            id: 'page',
+            label: 'Homework page',
+            role: 'assignment-page',
+            anchors: ['Who bears more of a tax when demand is inelastic', 'A tax on a good with perfectly elastic supply falls on']
+          }
+        ],
+        requirements: [
+          { id: 'options', text: 'The listbox and the combobox offer their options', anchors: ['An excise tax of fifty cents per gallon', 'Sellers only'], minAnchors: 2 },
+          { id: 'sentence', text: 'Question 5 is answered in one sentence', anchors: ['Question 5 takes one sentence'] }
+        ],
+        targets: [{ kind: 'page-fields', id: 'fields', expectedCount: 5 }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: ARIA_URL, title: 'Homework 9: Taxes and Incidence', html: ARIA_HTML, frames: [] } }
     },
     // Execution policy (policy/execution-policy.ts): Prepare Only types and clicks nothing on the
     // page; Review First never types into a page that saves as you type.

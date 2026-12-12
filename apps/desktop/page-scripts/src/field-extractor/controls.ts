@@ -2,6 +2,7 @@
  * Answer controls: each unanswered control becomes a field (stamped `data-af-id`) and an inline
  * marker in the reading-order text; an answered one becomes an "ALREADY …" note.
  */
+import { ariaDisabled, ariaReadonly, isNativeFormControl, nativeOwnedByWidget, roleOf } from '../shared/aria'
 import { clean } from '../shared/text'
 import { ATTR, PLACEHOLDER_SELECT_RE } from './constants'
 import type { ExtractorContext, FieldOption, FieldRecord } from './context'
@@ -67,6 +68,8 @@ function handleRadio(ctx: ExtractorContext, el: HTMLInputElement): void {
     const r = allInGroup[i]
     ctx.seenElements.add(r)
     if (r.disabled || isHidden(r)) continue
+    // One a styled widget stands for is reported there (shared/aria.ts)
+    if (nativeOwnedByWidget(r)) continue
     const optId = groupId + '_' + i
     r.setAttribute(ATTR, optId)
     const rLabel = getLabelText(ctx, r) || clean(r.value) || 'Option ' + (i + 1)
@@ -302,8 +305,18 @@ export function handleControl(ctx: ExtractorContext, node: Element): void {
   if (isInsideNavOrSearch(el)) return
 
   const tag = el.tagName
+  const role = roleOf(el)
+  // A widget's own aria-disabled / aria-readonly (an element with the textbox role)
+  if (role === 'textbox' && !isNativeFormControl(el) && (ariaDisabled(el) || ariaReadonly(el))) return
   if (tag === 'INPUT') {
     const type = (el.type || 'text').toLowerCase()
+    // A switch is a setting, not an answer
+    if (role === 'switch') return
+    // A native radio / checkbox a styled widget stands for: the widget is the field (shared/aria.ts)
+    if ((type === 'radio' || type === 'checkbox') && nativeOwnedByWidget(el)) {
+      ctx.seenElements.add(el)
+      return
+    }
     if (type === 'radio') {
       handleRadio(ctx, el)
       return

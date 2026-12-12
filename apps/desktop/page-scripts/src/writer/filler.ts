@@ -4,6 +4,7 @@
  * JSON `{filled, failed}` (browser/types.ts).
  */
 import { findById, fireEvents, isTextBox, matchOption, norm, resolveTargetId, setNativeValue, type WriterItem } from './dom'
+import { ariaWriteRole, isKeyOnlyTextbox, textboxHolds, typeIntoKeyOnlyTextbox, writeAriaChoice, writeAriaSelect } from './aria'
 import { writeRichText } from './rich-text'
 
 /** Arguments passed by `buildFillerScript()` (browser/dom-writer.ts) as a JSON literal. */
@@ -72,6 +73,36 @@ export function fillAll(args: FillerArgs): string {
           filled.push({ id: item.id, label: item.id, value: String(el.value) })
         } else {
           failed.push({ id: item.id, reason: 'Input value did not persist' })
+        }
+        continue
+      }
+
+      // ARIA widgets (writer/aria.ts): clicked like a person, read back
+      const widgetRole = ariaWriteRole(el)
+      if (widgetRole) {
+        const isList = widgetRole === 'listbox' || widgetRole === 'combobox'
+        const res = isList ? writeAriaSelect(el, item.value) : writeAriaChoice(el)
+        if (res.ok) {
+          filled.push({ id: item.id, label: item.id, value: isList ? res.value : item.value || 'checked' })
+        } else {
+          failed.push({ id: item.id, reason: res.reason || 'The widget did not take the answer' })
+        }
+        continue
+      }
+
+      // A textbox that is not editable: keys typed, read back (the box written directly as before when keys do nothing)
+      if (isKeyOnlyTextbox(el)) {
+        const typed = item.plain || item.value
+        let tRes = typeIntoKeyOnlyTextbox(el, typed)
+        if (!tRes.ok) {
+          writeRichText(el, item.value, item.rich)
+          fireEvents(el, ['input', 'change', 'blur'])
+          tRes = textboxHolds(el, typed)
+        }
+        if (tRes.ok) {
+          filled.push({ id: item.id, label: item.id, value: item.value })
+        } else {
+          failed.push({ id: item.id, reason: tRes.reason || 'Text box remained empty' })
         }
         continue
       }

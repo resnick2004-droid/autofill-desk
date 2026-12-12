@@ -85,20 +85,49 @@ nothing from `electron/`):
   (checked in, never edited by hand). Today: `field-extractor`; the portal scripts `portal-scout`,
   `portal-scroll-sweep`, `action-map`, `click-nav-element`, `step-navigation`; the writer scripts
   `dom-filler`, `single-field-async`, `single-field-animate`, `single-field-verify`; `autosave-probe`;
-  and `embedded-frame-scan` (bound as `EMBEDDED_FRAME_SCAN_FN` in `portal/fallback/embedded-frames.ts` for
-  `buildEmbeddedFrameScanScript()`, still a string script).
+  `embedded-frame-scan` (bound as `EMBEDDED_FRAME_SCAN_FN` in `portal/fallback/embedded-frames.ts` for
+  `buildEmbeddedFrameScanScript()`, still a string script); and, for the eval only,
+  `eval-aria-behaviour` (below).
 - `field-extractor/` — the extractor's logic in modules (context, constants, dom, descriptions,
-  figures, labels, signals, feedback, controls, walk, step-groups, instructions, extract).
+  figures, labels, signals, feedback, controls, aria-widgets, walk, step-groups, instructions,
+  extract).
 - `portal/` — `roots` (document + open shadow roots + readable frames), `scout`, `scroll-sweep`,
   `action-map`, `click-nav`, `step-navigation` (its phase patterns and safety stops are constants
   there).
 - `writer/` — `dom` (find a stamped control, native setters, events, option match), `rich-text`
-  (rich-text boxes built node by node), `visual` (highlight, typing plan), `filler`, `single-field`
-  (async, animated with timers, verify).
+  (rich-text boxes built node by node), `visual` (highlight, typing plan), `aria` (ARIA widgets,
+  below), `filler`, `single-field` (async, animated with timers, verify).
+- **ARIA widgets are answer fields** (roadmap A6; `shared/aria.ts` says which roles and reads their
+  state). The walk reads a non-native element with one of these roles like its native equivalent,
+  with the same field record and marker: the radios of a `radiogroup` → one `radio-group`
+  (`[[RADIO …]]`, each radio stamped `<id>_<i>`); `checkbox` → `checkbox`; a `listbox` → `select`
+  (options by name; an `aria-multiselectable` one → one `checkbox` per option); a select-only
+  `combobox` → `select` with the options of the listbox it names (`aria-controls` / `aria-owns`) or
+  holds, read even while hidden (an editable combobox stays a text field; one whose options exist
+  only once opened is not a field: the extractor never clicks). State from `aria-checked` /
+  `aria-selected` / the combobox's shown text; label from `aria-label`, `aria-labelledby`, a label
+  element, then (radio, checkbox, option) the widget's own text; descriptions as for native
+  controls. No field: `aria-disabled` (inherited) or a `disabled` attribute, `aria-readonly`, a mixed
+  checkbox, `switch` (a setting; a native input with that role too), payment (`shared/payment.ts`
+  `afPayAttrs`) and sensitive widgets, widgets in navigation or search; their text is read as text.
+  A native radio / checkbox paired with a widget (inside it, the control of the label that holds it,
+  or its adjacent sibling) is reported once: the native input when it is itself clickable (not
+  hidden, not transparent, takes pointer events, wider and taller than 2 px, not clipped), else the
+  widget (`nativeIsClickable`). Question blocks and the submit scope count these widgets like native
+  controls. The writer (`writer/aria.ts`) answers by a pointer + mouse sequence and a click on the
+  radio / checkbox / option (a collapsed combobox opened first), tries the paired native input's own
+  click, then one keyboard fallback (Space; Home / ArrowDown / Enter in a list); a `textbox` that is
+  not editable gets keys typed (then, as before, its text written). Every item is read back
+  (`aria-checked`, `aria-selected`, shown value, shown text); one whose state did not change is
+  reported failed, never filled. The eval's control dump (`eval/delivery-observe.ts`) lists the same
+  widgets, and saved eval pages get the standard ARIA behaviour (`eval/aria-behaviour.ts`, entry
+  `eval-aria-behaviour`, appended by `eval/case-pages.ts` `ARIA_WIDGET_BEHAVIOUR`) because a saved page
+  runs no script of its own.
 - `autosave/probe.ts` — the autosave probe; its two patterns stay in `browser/autosave-guard.ts`
   (`AUTOSAVE_SCRIPT_RE_SOURCE`, `AUTOSAVE_TEXT_RE_SOURCE`, also used by the Node classifier) and
   reach the page as arguments.
-- `shared/` — helpers used by several scripts: `payment.ts` (payment fields and forms: the extractor,
+- `shared/` — helpers used by several scripts: `aria.ts` (ARIA widget roles, states, pairing: the
+  extractor, the writer, the eval behaviour), `payment.ts` (payment fields and forms: the extractor,
   the action map's `paymentForm`, step navigation never clicks them), `answer-post.ts` (controls that
   post answers: the action map's `postsAnswers`), `embedded-frames.ts` (extractor, scout, standalone
   scan), `attributes.ts` (the `data-af-*` names every script stamps or reads: `data-af-id`,
@@ -126,10 +155,11 @@ return a promise (Electron `executeJavaScript` awaits it); the animated start sc
 and runs its typing on page timers, for AppleScript, which does not await. Nothing leaks a global;
 the same string runs through AppleScript `execute javascript` and Electron `executeJavaScript`. Size
 of each call (characters, all ASCII; every script travels through `osascript`), new against the
-string script it replaced: extractor ~36,000 (68,300); scout 7,555 (10,660); action map 5,439
-(8,615); step navigation 3,572 (4,521); click 2,217 (2,724); scroll sweep 1,543 (1,814); filler with
-one short answer 6,107 (11,218); one field async 9,530 (14,851), animated 9,180 (14,447), verify
-1,927 (11,797: it embedded every writer helper); autosave probe 2,085 (2,228).
+string script it replaced: extractor ~45,700 (68,300; ~36,000 before ARIA widgets); scout 7,555
+(10,660); action map 5,439 (8,615); step navigation 3,572 (4,521); click 2,217 (2,724); scroll sweep
+1,543 (1,814); filler with one short answer ~13,100 (11,218; 6,107 before ARIA widgets); one field
+async ~16,500 (14,851; 9,530 before), animated ~16,000 (14,447; 9,180 before), verify ~4,700 (11,797:
+it embedded every writer helper; 1,927 before); autosave probe 2,085 (2,228).
 
 **No build-order trap.** `npm run build:page-scripts` writes the generated module (only when it
 changed); `npm run dev` writes it before launching; `--check` (`npm run check:page-scripts`) fails when

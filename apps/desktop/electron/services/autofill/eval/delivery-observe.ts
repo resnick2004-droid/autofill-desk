@@ -83,6 +83,55 @@ export const CONTROL_DUMP_SCRIPT = `(function(){
     if (!t) t = el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '';
     return clean(t).slice(0, 160);
   }
+  function roleOf(el){ return clean(el.getAttribute('role')).toLowerCase().split(' ')[0]; }
+  function ariaOn(el){ return roleOf(el) === 'option' ? (el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true') : el.getAttribute('aria-checked') === 'true'; }
+  function idRefs(el, attr){
+    var out = [], ids = clean(el.getAttribute(attr)).split(' '), rt = el.getRootNode ? el.getRootNode() : document;
+    for (var i = 0; i < ids.length; i++) { if (!ids[i]) continue; var r = (rt.getElementById ? rt.getElementById(ids[i]) : null) || el.ownerDocument.getElementById(ids[i]); if (r) out.push(r); }
+    return out;
+  }
+  function options(lb){
+    var out = [], all = lb.querySelectorAll('[role="option"]');
+    for (var i = 0; i < all.length; i++) if (all[i].closest('[role="listbox"]') === lb) out.push(all[i]);
+    return out;
+  }
+  function listboxOf(cb){
+    var refs = idRefs(cb, 'aria-controls').concat(idRefs(cb, 'aria-owns'));
+    for (var i = 0; i < refs.length; i++) { if (roleOf(refs[i]) === 'listbox') return refs[i]; var inner = refs[i].querySelector('[role="listbox"]'); if (inner) return inner; }
+    return cb.querySelector('[role="listbox"]');
+  }
+  function nameOf(el){ return clean(el.getAttribute('aria-label') || el.innerText || el.textContent).slice(0, 160); }
+  function shownOf(cb, lb){
+    var t = '';
+    (function w(n){ if (n === lb) return; if (n.nodeType === 3) { t += n.nodeValue; return; } for (var c = n.firstChild; c; c = c.nextSibling) w(c); })(cb);
+    return clean(t);
+  }
+  // ARIA widgets that are answer fields (page-scripts/src/shared/aria.ts): radios / checkboxes (and the
+  // options of a multiselectable listbox) as choices, a single-choice listbox / select-only combobox as a
+  // select (tag "select", its chosen option's name), a textbox that is not editable as text
+  function ariaControl(el){
+    var role = roleOf(el);
+    if (role === 'radio' || role === 'checkbox') return { type: role, checked: ariaOn(el), value: '', selected: '', label: nameOf(el) };
+    if (role === 'option') {
+      var olb = el.closest('[role="listbox"]');
+      if (olb && olb.getAttribute('aria-multiselectable') === 'true') return { type: 'checkbox', checked: ariaOn(el), value: '', selected: '', label: nameOf(el) };
+      return null;
+    }
+    if (role === 'listbox') {
+      if (el.getAttribute('aria-multiselectable') === 'true' || (el.parentElement && el.parentElement.closest('[role="combobox"]'))) return null;
+      var sel = options(el).filter(ariaOn).map(nameOf).join('; ');
+      return { tag: 'select', type: 'listbox', checked: false, value: sel, selected: sel, label: '' };
+    }
+    if (role === 'combobox') {
+      if (el.isContentEditable || el.querySelector('input:not([type="hidden"]), textarea, [contenteditable="true"], [contenteditable=""]')) return null;
+      var lb = listboxOf(el);
+      var chosen = lb ? options(lb).filter(ariaOn).map(nameOf).join('; ') : '';
+      var shown = chosen || shownOf(el, lb);
+      return { tag: 'select', type: 'combobox', checked: false, value: shown, selected: shown, label: '' };
+    }
+    if (role === 'textbox' && !el.isContentEditable) return { type: 'textbox', checked: false, value: String(el.innerText || el.textContent || ''), selected: '', label: '' };
+    return null;
+  }
   function visit(root){
     var all = root.querySelectorAll('*');
     for (var j = 0; j < all.length; j++) {
@@ -91,6 +140,10 @@ export const CONTROL_DUMP_SCRIPT = `(function(){
       var type = tag === 'INPUT' ? String(el.type || 'text').toLowerCase() : '';
       var ce = el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable);
       var isControl = (tag === 'INPUT' && !SKIP[type]) || tag === 'TEXTAREA' || tag === 'SELECT' || (ce && tag !== 'INPUT' && tag !== 'TEXTAREA');
+      var aria = !isControl && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && el.hasAttribute('role') ? ariaControl(el) : null;
+      if (aria) {
+        out.push({ key: 'k' + (n++), afId: el.getAttribute('data-af-id') || '', tag: aria.tag || tag.toLowerCase(), type: aria.type, label: aria.label || labelOf(el), value: aria.value, checked: aria.checked, selected: aria.selected });
+      }
       if (isControl) {
         var key = 'k' + (n++);
         var value = '';

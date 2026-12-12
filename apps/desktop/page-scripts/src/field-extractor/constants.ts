@@ -41,5 +41,9 @@ export const EXCLUDE_BTN_RE = /reset|clear|cancel|delete|practice|show\s+answer|
 /** Landmark roles whose text is never the page's own instructions. */
 export const SKIP_LANDMARK_ROLES: { [role: string]: number } = { navigation: 1, banner: 1, contentinfo: 1, complementary: 1, search: 1 }
 
+/** ARIA widgets that are answer fields (shared/aria.ts), as a selector: they count like native controls. */
+export const ARIA_FIELD_SEL = '[role="radio"], [role="checkbox"], [role="listbox"], [role="combobox"], [role="textbox"]'
+
 /** Answer fields counted for a submit control's scope. */
-export const SCOPE_FIELD_SEL = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"]'
+export const SCOPE_FIELD_SEL =
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], ' + ARIA_FIELD_SEL

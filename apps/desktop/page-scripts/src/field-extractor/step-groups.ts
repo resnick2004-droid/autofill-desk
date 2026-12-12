@@ -6,8 +6,9 @@
  */
 import { AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { afPayInForm } from '../shared/payment'
+import { ariaDisabled, ariaIsOn, isNativeFormControl, listboxOptions, roleOf } from '../shared/aria'
 import { clean } from '../shared/text'
-import { ATTR, EXCLUDE_BTN_RE, FINAL_SUBMIT_RE, PLACEHOLDER_SELECT_RE, SCOPE_FIELD_SEL, STEP_SUBMIT_RE } from './constants'
+import { ARIA_FIELD_SEL, ATTR, EXCLUDE_BTN_RE, FINAL_SUBMIT_RE, PLACEHOLDER_SELECT_RE, SCOPE_FIELD_SEL, STEP_SUBMIT_RE } from './constants'
 import type { ExtractorContext } from './context'
 import { isHidden } from './dom'
 
@@ -103,6 +104,29 @@ function countFilledControls(box: Element): number {
     } else if (ctrl.isContentEditable && clean(ctrl.innerText || ctrl.textContent)) {
       filledInputCount++
     }
+  }
+  // ARIA widgets answered (a radiogroup counted once, a single-choice listbox by its chosen option)
+  const widgets = box.querySelectorAll('[role="radio"], [role="checkbox"], [role="listbox"]')
+  const countedGroups: Element[] = []
+  for (let wi = 0; wi < widgets.length; wi++) {
+    const w = widgets[wi]
+    if (isNativeFormControl(w) || ariaDisabled(w) || isHidden(w)) continue
+    const wr = roleOf(w)
+    if (wr === 'listbox') {
+      if (w.getAttribute('aria-multiselectable') === 'true') {
+        filledInputCount += listboxOptions(w).filter(ariaIsOn).length
+      } else if (listboxOptions(w).some(ariaIsOn)) {
+        filledInputCount++
+      }
+      continue
+    }
+    if (!ariaIsOn(w)) continue
+    if (wr === 'radio') {
+      const grp = w.closest('[role="radiogroup"]') || w.parentElement
+      if (grp && countedGroups.indexOf(grp) !== -1) continue
+      if (grp) countedGroups.push(grp)
+    }
+    filledInputCount++
   }
   return filledInputCount
 }
@@ -226,7 +250,7 @@ export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroups
           }
         }
         if (containsOther) break
-        if (box.querySelector('input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"]')) {
+        if (box.querySelector('input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], ' + ARIA_FIELD_SEL)) {
           bestBox = box
         }
         box = box.parentElement

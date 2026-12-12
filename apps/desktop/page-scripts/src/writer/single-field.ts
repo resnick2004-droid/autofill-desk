@@ -8,6 +8,7 @@
  *  - `verifyOne`: reads the control back (DomSingleFillResult JSON).
  */
 import { findById, fireEvents, fireMouse, isTextBox, matchOption, norm, resolveTargetId, setNativeValue, writeChoiceControl, writeTextControl, type WriterItem } from './dom'
+import { ariaWriteRole, isKeyOnlyTextbox, readAria, textboxHolds, typeIntoKeyOnlyTextbox, writeAriaChoice, writeAriaSelect } from './aria'
 import { writeRichText } from './rich-text'
 import { beginGlow, computeTypePlan, finishGlow, type VisualArgs } from './visual'
 
@@ -109,6 +110,34 @@ export async function fillOneAnimated(args: SingleFieldArgs): Promise<string> {
       })
     }
 
+    // ARIA widgets (writer/aria.ts)
+    const widgetRole = ariaWriteRole(el)
+    if (widgetRole) {
+      const isList = widgetRole === 'listbox' || widgetRole === 'combobox'
+      const res = isList ? writeAriaSelect(el, item.value) : writeAriaChoice(el)
+      finishGlow(saved, res.ok, VIS)
+      await wait(tailMs)
+      return JSON.stringify({
+        ok: res.ok,
+        id: item.id,
+        value: res.ok ? (isList ? res.value : item.value || 'checked') : '',
+        reason: res.ok ? undefined : res.reason
+      })
+    }
+
+    if (isKeyOnlyTextbox(el)) {
+      const typed = item.plain || item.value
+      let tRes = typeIntoKeyOnlyTextbox(el, typed)
+      if (!tRes.ok) {
+        writeRichText(el, item.value, item.rich)
+        fireEvents(el, ['input', 'change', 'blur'])
+        tRes = textboxHolds(el, typed)
+      }
+      finishGlow(saved, tRes.ok, VIS)
+      await wait(tailMs)
+      return JSON.stringify({ ok: tRes.ok, id: item.id, value: tRes.ok ? String(el.textContent || '') : '', reason: tRes.ok ? undefined : tRes.reason })
+    }
+
     if (isTextBox(el)) {
       el.focus && el.focus()
       const cePlan = computeTypePlan(item.plain || item.value, VIS)
@@ -189,6 +218,28 @@ export function startOneAnimated(args: SingleFieldArgs): string {
     return JSON.stringify({ ok: true, durationMs: quickTotal })
   }
 
+  const widgetRole = ariaWriteRole(el)
+  if (widgetRole || isKeyOnlyTextbox(el)) {
+    const applyWidget = function (): void {
+      let ok = false
+      if (widgetRole) {
+        ok = (widgetRole === 'listbox' || widgetRole === 'combobox' ? writeAriaSelect(el, item.value) : writeAriaChoice(el)).ok
+      } else {
+        const typed = item.plain || item.value
+        ok = typeIntoKeyOnlyTextbox(el, typed).ok
+        if (!ok) {
+          writeRichText(el, item.value, item.rich)
+          fireEvents(el, ['input', 'change', 'blur'])
+          ok = textboxHolds(el, typed).ok
+        }
+      }
+      finishGlow(saved, ok, VIS)
+    }
+    if (leadMs === 0) applyWidget()
+    else setTimeout(applyWidget, leadMs)
+    return JSON.stringify({ ok: true, durationMs: quickTotal })
+  }
+
   if (tag === 'INPUT' || tag === 'TEXTAREA' || isTextBox(el)) {
     const isCE = tag !== 'INPUT' && tag !== 'TEXTAREA'
     const plan = computeTypePlan(isCE && item.plain ? item.plain : item.value, VIS)
@@ -256,6 +307,11 @@ export function verifyOne(args: VerifyArgs): string {
   if (tag === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox')) {
     const cOk = Boolean(el.checked)
     return JSON.stringify({ ok: cOk, id: item.id, value: cOk ? item.value || 'checked' : '', reason: cOk ? undefined : 'Did not stay checked' })
+  }
+  if (ariaWriteRole(el)) {
+    const read = readAria(el)
+    const choice = ariaWriteRole(el) !== 'listbox' && ariaWriteRole(el) !== 'combobox'
+    return JSON.stringify({ ok: read.ok, id: item.id, value: read.ok ? (choice ? item.value || 'checked' : read.value) : '', reason: read.ok ? undefined : read.reason })
   }
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
     const iOk = String(el.value || '').trim().length > 0

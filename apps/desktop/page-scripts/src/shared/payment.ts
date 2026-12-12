@@ -30,6 +30,19 @@ export function afPayIsField(el: Element | null | undefined): boolean {
       const t = String((el as HTMLInputElement).type || 'text').toLowerCase()
       if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image' || t === 'file') return false
     }
+    return afPayAttrs(el)
+  } catch (e) {
+    return false
+  }
+}
+
+/**
+ * The payment test on a control's own attributes, whatever the element: a payment autocomplete
+ * token, or a card term in its name / id / autocomplete / aria-label. `afPayIsField` applies it to
+ * inputs and selects; the field extractor also applies it to ARIA widgets (shared/aria.ts).
+ */
+export function afPayAttrs(el: Element): boolean {
+  try {
     const ac = String(el.getAttribute('autocomplete') || '')
     if (PAY_AUTOCOMPLETE_RE.test(ac)) return true
     const sig = [el.getAttribute('name'), el.id, ac, el.getAttribute('aria-label')].join(' ')

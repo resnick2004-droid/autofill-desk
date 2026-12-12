@@ -24,6 +24,7 @@ import {
   normalizeCaptureUrl,
   type ItemAct
 } from '../bench/course-capture'
+import { PAGE_EVAL_ARIA_BEHAVIOUR } from '../browser/page-bundle.generated'
 import { executeInLockedTab, navigateBrowserTabAndWait } from '../browser/transport'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 import type { EvalCase } from './types'
@@ -118,14 +119,27 @@ export const DEFINE_CUSTOM_ELEMENTS =
   'var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);})()</script>'
 
 /**
+ * In the saved copy no page script runs, so its ARIA widgets (radio, checkbox, option, combobox)
+ * would ignore every click the app makes; live, the page's own scripts made them respond. This
+ * helper gives them the standard behaviour of the ARIA authoring practices (page-scripts/src/eval/
+ * aria-behaviour.ts): it only listens, changes nothing by itself, and removes its own tag. Delivery
+ * to an ARIA widget is therefore measured against standard behaviour, not the site's own.
+ */
+export const ARIA_WIDGET_BEHAVIOUR =
+  '<script data-af-eval-aria>(function(){try{' +
+  PAGE_EVAL_ARIA_BEHAVIOUR +
+  '.run();}catch(e){}var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);})()</script>'
+
+/**
  * Saved HTML for the item tab: scripts kept as inert text (the autosave probe reads inline scripts),
  * inline handlers, meta refresh and a meta content policy dropped, hidden-layout marks restyled
  * (inertCapturedHtml), custom elements defined as they were live (DEFINE_CUSTOM_ELEMENTS, last in
- * the page so every element is parsed), and a <base> when the page is served at an address other
- * than the one it was saved under.
+ * the page so every element is parsed), ARIA widgets given their standard behaviour
+ * (ARIA_WIDGET_BEHAVIOUR), and a <base> when the page is served at an address other than the one it
+ * was saved under.
  */
 export function itemPageHtml(html: string, baseHref?: string): string {
-  let out = `${inertCapturedHtml(html, { scripts: 'inert' })}${DEFINE_CUSTOM_ELEMENTS}`
+  let out = `${inertCapturedHtml(html, { scripts: 'inert' })}${DEFINE_CUSTOM_ELEMENTS}${ARIA_WIDGET_BEHAVIOUR}`
   if (baseHref && !/<base\b/i.test(out)) {
     const base = `<base href="${baseHref.replace(/"/g, '&quot;')}">`
     out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (m) => `${m}${base}`) : `${base}${out}`

@@ -55,6 +55,29 @@ export function extractMathAwareText(ctx: ExtractorContext, root: Node | null, s
  * enclosing label, a radio / checkbox's short sibling text, then placeholder / title / name.
  */
 export function getLabelText(ctx: ExtractorContext, el: Element): string {
+  const named = namedLabelText(ctx, el)
+  if (named !== null) return named
+
+  // For radio/checkbox inputs sitting next to sibling text/span in a table cell or list item
+  const input = el as HTMLInputElement
+  if (el.tagName === 'INPUT' && (input.type === 'radio' || input.type === 'checkbox')) {
+    const p = el.parentElement
+    if (p) {
+      const sibText = clean(extractMathAwareText(ctx, p, el))
+      // A picture's description does not count toward the 'short sibling text' limit
+      if (sibText && withoutDescriptions(sibText).length <= 260) return sibText
+    }
+  }
+
+  return clean(el.getAttribute('placeholder') || el.getAttribute('title') || input.name || '')
+}
+
+/**
+ * The label a control is given by name: aria-label, aria-labelledby, a `label[for]` (own root
+ * first), an enclosing label (the control's own text left out). null when none names it ('' when
+ * aria-labelledby names only blank text: that empty label stands, as it always has).
+ */
+export function namedLabelText(ctx: ExtractorContext, el: Element): string | null {
   const doc = el.ownerDocument
   const aria = el.getAttribute('aria-label')
   if (aria && clean(aria)) return clean(aria)
@@ -89,17 +112,5 @@ export function getLabelText(ctx: ExtractorContext, el: Element): string {
     const cloneText = clean(extractMathAwareText(ctx, parentLabel, el))
     if (cloneText) return cloneText
   }
-
-  // For radio/checkbox inputs sitting next to sibling text/span in a table cell or list item
-  const input = el as HTMLInputElement
-  if (el.tagName === 'INPUT' && (input.type === 'radio' || input.type === 'checkbox')) {
-    const p = el.parentElement
-    if (p) {
-      const sibText = clean(extractMathAwareText(ctx, p, el))
-      // A picture's description does not count toward the 'short sibling text' limit
-      if (sibText && withoutDescriptions(sibText).length <= 260) return sibText
-    }
-  }
-
-  return clean(el.getAttribute('placeholder') || el.getAttribute('title') || input.name || '')
+  return null
 }
