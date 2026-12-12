@@ -170,7 +170,11 @@ room left (`course-select.ts` `courseSoFarFor`, `titleNameParts`; `course-first-
 6b); a read page brings the documents it points at (`documentLinksOf`, `isDocumentAddress`; decks
 of earlier weeks are fetched as documents only and saved with the course); a document named after
 an activity is that activity's handout, not teaching material (`activityHandoutOf`). Tests:
-`scripts/tests/course-so-far.test.ts`. **Update 2026-12-12: context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
+`scripts/tests/course-so-far.test.ts`. **Merged 2026-12-12:** the app's own browser as a second transport (`f115f70`, not the
+default) and the execution-policy gates with Prepare Only, never-pay and no-submit-in-test-builds
+(`2cac961`); gate on the merged tree: tests, types, transport self-test 34/34, whole set 14/24
+and 23/24 plain and messy, synthetic 10/10 (decisions.md "Transport and mode gates merged").
+**Update 2026-12-12: context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier
 state. **What still fails context (13 cases), by root cause:** the

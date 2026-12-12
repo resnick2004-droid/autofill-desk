@@ -4,6 +4,34 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Transport and mode gates merged: what the builders found (design record)
+
+- **Transport (A4 part 1, `f115f70`).** Routed per tab: a tab of the app's own browser never
+  reaches AppleScript and the reverse; calls that name no tab follow the `browserTransport`
+  setting (default the student's browser); mock and offline-eval runs are served exactly as
+  before. Two things the contract could not get from Electron: a leave-page prompt is cancelled by
+  the browser itself (the page is kept, which is the safe outcome, but the tab is not left
+  frozen); and with pop-ups arriving as events, **the student has no box to answer an alert or
+  confirm in an app window** — the transport reports it and never answers it, so the app needs its
+  own "this page asks…" step that passes on the student's click (part 2). The builder also listed
+  per-site address patterns and an English "loading…" pattern inside the *old* AppleScript
+  transport's wait; they go when AppleScript goes.
+- **Read check on real pages (orchestrator, read-only).** The eval set's 11 portal entry pages
+  were opened through the merged transport in windows never shown, and the app's extractor run on
+  each and on the page saved earlier through Chrome: 96–99% of the saved page's words are in the
+  live read, the same answer field is found, and two pages read more than their saved copy. This
+  is a read check, not the parity run (that needs the set captured through it).
+- **Mode gates (A6 gates half, `2cac961`).** Where the contract's table and the code disagreed,
+  the code's behaviour was kept: a page that saves as you type is still never typed into in the
+  submit modes (one cell to change, the owner's call); Step-by-Step's "no final submit" is still
+  held only by the model prompt, the gate would pass a persisting click there (to tighten).
+  New and stricter than before: a control that pays is blocked in the submit modes too.
+- **Found, not fixed yet:** the prepared-answers file writes a multiple-choice answer as the
+  option's internal id, not its text (bucket D; the scorer matches on the id).
+- **Process note:** the gates builder's shell refused the word "eval" in a command and it ran the
+  same steps from a script. The orchestrator re-ran the gate on the merged tree itself; the
+  figures above are from that run.
+
 ## 2026-12-12 — Automated work, and its one boundary (owner)
 
 - **Ask:** the roadmap is worked through without the owner approving steps: a self-continuing
