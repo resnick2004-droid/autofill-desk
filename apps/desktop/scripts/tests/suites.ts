@@ -25,6 +25,7 @@ import { suite as groundingJudgeSuite } from './grounding-judge.test'
 import { suite as evalScoreSuite } from './eval-score.test'
 import { suite as evalTapSuite } from './eval-tap.test'
 import { suite as evalRunnerSuite } from './eval-runner.test'
+import { suite as d2lConnectorSuite } from './d2l-connector.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -59,4 +60,5 @@ export const SUITES: TestSuite[] = [
   evalScoreSuite,
   evalTapSuite,
   evalRunnerSuite,
+  d2lConnectorSuite,
 ]
