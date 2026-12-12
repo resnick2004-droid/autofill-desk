@@ -4,6 +4,25 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Which portals have to work: the four that hold about 95% of institutions (owner)
+
+The owner gave the market the product has to cover (the owner's figures, not checked here):
+Canvas 53.4% (1,814 institutions), Blackboard 15.7% (534), D2L Brightspace 13.3% (451), Moodle
+12.6% (428). The owner's note: these do not count the outside tools a course hangs off its
+portal (homework tools such as Cengage, video boards and the like), "so those add a lot of
+variables too".
+
+What it means for the work (principle 2 as amended: one interface for course material, a small
+read-only connector per major portal, the generic navigation for everything else):
+- Connector order by reach: **Canvas** (built, never run on a real course), **Blackboard**
+  (none), **Moodle** (none); **D2L** is the only one proven, on one school.
+- A connector counts only when it has read a real course of that portal. Each needs somewhere to
+  test: Canvas and Moodle are open source and can be run locally at no cost; Blackboard needs an
+  account somewhere.
+- Outside tools get no connector each. They are covered by the generic path and tested by kind
+  (homework tool, post board, video board, shared document), on a practice assignment or a test
+  account — never on a graded item of the owner's.
+
 ## 2026-12-12 — A long step is fine if the student can see what is happening (owner)
 
 The owner watched a read-only check through the app's own browser. One whole-course task (a final
