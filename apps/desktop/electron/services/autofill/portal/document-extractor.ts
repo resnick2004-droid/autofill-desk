@@ -941,6 +941,19 @@ export function looksLikePlainTextDocument(buf: Buffer, mime: string): boolean {
 }
 
 /**
+ * An address that is itself a document: a file by its extension, or a shared-document link the app
+ * can fetch as one (`toDirectDocumentUrl`). Decided by the address alone, before anything is opened.
+ */
+export function isDocumentAddress(url: string): boolean {
+  if (toDirectDocumentUrl(url)) return true
+  try {
+    return /\.(pdf|docx|pptx|txt|rtf)$/i.test(new URL(url).pathname)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Fetches a course document hosted on ANOTHER site than the portal tab (cloud-storage / CDN signed
  * links). No cookies or session are sent. Only https, never private/LAN hosts, ≤12 MB, and the
  * result is accepted only if its bytes are a real document — an HTML login or error page is

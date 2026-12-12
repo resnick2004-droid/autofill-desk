@@ -4,6 +4,23 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — A page that only points at its document; an activity's handout (design record)
+
+- **Why:** after "the course so far" the largest loss on the set was one course whose weekly pages
+  are a line of text and a link to the deck on a document host: the page arrived, the deck did not.
+- **Rule 1:** a read page brings the documents its own markup links or frames, when the address is
+  itself a document (decided by the address alone). Other links (videos, sites) are not followed
+  from a page: they were not asked for and each would cost a tab.
+- **Rule 2:** a document whose name carries the whole title of one of the course's activities is
+  that activity's handout: instructions, not teaching material.
+- **Choices made, each reversible:** three documents per page; decks of earlier weeks are fetched
+  as documents only (no tabs taken over in the student's browser) and saved with the course once
+  read; a failed fetch is not saved, so a passing fault does not hide a deck; the unit's own page
+  uses the full reading ladder and counts toward the limit of eight outside pages.
+- **Measured:** context pass 8/24 → 11/24, sources 70% → 80%, noise 2%, delivery unchanged; no
+  case fell (benchmark.md "A page that only points at its document").
+- **Eval data:** four decks the capture lacked were added by a read-only fetch of public links.
+
 ## 2026-12-11 — The course so far, and a work named by a name alone (design record)
 
 - **Why:** the largest context loss left on the whole set was material pointed at without a title:

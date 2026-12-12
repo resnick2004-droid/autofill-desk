@@ -96,9 +96,10 @@ copies (set of 23; 2026-12-11 end of day: context pass 3/23, recall 78%, noise 2
 after the student's-own-part rules and saving the outside pages). Still open before the exit: (a) ~~material for
 prompts about the whole course or "the readings so far"~~ done 2026-12-11 (two structural rules: a
 work named by a name alone, and "the course so far" added whole in the room left; context pass
-5/24 → 8/24, sources 59% → 70%, noise 2%; benchmark.md "The course so far") — what is left of it
-is (i) a thin page that only links or frames its document (ECON 320's week pages: the next root
-cause) and (ii) topical pointers ("the three pieces on …"); (b) the ranker,
+5/24 → 8/24, sources 59% → 70%, noise 2%; benchmark.md "The course so far") — a page
+that only points at its document now brings the document (ECON 320's week pages; context pass
+8/24 → 11/24, sources 80%; benchmark.md "A page that only points at its document"); what is left
+of it is topical pointers ("the three pieces on …"); (b) the ranker,
 navigator and judge are still used on the fallback path and are not yet marked fallback-only in the
 code; (c) ~~scanned readings~~ done 2026-12-11 (local text recognition measured on real scans; benchmark.md "Scanned readings read"; set now 24 cases: context pass 5/24, recall 81%, delivery 23/24); (d) ~~outside pages saved for the
 eval~~ done 2026-12-11 (`not-captured` 8 → 3, none of them outside reading); (e) the app has no visible "ask the student for the question" step yet (it

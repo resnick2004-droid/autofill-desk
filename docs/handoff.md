@@ -158,20 +158,20 @@ university sign-in works in the app-owned browser; the portal's sign-in cookies 
 and must be kept by the app (done in the spike); Cengage's launch inside the portal's frame is
 still to be read (`apps/desktop/scripts/spike/transport-spike.cjs`).
 
-**Update, 2026-12-11 (fourth session) — state: 24 cases · context pass 8/24 · recall 84% · noise 2%
-· delivery 23/24 (plain and messy); sources arrived 79/113, requirement lines 209/221**
-(benchmark.md "The course so far"). The whole-course rule is built and kept: a work named by a
-name alone, and the course so far added whole in the room left (`course-select.ts`
-`courseSoFarFor`, `titleNameParts`; `course-first-grounding.ts` step 6b; tests
-`scripts/tests/course-so-far.test.ts`). **Next root cause, largest on the set (ECON 320, 25
-sources in 3 cases):** a week's page is a few hundred characters that link or frame the lecture
-deck on an outside document host; the course-first step follows links only from descriptions, link
-items and the assignment's page, not from a page it read, and the eval's course-first path has no
-saved copy of those decks to answer from (the snapshot folder holds their text under `docs/`, but
-nothing serves it). Fix generally: a thin read page stands for the document it links or frames
-(its `doc.links`), read through the same outside reader; then save the decks for the eval the way
-the outside pages were saved. After that: topical pointers ("the three pieces on …"), units larger
-than one call. The spike window (A3) still waits for the owner's sign-in inside it.
+**Update, 2026-12-11 (fourth session) — state: 24 cases · context pass 11/24 · recall 89% · noise
+2% · delivery 23/24 (plain and messy); sources arrived 90/113, requirement lines 209/221**
+(benchmark.md "The course so far" and "A page that only points at its document"). Built and kept,
+each judged on the whole set: a work named by a name alone; the course so far added whole in the
+room left (`course-select.ts` `courseSoFarFor`, `titleNameParts`; `course-first-grounding.ts` step
+6b); a read page brings the documents it points at (`documentLinksOf`, `isDocumentAddress`; decks
+of earlier weeks are fetched as documents only and saved with the course); a document named after
+an activity is that activity's handout, not teaching material (`activityHandoutOf`). Tests:
+`scripts/tests/course-so-far.test.ts`. **What still fails context (13 cases), by root cause:** the
+click-navigation regression cases (6, the fallback path); requirement lines inside the homework
+tool (ECON 321 ×3); units larger than one call (modules 7 and 8); topical pointers ("the three
+pieces on …", "the ethics readings"). Not yet run live: the linked-document step (a Review First
+run of an ECON 320 item would show it; nothing is posted). The spike window (A3) still waits for
+the owner's sign-in inside it.
 
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
@@ -257,7 +257,9 @@ higher education, so a handful of connectors plus the fallback covers most stude
   - `eval-runs/<time>/` — per case: `package.json` (every model request), `delivery.json`,
     `result.json`; `app.log`; `summary.json`
   - `benchmark/course-capture/econ-320-351/` — the regression capture, now with the six saved
-    editor states (`capture.before-item-acts*.json` are backups of the index)
+    editor states (`capture.before-item-acts*.json` are backups of the index);
+    2026-12-11: the four lecture decks the capture lacked were added by a read-only fetch of
+    their public links (`capture.before-linked-docs.json` is the index before that)
   - `page-corpus/` — saved single pages (the new cases' entry pages are here)
 - **Scratch tools used this session** (session scratch folder, may be gone; all are small and easy to
   rewrite): a course snapshot script (GETs through the signed-in tab), a file downloader, the sheet

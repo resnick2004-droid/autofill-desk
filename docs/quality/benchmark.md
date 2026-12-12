@@ -425,17 +425,60 @@ whose only document was the assignment's own handout counted as "the unit has ma
 assignment's own instruction documents do not count); an assignment's description counted as
 teaching material (now: activity items never do); a line break before a name hid it.
 
-What the set still shows, by root cause:
-- **A page that only points at its document (ECON 320, 3 course-first cases, 25 sources).** The
-  course so far now brings each week's page, but the page is a few hundred characters with the
-  lecture deck linked or framed inside it, on an outside document host; the step does not follow a
-  read page's own links, and the eval's course-first path has no saved copy to answer from. Next
-  root cause to fix (bucket A): a thin page stands for the document it links or frames.
+What the set still showed after this change, by root cause:
+- **A page that only points at its document (ECON 320, 3 course-first cases).** Fixed next: see
+  "A page that only points at its document" below.
 - **A topical pointer** ("the three pieces on …", "the ethics readings"): 3 sources in the ANTH
   writing exercise, 1 group in paper 2. Not a name and not a unit; needs the unit's own topic
   line, not keywords.
 - **Units larger than one call** (modules 7 and 8): unchanged.
 - **Requirement lines in the homework tool** (ECON 321, 5 lines) and the checkbox delivery: unchanged.
+
+### A page that only points at its document (2026-12-11, 24 cases)
+
+Root cause (bucket A), seen in every ECON 320 course-first case: a week's page in the course is a
+few hundred characters — a line of text, a video link and a link to the lecture deck on a document
+host. The course-first step read the page and stopped there. Two rules:
+
+- **A read page brings the documents it points at.** Links and frames in a read page's own markup
+  whose address is itself a document (a file, a shared-document link the app can fetch as a file)
+  are read and sent under the page's title and the link's text; at most three per page. A link
+  that is not a document (a video, a site) is not followed. For the assignment's own unit the full
+  reading ladder is used; for the course so far the decks are fetched as documents only — no tab
+  is opened for them — and each one read is saved with the course, a failed fetch is not saved and
+  is tried again on the next run.
+- **A document named after an activity is that activity's handout.** When a document's name
+  carries the whole title of one of the course's assignments, discussions or quizzes ("Final
+  Project Instructions & Grading Rubric" for the upload folder "Final Project"), it is
+  instructions for that work, so it does not count as teaching material when the step asks
+  whether the package holds almost none. Without this the unit's project guide (10,000
+  characters) looked like material and the course so far was not added.
+
+Whole set, same 24 cases:
+
+| | Start of the day | After "the course so far" | After this change |
+|---|---|---|---|
+| Context pass | 5/24 | 8/24 | 11/24 |
+| Mean recall | 81% | 84% | 89% |
+| Sources arrived | 67/113 (59%) | 79/113 (70%) | 90/113 (80%) |
+| ECON 320 sources arrived | 12/37 | 12/37 | 23/37 |
+| Mean noise share | 2% | 2% | 2% |
+| Delivery pass (plain and messy) | 23/24 | 23/24 | 23/24 |
+| Largest single call | about 42,200 tokens | about 42,200 | about 42,200 (budget 50,000) |
+
+Cases that moved (none fell): the three ECON 320 course-first cases, 0.50 → 1.00, 0.83 → 1.00 and
+0.50 → 1.00; all three now pass context. Their packages grew to about 41,000 tokens (the whole
+term's decks), still inside one call.
+
+Eval data: four of the course's fourteen decks had never been opened by the click-navigation
+capture, so the first run of this change reported them as not captured. They were saved with a
+read-only fetch of the public links (the same request the app makes; no sign-in), into the ECON 320
+capture (`capture.before-linked-docs.json` is the index before that).
+
+Still failing context, 13 cases, by root cause: the click-navigation regression cases (ECON 320 ×5
+and one ECON/WGSS 361: the fallback path, kept as the regression set); requirement lines inside
+the homework tool (ECON 321 ×3); units larger than one call (modules 7 and 8); topical pointers
+("the three pieces on …", "the ethics readings": ANTH writing exercise, paper 2).
 
 ### Model use against the free key's limits (owner condition 5)
 

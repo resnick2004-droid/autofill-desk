@@ -32,9 +32,19 @@ import {
   type CourseSource,
   type CourseSourceContext,
   type CourseTree,
-  type OutsidePageReader
+  type OutsidePageReader,
+  PAGE_DOCUMENT_LINKS_MAX
 } from './course-source'
-import { ASSIGNMENT_PAGE_ID, MAX_OUTSIDE_LINKS, selectForAssignment } from './course-select'
+import {
+  ACTIVITY_NODE_KINDS,
+  ASSIGNMENT_PAGE_ID,
+  MAX_OUTSIDE_LINKS,
+  activityHandoutOf,
+  carriedOutsideAddress,
+  isOutsideMaterialLink,
+  selectForAssignment
+} from './course-select'
+import { isDocumentAddress } from './document-extractor'
 import type { CourseSnapshotStore } from './course-snapshot-store'
 import { looksLikeGarbledText, looksLikeViewerChrome } from './course-context-store'
 import {
@@ -525,6 +535,22 @@ async function gather(
     return added
   }
 
+  // A page that only points at its document (a line of text and a link or frame to the deck on a
+  // document host) stands for that document: the documents a read page links are read too.
+  const documentLinksOf = (doc: CourseItemContent['doc']): CourseLink[] => {
+    if (!doc || doc.kind !== 'html') return []
+    const out: CourseLink[] = []
+    for (const l of doc.links || []) {
+      const href = carriedOutsideAddress((l.href || '').trim(), tree.courseUrl)
+      if (!href || !isDocumentAddress(href) || !isOutsideMaterialLink({ text: l.text, href }, tree.courseUrl)) continue
+      if (out.some((o) => hrefKey(o.href) === hrefKey(href))) continue
+      out.push({ text: oneLine(l.text || ''), href })
+      if (out.length >= PAGE_DOCUMENT_LINKS_MAX) break
+    }
+    return out
+  }
+  const pageDocLinks: Array<{ text: string; href: string; fromNodeId: string; fromTitle: string }> = []
+
   for (const pick of selection.picks) {
     const node = byId.get(pick.nodeId)
     if (!node) continue
@@ -554,6 +580,7 @@ async function gather(
       continue
     }
     accept({ title, role: pick.role, kind: sourceKindFor(pick.role, node, item.doc.kind), nodeId: node.id, text: sanitizeBody(item.doc.text) })
+    for (const l of documentLinksOf(item.doc)) pageDocLinks.push({ text: l.text, href: l.href, fromNodeId: node.id, fromTitle: title })
   }
 
   // ── 5. Outside links
@@ -581,7 +608,11 @@ async function gather(
   const listShare = resolveListShare(identities, instructionsSoFar)
   const linkShare = new Map(selection.outsideLinks.map((l) => [l, listShare ? shareOfText(l.text, listShare) : undefined] as const))
   const shareOrder = (l: (typeof selection.outsideLinks)[number]): number => (linkShare.get(l) === 'own' ? 0 : linkShare.get(l) === 'others' ? 2 : 1)
-  const linksInOrder = [...selection.outsideLinks].sort((a, b) => shareOrder(a) - shareOrder(b))
+  // The documents the read pages point at come after the links the selection listed
+  const listedHrefs = new Set(selection.outsideLinks.map((l) => hrefKey(l.href)))
+  const fromPages = pageDocLinks.filter((l, i) => !listedHrefs.has(hrefKey(l.href)) && pageDocLinks.findIndex((o) => hrefKey(o.href) === hrefKey(l.href)) === i)
+  const pageOf = new Map<{ href: string }, string>(fromPages.map((l) => [l, l.fromTitle] as const))
+  const linksInOrder: Array<(typeof selection.outsideLinks)[number]> = [...[...selection.outsideLinks].sort((a, b) => shareOrder(a) - shareOrder(b)), ...fromPages]
   let splitCertain = Boolean(listShare && listShare.strength >= 2)
   let outsideOpened = 0
   /** What became of each outside address: the source it gave, or why nothing came of it. */
@@ -591,11 +622,15 @@ async function gather(
     outsideByHref.set(hrefKey(link.href), { why })
   }
   for (const link of linksInOrder) {
+    const fromPage = pageOf.get(link)
     const origin = originOf(link.fromNodeId)
-    linkOrigins.push(origin)
-    const kind: CoursePackageSourceKind = origin === 'course' ? 'reading' : 'board'
+    // A document a read page points at is not where a question may be posted
+    if (!fromPage) linkOrigins.push(origin)
+    const pageNode = fromPage ? byId.get(link.fromNodeId) : undefined
+    const kind: CoursePackageSourceKind = pageNode ? sourceKindFor('unit-material', pageNode) : origin === 'course' ? 'reading' : 'board'
     // A link whose text is a list of students is named by the list's label, never by the names
-    const label = findPeopleLists(link.text)[0]?.label || oneLine(link.text) || hostOf(link.href) || 'Outside page'
+    const linkLabel = findPeopleLists(link.text)[0]?.label || oneLine(link.text) || hostOf(link.href) || 'Outside page'
+    const label = fromPage ? `${fromPage}: ${linkLabel}` : linkLabel
     if (linkShare.get(link) === 'others' && splitCertain) {
       leaveOutside(link, label, 'assigned to other students; not opened')
       continue
@@ -627,7 +662,7 @@ async function gather(
       continue
     }
     outsideReadOk = true
-    const got = accept({ title: oneLine(page.title) || label, role: 'outside', kind, text, linkText: oneLine(link.text), host: hostOf(link.href) })
+    const got = accept({ title: fromPage ? label : oneLine(page.title) || label, role: 'outside', kind, text, linkText: oneLine(link.text), host: hostOf(link.href) })
     outsideByHref.set(hrefKey(link.href), { source: got })
     if (listShare && linkShare.get(link) === 'own' && addressedLines(text, listShare.identity).length > 0) splitCertain = true
   }
@@ -741,9 +776,13 @@ async function gather(
   //       draws on what the course has taught up to its place: whole documents only, the shortest
   //       first, so the room that is left carries as many complete works as it can.
   // Material teaches; an assignment's, discussion's or quiz's own text tells what to hand in
-  const ACTIVITY_KINDS = new Set(['assignment', 'discussion', 'quiz', 'tool', 'checklist'])
+  // … and so does a document named after one of the course's activities (its handout)
   const isMaterial = (s: CoursePackageSource): boolean =>
-    !INSTRUCTION_TYPE_ROLES.has(s.role) && s.sourceKind !== 'board' && s.sourceKind !== 'instructions' && !ACTIVITY_KINDS.has((s.nodeId && byId.get(s.nodeId)?.kind) || '')
+    !INSTRUCTION_TYPE_ROLES.has(s.role) &&
+    s.sourceKind !== 'board' &&
+    s.sourceKind !== 'instructions' &&
+    !ACTIVITY_NODE_KINDS.has((s.nodeId && byId.get(s.nodeId)?.kind) || '') &&
+    !activityHandoutOf(s.title, tree.nodes)
   const materialChars = packed.filter(isMaterial).reduce((sum, s) => sum + s.chars, 0)
   const soFar = selection.courseSoFar
   const wantsCourse = soFar.courseLevel || materialChars < COURSE_THIN_MATERIAL_CHARS
@@ -752,6 +791,7 @@ async function gather(
     const read: Candidate[] = []
     let newReads = 0
     let unread = 0
+    let linkedDocs = 0
     for (const id of soFar.nodeIds) {
       const node = byId.get(id)
       if (!node) continue
@@ -766,10 +806,49 @@ async function gather(
       if (fetchedCount > before) newReads++
       if (!item?.doc || qualityProblem(item.doc)) continue
       const text = sanitizeBody(item.doc.text)
-      if (seenText.has(dedupKey(text))) continue
-      const c: Candidate = { title, role: 'course-material', kind: sourceKindFor('course-material', node, item.doc.kind), nodeId: node.id, text, order: order++ }
-      seenText.set(dedupKey(text), c)
-      read.push(c)
+      if (!seenText.has(dedupKey(text))) {
+        const c: Candidate = { title, role: 'course-material', kind: sourceKindFor('course-material', node, item.doc.kind), nodeId: node.id, text, order: order++ }
+        seenText.set(dedupKey(text), c)
+        read.push(c)
+      }
+      // The documents this page points at (its lecture deck on a document host): read as documents
+      // only, never in a tab, and saved with the course like the page itself
+      for (const l of documentLinksOf(item.doc)) {
+        if (outsideByHref.has(hrefKey(l.href))) continue
+        const savedId = `${node.id}\u0000${hrefKey(l.href)}`
+        let linked = p.store.loadItem(courseName, savedId)
+        if (!linked) {
+          if (!p.readOutside || p.ctx.signal.aborted || newReads >= COURSE_SO_FAR_MAX_NEW_READS) {
+            unread++
+            continue
+          }
+          newReads++
+          const got = await p.readOutside(l, p.ctx.signal, { documentOnly: true }).catch(() => null)
+          if (!got?.text) {
+            // Not saved: a failed fetch may be a passing fault, so the next run tries again
+            unread++
+            continue
+          }
+          linked = { nodeId: savedId, doc: { text: got.text, quality: 'text', kind: 'text', byteLength: got.text.length }, readerVersion: DOCUMENT_READER_VERSION }
+          p.store.saveItem(courseName, linked)
+        }
+        const linkedText = sanitizeBody(linked.doc.text)
+        if (qualityProblem({ text: linkedText, quality: linked.doc.quality }) || seenText.has(dedupKey(linkedText))) continue
+        const lc: Candidate = {
+          title: `${title}: ${l.text || hostOf(l.href) || 'linked document'}`,
+          role: 'course-material',
+          kind: sourceKindFor('course-material', node),
+          nodeId: node.id,
+          text: linkedText,
+          order: order++,
+          linkText: l.text,
+          host: hostOf(l.href)
+        }
+        seenText.set(dedupKey(linkedText), lc)
+        read.push(lc)
+        outsideByHref.set(hrefKey(l.href), { source: lc })
+        linkedDocs++
+      }
     }
     let added = 0
     let tooLarge = 0
@@ -786,6 +865,7 @@ async function gather(
     log(
       'info',
       `the course so far (${soFar.upTo === null ? 'every counted unit' : `units up to ${soFar.upTo}`}; ${why}): ${added} whole document(s) added of ${soFar.nodeIds.length} listed` +
+        (linkedDocs ? ` and ${linkedDocs} document(s) their pages point at` : '') +
         (tooLarge ? `, ${tooLarge} too large for the room left` : '') +
         (unread ? `, ${unread} not read yet` : '')
     )

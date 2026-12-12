@@ -90,7 +90,7 @@ export function createOutsidePageReader<Tab>(
     return last
   }
 
-  return async (link, signal) => {
+  return async (link, signal, readOpts) => {
     const where = hostOf(link.href)
     if (signal.aborted) return null
 
@@ -101,6 +101,8 @@ export function createOutsidePageReader<Tab>(
         return { title: doc.title || link.text, text: doc.text, how: 'text' }
       }
     }
+    // Asked for the document only: no tab is opened for it
+    if (readOpts?.documentOnly) return null
 
     const tab = await deps.open(link.href, signal).catch(() => null)
     if (!tab) {

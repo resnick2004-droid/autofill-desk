@@ -461,5 +461,18 @@ export const INSTRUCTION_TYPE_ROLES: ReadonlySet<CoursePickRole | 'outside'> = n
 /** Reads an outside page through the browser (the reading ladder). Injected by the caller. */
 export type OutsidePageReader = (
   link: CourseLink,
-  signal: AbortSignal
+  signal: AbortSignal,
+  /**
+   * `documentOnly`: read the address as a document (a file, a shared-document link) or not at all —
+   * no tab is opened. For reads made in number (every earlier week's deck), where a tab each would
+   * take over the student's browser.
+   */
+  opts?: { documentOnly?: boolean }
 ) => Promise<{ title: string; text: string; how: 'text' | 'visible-tab' | 'screenshot' } | null>
+
+/**
+ * A page of the course often only points at its document: a week's page holding a line of text and
+ * a link or frame to the lecture deck on a document host. At most this many documents are read for
+ * one page.
+ */
+export const PAGE_DOCUMENT_LINKS_MAX = 3

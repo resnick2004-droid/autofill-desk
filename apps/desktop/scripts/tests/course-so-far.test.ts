@@ -19,7 +19,9 @@ import {
   type CourseTree,
   type DocumentText
 } from '../../electron/services/autofill/portal/course-source'
-import { NAME_WORKS_MAX, nameWrittenIn, selectForAssignment, titleNameParts } from '../../electron/services/autofill/portal/course-select'
+import { NAME_WORKS_MAX, activityHandoutOf, nameWrittenIn, selectForAssignment, titleNameParts } from '../../electron/services/autofill/portal/course-select'
+import { isDocumentAddress } from '../../electron/services/autofill/portal/document-extractor'
+import { createOutsidePageReader } from '../../electron/services/autofill/portal/outside-page-reader'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course-first-grounding'
 import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course-snapshot-store'
 import type { TestSuite } from './suites'
@@ -246,6 +248,119 @@ async function packCases(dir: string): Promise<void> {
   assert.ok(COURSE_SO_FAR_MAX_NEW_READS >= 20, 'a term of weekly decks and readings is read in one go')
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// A page that only points at its document; a document named after an activity
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const DECK = (week: number): string => `https://docs.google.com/presentation/d/FAKEdeckOfWeek${week}xxxxxxxx/edit?usp=sharing`
+const SURVEY_DOC = 'https://docs.google.com/document/d/FAKEsurveyHandoutxxxxxx/edit'
+const VIDEO = 'https://video.example.org/watch/lecture'
+
+/** Each week is one short page that links the lecture video and the week's deck on a document host. */
+function weeklyPagesCourse(): CourseTree {
+  seq = 0
+  const nodes: CourseNode[] = [
+    n({ id: 'module:w1', kind: 'module', title: 'Week 1: Charts' }),
+    n({ id: 'file:w1', parentId: 'module:w1', kind: 'file', title: 'Week 1: Lecture Video and Slides' }),
+    n({ id: 'module:w2', kind: 'module', title: 'Week 2: Buoys' }),
+    n({ id: 'file:w2', parentId: 'module:w2', kind: 'file', title: 'Week 2: Lecture Video and Slides' }),
+    n({ id: 'module:w3', kind: 'module', title: 'Week 3: Survey workshop' }),
+    n({ id: 'file:w3', parentId: 'module:w3', kind: 'file', title: 'Week 3: Lecture Video and Survey Guide' }),
+    n({ id: 'assignment:survey', parentId: 'module:w3', kind: 'assignment', title: 'Harbour Survey', readable: false, url: `${ORIGIN}/dropbox/view?db=70&ou=778` }),
+    n({ id: 'discussion:w3', parentId: 'module:w3', kind: 'discussion', title: 'Week 3: What will you remember?', readable: false, url: `${ORIGIN}/discussions/view?topic=73&ou=778` })
+  ]
+  return { version: 1, sourceId: 'fake', courseName: 'MARS 220 Charts and Buoys', courseUrl: `${ORIGIN}/course/778/home`, readAt: Date.UTC(2031, 2, 1), nodes }
+}
+
+async function linkedDocumentCases(dir: string): Promise<void> {
+  // The address alone says whether it is a document
+  assert.ok(isDocumentAddress(DECK(1)) && isDocumentAddress(SURVEY_DOC) && isDocumentAddress('https://files.example.org/a/reading.pdf'))
+  assert.ok(!isDocumentAddress(VIDEO) && !isDocumentAddress('https://boards.example.org/wall/abc') && !isDocumentAddress('not an address'))
+
+  // A document named after an activity of the course is that activity's handout
+  const tree = weeklyPagesCourse()
+  assert.equal(activityHandoutOf('Week 3: Lecture Video and Survey Guide: Harbour Survey Instructions Doc', tree.nodes)?.id, 'assignment:survey')
+  assert.equal(activityHandoutOf('Week 1: Lecture Video and Slides: Week 1: Charts', tree.nodes), null)
+  assert.equal(activityHandoutOf('Survey of harbours', tree.nodes), null, 'the whole title, in order')
+
+  // Asked for the document only, the outside reader opens no tab when the document cannot be fetched
+  let opened = 0
+  const reader = createOutsidePageReader<number>({
+    readDocumentLink: async () => null,
+    open: async () => {
+      opened++
+      return 1
+    },
+    readText: async () => ({ title: 'A page', text: 'x'.repeat(4_000), hidden: false, signInWall: false }),
+    close: async () => undefined,
+    wait: async () => undefined
+  })
+  assert.equal(await reader({ text: 'Deck', href: DECK(1) }, new AbortController().signal, { documentOnly: true }), null)
+  assert.equal(opened, 0, 'no tab for a document-only read')
+  assert.ok(await reader({ text: 'Deck', href: DECK(1) }, new AbortController().signal))
+  assert.equal(opened, 1, 'the full ladder still opens the page')
+
+  const page = (text: string, links: Array<{ text: string; href: string }>): DocumentText => ({ text, quality: 'text', kind: 'html', byteLength: text.length, links })
+  const docs: Record<string, DocumentText> = {
+    'file:w1': page('Week 1. Watch the lecture on charts, then open the slides.', [{ text: 'Lecture video', href: VIDEO }, { text: 'Week 1: Charts', href: DECK(1) }]),
+    'file:w2': page('Week 2. Watch the lecture on buoys, then open the slides.', [{ text: 'Lecture video', href: VIDEO }, { text: 'Week 2: Buoys', href: DECK(2) }]),
+    'file:w3': page('Workshop week. Read the survey guide before class.', [{ text: 'Lecture video', href: VIDEO }, { text: 'Harbour Survey Instructions Doc', href: SURVEY_DOC }])
+  }
+  const outside: Record<string, string> = {
+    [DECK(1)]: body('Deck one: reading a chart', 5_000),
+    [DECK(2)]: body('Deck two: buoys and marks', 4_000),
+    [SURVEY_DOC]: body('Harbour survey: what to hand in', 6_000)
+  }
+  const source: CourseSource = {
+    id: 'fake',
+    canServe: (u) => u.startsWith(ORIGIN),
+    listCourse: async () => weeklyPagesCourse(),
+    readItem: async (_t, node) => (docs[node.id] ? { nodeId: node.id, doc: docs[node.id] } : null)
+  }
+  const store = new CourseSnapshotStore(join(dir, 'linked'))
+  const failing = new Set<string>([DECK(2)])
+  const run = async () => {
+    const asked: Array<{ href: string; documentOnly: boolean }> = []
+    const logs: string[] = []
+    const r = await gatherCourseFirstContext({
+      course: { name: 'MARS 220 Charts and Buoys', courseUrl: `${ORIGIN}/course/778/home` },
+      assignment: ref({ title: 'Week 3: What will you remember?', url: `${ORIGIN}/discussions/view?topic=73&ou=778`, pageText: 'Share one thing.', isDeliverable: false }),
+      sources: [source],
+      ctx: ctx(logs),
+      store,
+      readOutside: async (link, _signal, opts) => {
+        asked.push({ href: link.href, documentOnly: Boolean(opts?.documentOnly) })
+        const text = failing.has(link.href) ? '' : outside[link.href]
+        return text ? { title: link.text, text, how: 'text' } : null
+      }
+    })
+    assert.ok(r, 'a result')
+    return { r, asked, logs, titles: r.packed.map((s) => s.title) }
+  }
+
+  // First run: week 2's deck cannot be fetched. The unit's page brings its document (the survey's
+  // handout, which is not teaching material), so the course so far is added: each earlier week's
+  // page and the deck it points at. The video is never asked for.
+  const first = await run()
+  assert.ok(first.titles.includes('Week 3: Lecture Video and Survey Guide: Harbour Survey Instructions Doc'), 'the unit page’s document, named by its page and link')
+  assert.ok(first.titles.includes('Week 1: Lecture Video and Slides: Week 1: Charts'), 'an earlier week’s deck')
+  assert.ok(first.titles.includes('Week 1: Lecture Video and Slides') && first.titles.includes('Week 2: Lecture Video and Slides'), 'the pages themselves stay')
+  assert.ok(!first.titles.some((t) => /Week 2: Buoys/.test(t)), 'a deck that could not be fetched is not there')
+  assert.ok(!first.asked.some((a) => a.href === VIDEO), 'a link that is not a document is not followed')
+  assert.equal(first.asked.find((a) => a.href === SURVEY_DOC)?.documentOnly, false, 'the unit’s own document: the full reading ladder')
+  assert.ok(first.asked.filter((a) => a.href !== SURVEY_DOC).every((a) => a.documentOnly), 'the earlier weeks’ decks: as documents only, no tabs')
+  assert.ok(first.r.packed.every((s) => s.whole))
+  assert.ok(first.logs.some((l) => /units up to 3; the package holds almost no course material\): 3 whole document\(s\) added of 2 listed and 1 document\(s\) their pages point at, 1 not read yet/.test(l)), first.logs.join('\n'))
+
+  // Second run: the deck that was read is saved with the course; the one that failed is tried again
+  failing.clear()
+  const second = await run()
+  assert.ok(!second.asked.some((a) => a.href === DECK(1)), 'a saved deck is not fetched again')
+  assert.ok(second.asked.some((a) => a.href === DECK(2) && a.documentOnly), 'a failed fetch was not saved as empty')
+  assert.ok(second.titles.includes('Week 2: Lecture Video and Slides: Week 2: Buoys'))
+  assert.ok(second.logs.some((l) => /4 whole document\(s\) added of 2 listed and 2 document\(s\) their pages point at/.test(l)))
+}
+
 export const suite: TestSuite = {
   name: 'the course so far; works named by a name alone',
   run: async () => {
@@ -254,9 +369,11 @@ export const suite: TestSuite = {
       nameCases()
       soFarCases()
       await packCases(dir)
+      await linkedDocumentCases(dir)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
     console.log('  ✓ course so far: counted units, newest-first listing, place between units, duplicates once, whole documents shortest first, thin unit, names in listed titles')
+    console.log('  ✓ linked documents: a page brings the document it points at, decks as documents only, saved once read, an activity’s handout is not teaching material')
   }
 }

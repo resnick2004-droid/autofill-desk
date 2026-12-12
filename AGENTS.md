@@ -132,7 +132,11 @@ synthetic regression case so no other platform with that pattern can hit it agai
 - Embedded & linked documents (PDF viewers such as pdf.js `?file=`, `data-*` file attributes, iframes,
   cloud share links like Google Docs/Drive holding the instructions or rubric; a frame set into the
   instructions is a link to what it shows; a page on the portal that carries a whole outside address
-  in a parameter stands for that address)
+  in a parameter stands for that address; a course page that is only a line of text and a link to
+  its deck or handout stands for that document — the documents a read page points at are read too,
+  as documents, never by opening a tab for each)
+- Handouts (a document named after one of the course's assignments, discussions or quizzes is that
+  activity's instructions, not teaching material, wherever it sits in the course)
 - Document formats (text PDFs, scanned PDFs, PDFs with undecodable fonts, DOCX, PPTX, HTML, transcripts;
   a scan can carry a text layer that is only page furniture — the same stamp or running head on
   every page — and is still a scan)

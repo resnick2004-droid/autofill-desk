@@ -135,6 +135,32 @@ function coreTitle(s: string): string {
   return itemTitleKey(s).replace(HOLDER_WORDS_RE, ' ').replace(/\s+/g, ' ').trim()
 }
 
+/** Items of a course that ask for work (their own text says what to hand in; they teach nothing). */
+export const ACTIVITY_NODE_KINDS: ReadonlySet<string> = new Set(['assignment', 'discussion', 'quiz', 'tool', 'checklist'])
+
+/**
+ * The activity a document is the handout of: an assignment, discussion or quiz of the course whose
+ * own title (the "where it is handed in" words removed, eight characters or more) stands whole in
+ * the document's name. "Final Project Instructions & Grading Rubric" is the Final Project's
+ * handout: instructions for that work, not teaching material. Null when the name carries no
+ * activity's title.
+ */
+export function activityHandoutOf(name: string, nodes: readonly CourseNode[]): CourseNode | null {
+  const hay = ` ${itemTitleKey(name)} `
+  let best: CourseNode | null = null
+  let bestLen = 0
+  for (const n of nodes) {
+    if (!ACTIVITY_NODE_KINDS.has(n.kind)) continue
+    const core = coreTitle(n.title)
+    if (core.length < 8 || core.length <= bestLen) continue
+    if (hay.includes(` ${core} `)) {
+      best = n
+      bestLen = core.length
+    }
+  }
+  return best
+}
+
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'into', 'your', 'you', 'our', 'this', 'that', 'these', 'those', 'are',
   'was', 'were', 'will', 'can', 'its', 'his', 'her', 'their', 'has', 'have', 'not', 'but', 'all', 'any', 'each',
