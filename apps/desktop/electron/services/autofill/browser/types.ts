@@ -73,6 +73,13 @@ export interface DomFieldDescriptor {
   /** Set when this editable field was already submitted & marked INCORRECT by the platform (eligible for self-correction retry) */
   previousWrongValue?: string
   /**
+   * The control's accessible description: the text its `aria-describedby` / `aria-details` name
+   * (read even when hidden, e.g. a hover tooltip holding the expected answer form) plus a `title`
+   * that differs from the label. Also shown as `description="…"` at the field's marker in
+   * `documentText`. Bounded by DESCRIPTION_MAX_CHARS (browser/dom-extractor.ts).
+   */
+  description?: string
+  /**
    * Structural facts the extractor saw about the control (input type, autocomplete, visibility,
    * labelled region). Used only to keep non-answer controls — search boxes, pagination, sign-in
    * fields, hidden helper inputs — out of answer slots (portal/non-answer-controls.ts).
@@ -117,6 +124,12 @@ export interface DomFigureDescriptor {
   mimeType?: 'image/jpeg' | 'image/png' | 'image/webp'
   /** Original image src URL for authenticated main-process fetch if canvas was CORS-tainted */
   srcUrl?: string
+  /**
+   * The image's accessible description: text named by `aria-describedby` / `aria-details` (hidden
+   * or not) and the rendered caption of the figure it alone illustrates. Also shown as
+   * `description="…"` at the figure's marker. Bounded by DESCRIPTION_MAX_CHARS.
+   */
+  description?: string
 }
 
 /**
@@ -178,6 +191,13 @@ export interface DomPageSnapshot {
   answeredControls?: DomAnsweredControl[]
   /** Per-question / per-part submit buttons detected on the page (e.g. WebAssign "Submit Answer", Pearson "Check Answer") */
   stepSubmitGroups?: DomStepSubmitGroup[]
+  /**
+   * The page's own instructions: rendered text of the main content outside every question block
+   * and outside navigation / banner / footer / complementary / search landmarks. Set only when the
+   * page has question blocks; bounded by PAGE_INSTRUCTIONS_MAX_CHARS (browser/dom-extractor.ts).
+   * dom-solver.ts carries it into every answer call as `<assignment_instructions>`.
+   */
+  pageInstructions?: string
   /** Whether a whole-assignment final submit button (e.g. "Submit Assignment", "Turn In") is visible */
   hasFinalSubmit?: boolean
   /** Whether the page contains an <input type="file"> upload control (presentation/paper dropbox) */

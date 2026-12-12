@@ -6,6 +6,7 @@ import type {
   DomFigureDescriptor,
   DomPageSnapshot
 } from './browser-dom'
+import { DESCRIPTION_MAX_CHARS, PAGE_INSTRUCTIONS_MAX_CHARS } from './browser/dom-extractor'
 import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from './calc-engine'
 import { fetchExternalFigureAsBase64 } from './figure-loader'
 import {
@@ -60,6 +61,8 @@ const MAX_FIGURES_PER_CHUNK = 5
 const PARALLEL_CHUNKS = 2
 const FIELD_LEAD_WINDOW_CHARS = 2200
 const FIELD_TRAIL_WINDOW_CHARS = 750
+/** How far a batch window edge may move to keep a `[[…]]` marker (with its description) whole. */
+const MAX_MARKER_WIDEN_CHARS = DESCRIPTION_MAX_CHARS + 1000
 const CHUNK_TIMEOUT_MS = 90_000
 const OVERLOAD_RETRY_DELAYS_MS = [4000, 8000, 14000]
 const MAX_VALUE_LENGTH = 4000
@@ -86,6 +89,8 @@ export const DOM_SYSTEM_INSTRUCTION = `You are the webpage DOM solver of AutoFil
 - [[RADIO id="af_4" options=[af_4_0: "Choice A" | af_4_1: "Choice B" | ...]]] — single-choice radio group → action "check", value = the EXACT option id (e.g. "af_4_1") of the ONE best choice.
 - [[CHECKBOX id="af_5" label="..."]] — checkbox → action "check" (value = "") ONLY if it should be checked; otherwise action "skip".
 - [[FIGURE id="f0_af_fig_1" ...]] — embedded PNG/image/chart/graph from the webpage. Any referenced figures are attached directly as labeled images before the webpage text; inspect them carefully to read values, tables, axes, or compare graph choices.
+- description="..." on a field or figure marker (and "| description: ..." inside an option or an [IMG: ...] marker) — the page's own accessible description of that control or picture (a format hint such as the expected form of the answer, or a picture's text description). Follow a field's description exactly; use a picture's description to read the picture and to tell picture options apart.
+- <assignment_instructions> — the assignment's own instructions as written on the page above or around the questions (not a question). They apply to every target field.
 
 Rules:
 1. Answer EVERY target field ID listed in <target_fields> using the webpage content, tables, formulas, already-answered values, and optional <reference_context>.
@@ -135,6 +140,38 @@ const DOM_RESPONSE_SCHEMA: Schema = {
 interface DomChunk {
   fields: DomFieldDescriptor[]
   sliceText: string
+}
+
+/**
+ * The page's own instructions (DomPageSnapshot.pageInstructions, set by the extractor only when the
+ * page has question blocks), marked so the model tells them from a question. Carried once into
+ * every answer call. '' when there are none.
+ */
+export function buildAssignmentInstructionsBlock(pageInstructions: string | undefined): string {
+  const t = String(pageInstructions ?? '').trim()
+  if (!t) return ''
+  const clipped = t.length > PAGE_INSTRUCTIONS_MAX_CHARS ? `${t.slice(0, PAGE_INSTRUCTIONS_MAX_CHARS - 1).trimEnd()}…` : t
+  return ['<assignment_instructions source="page">', clipped, '</assignment_instructions>'].join('\n')
+}
+
+/**
+ * Moves a window edge out of a `[[…]]` marker it would cut (a field or figure marker carrying a
+ * long description), so a marker always reaches the model whole — its id included.
+ */
+function widenToWholeMarkers(text: string, start: number, end: number): [number, number] {
+  let s = start
+  let e = end
+  const open = text.lastIndexOf('[[', s)
+  if (open !== -1 && open < s && s - open <= MAX_MARKER_WIDEN_CHARS) {
+    const close = text.indexOf(']]', open)
+    if (close + 2 > s) s = open
+  }
+  const openE = text.lastIndexOf('[[', e - 1)
+  if (openE !== -1 && openE < e) {
+    const closeE = text.indexOf(']]', openE)
+    if (closeE !== -1 && closeE + 2 > e && closeE + 2 - e <= MAX_MARKER_WIDEN_CHARS) e = Math.min(text.length, closeE + 2)
+  }
+  return [s, e]
 }
 
 /**
@@ -276,8 +313,11 @@ function buildChunk(
   // NEVER drag in thousands of irrelevant chars or unrelated images from already-completed questions!
   const windows: Array<[number, number]> = []
   for (const pos of validPos) {
-    const start = Math.max(0, pos - FIELD_LEAD_WINDOW_CHARS)
-    const end = Math.min(documentText.length, pos + FIELD_TRAIL_WINDOW_CHARS)
+    const [start, end] = widenToWholeMarkers(
+      documentText,
+      Math.max(0, pos - FIELD_LEAD_WINDOW_CHARS),
+      Math.min(documentText.length, pos + FIELD_TRAIL_WINDOW_CHARS)
+    )
     const prev = windows[windows.length - 1]
     if (prev && start <= prev[1] + 500) {
       prev[1] = Math.max(prev[1], end)
@@ -463,6 +503,8 @@ export async function solveDomSnapshot({
     if (context.trim()) {
       parts.push('', '<reference_context>', context.trim(), '</reference_context>')
     }
+    const instructionsBlock = buildAssignmentInstructionsBlock(snapshot.pageInstructions)
+    if (instructionsBlock) parts.push('', instructionsBlock)
     const hasWrittenField = chunk.fields.some(
       (f) => f.kind === 'textarea' || f.kind === 'contenteditable' || f.kind === 'text'
     )

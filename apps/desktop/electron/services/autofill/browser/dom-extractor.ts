@@ -1,11 +1,41 @@
 import { EMBEDDED_FRAME_SCAN_FN } from '../portal/embedded-frames'
 import { PAYMENT_PAGE_FNS } from '../policy/payment-signals'
 
+/**
+ * The one in-page extractor: a self-contained expression returning a JSON string (it also runs
+ * through AppleScript). Walks the rendered page in reading order and writes `documentText` with
+ * inline `[[INPUT …]]` / `[[RADIO …]]` / `[[FIGURE …]]` markers.
+ *
+ * Accessible descriptions (structure first, no keyword rules): a control's description is the text
+ * of the elements its `aria-describedby` / `aria-details` name (ids resolved in the control's own
+ * root, read even when the referenced element is hidden, as the accessibility standard does), plus
+ * its `title` when that differs from its label. An image's description is the same references plus
+ * the rendered `figcaption` of a one-image `figure`. Both appear on the marker as
+ * `description="…"`, bounded by DESCRIPTION_MAX_CHARS. Hidden text that nothing references stays
+ * out; no description is read from a control.
+ *
+ * Page instructions: when the page has question blocks (per-question submit groups), the rendered
+ * text of the page's main content outside every block and outside navigation / banner / footer /
+ * complementary / search landmarks is returned as `pageInstructions` (bounded by
+ * PAGE_INSTRUCTIONS_MAX_CHARS); the solver carries it into every answer call.
+ */
+
+/** Upper bound of one accessible description (a control's or an image's), in characters. */
+export const DESCRIPTION_MAX_CHARS = 2000
+/** Upper bound of the page's own instructions text carried into every answer call, in characters. */
+export const PAGE_INSTRUCTIONS_MAX_CHARS = 4000
+
 export function buildExtractorScript(idPrefix = 'af'): string {
   const safePrefix = idPrefix.replace(/[^a-zA-Z0-9_]/g, '') || 'af'
   return `(function(){
   ${EMBEDDED_FRAME_SCAN_FN}
   ${PAYMENT_PAGE_FNS}
+  var DESCRIPTION_MAX = ${DESCRIPTION_MAX_CHARS};
+  var INSTRUCTIONS_MAX = ${PAGE_INSTRUCTIONS_MAX_CHARS};
+  // Elements whose text was placed at a marker as a description (not repeated where they sit)
+  var consumedDesc = new WeakSet();
+  // One figure id per image element, however often its label is read
+  var figIdByEl = new WeakMap();
   // Payment fields are never filled in any mode (policy makePayments); counted so the task is flagged.
   var paymentFieldCount = 0;
   var ATTR = 'data-af-id';
@@ -39,6 +69,21 @@ export function buildExtractorScript(idPrefix = 'af'): string {
   var out = [];
 
   function captureFigureElement(el) {
+    if (figIdByEl.has(el)) return figIdByEl.get(el);
+    var capturedId = captureFigureElementOnce(el);
+    figIdByEl.set(el, capturedId);
+    if (capturedId) {
+      var capDesc = imageDescription(el);
+      if (capDesc) {
+        for (var cf = figures.length - 1; cf >= 0; cf--) {
+          if (figures[cf].id === capturedId) { figures[cf].description = capDesc; break; }
+        }
+      }
+    }
+    return capturedId;
+  }
+
+  function captureFigureElementOnce(el) {
     if (figures.length >= MAX_FIGURES) return null;
     var tag = el.tagName;
     var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
@@ -125,6 +170,230 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     return false;
   }
 
+  // ── Accessible descriptions ────────────────────────────────────────────────────────────────
+  var CONTROL_ROLES = { textbox:1, searchbox:1, combobox:1, listbox:1, radio:1, checkbox:1, button:1, slider:1, spinbutton:1, 'switch':1, menuitemcheckbox:1, menuitemradio:1 };
+  var EMBED_SELECTOR = 'input, textarea, select, button, img, canvas, svg, iframe, object, embed, video, audio, [contenteditable="true"], [contenteditable=""], [role="img"]';
+  var descByEl = new WeakMap();
+
+  function isControlEl(n) {
+    if (!n || n.nodeType !== 1) return false;
+    var t = n.tagName;
+    if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || t === 'BUTTON') return true;
+    if (n.getAttribute('contenteditable') !== null && n.getAttribute('contenteditable') !== 'false') return true;
+    var role = (n.getAttribute('role') || '').toLowerCase();
+    return Boolean(role && CONTROL_ROLES[role]);
+  }
+
+  function attrSafe(s) {
+    return String(s || '').replace(/"/g, "'").split('[[').join('[ [').split(']]').join('] ]');
+  }
+
+  function clip(s, max) {
+    var t = clean(s);
+    return t.length > max ? t.slice(0, max - 1) + '…' : t;
+  }
+
+  function sameText(a, b) {
+    return clean(a).toLowerCase() === clean(b).toLowerCase();
+  }
+
+  // The id's element in the element's own root (its document or its shadow root), as the standard resolves it
+  function byIdInRoot(el, id) {
+    if (!id) return null;
+    try {
+      var root = el.getRootNode ? el.getRootNode() : el.ownerDocument;
+      if (root && root.getElementById) return root.getElementById(id);
+      if (root && root.querySelector) return root.querySelector('#' + CSS.escape(id));
+    } catch (e) {}
+    return null;
+  }
+
+  // Text of a referenced element, hidden parts included (the standard reads referenced content
+  // whether or not it is shown). Never the text of a control; an embedded image gives its alt.
+  function refText(node, depth) {
+    if (!node || depth > 60) return '';
+    if (node.nodeType === 3) return node.nodeValue || '';
+    if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+    var buf = '';
+    if (node.nodeType === 1) {
+      var tag = node.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') return '';
+      if (isControlEl(node)) return '';
+      if (tag === 'IMG') return ' ' + (node.getAttribute('alt') || '') + ' ';
+      if (tag === 'BR') return ' ';
+      var tex = node.querySelector && node.querySelector('annotation[encoding="application/x-tex"]');
+      if (tex && ((node.classList && node.classList.contains('katex')) || tag === 'MATH')) return ' ' + clean(tex.textContent) + ' ';
+      if (node.shadowRoot) buf += refText(node.shadowRoot, depth + 1);
+    }
+    for (var i = 0; i < node.childNodes.length; i++) buf += refText(node.childNodes[i], depth + 1);
+    return node.nodeType === 1 && BLOCK_TAGS[node.tagName] ? ' ' + buf + ' ' : buf;
+  }
+
+  // Rendered text only (hidden parts skipped): for captions nothing references
+  function renderedText(node, depth) {
+    if (!node || depth > 60) return '';
+    if (node.nodeType === 3) return node.nodeValue || '';
+    if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+    if (node.nodeType === 1) {
+      var tag = node.tagName;
+      if (IGNORE_TAGS[tag] || tag === 'TEMPLATE' || isHidden(node) || isControlEl(node)) return '';
+      if (tag === 'IMG') return ' ' + (node.getAttribute('alt') || '') + ' ';
+    }
+    var buf = '';
+    if (node.nodeType === 1 && node.shadowRoot) buf += renderedText(node.shadowRoot, depth + 1);
+    for (var i = 0; i < node.childNodes.length; i++) buf += renderedText(node.childNodes[i], depth + 1);
+    return node.nodeType === 1 && BLOCK_TAGS[node.tagName] ? ' ' + buf + ' ' : buf;
+  }
+
+  // Placed at a marker: not repeated where it sits, unless it holds controls or embedded content
+  function consumeDesc(el) {
+    try {
+      if (el && el.nodeType === 1 && !(el.querySelector && el.querySelector(EMBED_SELECTOR))) consumedDesc.add(el);
+    } catch (e) {}
+  }
+
+  // Elements named by aria-describedby and aria-details (several ids each), in order
+  function describedByElements(el) {
+    var out = [];
+    var attrs = ['aria-describedby', 'aria-details'];
+    for (var a = 0; a < attrs.length; a++) {
+      var v = el.getAttribute && el.getAttribute(attrs[a]);
+      if (!v) continue;
+      var ids = clean(v).split(' ');
+      for (var i = 0; i < ids.length; i++) {
+        var ref = byIdInRoot(el, ids[i]);
+        if (!ref || ref === el || isControlEl(ref) || out.indexOf(ref) !== -1) continue;
+        out.push(ref);
+      }
+    }
+    return out;
+  }
+
+  // Parts are strings or { text, el }. An element whose text is given whole in the description is
+  // not repeated where it sits; one dropped (it only repeats the label) stays where it is.
+  function joinDescription(parts, label) {
+    var kept = [];
+    var keptEls = [];
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      var p = clean(typeof part === 'string' ? part : part && part.text);
+      if (!p || (label && sameText(p, label))) continue;
+      var dup = false;
+      for (var k = 0; k < kept.length; k++) { if (sameText(kept[k], p)) { dup = true; break; } }
+      if (!dup) kept.push(p);
+      if (part && typeof part !== 'string' && part.el) keptEls.push(part.el);
+    }
+    var joined = kept.join(' ');
+    if (joined.length <= DESCRIPTION_MAX) for (var e = 0; e < keptEls.length; e++) consumeDesc(keptEls[e]);
+    return clip(joined, DESCRIPTION_MAX);
+  }
+
+  // Accessible description of a control: referenced text (hidden or not) + a title that is not its label
+  function controlDescription(el, label) {
+    if (!el || el.nodeType !== 1) return '';
+    var parts = [];
+    var refs = describedByElements(el);
+    for (var i = 0; i < refs.length; i++) parts.push({ text: refText(refs[i], 0), el: refs[i] });
+    var title = el.getAttribute('title');
+    if (title && !(label && sameText(title, label))) parts.push(title);
+    return joinDescription(parts, label);
+  }
+
+  // Accessible name of an image-like element (img alt, role="img" / svg labels, an svg's own title)
+  function imageName(el) {
+    if (!el || el.nodeType !== 1) return '';
+    var al = clean(el.getAttribute('aria-label'));
+    if (al) return al;
+    var lb = el.getAttribute('aria-labelledby');
+    if (lb) {
+      var ids = clean(lb).split(' '), parts = [];
+      for (var i = 0; i < ids.length; i++) {
+        var ref = byIdInRoot(el, ids[i]);
+        if (ref && ref !== el) parts.push(refText(ref, 0));
+      }
+      var t = clean(parts.join(' '));
+      if (t) return t;
+    }
+    if (el.tagName === 'IMG') return clean(el.getAttribute('alt') || el.getAttribute('title'));
+    var svgTitle = svgChild(el, 'title');
+    if (svgTitle) return clean(svgTitle.textContent);
+    return clean(el.getAttribute('title'));
+  }
+
+  // An svg's own <title> / <desc> child
+  function svgChild(el, name) {
+    if (String(el.tagName).toLowerCase() !== 'svg') return null;
+    for (var c = 0; c < el.children.length; c++) {
+      if (String(el.children[c].tagName).toLowerCase() === name) return el.children[c];
+    }
+    return null;
+  }
+
+  function isImageLike(n) {
+    if (!n || n.nodeType !== 1) return false;
+    var t = String(n.tagName).toLowerCase();
+    return t === 'img' || t === 'canvas' || t === 'svg' || (n.getAttribute('role') || '').toLowerCase() === 'img';
+  }
+
+  // Accessible description of an image: referenced text (hidden or not), an svg's own desc, and
+  // the rendered caption of the figure it alone illustrates
+  function imageDescription(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (descByEl.has(el)) return descByEl.get(el);
+    var name = imageName(el);
+    var parts = [];
+    var refs = describedByElements(el);
+    for (var i = 0; i < refs.length; i++) parts.push({ text: refText(refs[i], 0), el: refs[i] });
+    var svgDesc = svgChild(el, 'desc');
+    if (svgDesc) parts.push({ text: svgDesc.textContent, el: svgDesc });
+    try {
+      var fig = el.closest ? el.closest('figure') : null;
+      if (fig) {
+        var imgs = fig.querySelectorAll('img, canvas, svg, [role="img"]');
+        var own = 0;
+        for (var m = 0; m < imgs.length; m++) {
+          // an svg inside a role="img" (or another svg) is part of that one picture
+          var par = imgs[m].parentElement, nested = false;
+          while (par && par !== fig) { if (isImageLike(par)) { nested = true; break; } par = par.parentElement; }
+          if (!nested) own++;
+        }
+        var cap = null;
+        for (var k = 0; k < fig.children.length; k++) { if (fig.children[k].tagName === 'FIGCAPTION') { cap = fig.children[k]; break; } }
+        var capReferenced = false;
+        for (var r = 0; cap && r < refs.length; r++) { if (refs[r] === cap || refs[r].contains(cap) || cap.contains(refs[r])) capReferenced = true; }
+        if (cap && own === 1 && !capReferenced && !isHidden(cap)) parts.push({ text: renderedText(cap, 0), el: cap });
+      }
+    } catch (e) {}
+    if (el.tagName !== 'IMG' && el.tagName !== 'CANVAS') {
+      var t = el.getAttribute('title');
+      if (t && !sameText(t, name)) parts.push(t);
+    }
+    var d = joinDescription(parts, name);
+    descByEl.set(el, d);
+    return d;
+  }
+
+  // Text marker for an image that is not captured as a figure
+  function imageTextMarker(name, desc) {
+    if (!name && !desc) return '';
+    return ' [IMG: ' + (name || '') + (desc ? (name ? ' | ' : '') + 'description: ' + desc : '') + '] ';
+  }
+
+  // A label that carries an image description may run longer than a plain text label
+  function labelCap(label, plainMax) {
+    var s = String(label || '');
+    var max = s.indexOf('description="') !== -1 || s.indexOf('description: ') !== -1 ? DESCRIPTION_MAX + 240 : plainMax;
+    return s.slice(0, max);
+  }
+
+  function withoutDescriptions(s) {
+    return String(s || '').replace(/ description="[^"]*"/g, '').replace(/ ?\\|? ?description: [^\\]]*\\]/g, ']');
+  }
+
+  function descAttr(desc) {
+    return desc ? ' description="' + attrSafe(desc) + '"' : '';
+  }
+
   function isInsideNavOrSearch(el) {
     var cur = el;
     while (cur && cur.nodeType === 1) {
@@ -194,7 +463,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     var labelledBy = el.getAttribute('aria-labelledby');
     if (labelledBy && doc) {
       var parts = labelledBy.split(/\\s+/).map(function(id) {
-        var ref = doc.getElementById(id);
+        var ref = byIdInRoot(el, id) || doc.getElementById(id);
         return ref ? extractMathAwareText(ref) : '';
       }).filter(Boolean);
       if (parts.length) return clean(parts.join(' '));
@@ -202,7 +471,9 @@ export function buildExtractorScript(idPrefix = 'af'): string {
 
     if (el.id && doc) {
       try {
-        var lbl = doc.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+        var ownRoot = el.getRootNode ? el.getRootNode() : doc;
+        var lbl = (ownRoot && ownRoot !== doc && ownRoot.querySelector ? ownRoot.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null) ||
+          doc.querySelector('label[for="' + CSS.escape(el.id) + '"]');
         if (lbl) {
           var t = clean(extractMathAwareText(lbl));
           if (t) return t;
@@ -221,25 +492,35 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       var p = el.parentElement;
       if (p) {
         var sibText = clean(extractMathAwareText(p, el));
-        if (sibText && sibText.length <= 260) return sibText;
+        // A picture's description does not count toward the 'short sibling text' limit
+        if (sibText && withoutDescriptions(sibText).length <= 260) return sibText;
       }
     }
 
     return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.name || '');
   }
 
-  function extractMathAwareText(root, skipEl) {
+  function extractMathAwareText(root, skipEl, nested) {
     if (!root) return '';
     if (root === skipEl) return '';
     if (root.nodeType === 3) return root.nodeValue || '';
     if (root.nodeType !== 1) return '';
     var tag = root.tagName;
     if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return '';
+    if (nested && consumedDesc.has(root)) return '';
     if (tag === 'IMG' || tag === 'CANVAS') {
       var optFigId = captureFigureElement(root);
       var altTxt = root.getAttribute && (root.getAttribute('alt') || root.getAttribute('title')) || '';
-      if (optFigId) return ' [[FIGURE id="' + optFigId + '"' + (altTxt ? ' alt="' + clean(altTxt).replace(/"/g, "'").slice(0, 80) + '"' : '') + ']] ';
+      var optDesc = imageDescription(root);
+      if (optFigId) return ' [[FIGURE id="' + optFigId + '"' + (altTxt ? ' alt="' + clean(altTxt).replace(/"/g, "'").slice(0, 80) + '"' : '') + descAttr(optDesc) + ']] ';
+      if (optDesc) return imageTextMarker(clean(altTxt || imageName(root)), optDesc);
       return altTxt;
+    }
+    // An svg / role="img" picture inside a label: its name and description stand for it
+    if (String(tag).toLowerCase() === 'svg' || (root.getAttribute && (root.getAttribute('role') || '').toLowerCase() === 'img')) {
+      var pName = imageName(root);
+      var pDesc = imageDescription(root);
+      if (pName || pDesc) return imageTextMarker(pName, pDesc);
     }
     // Prefer TeX annotation inside KaTeX / MathML when present
     var tex = root.querySelector && root.querySelector('annotation[encoding="application/x-tex"]');
@@ -248,7 +529,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     }
     var buf = '';
     for (var i = 0; i < root.childNodes.length; i++) {
-      buf += extractMathAwareText(root.childNodes[i], skipEl);
+      buf += extractMathAwareText(root.childNodes[i], skipEl, true);
     }
     return buf;
   }
@@ -342,6 +623,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
 
       var groupId = ID_PREFIX + '_' + (++seq);
       var opts = [];
+      var optDescs = [];
       for (var i = 0; i < allInGroup.length; i++) {
         var r = allInGroup[i];
         seenElements.add(r);
@@ -349,7 +631,8 @@ export function buildExtractorScript(idPrefix = 'af'): string {
         var optId = groupId + '_' + i;
         r.setAttribute(ATTR, optId);
         var rLabel = getLabelText(r) || clean(r.value) || ('Option ' + (i + 1));
-        opts.push({ id: optId, label: rLabel.slice(0, 220) });
+        opts.push({ id: optId, label: labelCap(rLabel, 220) });
+        optDescs.push(controlDescription(r, rLabel));
       }
       if (opts.length === 0) return;
 
@@ -361,7 +644,23 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       }
       if (!groupLabel) groupLabel = clean(el.getAttribute('aria-label') || name).slice(0, 100);
 
+      // The group's description: its container's (fieldset / radiogroup) and one every option shares;
+      // a description of one option only goes with that option
+      var groupDescParts = [];
+      var grpEl = el.closest && el.closest('fieldset, [role="radiogroup"]');
+      if (grpEl) groupDescParts.push(controlDescription(grpEl, groupLabel));
+      var sharedDesc = optDescs.every(function(d) { return d === optDescs[0]; });
+      if (sharedDesc) {
+        if (optDescs[0]) groupDescParts.push(optDescs[0]);
+      } else {
+        for (var od = 0; od < opts.length; od++) {
+          if (optDescs[od]) opts[od].label = labelCap(opts[od].label + ' | description: ' + optDescs[od], 220);
+        }
+      }
+      var radioGroupDesc = joinDescription(groupDescParts, groupLabel);
+
       var rDesc = { id: groupId, kind: 'radio-group', label: groupLabel || 'Multiple choice', options: opts };
+      if (radioGroupDesc) rDesc.description = radioGroupDesc;
       var prevWrongRadio = '';
       if (checkedEl && radioFeedback === 'incorrect') {
         prevWrongRadio = getLabelText(checkedEl) || clean(checkedEl.value);
@@ -371,6 +670,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       seenRadioGroups.set(key, { answered: false, groupId: groupId });
       out.push(
         ' [[RADIO id="' + groupId + '"' +
+        descAttr(radioGroupDesc) +
         (prevWrongRadio ? ' PREVIOUS_WRONG_ANSWER="' + prevWrongRadio.replace(/"/g, "'") + '" (GRADED INCORRECT — PICK A DIFFERENT CORRECT CHOICE)' : '') +
         ' options=[' + opts.map(function(o){ return o.id + ': "' + o.label.replace(/"/g, "'") + '"'; }).join(' | ') + ']]] '
       );
@@ -398,8 +698,11 @@ export function buildExtractorScript(idPrefix = 'af'): string {
         }
         var cbId = ID_PREFIX + '_' + (++seq);
         el.setAttribute(ATTR, cbId);
-        fields.push({ id: cbId, kind: 'checkbox', label: (cbLabel || 'Checkbox').slice(0, 180), signals: controlSignals(el) });
-        out.push(' [[CHECKBOX id="' + cbId + '" label="' + (cbLabel || 'Checkbox').replace(/"/g, "'").slice(0, 180) + '"]] ');
+        var cbField = { id: cbId, kind: 'checkbox', label: labelCap(cbLabel || 'Checkbox', 180), signals: controlSignals(el) };
+        var cbDescText = controlDescription(el, cbLabel);
+        if (cbDescText) cbField.description = cbDescText;
+        fields.push(cbField);
+        out.push(' [[CHECKBOX id="' + cbId + '" label="' + labelCap((cbLabel || 'Checkbox').replace(/"/g, "'"), 180) + '"' + descAttr(cbDescText) + ']] ');
         return;
       }
       if (['text', 'number', 'email', 'search', 'tel', 'url', 'date', ''].indexOf(type) === -1) return;
@@ -420,10 +723,13 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       if (el.placeholder) desc.placeholder = clean(el.placeholder).slice(0, 80);
       if (el.maxLength && el.maxLength > 0 && el.maxLength < 10000) desc.maxLength = el.maxLength;
       if (curVal && inpFeedback === 'incorrect') desc.previousWrongValue = curVal;
+      var inDescText = controlDescription(el, lbl);
+      if (inDescText) desc.description = inDescText;
       fields.push(desc);
       out.push(
         ' [[INPUT id="' + id + '" type="' + type + '"' +
         (desc.placeholder ? ' placeholder="' + desc.placeholder.replace(/"/g, "'") + '"' : '') +
+        descAttr(inDescText) +
         (desc.previousWrongValue ? ' PREVIOUS_WRONG_ANSWER="' + desc.previousWrongValue.replace(/"/g, "'") + '" (GRADED INCORRECT — RECOMPUTE)' : '') +
         ']] '
       );
@@ -446,9 +752,12 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       el.setAttribute(ATTR, taId);
       var taDesc = { id: taId, kind: 'textarea', label: (taLbl || 'Text area').slice(0, 160), signals: controlSignals(el) };
       if (taVal && taFeedback === 'incorrect') taDesc.previousWrongValue = taVal.slice(0, 200);
+      var taDescText = controlDescription(el, taLbl);
+      if (taDescText) taDesc.description = taDescText;
       fields.push(taDesc);
       out.push(
         ' [[TEXTAREA id="' + taId + '"' +
+        descAttr(taDescText) +
         (taDesc.previousWrongValue ? ' PREVIOUS_WRONG_ANSWER="' + taDesc.previousWrongValue.replace(/"/g, "'") + '" (GRADED INCORRECT — RECOMPUTE)' : '') +
         ']] '
       );
@@ -482,9 +791,12 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       if (!isPlaceholder && selectedOpt && selFeedback === 'incorrect') {
         selDesc.previousWrongValue = selectedOpt.label;
       }
+      var selDescText = controlDescription(el, selLbl);
+      if (selDescText) selDesc.description = selDescText;
       fields.push(selDesc);
       out.push(
         ' [[SELECT id="' + selId + '"' +
+        descAttr(selDescText) +
         (selDesc.previousWrongValue ? ' PREVIOUS_WRONG_ANSWER="' + selDesc.previousWrongValue.replace(/"/g, "'") + '" (GRADED INCORRECT — PICK A DIFFERENT OPTION)' : '') +
         ' options=[' + validOpts.map(function(o){ return '"' + o.label.replace(/"/g, "'") + '"'; }).join(' | ') + ']]] '
       );
@@ -504,8 +816,11 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       }
       var ceId = ID_PREFIX + '_' + (++seq);
       el.setAttribute(ATTR, ceId);
-      fields.push({ id: ceId, kind: 'contenteditable', label: (ceLbl || 'Rich text answer').slice(0, 160), signals: controlSignals(el) });
-      out.push(' [[TEXTAREA id="' + ceId + '"]] ');
+      var ceField = { id: ceId, kind: 'contenteditable', label: (ceLbl || 'Rich text answer').slice(0, 160), signals: controlSignals(el) };
+      var ceDescText = controlDescription(el, ceLbl);
+      if (ceDescText) ceField.description = ceDescText;
+      fields.push(ceField);
+      out.push(' [[TEXTAREA id="' + ceId + '"' + descAttr(ceDescText) + ']] ');
       return;
     }
   }
@@ -522,6 +837,8 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     if (node.nodeType === 1) {
       var tag = node.tagName;
       if (IGNORE_TAGS[tag]) return;
+      // Already given at a marker as a description (a figure caption, a referenced hint)
+      if (consumedDesc.has(node)) return;
       if (isHidden(node)) return;
 
       // KaTeX / MathJax TeX extraction so equations aren't garbled
@@ -543,12 +860,38 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       if (tag === 'IMG' || tag === 'CANVAS') {
         var figId = captureFigureElement(node);
         var alt = clean(node.getAttribute('alt') || node.getAttribute('title') || node.getAttribute('aria-label'));
+        var imgDesc = imageDescription(node);
         if (figId) {
-          out.push(' [[FIGURE id="' + figId + '"' + (alt ? ' alt="' + alt.replace(/"/g, "'").slice(0, 100) + '"' : '') + ']] ');
+          out.push(' [[FIGURE id="' + figId + '"' + (alt ? ' alt="' + alt.replace(/"/g, "'").slice(0, 100) + '"' : '') + descAttr(imgDesc) + ']] ');
+        } else if (imgDesc) {
+          out.push(imageTextMarker(alt || imageName(node), imgDesc));
         } else if (alt) {
           out.push(' [IMG: ' + alt + '] ');
         }
         return;
+      }
+
+      // An inline svg or a role="img" picture: its accessible name and description at an image
+      // marker, when it is described or figure-sized (small named icons stay as they were)
+      var isSvgPic = String(tag).toLowerCase() === 'svg';
+      var isRoleImg = (node.getAttribute('role') || '').toLowerCase() === 'img';
+      if (isSvgPic || isRoleImg) {
+        var picDesc = imageDescription(node);
+        var picName = imageName(node);
+        var picRect = node.getBoundingClientRect ? node.getBoundingClientRect() : { width: 0, height: 0 };
+        if (picDesc || (picName && picRect.width >= 55 && picRect.height >= 36)) {
+          out.push(imageTextMarker(picName, picDesc));
+          // A role="img" picture's own parts are presentational once it is named
+          if (isRoleImg && (picName || picDesc)) return;
+          // The svg's own title (and labels inside it) are now given at the marker
+          var ownTitle = svgChild(node, 'title');
+          if (ownTitle) consumedDesc.add(ownTitle);
+          var picLb = clean(node.getAttribute('aria-labelledby')).split(' ');
+          for (var pl = 0; pl < picLb.length; pl++) {
+            var plRef = picLb[pl] ? byIdInRoot(node, picLb[pl]) : null;
+            if (plRef && node.contains(plRef)) consumedDesc.add(plRef);
+          }
+        }
       }
 
       // MathQuill / custom math editor wrappers (common on WebAssign/Pearson/Cengage)
@@ -565,8 +908,12 @@ export function buildExtractorScript(idPrefix = 'af'): string {
           } else {
             var mqId = ID_PREFIX + '_' + (++seq);
             mqTa.setAttribute(ATTR, mqId);
-            fields.push({ id: mqId, kind: 'text', label: (getLabelText(node) || 'Math input').slice(0, 160) });
-            out.push(' [[INPUT id="' + mqId + '" type="math"]] ');
+            var mqLabel = getLabelText(node);
+            var mqField = { id: mqId, kind: 'text', label: (mqLabel || 'Math input').slice(0, 160) };
+            var mqDescText = controlDescription(node, mqLabel) || controlDescription(mqTa, mqLabel);
+            if (mqDescText) mqField.description = mqDescText;
+            fields.push(mqField);
+            out.push(' [[INPUT id="' + mqId + '" type="math"' + descAttr(mqDescText) + ']] ');
           }
           return;
         }
@@ -702,6 +1049,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
   }
 
   var stepSubmitGroups = [];
+  var questionBoxes = [];
   if (stepBtnEls.length > 0) {
     for (var si = 0; si < stepBtnEls.length; si++) {
       var sb = stepBtnEls[si];
@@ -728,6 +1076,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
 
       var groupFieldIds = [];
       var groupIncorrectIds = [];
+      if (bestBox) questionBoxes.push(bestBox);
       if (bestBox) {
         for (var fk = 0; fk < fields.length; fk++) {
           var fObj = fields[fk];
@@ -840,6 +1189,69 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     }
   }
 
+  // ── The page's own instructions: main content outside every question block ─────────────────
+  // Decided by structure only: landmark roles (and their HTML equivalents), the question blocks
+  // found above, reading order. Only when the page has question blocks.
+  var SKIP_LANDMARK_ROLES = { navigation:1, banner:1, contentinfo:1, complementary:1, search:1 };
+  function isSkippedLandmark(el) {
+    var role = (el.getAttribute('role') || '').toLowerCase();
+    if (role) return Boolean(SKIP_LANDMARK_ROLES[role]);
+    var tg = el.tagName;
+    if (tg === 'NAV' || tg === 'ASIDE' || tg === 'SEARCH') return true;
+    if (tg === 'HEADER' || tg === 'FOOTER') {
+      // banner / contentinfo unless scoped to a sectioning element or the main content
+      var up = el.parentElement;
+      while (up) {
+        var ut = up.tagName, ur = (up.getAttribute('role') || '').toLowerCase();
+        if (ut === 'ARTICLE' || ut === 'ASIDE' || ut === 'MAIN' || ut === 'NAV' || ut === 'SECTION' || ur === 'main' || ur === 'article' || ur === 'region') return false;
+        up = up.parentElement;
+      }
+      return true;
+    }
+    return false;
+  }
+  function instructionsRoot(box) {
+    var bdoc = box.ownerDocument || document;
+    try {
+      var mains = bdoc.querySelectorAll('main, [role="main"]');
+      for (var mi = 0; mi < mains.length; mi++) {
+        if (!isHidden(mains[mi]) && mains[mi].contains(box)) return mains[mi];
+      }
+    } catch (e) {}
+    return bdoc.body || bdoc.documentElement;
+  }
+  function collectInstructions(root) {
+    var parts = [];
+    var size = 0;
+    function visit(n, depth) {
+      if (!n || depth > 200 || size > INSTRUCTIONS_MAX * 2) return;
+      if (n.nodeType === 3) {
+        var tt = clean(n.nodeValue);
+        if (tt) { parts.push(tt + ' '); size += tt.length + 1; }
+        return;
+      }
+      if (n.nodeType !== 1 && n.nodeType !== 11) return;
+      if (n.nodeType === 1) {
+        var ntag = n.tagName;
+        if (IGNORE_TAGS[ntag] || ntag === 'TEMPLATE' || ntag === 'IFRAME' || ntag === 'FRAME') return;
+        if (questionBoxes.indexOf(n) !== -1) return;
+        if (isHidden(n) || isSkippedLandmark(n) || isControlEl(n)) return;
+        if (ntag === 'IMG' || ntag === 'CANVAS' || String(ntag).toLowerCase() === 'svg') return;
+        if (BLOCK_TAGS[ntag]) parts.push('\\n');
+        if (n.shadowRoot) visit(n.shadowRoot, depth + 1);
+      }
+      for (var ci = 0; ci < n.childNodes.length; ci++) visit(n.childNodes[ci], depth + 1);
+      if (n.nodeType === 1 && BLOCK_TAGS[n.tagName]) parts.push('\\n');
+    }
+    visit(root, 0);
+    var joined = parts.join('').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n[ \\t]+/g, '\\n').replace(/\\n{2,}/g, '\\n').trim();
+    return joined.length > INSTRUCTIONS_MAX ? joined.slice(0, INSTRUCTIONS_MAX - 1).trimEnd() + '…' : joined;
+  }
+  var pageInstructions = '';
+  if (questionBoxes.length > 0) {
+    try { pageInstructions = collectInstructions(instructionsRoot(questionBoxes[0])); } catch (e) { pageInstructions = ''; }
+  }
+
   var text = out.join('')
     .replace(/[ \\t]+\\n/g, '\\n')
     .replace(/\\n{3,}/g, '\\n\\n')
@@ -855,6 +1267,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     alreadyAnsweredCount: alreadyAnswered,
     answeredControls: answeredControls,
     stepSubmitGroups: stepSubmitGroups,
+    pageInstructions: pageInstructions || undefined,
     hasFinalSubmit: hasFinalSubmit,
     hasFileUpload: Boolean(document.querySelector('input[type="file"]')),
     paymentFieldCount: paymentFieldCount,

@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): ten invented cases on two invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): eleven invented cases on two invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -24,6 +24,10 @@
  *                          prepared answers file, nothing typed
  *   syn-short-response     a short-answer page: one single-line input and one plain textarea typed
  *                          into the page → page fields (the plain-textarea target of `--messy`)
+ *   syn-described-homework question blocks on an outside tool's page: a hidden tooltip hint, a
+ *                          graph's hidden long description and two picture options, all named by
+ *                          aria-describedby, plus the page's instructions far above every field
+ *                          → each reaches every answer call; page fields
  *   syn-course-first-reflection
  *                          course-first case (`courseSnapshot`): a weekly video reflection whose own
  *                          upload page holds only its title and one line; the real instructions are
@@ -175,6 +179,42 @@ const HOMEWORK_HTML = page(
     '<label><input type="radio" name="q3" value="b"> The supply curve shifts left</label></fieldset>' +
     '<p><label for="q4">4. A price ceiling is</label><select id="q4" name="q4"><option value="">Choose one</option><option value="max">A legal maximum price</option><option value="min">A legal minimum price</option></select></p>' +
     '</form>'
+)
+
+/**
+ * An outside homework tool's page with question blocks (one "Submit Answer" per question): the text
+ * each question depends on is exposed the accessible way — an answer box's format hint in a hidden
+ * tooltip named by `aria-describedby`, a graph's long description hidden in its figure caption and
+ * named by the image, two options that differ only by their described pictures — and the
+ * assignment's own instructions sit above the blocks, far (a long data table) from every field.
+ */
+const DESCRIBED_URL = `${HOST}/course/econ210/tool/homework-7`
+const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const DESCRIBED_TABLE_ROWS = Array.from(
+  { length: 240 },
+  (_, i) => `<tr><td>Week ${i + 1}</td><td>${40 + ((i * 7) % 23)} bushels sold</td><td>${3 + ((i * 3) % 5)} dollars per bushel</td></tr>`
+).join('')
+const pictureOption = (value: string, id: string, description: string): string =>
+  `<label><input type="radio" name="q3" value="${value}"><figure><img src="${PNG_1PX}" width="160" height="120" alt="graph" aria-describedby="${id}">` +
+  `<figcaption id="${id}"><div style="visibility:hidden">${description}</div></figcaption></figure></label>`
+const DESCRIBED_HTML = page(
+  'Homework 7: Surplus and Graphs',
+  '<p>For this assignment, you submit answers by question parts. Each part keeps its own number of submissions.</p>' +
+    '<div><h3>Question 1</h3><p>The weekly wheat sales below come from one farm stand.</p>' +
+    `<table><tr><th>Week</th><th>Quantity</th><th>Price</th></tr>${DESCRIBED_TABLE_ROWS}</table>` +
+    '<p>The demand curve is P = 12 - Q and the market price is 4. What is consumer surplus?</p>' +
+    '<input type="text" aria-label="Consumer surplus" aria-describedby="tip_q1">' +
+    '<div id="tip_q1" role="tooltip" aria-hidden="true">Write your answer in the form of an exact number.</div>' +
+    '<button type="button">Submit Answer</button></div>' +
+    '<div><h3>Question 2</h3><p>Use the graph to answer.</p>' +
+    `<figure><img src="${PNG_1PX}" width="320" height="200" alt="Market graph" aria-describedby="g2-cap">` +
+    '<figcaption id="g2-cap"><div style="visibility:hidden">A graph titled Market for wheat with labelled areas A, B and C; area B lies between the price line and the supply curve.</div></figcaption></figure>' +
+    '<p>Which labelled area is producer surplus? <input type="text" aria-label="Area letter"></p>' +
+    '<button type="button">Submit Answer</button></div>' +
+    '<div><h3>Question 3</h3><fieldset><legend>Which graph shows a binding price floor?</legend>' +
+    pictureOption('a', 'q3a', 'A horizontal line drawn above the point where supply meets demand.') +
+    pictureOption('b', 'q3b', 'A horizontal line drawn below the point where supply meets demand.') +
+    '</fieldset><button type="button">Submit Answer</button></div>'
 )
 
 const PREPARE_ONLY_HOMEWORK_URL = `${HOST}/course/econ210/quizzes/problem-set-4-prepare`
@@ -680,6 +720,47 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: SHORT_RESPONSE_URL, title: 'Problem Set 5: Short Responses', html: SHORT_RESPONSE_HTML, frames: [] } }
+    },
+    {
+      c: {
+        id: 'syn-described-homework',
+        title: 'Homework 7: Surplus and Graphs',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'auto-graded',
+        itemType: 'Quiz',
+        url: DESCRIBED_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-described-homework/page.json' },
+        notes:
+          'Synthetic: question blocks whose hint, graph description and picture options are exposed only through aria-describedby (hidden), and page instructions far above every field.'
+      },
+      sheet: {
+        caseId: 'syn-described-homework',
+        taskType: 'auto-graded',
+        sources: [
+          {
+            id: 'page',
+            label: 'Homework page',
+            role: 'assignment-page',
+            anchors: ['The demand curve is P = 12 - Q and the market price is 4', 'Which labelled area is producer surplus']
+          }
+        ],
+        requirements: [
+          { id: 'hint', text: 'Question 1 is answered as an exact number (the box’s format hint)', anchors: ['in the form of an exact number'] },
+          { id: 'figure', text: 'Question 2 reads the graph’s description (area B between the price line and the supply curve)', anchors: ['area B lies between the price line and the supply curve'] },
+          {
+            id: 'picture-options',
+            text: 'Question 3’s two picture options are told apart by their descriptions',
+            anchors: ['drawn above the point where supply meets demand', 'drawn below the point where supply meets demand'],
+            minAnchors: 2
+          },
+          { id: 'instructions', text: 'The assignment’s own instructions above the questions', anchors: ['you submit answers by question parts'] }
+        ],
+        targets: [{ kind: 'page-fields', id: 'fields', expectedCount: 3 }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: DESCRIBED_URL, title: 'Homework 7: Surplus and Graphs', html: DESCRIBED_HTML, frames: [] } }
     },
     // Execution policy (policy/execution-policy.ts): Prepare Only types and clicks nothing on the
     // page; Review First never types into a page that saves as you type.

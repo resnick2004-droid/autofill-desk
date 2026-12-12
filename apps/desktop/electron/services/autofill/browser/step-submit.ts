@@ -74,6 +74,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
       answeredControls?: DomAnsweredControl[]
       embeddedFrames?: DomPageSnapshot['embeddedFrames']
       stepSubmitGroups?: DomStepSubmitGroup[]
+      pageInstructions?: string
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
       paymentFieldCount?: number
@@ -93,6 +94,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
         answeredControls: Array.isArray(parsed.answeredControls) ? parsed.answeredControls : [],
         embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
         stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
+        ...(typeof parsed.pageInstructions === 'string' && parsed.pageInstructions.trim() ? { pageInstructions: parsed.pageInstructions } : {}),
         hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
         hasFileUpload: Boolean(parsed.hasFileUpload),
         paymentFieldCount: Number(parsed.paymentFieldCount) || 0
@@ -120,6 +122,7 @@ export async function recaptureBrowserDomSnapshot(
       answeredControls?: DomAnsweredControl[]
       embeddedFrames?: DomPageSnapshot['embeddedFrames']
       stepSubmitGroups?: DomStepSubmitGroup[]
+      pageInstructions?: string
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
       paymentFieldCount?: number
@@ -136,6 +139,7 @@ export async function recaptureBrowserDomSnapshot(
       answeredControls: Array.isArray(parsed.answeredControls) ? parsed.answeredControls : [],
       embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
       stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
+      ...(typeof parsed.pageInstructions === 'string' && parsed.pageInstructions.trim() ? { pageInstructions: parsed.pageInstructions } : {}),
       hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
       hasFileUpload: Boolean(parsed.hasFileUpload),
       paymentFieldCount: Number(parsed.paymentFieldCount) || 0

@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import type { WritingVoiceProfile, WritingVoiceSample } from '@copilot/shared'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { computeVoiceMetrics } from '../../electron/services/autofill/voice-engine'
+import { buildAssignmentInstructionsBlock } from '../../electron/services/autofill/dom-solver'
 import { CourseContextStore } from '../../electron/services/autofill/portal/course-context-store'
 import { generateDeliverableFromPage, type DeliverableDetectionResult } from '../../electron/services/autofill/portal/deliverable-engine'
 import { buildWritingSolverContext, type OpenWritingTask } from '../../electron/services/autofill/portal/open-writing'
@@ -90,9 +91,11 @@ function courseStore(): { store: CourseContextStore; block: string; withSilver: 
  * COPY of the prompt assembly inline in dom-solver.ts solveDomSnapshot (lines ~459–487): it is not a
  * function of its own, so it cannot be exported. Keep in step with that code.
  */
-function domSolverPrompt(p: { context: string; targetList: string; sliceText: string; voiceBlock?: string }): string {
+function domSolverPrompt(p: { context: string; targetList: string; sliceText: string; voiceBlock?: string; pageInstructions?: string }): string {
   const parts: string[] = [`Page: ${TITLE} (https://lms.example.edu/d/5)`, 'Answer style "match-page": Match whatever length, rounding, and format the webpage prompt specifies.']
   if (p.context.trim()) parts.push('', '<reference_context>', p.context.trim(), '</reference_context>')
+  const instructionsBlock = buildAssignmentInstructionsBlock(p.pageInstructions)
+  if (instructionsBlock) parts.push('', instructionsBlock)
   if (p.voiceBlock && !p.context.includes('<writing_voice>')) parts.push('', p.voiceBlock)
   parts.push('', '<target_fields>', p.targetList, '</target_fields>', '', '<webpage_content>', p.sliceText, '</webpage_content>', '', 'Solve every field in <target_fields> accurately and return JSON.')
   return parts.join('\n')
