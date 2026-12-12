@@ -31,6 +31,7 @@ import {
 import { ASSIGNMENT_PAGE_ID, selectForAssignment } from './course-select'
 import type { CourseSnapshotStore } from './course-snapshot-store'
 import { looksLikeGarbledText, looksLikeViewerChrome } from './course-context-store'
+import { identityCandidatesFromMenu, identityCandidatesFromPage, resolveStudentShare, OTHERS_SHARE_MARK, OWN_SHARE_MARK, STUDENT_SHARE_NOTE_TITLE } from './student-share'
 
 type Role = CoursePickRole | 'outside'
 
@@ -63,6 +64,22 @@ interface Candidate {
   nodeId?: string
   text: string
   order: number
+  /** The text of the link that led here, and the page's host (outside pages only). */
+  linkText?: string
+  host?: string
+  /** Set when the course splits the class and this source is one student's part (student-share.ts). */
+  share?: 'own' | 'others'
+}
+
+/** Sources of the student's own part come right after the instructions; other students' parts last. */
+function shareRank(c: Candidate): number {
+  if (c.share === 'others') return 9
+  const rank = packRank(c.role, c.kind)
+  return c.share === 'own' ? Math.min(rank, 2.5) : rank
+}
+
+function shareTitle(c: Candidate): string {
+  return c.share === 'own' ? `${c.title} ${OWN_SHARE_MARK}` : c.share === 'others' ? `${c.title} ${OTHERS_SHARE_MARK}` : c.title
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -495,11 +512,41 @@ async function gather(
       continue
     }
     outsideReadOk = true
-    accept({ title: oneLine(page.title) || label, role: 'outside', kind, text })
+    accept({ title: oneLine(page.title) || label, role: 'outside', kind, text, linkText: oneLine(link.text), host: hostOf(link.href) })
+  }
+
+  // ── 5b. The student's own part, when the course splits the class (lists of who gets what, lines
+  // written to the student by name). Nothing changes when no split is found.
+  const share = resolveStudentShare({
+    identities: [...identityCandidatesFromMenu(p.assignment.accountMenuText || ''), ...identityCandidatesFromPage(p.assignment.pageText || '')],
+    instructions: [
+      p.assignment.pageText || '',
+      ...candidates.filter((c) => c.role === 'instructions' || c.role === 'unit-instructions' || c.role === 'series-instructions').map((c) => c.text)
+    ].join('\n'),
+    sources: candidates.map((c) => ({
+      title: c.title,
+      ...(c.linkText ? { linkText: c.linkText } : {}),
+      text: c.text,
+      isBoard: c.role === 'outside' && c.kind === 'board',
+      ...(c.host ? { host: c.host } : {})
+    }))
+  })
+  if (share) {
+    candidates.forEach((c, i) => {
+      if (share.flags[i]) c.share = share.flags[i]
+    })
+    candidates.push({ title: STUDENT_SHARE_NOTE_TITLE, role: 'instructions', kind: 'instructions', text: share.note, order: -1 })
+    log(
+      'info',
+      `the course splits the class: ${share.listLabels.length} list(s) name the student, ` +
+        `${share.flags.filter((f) => f === 'own').length} source(s) are theirs, ` +
+        `${share.flags.filter((f) => f === 'others').length} are other students’, ` +
+        `${share.addressed.length} line(s) are written to them by name`
+    )
   }
 
   // ── 6. Budget: instruction roles first, then pick order; a source too big is spread, then stop
-  const ordered = [...candidates].sort((a, b) => packRank(a.role, a.kind) - packRank(b.role, b.kind) || a.order - b.order)
+  const ordered = [...candidates].sort((a, b) => shareRank(a) - shareRank(b) || a.order - b.order)
   const header = `<course_materials course="${courseName.replace(/"/g, "'")}">\n`
   const footer = `\n</course_materials>`
   let remaining = budget - header.length - footer.length
@@ -511,13 +558,19 @@ async function gather(
       left.push({ title: c.title, role: c.role, why: 'over the size budget' })
       continue
     }
-    const head = `${sourceHeadLine(packed.length + 1, c.kind, c.title)}\n`
+    const title = shareTitle(c)
+    const head = `${sourceHeadLine(packed.length + 1, c.kind, title)}\n`
     const sep = chunks.length > 0 ? 2 : 0
     const whole = sep + head.length + c.text.length
     if (whole <= remaining) {
       chunks.push(`${head}${c.text}`)
-      packed.push({ title: c.title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: c.text.length, whole: true })
+      packed.push({ title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: c.text.length, whole: true })
       remaining -= whole
+      continue
+    }
+    if (c.share === 'others') {
+      // Another student's part is given whole or not at all: a cut piece of it helps nobody
+      left.push({ title: c.title, role: c.role, why: 'assigned to other students; left out for size' })
       continue
     }
     const room = remaining - sep - head.length
@@ -531,7 +584,7 @@ async function gather(
       left.push({ title: c.title, role: c.role, why: 'over the size budget' })
     } else {
       chunks.push(`${head}${ex.body}`)
-      packed.push({ title: c.title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: ex.body.length, whole: false })
+      packed.push({ title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: ex.body.length, whole: false })
       remaining -= sep + head.length + ex.body.length
       log('info', `“${c.title}” (${c.text.length} chars) is larger than what is left of the budget; gave whole parts from its start, middle and end (${ex.includedChars} chars)`)
     }

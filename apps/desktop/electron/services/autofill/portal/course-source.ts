@@ -222,6 +222,12 @@ export interface AssignmentRef {
   instructionsText?: string
   pageLinks?: CourseLink[]
   isDeliverable: boolean
+  /**
+   * Text of the portal's account menu (the container around its sign-out control, hidden parts
+   * included). The signed-in student's name is in it; used only to find the student's own part
+   * when the course splits the class (student-share.ts). Never logged.
+   */
+  accountMenuText?: string
 }
 
 /** Why a node was picked. Also the order sources are packed in, first to last. */

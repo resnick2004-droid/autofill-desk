@@ -119,6 +119,13 @@ export interface ExpectedSource extends Confirmable {
    * no anchor could be taken from its body. It is still expected (and scores as missing).
    */
   notCaptured?: boolean
+  /**
+   * The course splits the class (groups, one reading or board per list of students) and this source
+   * is the part given to this student. Besides arriving, it must be marked as the student's in the
+   * package (the mark of portal/student-share.ts after its title). Counts as one more expected item;
+   * a miss is `share-unmarked`. Needs `titlePattern`.
+   */
+  studentOwn?: boolean
 }
 
 /** A requirement the instructions or rubric state. */
@@ -390,6 +397,8 @@ export type FailureCode =
   | 'source-missing'
   /** Some of a source's anchors arrived but too few: the source was cut short or excerpted. */
   | 'source-partial'
+  /** The student's own part of a split arrived (or not) without being marked as theirs. */
+  | 'share-unmarked'
   | 'requirement-missing'
   | 'noise'
   // delivery

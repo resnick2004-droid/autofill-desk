@@ -5,6 +5,7 @@
  * answer package after normalising. Pure: no electron, no file system, no model.
  */
 import { parsePackageBlocks, splitMaterialSources, type MaterialSource } from './package-blocks'
+import { OWN_SHARE_MARK } from '../portal/student-share'
 import {
   EVAL_MAX_LABEL,
   EVAL_NOISE_LIMIT,
@@ -90,7 +91,11 @@ export function sourceGroups(sheet: ExpectedSheet): Array<{ id: string; sourceId
 export function expectedSourceCount(sheet: ExpectedSheet): number {
   const groups = sourceGroups(sheet)
   const grouped = new Set(groups.flatMap((g) => g.sourceIds))
-  return (sheet.sources || []).filter((s) => !grouped.has(s.id)).length + groups.reduce((n, g) => n + g.min, 0)
+  return (
+    (sheet.sources || []).filter((s) => !grouped.has(s.id)).length +
+    groups.reduce((n, g) => n + g.min, 0) +
+    (sheet.sources || []).filter((s) => s.studentOwn).length
+  )
 }
 
 export interface ContextScoreOutput {
@@ -219,6 +224,20 @@ export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): Contex
     }
   }
 
+  // The student's own part of a split: it must be marked as theirs, whichever sources arrived
+  const material = answerMaterialSources(answerCalls)
+  for (const s of sources) {
+    if (!s.studentOwn) continue
+    sourcesExpected += 1
+    const title = safeRegex(s.titlePattern)
+    if (title && material.some((m) => m.title.includes(OWN_SHARE_MARK) && title.test(m.title))) {
+      sourcesPresent += 1
+    } else {
+      missingSources.push(`${s.id} (not marked as the student's)`)
+      failures.push({ side: 'context', code: 'share-unmarked', detail: clipLabel(s.id) })
+    }
+  }
+
   // Requirements
   const missingRequirements: string[] = []
   let requirementsInChecklist = 0
@@ -237,7 +256,6 @@ export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): Contex
     anchors: s.anchors.map(normalizeForMatch).filter(Boolean),
     title: safeRegex(s.titlePattern)
   }))
-  const material = answerMaterialSources(answerCalls)
   let materialChars = 0
   let noiseChars = 0
   const noiseBlocks: Array<{ title: string; chars: number }> = []

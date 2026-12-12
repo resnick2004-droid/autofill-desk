@@ -4,6 +4,31 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — Course facts are found, not asked (owner)
+
+Asked five questions about the ECON/WGSS 361 sheets (which group's board is the owner's, one or five
+optional questions, written or video in module 7, readings without text, module 3's topic on module
+4's boards), the owner answered two — every module takes video responses only; the module 4 titles
+are the instructor's slip — and set a rule: *"all of these shouldn't be questions I need to answer
+and you should be able to find and understand properly."*
+
+- **Rule (AGENTS.md "How to work").** A fact the course states is worked out from the course's own
+  data by the app and by the eval sheets. One the app cannot work out is a harness gap (bucket A),
+  fixed generally. The owner is asked only for product decisions.
+- **What the questions really were.** Three were one missing capability: the instructor splits the
+  class ("GROUP 3: …", "<reading> – ASSIGNED TO: …") and writes each student's question beside their
+  name on a shared board; the package held every group's board and never said which was the
+  student's. Built as a universal pattern, `portal/student-share.ts`: the signed-in name from the
+  page's account menu (the container around its sign-out control, hidden parts included), the list
+  that names the student, the sources whose titles carry that list's label, the lines written to the
+  student by name. The student's part goes first and is marked; other students' parts go last and are
+  never cut to fit. The eval checks it (`studentOwn` on a sheet source, failure code
+  `share-unmarked`). No site, label or course is named in the rules.
+- **One was a capture mistake.** The "written reply" case existed only because the case had been
+  given a title the portal does not use. It is now `econ361-mod7-video-reflection`, a recording like
+  the other modules. Lesson: a case's title is the portal's item title, never a description of it.
+- **Still a gap, not a question:** readings with no text (scanned files, outside pages not saved).
+
 ## 2026-12-11 — R2 built: what the real courses taught (no owner decision; design record)
 
 - **Result:** whole set, mean recall 53% → 78%, delivery 13/20 → 19/20, largest call about 42,000

@@ -37,6 +37,19 @@ import {
 import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
 import { buildDocxBuffer, buildSpeakerScriptMarkdown, detectDeliverablePage } from '../../electron/services/autofill/portal/deliverable-engine'
 import { readDocument } from '../../electron/services/autofill/portal/document-reader'
+import {
+  addressedLines,
+  findPeopleLists,
+  identityCandidatesFromMenu,
+  identityCandidatesFromPage,
+  itemStrength,
+  labelFit,
+  listsNaming,
+  resolveStudentShare,
+  OTHERS_SHARE_MARK,
+  OWN_SHARE_MARK,
+  STUDENT_SHARE_NOTE_TITLE
+} from '../../electron/services/autofill/portal/student-share'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'
@@ -639,6 +652,174 @@ async function recordingSheetCase(): Promise<void> {
   assert.equal(paper.text.includes('zqpoint one alpha'), false, 'a paper stays its sections only')
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The student's own part of a split (student-share.ts)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A portal page as text: menu, account menu with the signed-in name, then the content. */
+function portalPage(content: string, name = 'Tovah Quillfeather'): string {
+  return ['My Home', 'Course Tools', 'Notifications', name, 'Close', 'Profile', 'My Portfolio', 'Account Settings', 'Log Out', 'Content', content].join('\n')
+}
+
+const GROUP_LISTS = [
+  'Click on your assigned discussion group to post your video reflection.',
+  'GROUP 1: Anouk, Bram, Calla, Dov, Esme B.',
+  'GROUP 2 : Farid, Greta, Tovah, Hollis, Ines',
+  'GROUP 3: Jory, Kestrel, Lucan, Maeve, Nils'
+].join('\n')
+
+function studentShareCases(): void {
+  const me = { first: 'Tovah', last: 'Quillfeather' }
+  // Who is signed in: several lines near the sign-out control look like names; all are offered
+  const ids = identityCandidatesFromPage(portalPage('x'))
+  assert.ok(ids.some((i) => i.first === 'Tovah' && i.last === 'Quillfeather'), 'the name beside the sign-out control')
+  assert.deepEqual(identityCandidatesFromPage('Welcome\nTovah Quillfeather\nContent'), [], 'no sign-out control → no identity')
+  // The account menu's own text (read with its hidden parts): every name-like line is offered
+  assert.deepEqual(
+    identityCandidatesFromMenu('Tovah Quillfeather\nProfile\nNotifications\nAccount Settings\nLog Out').map((i) => `${i.first} ${i.last}`),
+    ['Tovah Quillfeather', 'Account Settings']
+  )
+  assert.deepEqual(identityCandidatesFromMenu(''), [])
+
+  // Lists of people with their labels, in the shapes instructors write them
+  const lists = findPeopleLists(GROUP_LISTS)
+  assert.deepEqual(lists.map((l) => l.label), ['GROUP 1', 'GROUP 2', 'GROUP 3'])
+  assert.equal(lists[1].items.length, 5)
+  const byReading = findPeopleLists(
+    '“Rivers of Sand” by Okonjo & Varga – ASSIGNED TO: Anouk B., Bram C., Tovah Q., Dov E.\n“The Tin Harvest” by Lindqvist – ASSIGNED TO: Esme B., Farid G., Greta H., Tovah R.'
+  )
+  assert.deepEqual(byReading.map((l) => l.label), ['“Rivers of Sand” by Okonjo & Varga', '“The Tin Harvest” by Lindqvist'])
+  const above = findPeopleLists('Team Heron\nAnouk Bell, Bram Cole, Calla Dunn\nTeam Wren\nDov Esh, Esme Fry, Farid Gow')
+  assert.deepEqual(above.map((l) => l.label), ['Team Heron', 'Team Wren'], 'a list on its own line takes the line above as its label')
+  assert.deepEqual(findPeopleLists('Read chapters 1, 2 and 3 before class: supply, demand, and prices.'), [], 'ordinary sentences are not lists of people')
+
+  // How surely an item is the student
+  assert.equal(itemStrength('Tovah Quillfeather', me), 3)
+  assert.equal(itemStrength('Quillfeather, Tovah'.replace(',', ''), me), 3)
+  assert.equal(itemStrength('Tovah Q.', me), 2)
+  assert.equal(itemStrength('Tovah', me), 1)
+  assert.equal(itemStrength('Tovah R.', me), 0, 'another student with the same first name')
+  assert.deepEqual(listsNaming(lists, me), [1])
+  assert.deepEqual(listsNaming(byReading, me), [0], 'the last initial tells two students with one first name apart')
+  assert.deepEqual(listsNaming(findPeopleLists('GROUP 1: Tovah, Bram, Calla\nGROUP 2: Dov, Tovah, Esme'), me), [], 'a first name alone in two lists decides nothing')
+
+  // Lines written to the student by name
+  const board = 'Module 4 (GROUP 2)\nteacher\nGreta: In your own words, what does the author mean by a fair wage?\nteacher\nTovah: Discuss the main points and the evidence presented. Is it compelling?\nTovah Quillfeather\n2 months ago'
+  assert.deepEqual(addressedLines(board, me), ['Tovah: Discuss the main points and the evidence presented. Is it compelling?'])
+  assert.equal(addressedLines('Tovah Q.: Evaluate the statement on page 12 using the evidence given.', me).length, 1)
+  assert.equal(addressedLines('Tovah R.: Evaluate the statement on page 12 using the evidence given.', me).length, 0)
+  assert.equal(addressedLines('Tovah: ok', me).length, 0, 'too short to be a question')
+
+  // Labels against source titles
+  assert.equal(labelFit('GROUP 2', 'Module 4 (Group 2) - Labor'), 1)
+  assert.equal(labelFit('GROUP 2', 'Module 4 (Group 20) - Labor'), 0)
+  assert.ok(labelFit('“Rivers of Sand” by Okonjo & Varga', 'Module 10 - "Rivers of Sand" by Okonjo') >= 0.6)
+  assert.equal(labelFit('“Rivers of Sand” by Okonjo & Varga', 'Module 10 - "The Tin Harvest" by Lindqvist'), 0)
+
+  // The whole resolution: lists + boards
+  const share = resolveStudentShare({
+    identities: ids,
+    instructions: portalPage(GROUP_LISTS),
+    sources: [
+      { title: 'Module 4 (GROUP 1) - Labor', text: 'Anouk: What is a fair wage, in your own words and from the reading?', isBoard: true, host: 'board.example.org' },
+      { title: 'Module 4 (GROUP 2) - Labor', text: board, isBoard: true, host: 'board.example.org' },
+      { title: 'Module 4 (GROUP 3) - Labor', text: 'Jory: Explain the difference between nominal and real wages.', isBoard: true, host: 'board.example.org' },
+      { title: 'Course Syllabus', text: 'Grading and policies.' }
+    ]
+  })
+  assert.ok(share)
+  assert.deepEqual(share.flags, ['others', 'own', 'others', undefined])
+  assert.deepEqual(share.listLabels, ['GROUP 2'])
+  assert.equal(share.addressed.length, 1)
+  assert.ok(share.note.includes('“GROUP 2”') && share.note.includes('Discuss the main points'))
+
+  // Boards only (no lists): the board with a line for the student is theirs; an article on another host is left alone
+  const boardsOnly = resolveStudentShare({
+    identities: [me],
+    instructions: 'Post your reflection on your board.',
+    sources: [
+      { title: 'Board A', text: 'Anouk: What is a fair wage, in your own words and from the reading?', isBoard: true, host: 'board.example.org' },
+      { title: 'Board B', text: board, isBoard: true, host: 'board.example.org' },
+      { title: 'A news article', text: 'Wages rose last year.', isBoard: true, host: 'news.example.com' }
+    ]
+  })
+  assert.deepEqual(boardsOnly?.flags, ['others', 'own', undefined])
+
+  // Nothing split, or the student named nowhere: nothing changes
+  assert.equal(resolveStudentShare({ identities: [me], instructions: 'Write two pages.', sources: [{ title: 'Syllabus', text: 'x' }] }), null)
+  assert.equal(resolveStudentShare({ identities: [{ first: 'Zed', last: 'Nobody' }], instructions: GROUP_LISTS, sources: [] }), null)
+  assert.equal(resolveStudentShare({ identities: [], instructions: GROUP_LISTS, sources: [] }), null)
+}
+
+async function studentShareGatherCase(dir: string): Promise<void> {
+  const boardHref = (g: number): string => `https://board.example.org/b/m4-group-${g}`
+  const tree = (): CourseTree => ({
+    version: 1,
+    sourceId: 'fake',
+    courseName: COURSE,
+    courseUrl: COURSE_URL,
+    readAt: T0,
+    nodes: [
+      n({ id: 'file:syllabus', kind: 'file', title: 'Course Syllabus', fileName: 'syllabus.pdf' }),
+      n({ id: 'module:m4', kind: 'module', title: 'Module 4: Labor', order: 1 }),
+      n({
+        id: 'assignment:vr4',
+        parentId: 'module:m4',
+        kind: 'assignment',
+        title: 'Mod 4 Assigned Video Reflection',
+        readable: false,
+        url: `${ORIGIN}/dropbox/view?db=44&ou=501`,
+        description: `Record a two minute video reflection answering your assigned question.\n${GROUP_LISTS}`,
+        descriptionLinks: [1, 2, 3].map((g) => ({ text: `GROUP ${g}`, href: boardHref(g) }))
+      })
+    ]
+  })
+  const boards: Record<string, string> = {
+    [boardHref(1)]: 'teacher\nAnouk: What is a fair wage, in your own words and from the reading?\n' + PARA('group one', 1),
+    [boardHref(2)]: 'teacher\nTovah: Discuss the main points and the evidence presented. Is it compelling?\n' + PARA('group two', 1),
+    [boardHref(3)]: 'teacher\nJory: Explain the difference between nominal and real wages in the reading.\n' + PARA('group three', 1)
+  }
+  const logs: string[] = []
+  const r = await gatherCourseFirstContext({
+    course: { name: COURSE, courseUrl: COURSE_URL },
+    assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: portalPage('Mod 4 Assigned Video Reflection') }),
+    sources: [fakeSource({ tree, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
+    ctx: ctx(logs),
+    store: new CourseSnapshotStore(join(dir, 'share-store')),
+    readOutside: async (link) => ({ title: `Module 4 (${link.text}) - Labor`, text: boards[link.href], how: 'text' })
+  })
+  assert.ok(r)
+  const titles = r.packed.map((s) => s.title)
+  assert.equal(titles[0], STUDENT_SHARE_NOTE_TITLE, 'the package opens with what is assigned to the student')
+  const own = titles.findIndex((t) => t.includes('(GROUP 2)'))
+  assert.ok(titles[own].endsWith(OWN_SHARE_MARK), 'the student’s board is marked as theirs')
+  assert.ok(own < titles.findIndex((t) => t === 'Course Syllabus'), 'and comes before general material')
+  const others = titles.filter((t) => t.endsWith(OTHERS_SHARE_MARK))
+  assert.equal(others.length, 2, 'the other groups’ boards are marked')
+  assert.ok(titles.indexOf(others[0]) > titles.indexOf('Course Syllabus'), 'and come last')
+  assert.ok(r.instructionsText.includes('Tovah: Discuss the main points'), 'the question written to the student is part of the instructions')
+  assert.ok(!logs.some((l) => /Tovah|Quillfeather/.test(l)), 'the student’s name is never logged')
+  // The eval's reader sees the marks in the head lines
+  const material = parsePackageBlocks(r.block).filter((b) => b.kind === 'material').flatMap((b) => splitMaterialSources(b.text))
+  assert.ok(material.some((m) => m.title.includes('(GROUP 2)') && m.title.includes(OWN_SHARE_MARK)))
+
+  // Other students' parts are given whole or not at all when the package is tight
+  const tight = await gatherCourseFirstContext({
+    course: { name: COURSE, courseUrl: COURSE_URL },
+    assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: portalPage('Mod 4 Assigned Video Reflection') }),
+    sources: [fakeSource({ tree, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
+    ctx: ctx([]),
+    store: new CourseSnapshotStore(join(dir, 'share-store-tight')),
+    readOutside: async (link) => ({ title: `Module 4 (${link.text}) - Labor`, text: link.text === 'GROUP 2' ? boards[link.href] : boards[link.href] + PARA('filler', 2).repeat(40), how: 'text' }),
+    budgetChars: 4000
+  })
+  assert.ok(tight)
+  assert.ok(tight.packed.some((s) => s.title.includes('(GROUP 2)')), 'the student’s board is in')
+  assert.ok(tight.packed.some((s) => s.title === 'Course Syllabus'), 'the syllabus is in')
+  assert.ok(!tight.packed.some((s) => s.title.endsWith(OTHERS_SHARE_MARK)), 'no cut pieces of other students’ boards')
+  assert.equal(tight.left.filter((l) => /other students/.test(l.why)).length, 2)
+}
+
 export const suite: TestSuite = {
   name: 'course-first grounding (place, select, pack whole)',
   run: async (sctx) => {
@@ -655,6 +836,9 @@ export const suite: TestSuite = {
       outsideLinksCase()
       runFlowCases()
       await recordingSheetCase()
+      sctx.step?.('the student’s own part of a split')
+      studentShareCases()
+      await studentShareGatherCase(dir)
       sctx.step?.('snapshot store')
       storeCases(join(dir, 'store'))
       sctx.step?.('gather: tree, reads, block')

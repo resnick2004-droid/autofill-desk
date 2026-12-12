@@ -68,6 +68,66 @@ var text=out.join(' ').replace(/[ \\t]*\\n[ \\t\\n]*/g,'\\n').replace(/[ \\t]{2,
 return JSON.stringify({title:document.title||'',text:text,hidden:document.visibilityState==='hidden',pw:pw})
 }catch(e){return JSON.stringify({title:'',text:'',hidden:true,pw:false})}})()`
 
+/**
+ * The text of a page's account menu, as one expression for a browser tab: finds the sign-out control
+ * (by its own words, wherever it is, shown or not, through open shadow roots), then returns the text
+ * lines of the largest container around it that is still small (a menu, not the page). The signed-in
+ * person's name is in that menu on every portal. Reads only; returns '' when there is none.
+ */
+export const ACCOUNT_MENU_TEXT_SCRIPT = `(function(){try{
+var RE=/^(log\\s?out|sign\\s?out|sign\\s?off|log\\s?off)$/i;
+var ATTRS=['aria-label','title','text','alt'];
+var found=[],count=0;
+function own(el){
+  var c=[];var t=(el.textContent||'').replace(/\\s+/g,' ').trim();if(t&&t.length<=24)c.push(t);
+  for(var k=0;k<ATTRS.length;k++){var v=el.getAttribute&&el.getAttribute(ATTRS[k]);if(v)c.push(String(v).replace(/\\s+/g,' ').trim())}
+  if(typeof el.value==='string'&&el.value)c.push(el.value.trim());
+  for(var i=0;i<c.length;i++){if(RE.test(c[i]))return true}
+  return false
+}
+function scan(root,depth){
+  if(!root||depth>40||!root.querySelectorAll)return;
+  var els=root.querySelectorAll('*');
+  for(var i=0;i<els.length&&found.length<4&&count<200000;i++){
+    var el=els[i];count++;
+    if(el.shadowRoot)scan(el.shadowRoot,depth+1);
+    if(el.firstElementChild&&el.firstElementChild.firstElementChild)continue;
+    if(own(el))found.push(el)
+  }
+}
+function lines(root){
+  var out=[];
+  function w(n,d){
+    if(!n||d>40||out.length>300)return;
+    for(var c=n.firstChild;c;c=c.nextSibling){
+      if(c.nodeType===3){var t=(c.nodeValue||'').replace(/\\s+/g,' ').trim();if(t)out.push(t);continue}
+      if(c.nodeType!==1)continue;
+      var tg=String(c.tagName).toUpperCase();
+      if(tg==='SCRIPT'||tg==='STYLE')continue;
+      for(var k=0;k<ATTRS.length;k++){var v=c.getAttribute&&c.getAttribute(ATTRS[k]);if(v&&v.length<=60)out.push(String(v).replace(/\\s+/g,' ').trim())}
+      if(c.shadowRoot)w(c.shadowRoot,d+1);
+      w(c,d+1)
+    }
+  }
+  w(root,0);return out
+}
+scan(document,0);
+var all=[];
+for(var f=0;f<found.length;f++){
+  var best=null,n=found[f];
+  for(var up=0;up<14&&n;up++){
+    var ls=lines(n);
+    if(ls.join('\\n').length>1500)break;
+    best=ls;
+    n=n.parentNode;
+    if(n&&n.nodeType===11)n=n.host||null;
+    if(n&&n.nodeType===9)n=null
+  }
+  if(best)all=all.concat(best)
+}
+return JSON.stringify({text:all.join('\\n').slice(0,6000)})
+}catch(e){return JSON.stringify({text:''})}})()`
+
 export interface CourseContextDeps {
   store: CourseSnapshotStore
   /** Where pages are opened and read: the student's browser, or saved pages in an offline run. */
@@ -171,12 +231,21 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
     onLog: log
   })
 
+  // Who is signed in: the account menu's text, from the page the student's work is on (reads only)
+  let accountMenuText = ''
+  try {
+    accountMenuText = String((JSON.parse(await browser.read(req.tabTarget, ACCOUNT_MENU_TEXT_SCRIPT)) as { text?: string }).text || '')
+  } catch {
+    /* no account menu readable: a split, if any, is left unresolved */
+  }
+
   try {
     return await gatherCourseFirstContext({
       course: { name: req.courseName, courseUrl: req.courseUrl },
       assignment: {
         title: req.assignmentTitle,
         url: req.pageUrl,
+        ...(accountMenuText ? { accountMenuText } : {}),
         ...(req.itemUrl && req.itemUrl !== req.pageUrl ? { altUrls: [req.itemUrl] } : {}),
         itemType: req.itemType,
         pageText: req.pageText,

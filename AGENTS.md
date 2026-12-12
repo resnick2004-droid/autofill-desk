@@ -114,6 +114,11 @@ synthetic regression case so no other platform with that pattern can hit it agai
   instance of a series, the syllabus, an outside board the page links to): the reading ladder is page
   text → the same page in a visible tab → a screenshot read by the vision engine → ask the student
   for the missing piece (e.g. the question). Never write from a guess of what was asked
+- Per-student splits (the instructor divides the class and writes who gets what: "Group 3: Ana, Ben…",
+  "Reading A – assigned to: …", a question written beside each student's name on a shared board): the
+  app finds the student's own part itself — the name the portal shows beside its sign-out control, the
+  list that names them, the sources carrying that list's label, the lines written to them by name —
+  puts it first, marks it, and sets other students' parts last (`portal/student-share.ts`)
 - Page chrome that names other tasks (a page's text can be mostly the course menu: "Reflection Paper",
   "Slides", a "Video Assignment" tool): the item's own title and the course's instructions for it
   decide what kind of task it is and what it names; the page's wider text decides only when they
@@ -165,6 +170,11 @@ improvements.
   fallback regression set; (3) every case has a delivery check, not only a source list; (4) the set
   spans courses and platforms (not mostly one course); (5) package size is measured against the free
   key's real limits, never assumed to fit.
+- **Course facts are found, not asked (owner, 2026-12-11).** Which group or board is the student's,
+  which question is theirs, whether a module takes video or written work, whether a title is the
+  instructor's slip: the course states these, so the app and the eval sheets work them out from the
+  course's own data. A fact the app cannot work out is a harness gap (bucket A) to fix generally, not
+  a question for the owner. Ask the owner only for decisions about what the product should do.
 - **Close the loop yourself.** Run the app, run the test, read the logs, fix, re-run. Don't make the
   owner relay errors. Use subagents/worktrees for independent work when it helps.
 - **Say what you're about to do on the owner's screen, then do it.** One line (what opens, what is

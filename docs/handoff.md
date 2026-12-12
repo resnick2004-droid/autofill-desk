@@ -266,7 +266,8 @@ Per milestone:
 1. ~~How to run the R0 check.~~ Done 2026-12-11.
 2. ~~Which second course and homework tasks go into the eval set.~~ Decided 2026-12-11: ECON 321 and
    ECON/WGSS 361 required, ECON 320 not the majority.
-3. **Sheets to confirm** — 4 sample sheets were given to the owner on 2026-12-11; waiting.
+3. **Sheets to confirm** — 4 sample sheets were given to the owner on 2026-12-11; the owner corrected
+   them (items 4, 5, 7) but has not said "confirmed", so `ownerConfirmed` stays unset.
 4. ~~An assignment whose instructions restrict AI use.~~ Decided 2026-12-11: such statements are not
    requirements and change nothing about what the app prepares (AGENTS.md principle 8).
 5. ~~Video reflections whose question is on an outside board.~~ Decided 2026-12-11: read the board
@@ -274,8 +275,10 @@ Per milestone:
    be read (AGENTS.md principle 8 and Generalization rule). R2 builds this ladder.
 6. The free key's real per-minute token limits (visible only in the provider's console) — the eval
    uses a cautious working budget until they are known.
-7. From the sheet drafts (ECON/WGSS 361), unanswered: which group's board is the owner's in modules
-   4 and 7 (the sheets cannot tell); module 10 lists five optional questions (answer one or all?);
-   whether module 7 really takes written replies in place of a recording (the case's title says so,
-   the portal's item title does not); two readings with no text; module 4's boards carry module 3's
-   topic in their titles.
+7. ~~From the sheet drafts (ECON/WGSS 361): which group's board, one or five questions, written or
+   video, readings without text, module 3's topic on module 4's boards.~~ Answered 2026-12-11, with a
+   rule: **these are not questions for the owner** (AGENTS.md "Course facts are found, not asked").
+   Every module takes video responses only (the "written reply" case was a capture mistake, now
+   `econ361-mod7-video-reflection`); the module 4 titles are the instructor's slip. The group, board
+   and question are now worked out by the app (`portal/student-share.ts`) and checked by the eval
+   (`studentOwn`). The readings without text stay a harness gap (scanned files, unsaved outside pages).

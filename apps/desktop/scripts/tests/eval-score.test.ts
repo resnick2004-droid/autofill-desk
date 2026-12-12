@@ -6,6 +6,7 @@
  * Gemini server (zero network/API use).
  */
 import assert from 'node:assert/strict'
+import { OWN_SHARE_MARK } from '../../electron/services/autofill/portal/student-share'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
@@ -449,6 +450,19 @@ export const suite: TestSuite = {
     const rubricNote = ctxOut.failures.find((f) => f.code === 'source-missing')!
     assert.equal(rubricNote.detail, 'rubric (not captured)')
     assert.ok(ctxOut.failures.every((f) => f.detail.length <= EVAL_MAX_LABEL))
+
+    // The student's own part of a split must be marked as theirs (portal/student-share.ts)
+    const ownSheet = { ...sheet, sources: sheet.sources.map((x, i) => (i === 1 ? { ...x, studentOwn: true, titlePattern: 'week 5' } : x)) }
+    assert.ok(new RegExp(ownSheet.sources[1].titlePattern!, 'i').test(LECTURE_TITLE), 'the pattern fits the lecture title')
+    const unmarked = scoreContext(ownSheet, wPkg)
+    assert.equal(unmarked.score.sourcesExpected, s.sourcesExpected + 1, 'one more expected item')
+    assert.equal(unmarked.score.sourcesPresent, s.sourcesPresent)
+    assert.ok(unmarked.failures.some((f) => f.code === 'share-unmarked' && f.detail === 'week5'))
+    const markedPrompt = wPrompt.split(LECTURE_TITLE).join(`${LECTURE_TITLE} ${OWN_SHARE_MARK}`)
+    assert.notEqual(markedPrompt, wPrompt)
+    const marked = scoreContext(ownSheet, pkgOf([navCall, call(2, markedPrompt)]))
+    assert.equal(marked.score.sourcesPresent, s.sourcesPresent + 1)
+    assert.ok(!marked.failures.some((f) => f.code === 'share-unmarked'))
 
     // minAnchors defaults: 5 anchors need 3
     const twoOfFive = { ...sheet, sources: [{ ...sheet.sources[1], anchors: [...sheet.sources[1].anchors.slice(0, 2), 'an anchor that is nowhere in it', 'another anchor that is not there', 'and a third one that is missing'] }] }

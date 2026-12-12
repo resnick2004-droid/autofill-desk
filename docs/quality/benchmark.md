@@ -182,6 +182,34 @@ it picked were scans with no text). This is the first item for the error-analysi
 
 The owner has not confirmed the sheets.
 
+### The student's own part of a split, 2026-12-11 (23 cases)
+
+Owner rule: course facts are found, not asked (decisions.md). Three ECON/WGSS 361 cases split the
+class (group lists, a reading "assigned to" a list of students) and write each student's question
+beside their name on a shared board. Before, the package held every group's board and never said
+which was the student's; in module 10 another student's 128,000-character reading filled the package
+and pushed the syllabus out.
+
+Change: `portal/student-share.ts` (general rules, no site named) plus one sheet field, `studentOwn`
+(the package must mark that source as the student's; a miss is `share-unmarked`). The sheets changed
+with the code, so this is not a pure before/after: three sources gained the `studentOwn` check, and
+the module 7 case was corrected to a video reflection (it had been saved as a written reply by
+mistake).
+
+| | Before | After |
+|---|---|---|
+| Whole set: mean recall · noise · delivery | 76% · 2% · 22/23 | **77%** · 2% · 22/23 |
+| ECON/WGSS 361 (8 cases) mean recall | 79% | **82%** |
+| Module 10 reflection: recall | 71% (syllabus and 3 requirements cut out) | **94%** (13/13 requirements) |
+| Module 4 and 7 reflections: the student's board marked | no (first run with the check: `share-unmarked` ×3) | yes, by list and by the line written to the student |
+| Largest single call | about 41,964 tokens | about 27,774 tokens |
+| `requirement-missing` cases | 7 | 6 |
+
+In all three cases the one source still missing is the student's assigned reading: a scanned file or
+an outside page that was never saved. A first attempt read the name from the page's visible text and
+found nothing (the account menu is hidden until opened); the name is now read from the container
+around the sign-out control, hidden parts included. Not yet confirmed on the live portal.
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).

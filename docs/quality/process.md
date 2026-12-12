@@ -48,7 +48,7 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
 - **Reading the report.** Failure codes are observations, not failure types: read the failing cases,
   then name the types (step 3). `not-captured`, `cassette-miss` and `snapshot-miss` (a request the saved course
   snapshot could not answer) are gaps in the saved data, not product failures. A file target is met
-  only by the right kind of file (a recording's talking-points sheet is not the paper). `over-budget` marks a call larger than the working per-call token budget.
+  only by the right kind of file (a recording's talking-points sheet is not the paper). `over-budget` marks a call larger than the working per-call token budget. `share-unmarked`: the course splits the class and the source that is this student's part (`studentOwn` in the sheet) was not marked as theirs in the package.
 - **Expected sheets** are drafted by an agent from the saved pages and the course snapshot, checked
   by rule (every anchor must be found in its source text) and confirmed by the owner in samples; the
   report counts unconfirmed items.
