@@ -3,6 +3,8 @@ import { homedir, tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
+import { courseReadSummary, ProgressPosition, ProgressThrottle, stepOfCourseRead, type StepDetail } from './progress-position'
+import type { CourseReadProgress } from './portal/course/course-source'
 import {
   detectProviderFromKey,
   generateStructuredJson,
@@ -86,6 +88,8 @@ import {
   type AutoFillPermissionKind,
   type AutoFillPermissions,
   type AutoFillProgressPayload,
+  type AutoFillProgressStep,
+  type AutoFillProgressWhere,
   type AutoFillResult,
   type AutoFillRunItem,
   type AutoFillRunRecord,
@@ -330,6 +334,14 @@ export class AutoFillController {
     completed: 0,
     total: 0
   }
+  /** Where a run or sweep is, for the student (progress-position.ts); attached to every progress update */
+  private readonly position = new ProgressPosition()
+  /** At most about four progress updates a second reach the windows; a step's last one always does */
+  private readonly progressOut = new ProgressThrottle({ intervalMs: 250 })
+  /** The work in progress when a rate-limit pause began, put back when the pause is over */
+  private beforePause: { where: AutoFillProgressWhere; emit: [AutoFillOverlayState['stage'], string, string, number, number] } | null = null
+  private pauseTimer: ReturnType<typeof setTimeout> | null = null
+  private lastWorkEmit: [AutoFillOverlayState['stage'], string, string, number, number] | null = null
   private lastDeliverable: QuickDeliverableRecord | null = null
   private readonly voiceStore = new WritingVoiceStore()
   private readonly campusMemory = new CampusMemoryStore()
@@ -639,6 +651,7 @@ export class AutoFillController {
     const settings = this.store.getSettings()
     if (settings.operatingMode === 'stealth') return
     this.overlay.clearDismissed()
+    this.progressOut.flush()
     this.overlay.update({
       stage: 'error',
       title,
@@ -789,7 +802,7 @@ export class AutoFillController {
       onLog: (lvl: 'info' | 'warn', msg: string) => this.log(lvl, msg),
       onRateLimitWait: (sec: number) => {
         this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-        this.emitOverlay('retrying', `${progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 1, true)
+        this.emitPause(sec, `${progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 1, true)
       }
     }
   }
@@ -971,7 +984,8 @@ export class AutoFillController {
                 )
             }
           : {}),
-        onLog: (lvl, msg) => this.log(lvl, msg)
+        onLog: (lvl, msg) => this.log(lvl, msg),
+        onProgress: (where) => this.onCourseRead(where)
       }
     ).catch((err: unknown) => {
       this.log('warn', `[Course] course-first lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)})`)
@@ -1024,6 +1038,11 @@ export class AutoFillController {
       }
       if (cf.block) return { block: cf.block, sources: cf.sources, fetchedCount: cf.fetchedCount, courseInstructions: cf.instructionsText }
       this.log('info', '[Course] The course tree had nothing for this task — using the older lookup.')
+    }
+    if (this.run && this.position.active) {
+      const now = this.position.current()
+      const label = now?.taskIndex && now.taskTotal ? `Task ${now.taskIndex}/${now.taskTotal} · ` : ''
+      this.emitOverlay('reading', `${label}Reading ${args.courseName || 'the course'}`, `Looking through the course for what “${args.assignmentTitle}” needs`, 0, 0, true, undefined, undefined, { step: 'reading-course' })
     }
     return gatherReactiveCourseContext(args)
   }
@@ -2389,8 +2408,7 @@ export class AutoFillController {
         signal: ac.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay(
-            'retrying',
+          this.emitPause(sec,
             `Resuming in ${formatWaitDuration(sec)}…`,
             this.aiPauseReason(),
             0,
@@ -3102,7 +3120,7 @@ export class AutoFillController {
           signal: params.signal,
           onRateLimitWait: (sec) => {
             this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+            this.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
           }
         })
         for (const item of openPlan.items) {
@@ -3231,7 +3249,7 @@ export class AutoFillController {
         signal: params.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -3321,7 +3339,7 @@ export class AutoFillController {
         signal: params.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay('retrying', `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -3461,7 +3479,7 @@ export class AutoFillController {
       signal: params.signal,
       onRateLimitWait: (sec) => {
         this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-        this.emitOverlay('retrying', `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+        this.emitPause(sec, `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
       }
     })
 
@@ -3694,7 +3712,7 @@ export class AutoFillController {
       signal: params.signal,
       onRateLimitWait: (sec) => {
         this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-        this.emitOverlay('retrying', `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+        this.emitPause(sec, `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
       }
     })
 
@@ -3905,7 +3923,7 @@ export class AutoFillController {
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay('retrying', `Finding classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `Finding classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -4021,7 +4039,7 @@ export class AutoFillController {
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay('retrying', `Map My Classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `Map My Classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -4425,7 +4443,11 @@ export class AutoFillController {
     try {
       this.setStatus('capturing')
       this.emitHud('Daily Sweep…', 'working')
-      this.emitOverlay('reading', 'Daily Sweep · Reading dashboard', 'Checking your portal & mapped classes', 0, 1, true)
+      this.position.startSweep()
+      this.emitOverlay('reading', 'Daily Sweep · Reading your portal’s home page', 'Finding what is due in your classes', 0, 1, true, undefined, undefined, {
+        step: 'finding-work',
+        item: 'Your portal’s home page'
+      })
 
       const savedHomeUrl = settings.portalHomeUrl
       // App-browser mode: start from the app's own tab on the portal (or a new one, not shown)
@@ -4504,7 +4526,7 @@ export class AutoFillController {
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay('retrying', `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -4563,11 +4585,14 @@ export class AutoFillController {
         this.emitHud(`Sweep ${i + 2}/${totalSteps}`, 'working')
         this.emitOverlay(
           'reading',
-          `Daily Sweep (${i + 2}/${totalSteps})`,
-          `Checking ${dest.label}…`,
+          `Daily Sweep · ${i + 2} of ${totalSteps}`,
+          dest.courseName ? `Finding what is due in ${dest.courseName}` : `Checking ${dest.label}…`,
           i + 1,
           totalSteps,
-          true
+          true,
+          undefined,
+          undefined,
+          { step: 'finding-work', item: dest.label, itemIndex: i + 2, itemTotal: totalSteps, ...(dest.courseName ? { course: dest.courseName } : {}) }
         )
 
         let subPlan: PortalMissionPlan | null = null
@@ -4679,7 +4704,7 @@ export class AutoFillController {
             signal: run.signal,
             onRateLimitWait: (sec) => {
               this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-              this.emitOverlay('retrying', `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
+              this.emitPause(sec, `Daily Sweep · resuming in ${formatWaitDuration(sec)}`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
             }
           })
         }
@@ -4753,6 +4778,7 @@ export class AutoFillController {
       this.fail(errMsg, shortHudError(error))
       return { ok: false, mission: this.mission, error: errMsg }
     } finally {
+      this.endPosition()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
@@ -4812,8 +4838,7 @@ export class AutoFillController {
           signal: params.signal,
           onRateLimitWait: (sec) => {
             this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitOverlay(
-              'retrying',
+            this.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               'Paused cleanly during universal portal discovery',
               0,
@@ -4842,7 +4867,10 @@ export class AutoFillController {
         'Finding exact assignment titles, due dates & announcements…',
         i,
         maxHops,
-        true
+        true,
+        undefined,
+        undefined,
+        { step: 'finding-work', item: t.label, itemIndex: i + 1, itemTotal: maxHops }
       )
 
       let reachedUrl = ''
@@ -4883,8 +4911,7 @@ export class AutoFillController {
         signal: params.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay(
-            'retrying',
+          this.emitPause(sec,
             `Paused · resuming in ${formatWaitDuration(sec)}`,
             `Paused cleanly while reading ${t.label}`,
             i,
@@ -5015,8 +5042,7 @@ export class AutoFillController {
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay(
-            'retrying',
+          this.emitPause(sec,
             `Paused · resuming in ${formatWaitDuration(sec)}`,
             'Paused cleanly on portal scan — will continue automatically',
             0,
@@ -5200,8 +5226,7 @@ export class AutoFillController {
           signal: run.signal,
           onRateLimitWait: (sec) => {
             this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitOverlay(
-              'retrying',
+            this.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               `Paused cleanly on ${src.name} — will continue automatically`,
               i,
@@ -5452,13 +5477,17 @@ export class AutoFillController {
           this.flightRecorder.record('mode_downgraded', { title: item.title, asked: item.completionMode, mode: runMode.mode })
         }
         this.emitHud(runMode.downgraded ? `Task ${tIdx + 1}/${totalTasks} · Submitting is off in test builds` : `Task ${tIdx + 1}/${totalTasks}`, 'working')
+        this.position.startTask({ course: item.course, task: item.title, taskIndex: tIdx + 1, taskTotal: totalTasks })
         this.emitOverlay(
           'reading',
           `Task ${tIdx + 1}/${totalTasks} · ${item.course}`,
           `Opening ${item.title}…`,
           completedTasks,
           totalTasks,
-          true
+          true,
+          undefined,
+          undefined,
+          { step: 'reading-assignment' }
         )
 
         const taskStarted = Date.now()
@@ -5747,8 +5776,7 @@ export class AutoFillController {
                 item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
                 this.broadcastMission()
                 this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                this.emitOverlay(
-                  'retrying',
+                this.emitPause(sec,
                   `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                   `Paused cleanly on ${item.title}`,
                   taskFilled,
@@ -5927,7 +5955,10 @@ export class AutoFillController {
                     `Proctored exam untouched — building study guide & formulas for ${item.title}…`,
                     0,
                     1,
-                    true
+                    true,
+                    undefined,
+                    undefined,
+                    { step: 'reading-assignment' }
                   )
                 } else {
                   item.workLane = 'copilot-prep'
@@ -5949,7 +5980,10 @@ export class AutoFillController {
                     `Generating ready-to-use files for ${item.title} (Comments box untouched)…`,
                     0,
                     1,
-                    true
+                    true,
+                    undefined,
+                    undefined,
+                    { step: 'reading-assignment' }
                   )
                 }
                 // Reactive Pull-on-Demand Grounding: inspect assignment & pull only referenced rubrics/readings/slides
@@ -6001,6 +6035,17 @@ export class AutoFillController {
                   skip: isStudyGuide
                 })
 
+                this.emitOverlay(
+                  'solving',
+                  `Task ${tIdx + 1}/${totalTasks} · Writing`,
+                  `Writing ${item.title}${writing.sources.length > 0 ? ` from ${writing.sources.length} course source${writing.sources.length === 1 ? '' : 's'}` : ''}`,
+                  0,
+                  1,
+                  true,
+                  undefined,
+                  undefined,
+                  { step: 'writing' }
+                )
                 const firstDraft = await generateDeliverableFromPage({
                   apiKey,
                   backupApiKey: this.getBackupKey(),
@@ -6019,8 +6064,7 @@ export class AutoFillController {
                   baseDir: this.evalOverrides?.outDir, // eval seam (docs/quality/process.md §0)
                   onRateLimitWait: (sec) => {
                     this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                    this.emitOverlay(
-                      'retrying',
+                    this.emitPause(sec,
                       `Task ${tIdx + 1}/${totalTasks} · resuming in ${formatWaitDuration(sec)}`,
                       this.aiPauseReason(),
                       0,
@@ -6032,6 +6076,17 @@ export class AutoFillController {
                 if (grounding.sources.length > 0) {
                   firstDraft.groundedSources = grounding.sources
                 }
+                this.emitOverlay(
+                  'solving',
+                  `Task ${tIdx + 1}/${totalTasks} · Checking`,
+                  `Checking the draft of ${item.title} against what the instructions ask for`,
+                  0,
+                  1,
+                  true,
+                  undefined,
+                  undefined,
+                  { step: 'checking' }
+                )
                 const { built, coverage } = await this.checkAndRepairCoverage({
                   built: firstDraft,
                   plan: specPlan,
@@ -6388,6 +6443,17 @@ export class AutoFillController {
                     })
                   : ''
                 // ── end writing style ──
+                this.emitOverlay(
+                  'solving',
+                  `Task ${tIdx + 1}/${totalTasks} · Writing answers`,
+                  `${item.title}${stepLabel ? ` · ${stepLabel}` : ''}: ${fieldsToSolve.length} item${fieldsToSolve.length === 1 ? '' : 's'}`,
+                  taskFilled,
+                  taskTotal,
+                  true,
+                  undefined,
+                  undefined,
+                  { step: 'writing' }
+                )
                 let hitRateLimit = false
                 const batchSolved = await solveDomSnapshot({
                   apiKey,
@@ -6416,8 +6482,7 @@ export class AutoFillController {
                     item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
                     this.broadcastMission()
                     this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                    this.emitOverlay(
-                      'retrying',
+                    this.emitPause(sec,
                       `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                       `Paused cleanly on ${item.title} — no progress lost`,
                       taskFilled,
@@ -6532,7 +6597,10 @@ export class AutoFillController {
                   ans.label || item.title,
                   taskFilled,
                   taskTotal,
-                  true
+                  true,
+                  undefined,
+                  undefined,
+                  { step: 'filling', ...(ans.label ? { item: ans.label } : {}), ...(taskTotal > 0 ? { itemIndex: Math.min(taskFilled + 1, taskTotal), itemTotal: taskTotal } : {}) }
                 )
                 const res = await applyBrowserDomAnswerAnimated(activeTab, ans, taskSignal, visual)
                 this.flightRecorder.record('field_fill', {
@@ -6709,8 +6777,7 @@ export class AutoFillController {
                   item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
                   this.broadcastMission()
                   this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                  this.emitOverlay(
-                    'retrying',
+                  this.emitPause(sec,
                     `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                     `Paused cleanly on ${item.title}`,
                     taskFilled,
@@ -6997,6 +7064,7 @@ export class AutoFillController {
         if (!isEvalMode()) this.window.show() // eval seam (docs/quality/process.md §0): no window
       }
     } finally {
+      this.endPosition()
       this.currentTaskAbort = null
       this.missionPaused = false
       this.unregisterAbortKey()
@@ -7608,8 +7676,7 @@ export class AutoFillController {
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay(
-            'retrying',
+          this.emitPause(sec,
             `Resuming in ${formatWaitDuration(sec)}…`,
             this.aiPauseReason(),
             0,
@@ -7876,8 +7943,7 @@ export class AutoFillController {
           },
           onRateLimitWait: (sec) => {
             this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitOverlay(
-              'retrying',
+            this.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               'Paused cleanly on current question — progress preserved',
               totalFilled,
@@ -8026,8 +8092,7 @@ export class AutoFillController {
           )
           await waitWithCountdown(waitMs, params.signal, (sec) => {
             this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitOverlay(
-              'retrying',
+            this.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               `Paused cleanly on section ${pass} — will continue automatically`,
               0,
@@ -8203,6 +8268,13 @@ export class AutoFillController {
     this.window.send(AUTOFILL_CHANNELS.HISTORY, [...this.history])
   }
 
+  /**
+   * The one place progress leaves the main process: to the desk window (`AUTOFILL_CHANNELS.PROGRESS`)
+   * and to the status bar. While a run or sweep is on, the update carries where it is (`where`):
+   * `step` names the step (else the stage stands for it) and the detail fields what is known about
+   * it. Throttled to about four updates a second; the last update of a step always arrives, and an
+   * update that ends the run (not `running`) goes at once.
+   */
   private emitOverlay(
     stage: AutoFillOverlayState['stage'],
     title: string,
@@ -8211,35 +8283,103 @@ export class AutoFillController {
     total: number,
     running: boolean,
     autoHideMs?: number,
-    action?: { label: string; path: string }
+    action?: { label: string; path: string },
+    where?: { step?: AutoFillProgressStep } & StepDetail
   ): void {
+    if (running && this.position.active) {
+      const step = where?.step ?? this.position.stepForStage(stage)
+      if (step) {
+        const { step: _named, ...known } = where ?? {}
+        // Same step and nothing new said about it: what is known (document 3 of 12) stays
+        if (where || step !== this.position.stepNow) this.position.step(step, known)
+      }
+      if (stage !== 'retrying' && step !== 'waiting') {
+        this.lastWorkEmit = [stage, title, detail, completed, total]
+        this.endPause()
+      }
+    }
+    const whereNow = running ? this.position.current() : undefined
     this.progress = {
       active: running,
       stage,
       title,
       detail,
       completed,
-      total
+      total,
+      ...(whereNow ? { where: whereNow } : {})
     }
-    this.window.send(AUTOFILL_CHANNELS.PROGRESS, { ...this.progress })
-
+    const payload = { ...this.progress }
     const settings = this.store.getSettings()
-    if (settings.operatingMode === 'stealth') return
-    this.overlay.update(
-      {
-        stage,
-        title,
-        detail,
-        completed,
-        total,
-        accent: settings.accent,
-        theme: settings.theme,
-        running,
-        actionLabel: action?.label,
-        actionPath: action?.path
+    const overlayState =
+      settings.operatingMode === 'stealth'
+        ? null
+        : {
+            stage,
+            title,
+            detail,
+            completed,
+            total,
+            accent: settings.accent,
+            theme: settings.theme,
+            running,
+            actionLabel: action?.label,
+            actionPath: action?.path,
+            ...(whereNow ? { where: whereNow } : {})
+          }
+    this.progressOut.push(
+      `${running}|${stage}|${whereNow?.step ?? ''}|${whereNow?.taskIndex ?? ''}`,
+      () => {
+        this.window.send(AUTOFILL_CHANNELS.PROGRESS, payload)
+        if (overlayState) this.overlay.update(overlayState, autoHideMs)
       },
-      autoHideMs
+      !running
     )
+  }
+
+  /**
+   * A rate-limit pause of `sec` seconds: the step is `waiting` (slow because of the rate limit) and,
+   * when the pause is over, the work it interrupted is shown again (the same step, its start time).
+   */
+  private emitPause(sec: number, title: string, detail: string, completed: number, total: number, running: boolean): void {
+    if (this.position.active && this.position.stepNow !== 'waiting') {
+      const at = this.position.current()
+      this.beforePause = at && this.lastWorkEmit ? { where: at, emit: this.lastWorkEmit } : null
+    }
+    this.emitOverlay('retrying', title, detail, completed, total, running, undefined, undefined, { step: 'waiting', slowBecause: 'rate-limit' })
+    if (this.pauseTimer) clearTimeout(this.pauseTimer)
+    this.pauseTimer = setTimeout(() => {
+      this.pauseTimer = null
+      const back = this.beforePause
+      this.beforePause = null
+      if (!back || !this.position.active || this.position.stepNow !== 'waiting') return
+      this.position.restore(back.where)
+      const [stage, t, d, c, n] = back.emit
+      this.emitOverlay(stage, t, d, c, n, true)
+    }, Math.max(1, sec) * 1000 + 250)
+    this.pauseTimer.unref?.()
+  }
+
+  private endPause(): void {
+    if (this.pauseTimer) clearTimeout(this.pauseTimer)
+    this.pauseTimer = null
+    this.beforePause = null
+  }
+
+  /** The run or sweep is over: no position on later updates. */
+  private endPosition(): void {
+    this.endPause()
+    this.lastWorkEmit = null
+    this.position.clear()
+  }
+
+  /** A course-first read's position (course tree, document N of M, scanned page N of M) on the progress line. */
+  private onCourseRead(p: CourseReadProgress): void {
+    if (!this.run || !this.position.active) return
+    const now = this.position.current()
+    const { step, detail } = stepOfCourseRead(p)
+    const label = now?.taskIndex && now.taskTotal ? `Task ${now.taskIndex}/${now.taskTotal}` : ''
+    const text = courseReadSummary(p, now?.course || '', label)
+    this.emitOverlay('reading', text.title, text.detail, p.kind === 'pages' ? p.page : 0, p.kind === 'pages' ? p.pageTotal : 0, true, undefined, undefined, { step, ...detail })
   }
 
   private clearHudTimer(): void {
@@ -8277,7 +8417,8 @@ export class AutoFillController {
         completed: 0,
         total: 0
       }
-      this.window.send(AUTOFILL_CHANNELS.PROGRESS, { ...this.progress })
+      const idle = { ...this.progress }
+      this.progressOut.push(`false|${idle.stage}||`, () => this.window.send(AUTOFILL_CHANNELS.PROGRESS, idle), true)
     }
     const payload: AutoFillStatusPayload = { status, running: this.run !== null }
     this.window.send(AUTOFILL_CHANNELS.STATUS, payload)

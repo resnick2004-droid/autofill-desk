@@ -229,7 +229,8 @@ export class AssignmentOverlayManager {
           running: false,
           actionLabel: undefined,
           actionPath: undefined,
-          signInAction: undefined
+          signInAction: undefined,
+          where: undefined
         }
         this.sendState()
       }, revertToIdleAfterMs)
