@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type React from 'react'
 import type { PortalMissionItem } from '@copilot/shared'
-import { copyAllText, heldBackLine, leftForYou, madeFilesOf, madeFolderOf, sourcesLine, whatWasDone, writtenTextsOf } from '../task-view-model'
+import { copyAllText, heldBackLine, leftForYou, madeFilesOf, madeFolderOf, resultCheckLinesOf, resultNoteOf, sourcesLine, whatWasDone, writtenTextsOf } from '../task-view-model'
 
 /** A task has a result block once it has run to an end, or when it made files */
 export function hasTaskResult(item: PortalMissionItem): boolean {
@@ -60,6 +60,8 @@ export function TaskResult({
   const files = madeFilesOf(item)
   const folder = madeFolderOf(item)
   const written = writtenTextsOf(item)
+  const note = resultNoteOf(item)
+  const checks = resultCheckLinesOf(item)
   const r = item.result
 
   if (!open) {
@@ -127,7 +129,12 @@ export function TaskResult({
           </button>
         )}
       </div>
-      {item.note && <div className="task-result-note">{item.note}</div>}
+      {checks.map((line, i) => (
+        <div key={`check:${i}`} className="task-result-line">
+          {line}
+        </div>
+      ))}
+      {note && <div className="task-result-note">{note}</div>}
       {extra}
       {!defaultOpen && (
         <button type="button" className="af-link-btn af-link--muted task-result-hide" aria-expanded onClick={() => setOpen(false)}>

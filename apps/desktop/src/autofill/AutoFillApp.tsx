@@ -34,7 +34,7 @@ import { StealthTab } from './tabs/StealthTab'
 import { VoiceTab } from './tabs/VoiceTab'
 import { SettingsTab } from './tabs/SettingsTab'
 import { TodayTab } from './tabs/TodayTab'
-import { isItemDone } from './today-model'
+import { toDoCountsOf } from './today-model'
 import { FirstRunSetup, useFirstRunGate } from './setup/FirstRunSetup'
 
 const NAV: Array<{ id: NavTab; label: string }> = [
@@ -450,7 +450,8 @@ export default function AutoFillApp(): React.JSX.Element {
     status === 'thinking' ||
     status === 'typing' ||
     status === 'scrolling'
-  const openTaskCount = (mission?.items ?? []).filter((i) => i.bucket === 'task' && !isItemDone(i)).length
+  // The same "to do" as Today's header, tab and footer (today-model.ts toDoCountsOf)
+  const openTaskCount = toDoCountsOf(mission?.items ?? []).toDo
 
   const renderKeybindRow = (row: KeybindMeta): React.JSX.Element => {
     const isRec = recordingAction === row.id
@@ -540,7 +541,7 @@ export default function AutoFillApp(): React.JSX.Element {
               </span>
               <span>{item.label}</span>
               {item.id === 'today' && openTaskCount > 0 && (
-                <span className="dash-badge" aria-label={`${openTaskCount} open tasks`}>
+                <span className="dash-badge" aria-label={`${openTaskCount} to do`}>
                   {openTaskCount}
                 </span>
               )}

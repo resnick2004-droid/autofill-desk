@@ -19,6 +19,8 @@ import {
   type PortalCompletionMode,
   type PortalDeliverableSummary,
   type PortalMissionItem,
+  studentStepSentences,
+  type PortalTaskCoverage,
   type PortalTaskResult,
   type PortalTaskWrittenText
 } from '@copilot/shared'
@@ -82,6 +84,26 @@ export interface TaskOutcomeFacts {
    * writer gave it and the field's kind (a rich-text box shows the text without markup marks).
    */
   written?: Array<{ label: string; value: string; kind?: string }>
+  /** The check of what was made against the instructions' requirement list (deliverable or post) */
+  coverage?: PortalTaskCoverage | null
+  /** A written post's other check findings, one sentence each (`PortalTaskResult.checkNotes`) */
+  checkNotes?: string[]
+}
+
+/** Most missing requirements kept with a result, and the most characters of each. */
+const COVERAGE_MISSING_MAX = 12
+const COVERAGE_MISSING_CHARS = 240
+
+/** The coverage summary as the record keeps it: whole counts, a bounded list of what is missing. */
+export function boundCoverage(c: PortalTaskCoverage | null | undefined): PortalTaskCoverage | null {
+  if (!c || !(c.total > 0)) return null
+  const covered = Math.max(0, Math.min(c.total, Math.round(c.covered)))
+  const missing = (c.missing ?? [])
+    .map((m) => String(m || '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(0, COVERAGE_MISSING_MAX)
+    .map((m) => (m.length > COVERAGE_MISSING_CHARS ? `${m.slice(0, COVERAGE_MISSING_CHARS - 1)}…` : m))
+  return { covered, total: Math.round(c.total), missing }
 }
 
 /** Most characters of written text kept with one task's result (`PortalTaskResult.written`). */
@@ -136,11 +158,19 @@ export function deliverableIsPresented(d: Pick<PortalDeliverableSummary, 'kind' 
   return kinds.has('pptx') && kinds.has('script')
 }
 
-/** The status note of a finished deliverable: what was made and what the student does with it. */
-export function deliverableReadyNote(d: Pick<PortalDeliverableSummary, 'kind' | 'files'>, opts: { todoChecklist: boolean }): string {
+/**
+ * The status note of a finished deliverable: what was made and what the student does with it,
+ * then any step a stated format leaves to them (a file type the app cannot build), in words built
+ * from the step's structure.
+ */
+export function deliverableReadyNote(
+  d: Pick<PortalDeliverableSummary, 'kind' | 'files' | 'studentSteps'>,
+  opts: { todoChecklist: boolean }
+): string {
   const labels = d.files.map((f) => f.label).join(' + ')
   const step = d.kind === 'video-script' ? ', record the video,' : deliverableIsPresented(d) ? ', give or record the presentation,' : ''
-  return `Prepared ${labels || 'deliverable'} — review${step} & upload manually (${opts.todoChecklist ? 'to-do list checkboxes untouched' : 'Comments box untouched'}).`
+  const head = `Prepared ${labels || 'deliverable'} — review${step} & upload manually (${opts.todoChecklist ? 'to-do list checkboxes untouched' : 'Comments box untouched'}).`
+  return [head, ...studentStepSentences(d.studentSteps)].join(' ')
 }
 
 export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts, now: number): PortalTaskResult {
@@ -160,6 +190,9 @@ export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts
   // task starts, so what it holds now is this run's)
   const made = item.deliverable && item.deliverable.files.length > 0 ? item.deliverable : null
   const written = facts.written?.length ? boundWrittenTexts(facts.written) : null
+  const coverage = boundCoverage(facts.coverage)
+  const steps = made?.studentSteps?.length ? made.studentSteps.map((st) => ({ ...st })) : null
+  const checkNotes = (facts.checkNotes ?? []).map((n) => String(n || '').trim()).filter(Boolean).slice(0, 6)
   return {
     ranAs: facts.ranAs,
     ...(facts.heldBack ? { heldBack: true } : {}),
@@ -171,6 +204,9 @@ export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts
     ...(draftStart ? { draftStart } : {}),
     ...(made ? { files: made.files.map((f) => ({ ...f })), folderPath: made.folderPath, fileKind: made.kind } : {}),
     ...(written && written.written.length > 0 ? { written: written.written, ...(written.cut ? { writtenCut: true } : {}) } : {}),
+    ...(coverage ? { coverage } : {}),
+    ...(steps ? { studentSteps: steps } : {}),
+    ...(checkNotes.length > 0 ? { checkNotes } : {}),
     finishedAt: now
   }
 }

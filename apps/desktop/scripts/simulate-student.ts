@@ -495,7 +495,20 @@ async function run(): Promise<void> {
       await selectOnlyAndSetMode(quizRe, 'prepare-only')
       const footB = await footerSentence()
       if (!/Nothing will be submitted$/.test(footB)) issues.push(`Prepare Only footer: "${footB}"`)
-      if (!/1 finished/.test(footB)) issues.push(`The footer does not count the finished quiz apart: "${footB}"`)
+      // One meaning of "to do" everywhere: the header, the To do tab and the sidebar badge say the same number
+      const counts = await uiEval<{ header: string; tab: string; badge: string }>(`(() => {
+        const tab = Array.from(document.querySelectorAll('.seg-btn')).find((b) => (b.firstChild?.textContent || '').trim() === 'To do');
+        return {
+          header: (document.querySelector('.today-summary')?.textContent || '').trim(),
+          tab: (tab?.querySelector('.seg-count')?.textContent || '').trim(),
+          badge: (document.querySelector('.dash-badge')?.textContent || '').trim()
+        };
+      })()`)
+      const headN = /^(\d+) to do/.exec(counts.header)?.[1] ?? ''
+      if (!counts.tab || counts.tab !== counts.badge || counts.tab !== headN) {
+        issues.push(`To do counts disagree: header "${counts.header}", tab ${counts.tab}, badge ${counts.badge}`)
+      }
+      if (!/1 waiting for you/.test(footB)) issues.push(`The footer does not count the finished quiz apart: "${footB}"`)
       if (await clickStart()) issues.push('Start offered to redo a finished task')
       if (!quizA || !(await clickRedo(quizA.title))) issues.push('No "Do it again" on the finished quiz')
       const stB = await waitForIdle(30_000)

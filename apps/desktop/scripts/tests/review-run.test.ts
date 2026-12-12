@@ -16,10 +16,11 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { isTaskFinished, type PortalMissionItem } from '@copilot/shared'
+import { isTaskFinished, studentStepSentence, type DeliverableStudentStep, type PortalMissionItem } from '@copilot/shared'
 import { deliverablesRoot, DELIVERABLES_DIR_ENV } from '../../electron/services/autofill/portal/deliver/deliverables-root'
 import { deliverableFolderName, writeDeliverableFiles, type DeliverableBlueprint } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import {
+  boundCoverage,
   boundWrittenTexts,
   buildTaskResult,
   deliverableIsPresented,
@@ -29,8 +30,29 @@ import {
 } from '../../electron/services/autofill/portal/mission/task-outcome'
 import { saveWritingDraft } from '../../electron/services/autofill/portal/writing/open-writing'
 import { buildTaskScorecard, type TaskRunEvidence } from '../../electron/services/autofill/quality/scorecard'
-import { copyAllText, leftForYou, madeFilesOf, madeFolderOf, whatWasDone, writtenTextsOf } from '../../src/autofill/task-view-model'
-import { importanceChipOf, startButtonOf, startCountWords, tasksToStart, typeChipOf, workKindOf } from '../../src/autofill/today-model'
+import {
+  copyAllText,
+  coverageLineOf,
+  fileStepLinesOf,
+  leftForYou,
+  madeFilesOf,
+  madeFolderOf,
+  resultCheckLinesOf,
+  resultNoteOf,
+  whatWasDone,
+  writtenTextsOf
+} from '../../src/autofill/task-view-model'
+import {
+  importanceChipOf,
+  lastRunWords,
+  startButtonOf,
+  startCountWords,
+  tasksToStart,
+  toDoCountsOf,
+  toDoWords,
+  typeChipOf,
+  workKindOf
+} from '../../src/autofill/today-model'
 import type { TestSuite } from './suites'
 
 function item(p: Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id'>): PortalMissionItem {
@@ -234,8 +256,118 @@ function startCases(): void {
   assert.deepEqual(startButtonOf(0, 0), { label: 'Nothing left to start', primary: false, disabled: true })
   assert.deepEqual(startButtonOf(2, 3), { label: 'Start 2 tasks', primary: true, disabled: false })
   assert.equal(startButtonOf(0, 1).disabled, true)
-  assert.equal(startCountWords(0, 0, 2), '2 finished, waiting for you')
-  assert.equal(startCountWords(1, 3, 2), '1 of 3 checked · 2 finished, waiting for you')
+  assert.equal(startCountWords(0, 0, 2), '2 waiting for you')
+  assert.equal(startCountWords(1, 3, 2), '3 still to start, 1 checked · 2 waiting for you')
+}
+
+/**
+ * One meaning of "to do" (the tasks the student still has to act on) on every surface: the header,
+ * the To do tab, the sidebar badge, the footer and the line after a run use the same counts.
+ */
+function toDoCountCases(): void {
+  const done = { ranAs: 'fill-and-review' as const, filled: 2, total: 2, prepared: 0, submitted: false, sources: [], finishedAt: 1 }
+  // The live case: a run left two tasks ready for review, nothing else on the list
+  const afterRun = [item({ id: 'a', status: 'ready-review', result: done }), item({ id: 'b', status: 'ready-review', result: done }), item({ id: 'c', status: 'completed' })]
+  const c = toDoCountsOf(afterRun)
+  assert.deepEqual(c, { toDo: 2, waiting: 2, stillToStart: 0, ready: 2, needsYou: 0, failed: 0 }, 'a submitted task is not to do; two waiting ones are')
+  assert.equal(toDoWords(c), '2 to do, all waiting for you')
+  assert.equal(lastRunWords(c), '2 to do, all waiting for you — 2 ready for you to check', 'the after-run line says the same 2 as the tab and the badge')
+  assert.equal(startCountWords(0, c.stillToStart, c.waiting), '2 waiting for you')
+  // A mixed list: the parts add up to the to-do count
+  const mixed = [
+    ...afterRun,
+    item({ id: 'p', status: 'pending' }),
+    item({ id: 'e', status: 'error', result: { ...done, filled: 0 } }),
+    item({ id: 'f', status: 'flagged', result: { ...done, filled: 0, prepared: 3 } }),
+    item({ id: 'alert', bucket: 'alert' as PortalMissionItem['bucket'] })
+  ]
+  const m = toDoCountsOf(mixed)
+  assert.equal(m.toDo, 5)
+  assert.equal(m.waiting + m.stillToStart, m.toDo)
+  assert.equal(m.waiting, 3, 'ready for review and prepared into a file both wait for the student')
+  assert.equal(toDoWords(m), '5 to do: 3 waiting for you, 2 still to start')
+  assert.equal(lastRunWords(m), '5 to do: 3 waiting for you, 2 still to start — 2 ready for you to check · 1 needs you · 1 didn’t finish')
+  assert.equal(toDoWords(toDoCountsOf([])), 'Nothing to do')
+  assert.equal(lastRunWords(toDoCountsOf([item({ id: 'x' })])), '', 'a run that left nothing says nothing')
+}
+
+const PDF_STEP: DeliverableStudentStep = { kind: 'convert-file', fileLabel: 'Paper (.docx)', filePath: '/x/Paper.docx', from: 'docx', to: 'pdf', requirement: 'Submit your paper as a PDF' }
+
+/** A stated file type the app does not build: carried into the record, said from its structure. */
+function fileStepCases(): void {
+  assert.equal(studentStepSentence(PDF_STEP), 'The instructions ask for a PDF: save the Word file as PDF before you upload it.')
+  // Any from/to pair has words, and none comes from the requirement's own text
+  assert.equal(
+    studentStepSentence({ ...PDF_STEP, from: 'pptx', to: 'ppt', requirement: 'zzz unrelated words' }),
+    'The instructions ask for an older PowerPoint file (.ppt): save the PowerPoint file as PowerPoint 97–2004 (.ppt) before you upload it.'
+  )
+  assert.equal(
+    studentStepSentence({ ...PDF_STEP, to: 'google-docs' }),
+    'The instructions ask for a Google Doc: upload the Word file to Google Drive and open it in Google Docs before you share it.'
+  )
+  assert.equal(studentStepSentence({ ...PDF_STEP, to: 'pages' }), 'The instructions ask for a .pages file: save the Word file as .pages before you upload it.')
+  for (const to of ['pdf', 'doc', 'odt', 'rtf', 'txt', 'ppt', 'google-docs', 'google-slides', 'xyz']) {
+    for (const from of ['docx', 'pptx'] as const) {
+      const line = studentStepSentence({ ...PDF_STEP, from, to, requirement: 'REQUIREMENT TEXT' })
+      assert.ok(!line.includes('REQUIREMENT TEXT') && !line.includes('undefined') && line.endsWith('.'), line)
+    }
+  }
+
+  // The record carries the steps from the deliverable; the note and "Left for you" say them
+  const paperFiles = [{ label: 'Paper (.docx)', path: '/x/Paper.docx', kind: 'docx' as const }]
+  const deliverable = { kind: 'paper' as const, folderPath: '/x', files: paperFiles, humanSteps: [], studentSteps: [PDF_STEP, { ...PDF_STEP }] }
+  const it = item({ id: 'paper', workLane: 'copilot-prep', status: 'ready-review', deliverable })
+  const facts = { ranAs: 'fill-and-review' as const, heldBack: false, filled: 0, total: 0, prepared: 0, submitted: false, sources: [], draft: '' }
+  const r = buildTaskResult(it, facts, 5)
+  assert.deepEqual(r.studentSteps, [PDF_STEP, PDF_STEP])
+  const note = deliverableReadyNote(deliverable, { todoChecklist: false })
+  assert.ok(note.endsWith('The instructions ask for a PDF: save the Word file as PDF before you upload it.'), note)
+  assert.equal(note.split('ask for a PDF').length, 2, 'two files converted the same way are said once')
+  const withRecord = { ...it, result: r }
+  assert.deepEqual(fileStepLinesOf(withRecord), ['The instructions ask for a PDF: save the Word file as PDF before you upload it.'])
+  assert.equal(leftForYou(withRecord), 'Read the file, then upload it on the page. The instructions ask for a PDF: save the Word file as PDF before you upload it.')
+  // No steps in the record or the deliverable: nothing added
+  assert.equal(leftForYou({ ...withRecord, result: { ...r, studentSteps: undefined }, deliverable: { ...deliverable, studentSteps: undefined } }), 'Read the file, then upload it on the page.')
+}
+
+/** The result block says the coverage once, in its own line, and never repeats the note under it. */
+function coverageLineCases(): void {
+  const facts = { ranAs: 'fill-and-review' as const, heldBack: false, filled: 0, total: 0, prepared: 0, submitted: false, sources: [], draft: '' }
+  const deliverable = { kind: 'presentation' as const, folderPath: '/x', files: DECK_FILES, humanSteps: [] }
+  const note = `${deliverableReadyNote(deliverable, { todoChecklist: false })} Covers 17/17 requirements.`
+  const it = item({ id: 'deck', workLane: 'copilot-prep', status: 'ready-review', deliverable, note })
+  const all = { ...it, result: buildTaskResult(it, { ...facts, coverage: { covered: 17, total: 17, missing: [] } }, 1) }
+  assert.deepEqual(all.result?.coverage, { covered: 17, total: 17, missing: [] })
+  assert.equal(coverageLineOf(all), 'Covers 17 of 17 things the instructions ask for.')
+  assert.equal(resultNoteOf(all), null, 'a task with a record does not repeat its note in the block')
+  assert.deepEqual(resultCheckLinesOf(all), ['Covers 17 of 17 things the instructions ask for.'])
+  const gaps = buildTaskResult(it, { ...facts, coverage: { covered: 12, total: 17, missing: ['Cite two readings', 'Include a  timeline', 'Name the audience', 'A fourth', 'A fifth'] } }, 1)
+  assert.equal(
+    coverageLineOf({ ...it, result: gaps }),
+    'Covers 12 of 17 things the instructions ask for. Missing: Cite two readings; Include a timeline; Name the audience (+2 more).'
+  )
+  // No record: the note stays (rows from before the record, and the status bar); a stopped task keeps its why
+  assert.equal(resultNoteOf(it), note)
+  assert.equal(resultNoteOf({ ...all, status: 'flagged', note: 'The board did not load.' }), 'The board did not load.')
+  assert.deepEqual(resultCheckLinesOf({ ...all, status: 'flagged', note: 'The board did not load.' }), [], 'the note says it there: no second coverage line')
+  // No requirement list: no coverage line, nothing in the record
+  assert.equal(buildTaskResult(it, { ...facts, coverage: null }, 1).coverage, undefined)
+  assert.equal(boundCoverage({ covered: 0, total: 0, missing: [] }), null)
+  // Bounded: at most 12 missing items, each cut
+  const many = boundCoverage({ covered: 0, total: 40, missing: Array.from({ length: 40 }, (_, i) => `${'x'.repeat(400)} ${i}`) })
+  assert.equal(many?.missing.length, 12)
+  assert.ok(many!.missing.every((m) => m.length <= 240))
+  // A written post's other findings ride with the record and show in place of the note
+  const post = item({ id: 'post', status: 'ready-review', note: 'Wrote your post. Covers 3/4 of the prompt’s requirements. Generic — add a specific reading or lecture before posting.' })
+  const postResult = buildTaskResult(
+    post,
+    { ...facts, filled: 1, total: 1, draft: 'Body', coverage: { covered: 3, total: 4, missing: ['Reply to a classmate'] }, checkNotes: ['Generic — add a specific reading or lecture before posting.'] },
+    1
+  )
+  assert.deepEqual(resultCheckLinesOf({ ...post, result: postResult }), [
+    'Covers 3 of 4 things the instructions ask for. Missing: Reply to a classmate.',
+    'Generic — add a specific reading or lecture before posting.'
+  ])
 }
 
 function chipCases(): void {
@@ -274,6 +406,9 @@ export const suite: TestSuite = {
     folderCases()
     rootCases()
     startCases()
+    toDoCountCases()
+    fileStepCases()
+    coverageLineCases()
     chipCases()
     noteCases()
   }

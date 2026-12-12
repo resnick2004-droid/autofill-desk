@@ -27,6 +27,10 @@ import {
   relativeTime,
   startButtonOf,
   startCountWords,
+  lastRunWords,
+  toDoCountsOf,
+  toDoTasksOf,
+  toDoWords,
   statusOf,
   tasksToStart,
   typeChipOf,
@@ -335,7 +339,9 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   // ---------------------------------------------------------------- derived lists
 
   const allItems = mission?.items ?? []
-  const activeTasks = allItems.filter((i) => i.bucket === 'task' && !isItemDone(i))
+  // "To do": the tasks the student still has to act on, the same count on every surface (today-model.ts)
+  const activeTasks = toDoTasksOf(allItems)
+  const toDoCounts = toDoCountsOf(allItems)
   const activeAlerts = allItems.filter((i) => i.bucket !== 'task' && !isItemDone(i))
   const doneItems = allItems.filter(isItemDone)
   const nowDate = new Date(now)
@@ -376,8 +382,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   // What Start runs: checked tasks still to do; a finished one is redone only from its row (by name)
   const selectedRunnable = tasksToStart(activeTasks)
   const willSubmit = selectedRunnable.filter((i) => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable')
-  const finishedTasks = activeTasks.filter(isTaskFinished)
-  const stillToDo = activeTasks.length - finishedTasks.length
+  const stillToDo = toDoCounts.stillToStart
   const startButton = startButtonOf(selectedRunnable.length, stillToDo)
   const uncheckedTasks = activeTasks.filter((i) => !i.selected && !isTaskFinished(i))
   const setsToSubmit = (i: PortalMissionItem): boolean => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable'
@@ -421,10 +426,12 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const summary = (() => {
     if (checking && !mission) return 'Checking your school portal for work…'
     if (!mission) return connected ? 'Not checked yet' : 'Your school isn’t connected yet'
-    const parts: string[] = []
-    if (overdue > 0) parts.push(`${overdue} overdue`)
-    parts.push(dueWeek === 0 ? 'Nothing due this week' : `${dueWeek} ${dueWeek === 1 ? 'thing' : 'things'} due this week`)
-    if (activeTasks.length > dueWeek + overdue) parts.push(`${activeTasks.length - dueWeek - overdue} later`)
+    const parts: string[] = [toDoWords(toDoCounts)]
+    if (toDoCounts.toDo > 0) {
+      if (overdue > 0) parts.push(`${overdue} overdue`)
+      parts.push(dueWeek === 0 ? 'nothing due this week' : `${dueWeek} due this week`)
+      if (activeTasks.length > dueWeek + overdue) parts.push(`${activeTasks.length - dueWeek - overdue} later`)
+    }
     return `${parts.join(' · ')} · checked ${relativeTime(mission.scannedAt, now)}`
   })()
 
@@ -931,7 +938,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           <div className="run-bar">
             <div className="list-tools">
               <span className="run-bar-copy">
-                {startCountWords(selectedRunnable.length, stillToDo, finishedTasks.length)} · {sendSentence(willSubmit.length, state.submitOff)}
+                {startCountWords(selectedRunnable.length, stillToDo, toDoCounts.waiting)} · {sendSentence(willSubmit.length, state.submitOff)}
               </span>
               <button
                 type="button"
@@ -1462,21 +1469,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
 
   // The header's Check button is secondary: Start (or the empty state's one action) is the primary
   // After a run: what it left, in one line (the rows carry the detail)
-  const lastRun = (() => {
-    if (!mission || mission.status !== 'completed') return ''
-    const count = (s: PortalMissionItem['status']): number => activeTasks.filter((i) => i.status === s).length
-    const ready = count('ready-review')
-    const needs = count('flagged')
-    const failed = count('error')
-    if (ready + needs + failed === 0) return ''
-    return [
-      ready > 0 ? `${ready} ready for you to check` : '',
-      needs > 0 ? `${needs} need${needs === 1 ? 's' : ''} you` : '',
-      failed > 0 ? `${failed} didn’t finish` : ''
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  })()
+  const lastRun = !mission || mission.status !== 'completed' ? '' : lastRunWords(toDoCounts)
 
   // While the class picker is open its "Use these N classes" is the one main action
   const headerCheckVisible = !emptyCarriesCheck && !classCandidates

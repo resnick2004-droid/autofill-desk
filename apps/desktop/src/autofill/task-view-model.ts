@@ -1,5 +1,6 @@
 import {
   PORTAL_COMPLETION_MODES,
+  studentStepSentences,
   type AutoFillProgressStep,
   type PortalCompletionMode,
   type PortalMissionItem,
@@ -137,8 +138,23 @@ export function fileToolsApply(item: PortalMissionItem): boolean {
   return !(r && (r.prepared > 0 || isPostDraft(item)))
 }
 
-/** What is left for the student, in one sentence */
+/**
+ * The steps a stated format leaves to the student ("The instructions ask for a PDF: save the Word
+ * file as PDF before you upload it."), from the record's structured steps (the deliverable's, for a
+ * task with no record yet). Never from the requirement's text.
+ */
+export function fileStepLinesOf(item: PortalMissionItem): string[] {
+  return studentStepSentences(item.result?.studentSteps ?? item.deliverable?.studentSteps)
+}
+
+/** What is left for the student: one sentence, then any step a stated file type leaves to them */
 export function leftForYou(item: PortalMissionItem): string {
+  const base = leftForYouBase(item)
+  if (madeFilesOf(item).length === 0) return base
+  return [base, ...fileStepLinesOf(item)].join(' ')
+}
+
+function leftForYouBase(item: PortalMissionItem): string {
   const r = item.result
   const files = madeFilesOf(item)
   const kind = r?.fileKind ?? item.deliverable?.kind
@@ -169,6 +185,43 @@ export function leftForYou(item: PortalMissionItem): string {
   }
   if (item.status === 'flagged') return 'Open the page: the app left this one to you.'
   return 'Open the page and finish it yourself.'
+}
+
+/**
+ * The coverage check in one short line, from the record: "Covers 17 of 17 things the instructions
+ * ask for", and when some are missing, which (from the check's own list). Null with no check.
+ */
+export function coverageLineOf(item: PortalMissionItem): string | null {
+  const c = item.result?.coverage
+  if (!c || !(c.total > 0)) return null
+  const head = `Covers ${c.covered} of ${c.total} ${c.total === 1 ? 'thing' : 'things'} the instructions ask for`
+  const gap = c.total - c.covered
+  if (gap <= 0 || c.missing.length === 0) return `${head}.`
+  const shown = c.missing.slice(0, 3)
+  const more = Math.max(gap, c.missing.length) - shown.length
+  return `${head}. Missing: ${shown.join('; ')}${more > 0 ? ` (+${more} more)` : ''}.`
+}
+
+/**
+ * The task's status note inside its result block: shown only where the record does not already say
+ * it — a task with no record, or one that stopped short (flagged, failed), whose note says why. A
+ * task that ended with a record has its note's parts said above it (what was made, what is left,
+ * the coverage), so the note is not repeated; the status bar and rows without a record keep it.
+ */
+export function resultNoteOf(item: PortalMissionItem): string | null {
+  if (!item.note) return null
+  if (!item.result || item.status === 'flagged' || item.status === 'error') return item.note
+  return null
+}
+
+/** The lines the block shows in place of the note: the coverage line and a post's other check findings */
+export function resultCheckLinesOf(item: PortalMissionItem): string[] {
+  if (resultNoteOf(item) !== null) return []
+  const lines: string[] = []
+  const coverage = coverageLineOf(item)
+  if (coverage) lines.push(coverage)
+  for (const n of item.result?.checkNotes ?? []) if (n.trim()) lines.push(n.trim())
+  return lines
 }
 
 /** When the test-build floor held a task below the student's choice: what happened instead */

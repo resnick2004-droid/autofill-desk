@@ -381,6 +381,11 @@ export class AutoFillController {
   private missionTabTarget: BrowserTabTarget | null = null
   /** The tab the last task worked in (the dev harness reads it: `portal-tab`, `/browser/tab-fields`) */
   private lastTaskTab: BrowserTabTarget | null = null
+  /**
+   * What the checks after writing found for each running task (requirement coverage, a post's
+   * other findings), by item id: kept with the task's result when it ends (`buildTaskResult`).
+   */
+  private readonly taskChecks = new Map<string, Pick<TaskOutcomeFacts, 'coverage' | 'checkNotes'>>()
   /** Signed in to the school in the app's own browser (browser/app-browser-start.ts) */
   private schoolSignIn: SchoolSignInPayload = { state: 'not-set-up', checking: false }
   private schoolSignInCheck: Promise<SchoolSignInState> | null = null
@@ -1295,6 +1300,7 @@ export class AutoFillController {
     for (const l of res.log) this.log(l.level, l.text)
     if (res.coverage) this.flightRecorder.record('spec_coverage', { title: item.title, ...res.coverage })
     this.flightRecorder.record('writing_check', { title: item.title, ...res.event })
+    this.taskChecks.set(item.id, { coverage: res.coverage, checkNotes: res.checkNotes })
     if (item.deliverable) item.deliverable.humanSteps = [...res.humanSteps, ...item.deliverable.humanSteps]
     return res.notePhrase ? ` ${res.notePhrase}` : ''
   }
@@ -5788,6 +5794,7 @@ export class AutoFillController {
         let taskFailed = 0
         // What this task did, for its result block on Today (task-outcome.ts buildTaskResult)
         const outcome: Pick<TaskOutcomeFacts, 'prepared' | 'submitted' | 'sources' | 'draft' | 'written'> = { prepared: 0, submitted: false, sources: [], draft: '' }
+        this.taskChecks.delete(item.id)
 
         try {
           // 1) Resolve destination URL — if this task belongs to an external courseware platform
@@ -6405,6 +6412,7 @@ export class AutoFillController {
                 })
                 if (writing.missingStep) built.humanSteps = [writing.missingStep, ...built.humanSteps]
                 if (coverage) this.flightRecorder.record('spec_coverage', { title: item.title, ...coverage })
+                this.taskChecks.set(item.id, { coverage })
                 item.deliverable = built
                 this.logDeliverableIntegrity(built.folderPath)
                 item.status = 'ready-review'
@@ -7345,11 +7353,12 @@ export class AutoFillController {
           if (taskRanToAnEnd(item.status)) {
             item.result = buildTaskResult(
               item,
-              { ...outcome, ranAs: policy.mode, heldBack: runMode.downgraded, filled: taskFilled, total: taskTotal },
+              { ...outcome, ...this.taskChecks.get(item.id), ranAs: policy.mode, heldBack: runMode.downgraded, filled: taskFilled, total: taskTotal },
               Date.now()
             )
             this.broadcastMission()
           }
+          this.taskChecks.delete(item.id)
           // End-of-task scorecard (docs/quality/process.md §2): log, flight event, .scorecard.json
           reportTaskScorecard({
             item,

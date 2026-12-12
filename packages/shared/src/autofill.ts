@@ -317,7 +317,26 @@ export interface PortalTaskResult {
    */
   written?: PortalTaskWrittenText[]
   writtenCut?: boolean
+  /**
+   * The check of what was made against the instructions' requirement list: how many it covers and
+   * the requirements it misses, as the list words them. Absent when the instructions had no list.
+   */
+  coverage?: PortalTaskCoverage
+  /** Steps a stated format leaves to the student (`PortalDeliverableSummary.studentSteps`). */
+  studentSteps?: DeliverableStudentStep[]
+  /**
+   * What the check of a written post found besides coverage, one sentence each (a post that names
+   * no course source, a length off the asked one, steps the instructions leave to the student).
+   */
+  checkNotes?: string[]
   finishedAt: number
+}
+
+/** `PortalTaskResult.coverage`: covered of total requirements, and the missing ones (bounded). */
+export interface PortalTaskCoverage {
+  covered: number
+  total: number
+  missing: string[]
 }
 
 /** One writing field's text as the app wrote it into the page (`PortalTaskResult.written`). */
@@ -469,6 +488,43 @@ export interface DeliverableStudentStep {
   to: string
   /** The requirement line that asks for it, as the requirement list words it. */
   requirement?: string
+}
+
+/** How a file type is named to the student: what the instructions ask for, and the "save as" choice. */
+const STEP_FILE_TYPE_WORDS: Record<string, { noun: string; saveAs: string }> = {
+  pdf: { noun: 'a PDF', saveAs: 'PDF' },
+  doc: { noun: 'an older Word file (.doc)', saveAs: 'Word 97–2004 (.doc)' },
+  odt: { noun: 'an OpenDocument file (.odt)', saveAs: 'OpenDocument Text (.odt)' },
+  rtf: { noun: 'a Rich Text file (.rtf)', saveAs: 'Rich Text (.rtf)' },
+  txt: { noun: 'a plain text file (.txt)', saveAs: 'Plain Text (.txt)' },
+  ppt: { noun: 'an older PowerPoint file (.ppt)', saveAs: 'PowerPoint 97–2004 (.ppt)' }
+}
+const STEP_FROM_WORDS: Record<DeliverableStudentStep['from'], string> = { docx: 'the Word file', pptx: 'the PowerPoint file' }
+
+/**
+ * A step left to the student, in one plain sentence built from its structure (never from the
+ * requirement's own text): "The instructions ask for a PDF: save the Word file as PDF before you
+ * upload it." Any from/to pair has words; an unknown type is named by its file ending.
+ */
+export function studentStepSentence(step: DeliverableStudentStep): string {
+  const from = STEP_FROM_WORDS[step.from] ?? `the .${step.from} file`
+  const to = String(step.to || '').toLowerCase()
+  if (to === 'google-docs' || to === 'google-slides') {
+    const app = to === 'google-docs' ? 'Google Docs' : 'Google Slides'
+    return `The instructions ask for ${to === 'google-docs' ? 'a Google Doc' : 'Google Slides'}: upload ${from} to Google Drive and open it in ${app} before you share it.`
+  }
+  const words = STEP_FILE_TYPE_WORDS[to] ?? { noun: `a .${to} file`, saveAs: `.${to}` }
+  return `The instructions ask for ${words.noun}: save ${from} as ${words.saveAs} before you upload it.`
+}
+
+/** Each step's sentence once (two files converted the same way say it once). */
+export function studentStepSentences(steps: DeliverableStudentStep[] | undefined): string[] {
+  const out: string[] = []
+  for (const s of steps ?? []) {
+    const line = studentStepSentence(s)
+    if (!out.includes(line)) out.push(line)
+  }
+  return out
 }
 
 export interface DeliverableReferenceCounts {

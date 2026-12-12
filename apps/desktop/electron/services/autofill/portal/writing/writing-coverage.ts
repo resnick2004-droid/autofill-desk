@@ -601,6 +601,8 @@ export interface WritingCheckResult {
   studentSteps: string[]
   /** Appended to the item note. */
   notePhrase: string
+  /** The note's findings besides coverage, one sentence each (kept with the task's result). */
+  checkNotes: string[]
   /** Steps for a saved draft (coverage line + student steps). */
   humanSteps: string[]
   log: Array<{ level: 'info' | 'warn'; text: string }>
@@ -691,9 +693,11 @@ export async function checkWrittenPost(
         : `Covers ${coverage.covered}/${coverage.total} of the prompt's requirements — missing: ${clip(coverage.missing[0], 60)}${gap > 1 ? ` (+${gap - 1} more)` : ''}.`
     )
   }
-  if (specificity.measurable && !specificity.specific) phrases.push('Generic — add a specific reading or lecture before posting.')
-  if (lengthOk === false) phrases.push(`Length ${words} words (asked ${target?.label}).`)
-  if (studentSteps.length) phrases.push(`Still for you: ${studentSteps.join('; ')}.`)
+  const checkNotes: string[] = []
+  if (specificity.measurable && !specificity.specific) checkNotes.push('Generic — add a specific reading or lecture before posting.')
+  if (lengthOk === false) checkNotes.push(`Length ${words} words (asked ${target?.label}).`)
+  if (studentSteps.length) checkNotes.push(`Still for you: ${studentSteps.join('; ')}.`)
+  phrases.push(...checkNotes)
 
   const humanSteps: string[] = []
   if (coverage && coverage.total > 0) {
@@ -714,6 +718,7 @@ export async function checkWrittenPost(
     lengthOk,
     studentSteps,
     notePhrase: phrases.join(' '),
+    checkNotes,
     humanSteps,
     log,
     event: {

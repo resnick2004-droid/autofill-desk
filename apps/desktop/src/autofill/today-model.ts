@@ -155,12 +155,71 @@ export function startButtonOf(toStart: number, stillToDo: number): { label: stri
   return { label: 'Nothing left to start', primary: false, disabled: true }
 }
 
-/** The footer's count: how many of the tasks still to do are checked; finished ones are counted apart. */
-export function startCountWords(toStart: number, stillToDo: number, finished: number): string {
-  const done = finished > 0 ? `${finished} finished, waiting for you` : ''
-  if (stillToDo === 0) return done || 'Nothing left to start'
-  const head = `${toStart} of ${stillToDo} checked`
-  return done ? `${head} · ${done}` : head
+// ---------------------------------------------------------------- what is to do (one meaning everywhere)
+
+/**
+ * "To do" means one thing on every surface (Today's header, the To do tab, the sidebar badge, the
+ * footer, the line after a run): the tasks the student still has to act on — every task not done
+ * or skipped. They split in two: **waiting for you** (the app did its part — ready to check, or
+ * prepared into a file — and the student checks, uploads or submits) and **still to start** (the
+ * app has not done its part: not run yet, stopped, or left to the student without a result).
+ */
+export interface ToDoCounts {
+  toDo: number
+  waiting: number
+  stillToStart: number
+  /** Of the to-do tasks, by how the last run left them */
+  ready: number
+  needsYou: number
+  failed: number
+}
+
+export function toDoTasksOf(items: PortalMissionItem[]): PortalMissionItem[] {
+  return items.filter((i) => i.bucket === 'task' && !isItemDone(i))
+}
+
+export function toDoCountsOf(items: PortalMissionItem[]): ToDoCounts {
+  const tasks = toDoTasksOf(items)
+  const waiting = tasks.filter(isTaskFinished).length
+  const count = (s: PortalMissionItem['status']): number => tasks.filter((i) => i.status === s).length
+  return {
+    toDo: tasks.length,
+    waiting,
+    stillToStart: tasks.length - waiting,
+    ready: count('ready-review'),
+    needsYou: count('flagged'),
+    failed: count('error')
+  }
+}
+
+/** "3 to do: 1 waiting for you, 2 still to start" — the header's and the after-run line's head */
+export function toDoWords(c: ToDoCounts): string {
+  if (c.toDo === 0) return 'Nothing to do'
+  if (c.waiting === 0) return `${c.toDo} to do`
+  if (c.stillToStart === 0) return `${c.toDo} to do, ${c.toDo === 1 ? 'waiting' : 'all waiting'} for you`
+  return `${c.toDo} to do: ${c.waiting} waiting for you, ${c.stillToStart} still to start`
+}
+
+/**
+ * The line after a run: the to-do count in the same words as the header, then how the run left
+ * them ("2 to do, all waiting for you — 2 ready for you to check"). Empty when the run left nothing.
+ */
+export function lastRunWords(c: ToDoCounts): string {
+  const parts = [
+    c.ready > 0 ? `${c.ready} ready for you to check` : '',
+    c.needsYou > 0 ? `${c.needsYou} need${c.needsYou === 1 ? 's' : ''} you` : '',
+    c.failed > 0 ? `${c.failed} didn’t finish` : ''
+  ].filter(Boolean)
+  if (parts.length === 0) return ''
+  return `${toDoWords(c)} — ${parts.join(' · ')}`
+}
+
+/** The footer's count: how many of the tasks still to start are checked, and how many wait for you. */
+export function startCountWords(toStart: number, stillToStart: number, waiting: number): string {
+  const wait = waiting > 0 ? `${waiting} waiting for you` : ''
+  if (stillToStart === 0) return wait || 'Nothing left to start'
+  const head = `${stillToStart} still to start, ${toStart} checked`
+  return wait ? `${head} · ${wait}` : head
 }
 
 // ---------------------------------------------------------------- the row's chips
