@@ -28,6 +28,9 @@ Useful renderer calls (`script` runs in the desk window):
 - `window.autofillApi.runMission()` — returns immediately; watch the log
 
 `POST /student/screenshot` captures the app. **Never call `/student/reset`** — it wipes real state.
+`POST /run-cengage` (an older scoped helper) runs **Review First** whatever mode it is sent, and when
+it is sent none: a harness run is an agent's run (`agentRunMode` in `portal/persist-gate.ts`). Only
+the owner lifts that, by starting the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
 
 ## 3. Watch the run
 

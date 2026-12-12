@@ -8,6 +8,7 @@ import type { AutoFillController } from './controller'
 import { getEvalStatus, startEvalRun, type EvalRunRequest } from './eval/runner'
 import { evalIsolationProblem } from './eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from './mock-browser'
+import { agentRunMode } from './portal/persist-gate'
 import type { AssignmentOverlayManager } from './overlay-window'
 import type { AutoFillWindowManager } from './window'
 
@@ -266,13 +267,15 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
       if (req.method === 'POST' && urlPath === '/run-cengage') {
         const payload = await readJsonBody<{ titleMatch?: string; mode?: PortalCompletionMode }>(req)
         const titleMatch = payload.titleMatch || 'CH11 H.W.'
-        const mode: PortalCompletionMode = payload.mode || 'fill-and-submit'
+        // A harness run is started by an agent: Review First unless the owner started the app with
+        // AUTOFILL_DEV_ALLOW_SUBMIT=1 (persist-gate.ts `agentRunMode`). No mode means Review First.
+        const { mode, downgraded } = agentRunMode(payload.mode, process.env.AUTOFILL_DEV_ALLOW_SUBMIT === '1')
         const prep = autofill.prepareScopedCengageTask(titleMatch, mode)
         if (!prep.ok) {
           return sendJson(400, prep)
         }
         void autofill.runMission()
-        return sendJson(200, { ok: true, itemId: prep.itemId, title: prep.title })
+        return sendJson(200, { ok: true, itemId: prep.itemId, title: prep.title, mode, downgradedToReviewFirst: downgraded })
       }
 
       sendJson(404, { ok: false, error: 'Not found' })

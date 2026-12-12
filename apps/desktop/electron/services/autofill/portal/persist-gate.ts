@@ -229,6 +229,23 @@ export function gateControlClick(c: ControlDescription, mode: PortalCompletionMo
   return decision
 }
 
+/**
+ * The mode of a run that an AGENT starts (the dev harness), as opposed to one the student starts in
+ * the UI. Test-phase rule (AGENTS.md principle 7, hard limit 1): nothing is submitted on the real
+ * account unless the owner says so for a named item — so a harness run is Review First whatever it
+ * asks for, and a missing mode is Review First too. The owner alone lifts this, by starting the app
+ * with AUTOFILL_DEV_ALLOW_SUBMIT=1; the modes the student picks in the UI are not touched by it.
+ */
+export function agentRunMode(
+  requested: PortalCompletionMode | undefined | null,
+  ownerAllowsSubmit: boolean
+): { mode: PortalCompletionMode; downgraded: boolean } {
+  const asked: PortalCompletionMode =
+    requested === 'fill-and-submit' || requested === 'submit-steps' || requested === 'fill-and-review' ? requested : 'fill-and-review'
+  if (asked === 'fill-and-review' || ownerAllowsSubmit) return { mode: asked, downgraded: false }
+  return { mode: 'fill-and-review', downgraded: true }
+}
+
 // eval seam (docs/quality/process.md §0): the offline eval runner observes every decision on a
 // control the gate classed as persisting. Observe-only — the decision above is returned unchanged;
 // with no observer set (the product) nothing happens.

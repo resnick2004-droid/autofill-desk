@@ -4795,7 +4795,7 @@ export class AutoFillController {
    */
   prepareScopedCengageTask(
     titleMatch: string,
-    mode: PortalMissionPlan['items'][number]['completionMode'] = 'fill-and-submit'
+    mode: PortalMissionPlan['items'][number]['completionMode'] = 'fill-and-review'
   ): { ok: boolean; itemId?: string; title?: string; error?: string } {
     if (this.run) return { ok: false, error: 'Another task is already running.' }
     if (!this.mission) return { ok: false, error: 'No saved mission workload available.' }

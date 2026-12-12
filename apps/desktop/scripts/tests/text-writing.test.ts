@@ -32,7 +32,7 @@ import {
   writingNoEditorNote
 } from '../../electron/services/autofill/portal/open-writing'
 import { buildClickNavElementScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
-import { classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/persist-gate'
+import { agentRunMode, classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/persist-gate'
 import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
 import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
 import { startMockPortalServer } from '../mock-portal-server'
@@ -108,6 +108,13 @@ function persistGateTable(): void {
   // The gate: Review First never clicks a persisting control; submit modes keep current behaviour.
   assert.equal(gateControlClick({ label: 'Post' }, 'fill-and-review').allowed, false)
   assert.equal(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').allowed, false)
+  // A run an agent starts through the dev harness is Review First: by default, and whatever it asks
+  // for, until the owner starts the app with the submit switch (hard limit 1).
+  assert.deepEqual(agentRunMode(undefined, false), { mode: 'fill-and-review', downgraded: false })
+  assert.deepEqual(agentRunMode('fill-and-submit', false), { mode: 'fill-and-review', downgraded: true })
+  assert.deepEqual(agentRunMode('submit-steps', false), { mode: 'fill-and-review', downgraded: true })
+  assert.deepEqual(agentRunMode('bogus' as never, true), { mode: 'fill-and-review', downgraded: false })
+  assert.deepEqual(agentRunMode('fill-and-submit', true), { mode: 'fill-and-submit', downgraded: false })
   assert.equal(gateControlClick({ label: 'Save draft' }, 'fill-and-review').allowed, false)
   assert.equal(gateControlClick({ label: 'Post' }, 'fill-and-submit').allowed, true)
   assert.equal(gateControlClick({ label: 'Start a New Thread' }, 'fill-and-review').allowed, true)
