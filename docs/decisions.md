@@ -4,6 +4,54 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Transport spike result: an app-owned browser, no extension (A3)
+
+The owner's decision of 2026-12-11 was to try an app-owned browser profile first and fall back to an
+extension only if the university's or Cengage's sign-in blocked it. Neither blocks it. **Choice: the
+app-owned browser.** No extension is built.
+
+What was run, on the owner's real account, read-only (counts and addresses only, nothing typed, one
+launch link followed, nothing submitted) — `apps/desktop/scripts/spike/transport-spike.cjs`:
+
+- **University sign-in:** works in the app's own window with the app's own browser identity (it was
+  not changed to look like plain Chrome). The owner signed in by hand, approval step included; the
+  app never sees the password.
+- **Staying signed in:** the portal's sign-in cookies have no expiry, so a browser drops them when it
+  closes. The spike gives them one (two weeks) when it saves the profile. Checked three times: quit,
+  reopen, the window lands on the portal home, not the sign-in page. Without that step the student
+  signs in at every start (seen on the first restart). The portal's own idle time-out still applies;
+  how long that is was not measured.
+- **Outside homework tool (Cengage WebAssign) launched from the portal:** works, and with no click.
+  The launch runs inside a frame on the portal page, opens an *empty* window and sends its form into
+  it. In the student's Chrome that window is blocked as a pop-up and the frame shows "click here to
+  open"; an app-owned browser can allow it, and the tool's class page opens signed in in its own
+  window. (The first try failed because the spike refused windows that do not start at a web
+  address; that is the general pattern to keep: an empty start is allowed, another scheme is not.)
+- **Course data without a tab:** the connector's read-only addresses (API versions, table of
+  contents, upload folders, quiz list) all answer 200 through the profile's own session, and so do
+  course files — one PDF (1.8 MB) and one deck of **142 MB**, which the AppleScript route cannot
+  carry (32 MB limit).
+- **Pages that draw only when shown:** the portal home, a course content page and a public post
+  board gave the same counts in a window that was never shown as in a visible one (the board: 6,656
+  characters, 932 accessibility nodes both ways). The "read it again in a visible tab" step should
+  not be needed on this transport.
+- **Accessibility tree:** read on every page tried. On the portal home the plain page text is 173
+  characters (it is built of shadow roots) while the tree has 410 nodes, 190 of them named — the
+  tree is the better reading of such a page (input for A6).
+- **Self-test on local pages (12/12):** script read, accessibility roles, page pop-ups arriving as
+  events without freezing other windows, leave-page prompts, a frame of another origin read
+  directly, a tool's own cookie kept inside a frame, new windows, the empty-window launch, a 5 MB
+  download, cookies kept across a restart.
+
+Not covered by the spike, to settle in A4: typing into a real page (self-test only); a homework page
+inside the tool (not opened — opening one can start an attempt); other outside tools; a second
+school's sign-in; Windows; what the student sees when the portal session ends on its side.
+
+For A4 this means: the student signs in once in a window the app owns; the connector reads through
+the session with no tab; pages are read in windows that are not shown; the student's own Chrome is
+left alone (no "stale tab", "restore the student's tab" or 32 MB cases). AppleScript stays until
+the whole eval set is at parity (owner's condition).
+
 ## 2026-12-11 — Canvas connector built from the documented API (design record, A5)
 
 - **What:** `connectors/canvas.ts` implements `CourseSource` for Canvas: GET only, through the

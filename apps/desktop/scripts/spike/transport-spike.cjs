@@ -16,6 +16,16 @@
  *         GET /goto?win=N&url=…    navigate a window
  *         GET /probe?win=N         READ-ONLY counts for a window (text length, controls, frames,
  *                                  accessibility roles, cookie count). Never page text.
+ *         GET /frames?win=N        each frame: host + path, counts, kinds of control, notice words
+ *         GET /links?win=N&frame=K the links of one frame: where each goes (host + path), its target,
+ *                                  at most 40 characters of its label
+ *         GET /follow?win=N&frame=K&index=I
+ *                                  activate ONE link (an anchor, never a button or a form control) as a
+ *                                  student's click would, and report which windows exist afterwards
+ *         GET /fetch?url=…         one GET through the profile's own session, no tab: status, type and
+ *                                  size of the answer, never its body
+ *         GET /open?url=…&show=0   a further window in the same profile, never shown when show=0
+ *         GET /close?win=N
  *         GET /quit
  *
  * Read-only by construction: the probes run scripts that only count, nothing is clicked or typed,
@@ -141,7 +151,9 @@ function track(win) {
   })
   // A link or tool that opens a new window gets one, in the same profile.
   wc.setWindowOpenHandler(({ url }) => {
-    if (!/^https?:\/\//i.test(url)) return { action: 'deny' }
+    // A tool launch often opens an EMPTY window first and then sends its form into it (an LTI
+    // launch out of a portal frame does): an empty start is allowed, any other scheme is not.
+    if (!/^https?:\/\//i.test(url) && !/^(about:blank)?$/i.test(url)) return { action: 'deny' }
     return { action: 'allow', overrideBrowserWindowOptions: windowOptions(win.isVisible()) }
   })
   wc.on('did-create-window', (child) => track(child))
@@ -277,6 +289,24 @@ function sameSite(a, b) {
   }
 }
 
+// The links of one frame. Anchors only: a link navigates, a button or an input can save.
+const LINKS_SCRIPT = `(function(){
+  var as=document.querySelectorAll('a[href],a[onclick],[role=link]'), out=[];
+  for(var i=0;i<as.length&&i<40;i++){var a=as[i], h='';try{var u=new URL(a.getAttribute('href')||'',location.href);h=(u.protocol==='javascript:'?'javascript:':u.host+u.pathname)}catch(e){h=''}
+    var r=a.getBoundingClientRect();
+    out.push({index:i, tag:a.tagName.toLowerCase(), goes:String(h).slice(0,80), target:a.getAttribute('target')||'', scripted:Boolean(a.getAttribute('onclick'))||/^javascript:/i.test(a.getAttribute('href')||''), label:(a.innerText||a.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,40).replace(/[0-9]/g,'#'), visible:r.width>0&&r.height>0})}
+  return JSON.stringify(out)
+})()`
+
+const followScript = (index) => `(function(){
+  var as=document.querySelectorAll('a[href],a[onclick],[role=link]'), a=as[${Number(index)}];
+  if(!a) return 'none';
+  var t=a.tagName.toLowerCase(), role=(a.getAttribute('role')||'');
+  if(t!=='a' && role!=='link') return 'not-a-link';
+  if(a.closest('form') && (a.getAttribute('type')==='submit')) return 'not-a-link';
+  a.click(); return 'clicked'
+})()`
+
 // ── control port (--open) ────────────────────────────────────────────────────────────────────
 
 function startControl() {
@@ -301,6 +331,24 @@ function startControl() {
         await sleep(800)
         return send(200, { win: Number(u.searchParams.get('win') || 0), place: place(win.webContents.getURL()) })
       }
+      if (u.pathname === '/open') {
+        // A further window in the same profile; show=0 opens it without ever showing it, to see
+        // whether a page that draws only when shown still draws for the app.
+        const url = u.searchParams.get('url') || ''
+        if (!/^https?:\/\//i.test(url)) return send(400, { error: 'url must be http(s)' })
+        const n = openWindow('', u.searchParams.get('show') !== '0')
+        const w = wins.get(n)
+        const done = loaded(w)
+        void w.loadURL(url).catch(() => {})
+        await done
+        await sleep(Number(u.searchParams.get('wait') || 6000))
+        return send(200, { win: n, shown: w.isVisible(), place: place(w.webContents.getURL()) })
+      }
+      if (u.pathname === '/close') {
+        if (!win || !u.searchParams.get('win')) return send(404, { error: 'no such window' })
+        win.destroy()
+        return send(200, { closed: Number(u.searchParams.get('win')) })
+      }
       if (u.pathname === '/probe') {
         if (!win) return send(404, { error: 'no such window' })
         return send(200, await probe(win))
@@ -321,6 +369,43 @@ function startControl() {
           out.push({ top: f === wc.mainFrame, place: place(f.url), readable: Boolean(info), ...(info || {}) })
         }
         return send(200, out)
+      }
+      if (u.pathname === '/links' || u.pathname === '/follow') {
+        if (!win) return send(404, { error: 'no such window' })
+        const frames = win.webContents.mainFrame.framesInSubtree
+        const frame = frames[Number(u.searchParams.get('frame') || 0)]
+        if (!frame) return send(404, { error: 'no such frame' })
+        if (u.pathname === '/links') {
+          return send(200, { frame: place(frame.url), links: JSON.parse(await frame.executeJavaScript(LINKS_SCRIPT, true)) })
+        }
+        const before = [...wins.keys()]
+        // `true`: the script runs as a student's own click does, so a window the link opens is allowed.
+        const did = await frame.executeJavaScript(followScript(u.searchParams.get('index') || 0), true)
+        await sleep(Number(u.searchParams.get('wait') || 9000))
+        return send(200, {
+          did,
+          opened: [...wins.keys()].filter((n) => !before.includes(n)),
+          windows: [...wins].map(([n, w]) => ({ win: n, place: place(w.webContents.getURL()), loading: w.webContents.isLoading() }))
+        })
+      }
+      if (u.pathname === '/fetch') {
+        // One GET through the profile's session, no tab. Only to a site a window is already on.
+        const url = u.searchParams.get('url') || ''
+        if (!/^https:\/\//i.test(url)) return send(400, { error: 'url must be https' })
+        const open = [...wins.values()].some((w) => sameSite(w.webContents.getURL(), url))
+        if (!open) return send(400, { error: 'no window is on that site' })
+        const r = await portalSession().fetch(url, { method: 'GET', redirect: 'follow' })
+        const buf = Buffer.from(await r.arrayBuffer())
+        let shape = ''
+        if (/json/i.test(r.headers.get('content-type') || '')) {
+          try {
+            const j = JSON.parse(buf.toString('utf8').replace(/^while\(1\);/, ''))
+            shape = Array.isArray(j) ? `list of ${j.length}` : `object with ${Object.keys(j).length} keys`
+          } catch {
+            shape = 'not parseable'
+          }
+        }
+        return send(200, { status: r.status, endedAt: place(r.url), type: (r.headers.get('content-type') || '').split(';')[0], bytes: buf.length, magic: buf.subarray(0, 4).toString('latin1').replace(/[^%A-Za-z]/g, '.'), shape })
       }
       if (u.pathname === '/quit') {
         send(200, { ok: true })
@@ -379,6 +464,7 @@ async function selfTest() {
     '/confirm': html(`<p id="s">before</p><script>setTimeout(function(){var r=confirm('Start the quiz?');document.getElementById('s').textContent='answered:'+r},50)</script>`),
     '/leave': html(`<textarea>draft</textarea><script>window.addEventListener('beforeunload',function(e){e.preventDefault();e.returnValue='x'})</script>`),
     '/framed': html(`<p>Outer page</p><iframe src="http://localhost:${B}/tool" width="600" height="200"></iframe>`),
+    '/launcher': html(`<p>Course page</p><iframe src="http://localhost:${B}/launch" width="600" height="200"></iframe>`),
     '/opens': html(`<a id="l" href="http://127.0.0.1:${A}/form" target="_blank">Open tool</a>`),
     '/dl': html(`<a id="d" href="/file" download>Reading</a>`),
     '/file': (_q, res) => {
@@ -401,6 +487,13 @@ async function selfTest() {
   })
   // Another origin (localhost vs 127.0.0.1 are different sites to the browser): an outside tool in a frame
   const siteB = await localSite(B, {
+    // An outside tool's launch as real ones do it: from inside the portal's frame, with no click,
+    // open an EMPTY named window and send the launch form into it.
+    '/launch': html(
+      `<form id="f" method="get" action="http://localhost:${B}/landed" target="toolwin"><input type="hidden" name="state" value="1"></form>
+       <script>var w=window.open('', 'toolwin'); if(w){document.getElementById('f').submit()}else{document.body.insertAdjacentHTML('beforeend','<a href="#">Click here to open</a>')}</script>`
+    ),
+    '/landed': html(`<h1>Tool home</h1><p>Signed in through the launch.</p>`),
     '/tool': (req, res) => {
       const had = /tool_session=1/.test(req.headers.cookie || '')
       res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'tool_session=1; Max-Age=600; Path=/; SameSite=None; Secure' })
@@ -490,6 +583,14 @@ async function selfTest() {
   const child = [...wins.values()].find((w) => w !== win)
   check('a new-window link opens a second window in the same profile', wins.size === countBefore + 1 && child && /\/form$/.test(child.webContents.getURL()))
   if (child) child.destroy()
+
+  // 6b. a tool launch out of a frame: an empty window first, then the launch form sent into it
+  const launchBefore = new Set(wins.values())
+  await go('/launcher')
+  await sleep(1500)
+  const launched = [...wins.values()].find((w) => !launchBefore.has(w))
+  check('a tool launch out of a frame opens its own window (empty first, then the form)', Boolean(launched) && /\/landed$/.test(place(launched.webContents.getURL())), launched ? place(launched.webContents.getURL()) : 'no window')
+  if (launched) launched.destroy()
 
   // 7. a file download goes straight to disk (5 MB), no in-page encoding
   const d0 = downloads.length

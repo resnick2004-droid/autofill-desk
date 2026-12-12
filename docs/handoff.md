@@ -147,16 +147,19 @@ items f–g). An outside audit's proposals are in section 9, item 8.
 **From 2026-12-11 the order of work is roadmap "Approved order" (A1–A7, G).** A1 is done. A2: the
 eval round is updated; the messy-format stand-in and the two scorecard checks were handed to two
 builders in worktrees (review each diff, merge, run the whole set, list the faults the messy mode
-finds). A3 (transport spike) needs the owner to sign in once inside the app-owned browser.
+finds). A3 (transport spike) is done (2026-12-12, see below).
 Messy mode is merged and run: delivery 3/24 with formatted answers against 23/24 with plain ones,
 one root cause (benchmark.md "Messy-format stand-in"). The two scorecard checks are merged too (the
 whole set caught and fixed one fault in the reference rule: benchmark.md "Scorecard checks merged");
 A2 is done. The rendering step is built too (`format/markup.ts`, `format/markup-office.ts`): messy
 delivery is 23/24, the same as the plain run, with no formatting fault in any target; what is left
-is one live Review First look at a real rich-text editor (nothing posted). Spike so far: the
-university sign-in works in the app-owned browser; the portal's sign-in cookies are session-only
-and must be kept by the app (done in the spike); Cengage's launch inside the portal's frame is
-still to be read (`apps/desktop/scripts/spike/transport-spike.cjs`).
+is one live Review First look at a real rich-text editor (nothing posted). **Spike done (A3,
+2026-12-12): the app-owned browser is the transport, no extension.** University sign-in works in
+it; the sign-in survives restarts once the app keeps the session-only cookies; Cengage WebAssign
+launches from the portal into its own window with no click; course data and files (one of 142 MB)
+read through the session with no tab; pages draw in a window that is never shown
+(decisions.md "Transport spike result", `apps/desktop/scripts/spike/transport-spike.cjs`). Next
+is A4: build it behind `GroundingBrowser`, eval parity before AppleScript goes.
 
 **Update, 2026-12-11 (fourth session) — state: 24 cases · context pass 11/24 · recall 89% · noise
 2% · delivery 23/24 (plain and messy); sources arrived 92/113, requirement lines 209/221**
@@ -173,8 +176,7 @@ tool (ECON 321 ×3); units larger than one call (modules 7 and 8); topical point
 pieces on …", "the ethics readings"). The older lookup's ranker, navigator and judge are
 fallback-only and the eval enforces it (`fallback-helper`: 0 calls in the 16 course-first cases).
 Not yet run live: the linked-document step (a Review First
-run of an ECON 320 item would show it; nothing is posted). The spike window (A3) still waits for
-the owner's sign-in inside it. **A5 Canvas connector is built** by a builder against the
+run of an ECON 320 item would show it; nothing is posted). **A5 Canvas connector is built** by a builder against the
 documented API and merged (`d41a589`): read-only tree and items, registered after D2L. Before it
 is trusted: run it on a real Canvas course (free instructor account, a synthetic course), and
 check the assumptions listed in decisions.md "Canvas connector" — first whether file bytes
