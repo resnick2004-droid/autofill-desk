@@ -209,6 +209,12 @@ improvements.
   1. **Never submit the owner's real assignments** — no submit, post, send, quiz attempt, or anything
      else that saves on the real account (principle 7).
   2. **Never do anything that costs money** — no paid keys, credits, plans, purchases or paid services.
+  *Restated by the owner 2026-12-12 as the one standing permission boundary for automated work:*
+  nothing from the real portal is ever actually submitted, and no real payment is ever made. Both
+  are enforced in code as well as by rule: a run an agent starts is Review First whatever it asks
+  for, and a test build does not submit (`agentRunMode`, `portal/persist-gate.ts`). The switch that
+  lifts this, `AUTOFILL_DEV_ALLOW_SUBMIT=1`, is the owner's alone — an agent never sets it. A
+  control that pays is never clicked and a payment field never filled, in any mode.
   Stop and tell the owner only when: an action would cross a hard limit; the owner has to act (sign
   in, approve a code); a tool permission is refused (never work around a refusal); or the action
   destroys something that can't be restored (the private data folder, `/student/reset`, the revert

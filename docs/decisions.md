@@ -4,6 +4,19 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Automated work, and its one boundary (owner)
+
+- **Ask:** the roadmap is worked through without the owner approving steps: a self-continuing
+  loop in the session, builders in their own worktrees, the orchestrator reviewing and merging.
+- **The one boundary (owner, hard rule):** work from the real portal cannot actually be submitted,
+  and real payments cannot be made.
+- **In code, not only by rule:** the dev harness's scoped helper used to fall back to submit mode
+  when no mode was sent; a harness-started run is now Review First whatever it asks for
+  (`agentRunMode`, `d9a81fa`). Being built with the mode gates (A6): a test build does not submit
+  unless the owner starts it with `AUTOFILL_DEV_ALLOW_SUBMIT=1` (never set by an agent), and a
+  control that pays is never clicked and a payment field never filled in any mode, Auto-Fill &
+  Submit included.
+
 ## 2026-12-12 — Transport spike result: an app-owned browser, no extension (A3)
 
 The owner's decision of 2026-12-11 was to try an app-owned browser profile first and fall back to an
