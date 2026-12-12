@@ -354,6 +354,10 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
   The app keeps its own in `…/@copilot/desktop/ocr-results` (256 MB cap, least recently used go
   first). Change the page-picture code or the recognition settings and `SAVED_RESULT_VERSION`
   (`portal/documents/text-recognition.ts`) must change with them, or stale text is served.
+  Because of those saved results the eval never recognises anew: a change to recognition or to
+  the order documents are read in is checked by a cold read of a real scan-heavy course, compared
+  source by source with the last one (docs/quality/process.md §4). A recognition time limit is a
+  guard only (it follows the pages to read); the page limit is what bounds a long scan.
 - Scanned pages are decoded in a worker thread built as its own file (`ocr-pictures-worker.js`,
   next to the main bundle; `npm run build:ocr-worker` for the test bundle). Without the file the
   pictures are made in the calling thread: slower to respond, same text.

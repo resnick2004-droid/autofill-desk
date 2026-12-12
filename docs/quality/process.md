@@ -138,6 +138,12 @@ cases. (Format and runner: roadmap M1.)
 3. **Eval set** — the outcome loop in section 0: the change must raise a harness score on the whole set.
 4. **Live confirm** — one Review First run per milestone, with the expected scorecard written down
    *before* the run. A surprise means a missing case in the eval set: add one.
+   **Text recognition and reading order are the exception to "the eval sees it":** the eval serves
+   recognised text from its own saved results and never recognises anew. A change to recognition
+   (engines, limits, page pictures) or to the order documents are read in is checked by a cold
+   read of a real scan-heavy course (saved recognitions moved aside, `POST /bench/course-first`),
+   compared source by source — title and length — with the last such read (2026-12-12: this
+   caught two long scans cut short that every offline check passed).
 
 ## 5. Fix protocol
 

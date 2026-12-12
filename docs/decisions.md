@@ -4,6 +4,38 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Pages of one scan on several engines, merged and timed on the real course; a time limit that cut long scans, fixed (plan B3)
+
+**Merged:** the pages of one scanned document are recognised on up to four engines at once
+(chosen from the computer's cores and memory), engines are shared page by page between documents,
+and a long scan at the head of the reading order no longer leaves the other read slots idle (the
+next phase's documents are read early). Text is byte-identical on the test scans with one engine
+and with four. Whole eval unchanged (22/24, 24/24 plain and messy).
+
+**Timed live (read-only, ECON/WGSS 361, saved recognitions moved aside first):** the first
+whole-course task took 399 s (673 s with one engine, about 17 min before that); the later tasks
+3–30 s as before. The app's processes used a median of 4.2 cores; the app answered at a median of
+61 ms, with one sample at 485 ms.
+
+**What the live run caught and the offline eval could not** (the eval serves recognition from its
+own saved results, so it never recognises anew): two long scans came out shorter than with one
+engine — 24 of 27 pages, and 49 of 88 where the page limit gives 60. Cause: the flat limit of
+180 s of engine time per document; with four engines a page's engine time includes waiting for
+its picture from the single picture thread, so long documents ran out. A limit on time decides
+how much of a reading the student's work rests on and differs by computer, which is the wrong
+kind of limit for content. **Fix:** the time limit now follows the pages to read (20 s a page,
+never less than 180 s) and is only a guard against a document that never ends; the page limit
+(60) is what bounds a long document, the same on every computer. A re-read then gave every course
+source identical, title and length, to the one-engine run on all eight tasks.
+
+**Rule that follows:** a change to recognition or to reading order is checked by a cold read of a
+real scan-heavy course compared source by source with the last one, not only by the eval.
+
+**Still open, with the builder:** a reading cut by time is saved with the course and not read
+again; the single picture thread is now the bottleneck and makes documents whose recognition is
+already saved wait behind a long scan; the one 485 ms sample. The 399 s was measured before the
+fix (two documents then read fewer pages), so the figure is to be taken again once those are in.
+
 ## 2026-12-12 — What a Review First run showed, fixed generally
 
 A live Review First run (a discussion post; an upload-folder project built as a deck and a script;
