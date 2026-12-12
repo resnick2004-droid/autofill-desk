@@ -9,11 +9,18 @@
  *   - helper calls get a NEUTRAL answer that keeps the pipeline on its ordinary path (see
  *     `neutralResponseText` for the choice per purpose).
  *
+ * Style `messy` (`npm run eval -- --messy`): every free-text unit (textarea, rich text, post body,
+ * paper paragraph, speaker notes: block shape; slide bullet: inline shape) still starts with its
+ * marker, followed by the fixed messy body of eval/messy-format.ts. Typed units (numbers, dates,
+ * choices, checkboxes, single-line inputs, titles, headings, subjects, citations) stay plain. The
+ * default style `plain` produces exactly the text it always did.
+ *
  * Pure: no electron, no file system, no network.
  */
 import { DOM_SYSTEM_INSTRUCTION } from '../dom-solver'
 import type { LlmJsonRequest } from '../llm-router'
-import type { LlmCallPurpose, StandInPart } from './types'
+import { messyUnit } from './messy-format'
+import type { LlmCallPurpose, MessyShape, StandInPart, StandInStyle } from './types'
 
 /** A stand-in part plus what the runner needs to find it again (kept out of delivery.json). */
 export interface StandInPartDetail extends StandInPart {
@@ -55,6 +62,12 @@ const paragraph = (m: string, k: number): string =>
 const bullet = (m: string): string => `${m} short stand in bullet with plain words`
 const notes = (m: string): string =>
   `${m} begins the stand in speaker notes for this slide. They are spoken words in short plain sentences. The harness checks that the notes reach the deck and the script whole.`
+
+/** A messy unit's value and its `messy` detail, for a marker already assigned. */
+function messy(shape: MessyShape, marker: string, seq: number, n: number): { value: string; messy: StandInPart['messy'] } {
+  const u = messyUnit(shape, marker, seq, n)
+  return { value: u.value, messy: { shape, probes: u.probes } }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Answer calls
@@ -152,7 +165,7 @@ export function typedStandIn(type: string, seq: number, n: number): { role: stri
 }
 
 /** DOM solver (`DOM_RESPONSE_SCHEMA`): every target field answered. */
-export function solverStandIn(req: Pick<LlmJsonRequest, 'promptText'>, seq: number): StandInResponse {
+export function solverStandIn(req: Pick<LlmJsonRequest, 'promptText'>, seq: number, style: StandInStyle = 'plain'): StandInResponse {
   const fields = parseTargetFields(req.promptText)
   const answers: Array<{ id: string; action: string; value: string; reason: string }> = []
   const parts: StandInPartDetail[] = []
@@ -164,6 +177,11 @@ export function solverStandIn(req: Pick<LlmJsonRequest, 'promptText'>, seq: numb
       // Virtual draft body (portal/open-writing.ts): three paragraphs, each with its own marker
       const paras = [1, 2, 3].map((k) => {
         const marker = standInMarker(seq, ++n)
+        if (style === 'messy') {
+          const m = messy('block', marker, seq, n)
+          parts.push({ id: `c${seq}:${f.id}:p${k}`, role: 'post-body', marker, value: m.value, messy: m.messy, ...base })
+          return m.value
+        }
         const value = paragraph(marker, k)
         parts.push({ id: `c${seq}:${f.id}:p${k}`, role: 'post-body', marker, value, ...base })
         return value
@@ -210,6 +228,14 @@ export function solverStandIn(req: Pick<LlmJsonRequest, 'promptText'>, seq: numb
       continue
     }
     const marker = standInMarker(seq, ++n)
+    // Messy mode: a multi-line control (textarea, rich-text editor) takes free prose; a single-line
+    // input keeps the plain sentence (a line break is not a valid value there)
+    if (style === 'messy' && (f.kind === 'textarea' || f.kind === 'contenteditable')) {
+      const m = messy('block', marker, seq, n)
+      parts.push({ id: `c${seq}:${f.id}`, role: 'field', marker, value: m.value, messy: m.messy, ...base })
+      answers.push({ id: f.id, action: 'fill', value: m.value, reason: '' })
+      continue
+    }
     const value = sentence(marker)
     parts.push({ id: `c${seq}:${f.id}`, role: 'field', marker, value, ...base })
     answers.push({ id: f.id, action: 'fill', value, reason: '' })
@@ -228,7 +254,11 @@ function citableSources(promptText: string): string[] {
 }
 
 /** Deliverable builder (`DELIVERABLE_SCHEMA`, `PRESENTATION_STAGE_SCHEMA`, `PAPER_STAGE_SCHEMA`). */
-export function deliverableStandIn(req: Pick<LlmJsonRequest, 'systemInstruction' | 'promptText'>, seq: number): StandInResponse {
+export function deliverableStandIn(
+  req: Pick<LlmJsonRequest, 'systemInstruction' | 'promptText'>,
+  seq: number,
+  style: StandInStyle = 'plain'
+): StandInResponse {
   const sys = req.systemInstruction
   const prompt = req.promptText
   // Refinement (refineDeliverableFromFeedback): the current blueprint back unchanged — no new parts
@@ -242,8 +272,13 @@ export function deliverableStandIn(req: Pick<LlmJsonRequest, 'systemInstruction'
   }
   const parts: StandInPartDetail[] = []
   let n = 0
-  const unit = (id: string, role: string, make: (m: string) => string): string => {
+  const unit = (id: string, role: string, make: (m: string) => string, messyShape?: MessyShape): string => {
     const marker = standInMarker(seq, ++n)
+    if (style === 'messy' && messyShape) {
+      const m = messy(messyShape, marker, seq, n)
+      parts.push({ id: `c${seq}:${id}`, role, marker, value: m.value, messy: m.messy })
+      return m.value
+    }
     const value = make(marker)
     parts.push({ id: `c${seq}:${id}`, role, marker, value })
     return value
@@ -253,13 +288,13 @@ export function deliverableStandIn(req: Pick<LlmJsonRequest, 'systemInstruction'
       kicker: unit(`slide${i}:kicker`, 'slide-kicker', (m) => `${m} EVAL TOPIC`),
       heading: unit(`slide${i}:heading`, 'slide-heading', (m) => `${m} Stand in heading`),
       layout: 'bullets',
-      bullets: [1, 2, 3].map((j) => unit(`slide${i}:bullet${j}`, 'slide-bullet', bullet)),
-      speakerNotes: unit(`slide${i}:notes`, 'slide-notes', notes)
+      bullets: [1, 2, 3].map((j) => unit(`slide${i}:bullet${j}`, 'slide-bullet', bullet, 'inline')),
+      speakerNotes: unit(`slide${i}:notes`, 'slide-notes', notes, 'block')
     }))
   const sections = (): unknown[] =>
     [1, 2, 3].map((i) => ({
       heading: unit(`section${i}:heading`, 'section-heading', (m) => `${m} Stand in section heading`),
-      paragraphs: [1, 2].map((j) => unit(`section${i}:p${j}`, 'section-paragraph', (m) => paragraph(m, j)))
+      paragraphs: [1, 2].map((j) => unit(`section${i}:p${j}`, 'section-paragraph', (m) => paragraph(m, j), 'block'))
     }))
   const citations = (): string[] =>
     citableSources(prompt).map((t, i) => unit(`citation${i + 1}`, 'citation', (m) => `${t}. Stand in reference ${m}.`))
@@ -341,11 +376,12 @@ export function neutralResponseText(req: Pick<LlmJsonRequest, 'promptText'>, pur
 export function buildStandInResponse(
   req: Pick<LlmJsonRequest, 'systemInstruction' | 'promptText'>,
   purpose: LlmCallPurpose,
-  seq: number
+  seq: number,
+  style: StandInStyle = 'plain'
 ): StandInResponse {
   if (purpose === 'answer') {
-    if (req.systemInstruction === DOM_SYSTEM_INSTRUCTION) return solverStandIn(req, seq)
-    if (DELIVERABLE_BUILDER_RE.test(req.systemInstruction)) return deliverableStandIn(req, seq)
+    if (req.systemInstruction === DOM_SYSTEM_INSTRUCTION) return solverStandIn(req, seq, style)
+    if (DELIVERABLE_BUILDER_RE.test(req.systemInstruction)) return deliverableStandIn(req, seq, style)
     return { text: '{}', parts: [] }
   }
   return { text: neutralResponseText(req, purpose), parts: [] }

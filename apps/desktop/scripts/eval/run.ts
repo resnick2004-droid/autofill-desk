@@ -12,9 +12,14 @@
  *   npm run eval -- --record[=requirements,material-reader]
  *                                          record helper answers once with the app's own key
  *                                          (bare --record = requirements); answers stay stand-ins
- *   npm run eval -- --synthetic           five invented cases in a temp folder (regression guard);
+ *   npm run eval -- --synthetic           the invented cases in a temp folder (regression guard);
  *                                          the temp folder (set + run) is deleted afterwards unless
  *                                          --keep is given (with --runs, only the set is deleted)
+ *   npm run eval -- --messy               answer calls get the messy-format stand-in (markdown, lists,
+ *                                          curly quotes, dash, accent, LaTeX, link; eval/messy-format.ts)
+ *                                          and delivery adds the formatting checks. Combines with
+ *                                          --synthetic and --case; replay only (refused with --record:
+ *                                          the same cassette serves both modes, record in plain mode)
  *
  * Output carries case ids, counts and short labels only — never page text, student text, keys or
  * URL query strings. The app's own log goes to <runs>/<run-id>/app.log (private).
@@ -40,10 +45,11 @@ interface Args {
   record: LlmCallPurpose[] | null
   synthetic: boolean
   keep: boolean
+  messy: boolean
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { cases: [], record: null, synthetic: false, keep: false }
+  const a: Args = { cases: [], record: null, synthetic: false, keep: false, messy: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const next = (): string => {
@@ -56,6 +62,7 @@ function parseArgs(argv: string[]): Args {
     else if (arg === '--case') a.cases.push(next())
     else if (arg === '--synthetic') a.synthetic = true
     else if (arg === '--keep') a.keep = true
+    else if (arg === '--messy') a.messy = true
     else if (arg === '--record') a.record = ['requirements']
     else if (arg.startsWith('--record=')) {
       const list = arg.slice('--record='.length).split(',').map((s) => s.trim()).filter(Boolean)
@@ -64,6 +71,7 @@ function parseArgs(argv: string[]): Args {
       a.record = list.length ? (list as LlmCallPurpose[]) : ['requirements']
     } else throw new Error(`unknown argument ${arg}`)
   }
+  if (a.messy && a.record) throw new Error('--messy runs in replay only: record helper answers without it')
   return a
 }
 
@@ -192,7 +200,8 @@ async function main(): Promise<number> {
       llmMode: args.record ? 'record' : 'replay',
       recordPurposes: args.record ?? undefined,
       runId,
-      codeRev: codeRev()
+      codeRev: codeRev(),
+      ...(args.messy ? { standInStyle: 'messy' } : {})
     })
     if (!startRes.ok) throw new Error(startRes.error || 'the app refused the run')
     let last = ''

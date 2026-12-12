@@ -20,6 +20,7 @@ import {
   type ExpectedSheet,
   type FailureCode,
   type FailureNote,
+  type FormatTargetTally,
   type ModelUse
 } from './types'
 
@@ -95,7 +96,8 @@ export function buildCaseResult(p: {
     context,
     delivery,
     contextPass: Boolean(context && context.recall >= 1 && context.noiseShare <= EVAL_NOISE_LIMIT),
-    deliveryPass: Boolean(delivery && delivery.landed >= 1 && delivery.targetsUnmet.length === 0),
+    // Messy stand-in: a formatting fault fails delivery too (absent in the default mode)
+    deliveryPass: Boolean(delivery && delivery.landed >= 1 && delivery.targetsUnmet.length === 0 && !(delivery.format && delivery.format.faulty > 0)),
     failures,
     cassetteMisses,
     notCaptured,
@@ -141,7 +143,7 @@ function groupBy(results: CaseResult[], key: (r: CaseResult) => string): Record<
 
 export function summarize(
   results: CaseResult[],
-  meta: { runId: string; startedAt: string; codeRev: string; llmMode: EvalLlmMode }
+  meta: { runId: string; startedAt: string; codeRev: string; llmMode: EvalLlmMode; standInStyle?: 'messy' }
 ): EvalSummary {
   const failureCounts: Partial<Record<FailureCode, number>> = {}
   for (const r of results) {
@@ -152,6 +154,7 @@ export function summarize(
     startedAt: meta.startedAt,
     codeRev: meta.codeRev,
     llmMode: meta.llmMode,
+    ...(meta.standInStyle === 'messy' ? { standInStyle: 'messy' as const } : {}),
     overall: groupScore(results),
     byTaskType: groupBy(results, (r) => r.taskType),
     byCourse: groupBy(results, (r) => r.course || '(no course)'),
@@ -161,6 +164,35 @@ export function summarize(
 }
 
 const pct = (x: number): string => `${Math.round(x * 100)}%`
+
+/**
+ * Messy runs only: the formatting checks per case and target kind (landings, faults by code, and the
+ * two observations that are not faults).
+ */
+function formatSection(summary: EvalSummary): string[] {
+  const rows: string[] = []
+  const total: FormatTargetTally = { landings: 0, probeMissing: 0, structureLost: 0, formatLeak: 0, charsAltered: 0, charsReplaced: 0, latexLiteral: 0 }
+  for (const r of summary.results) {
+    for (const [target, t] of Object.entries(r.delivery?.format?.byTarget ?? {}).sort((a, b) => a[0].localeCompare(b[0]))) {
+      rows.push(`| ${cell(r.caseId)} | ${cell(target)} | ${t.landings} | ${t.probeMissing} | ${t.structureLost} | ${t.formatLeak} | ${t.charsAltered} | ${t.charsReplaced} | ${t.latexLiteral} |`)
+      for (const k of Object.keys(total) as Array<keyof FormatTargetTally>) total[k] += t[k]
+    }
+  }
+  const out = [
+    '## Format checks (messy stand-in)',
+    '',
+    'Landings of formatted parts per target kind. Faults: probes missing or out of order, structure lost (lists or paragraphs merged onto one line), markup leak (markdown visible in rich text, .docx or .pptx), characters altered. Observations, not faults: typographic characters swapped for ASCII, LaTeX left literal.',
+    ''
+  ]
+  if (rows.length === 0) return [...out, 'No formatted part landed.']
+  return [
+    ...out,
+    '| Case | Target | Landings | Probes missing | Structure lost | Markup leak | Chars altered | ASCII swap (obs.) | Literal LaTeX (obs.) |',
+    '|---|---|---|---|---|---|---|---|---|',
+    ...rows,
+    `| **All** | | ${total.landings} | ${total.probeMissing} | ${total.structureLost} | ${total.formatLeak} | ${total.charsAltered} | ${total.charsReplaced} | ${total.latexLiteral} |`
+  ]
+}
 /** A table cell: clipped, and never able to break the table. */
 const cell = (s: string): string => clipLabel(s).replace(/\|/g, '/')
 
@@ -184,7 +216,7 @@ export function formatEvalReport(summary: EvalSummary): string {
   const lines: string[] = [
     `# Eval run ${cell(summary.runId)}`,
     '',
-    `Started ${cell(summary.startedAt)} · code ${cell(summary.codeRev)} · helper calls: ${summary.llmMode}`,
+    `Started ${cell(summary.startedAt)} · code ${cell(summary.codeRev)} · helper calls: ${summary.llmMode}${summary.standInStyle === 'messy' ? ' · stand-in: messy (formatted answers)' : ''}`,
     '',
     `Overall: ${o.cases} cases · context pass ${o.contextPass}/${o.cases} (mean recall ${pct(o.contextRecall)}, mean noise share ${pct(o.noiseShare)}) · delivery pass ${o.deliveryPass}/${o.cases} (mean landed ${pct(o.deliveryLanded)})`,
     `Context by kind, whole set: sources ${part(o.sourcesPresent, o.sourcesExpected)} · requirement lines ${part(o.requirementsPresent, o.requirementsExpected)}. Recall pools the two per case.`,
@@ -206,6 +238,7 @@ export function formatEvalReport(summary: EvalSummary): string {
     .sort((a, b) => (b[1] || 0) - (a[1] || 0) || a[0].localeCompare(b[0]))
   if (counts.length === 0) lines.push('None.')
   else lines.push('| Code | Cases |', '|---|---|', ...counts.map(([code, n]) => `| ${code} | ${n} |`))
+  if (summary.standInStyle === 'messy') lines.push('', ...formatSection(summary))
 
   lines.push(
     '',

@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): six invented cases on two invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): seven invented cases on two invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -14,6 +14,8 @@
  *                          fields, every part intact, no persisting click, no write request
  *   syn-autosave-answers   questions on a page whose own script saves while typing → prepared
  *                          answers file, nothing typed into the page
+ *   syn-short-response     a short-answer page: one single-line input and one plain textarea typed
+ *                          into the page → page fields (the plain-textarea target of `--messy`)
  *   syn-course-first-reflection
  *                          course-first case (`courseSnapshot`): a weekly video reflection whose own
  *                          upload page holds only its title and one line; the real instructions are
@@ -70,6 +72,7 @@ const DISCUSSION_URL = `${HOST}/course/econ210/discussions/topic-61`
 const DISCUSSION2_URL = `${HOST}/course/econ210/discussions/topic-62`
 const AUTOSAVE_URL = `${HOST}/course/econ210/quizzes/problem-set-6`
 const HOMEWORK_URL = `${HOST}/course/econ210/quizzes/problem-set-4`
+const SHORT_RESPONSE_URL = `${HOST}/course/econ210/quizzes/problem-set-5`
 const DELIVERABLE_URL = `${HOST}/course/econ210/dropbox/final-project`
 
 const DISCUSSION_BODY =
@@ -163,6 +166,15 @@ const HOMEWORK_HTML = page(
     '<label><input type="radio" name="q3" value="a"> The demand curve shifts right</label>' +
     '<label><input type="radio" name="q3" value="b"> The supply curve shifts left</label></fieldset>' +
     '<p><label for="q4">4. A price ceiling is</label><select id="q4" name="q4"><option value="">Choose one</option><option value="max">A legal maximum price</option><option value="min">A legal minimum price</option></select></p>' +
+    '</form>'
+)
+
+const SHORT_RESPONSE_HTML = page(
+  'Problem Set 5: Short Responses',
+  '<p>Answer both questions in your own words. Question 2 needs a short paragraph.</p>' +
+    '<form>' +
+    '<p><label for="s1">1. Name one determinant of the price elasticity of demand.</label><input type="text" id="s1" name="s1"></p>' +
+    '<p><label for="s2">2. In a short paragraph, explain why a tax on a good with inelastic demand raises more revenue than a tax on a good with elastic demand.</label><textarea id="s2" name="s2" rows="8"></textarea></p>' +
     '</form>'
 )
 
@@ -616,6 +628,36 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: AUTOSAVE_URL, title: 'Problem Set 6: Elasticity Questions', html: AUTOSAVE_HTML, frames: [] } }
+    },
+    {
+      c: {
+        id: 'syn-short-response',
+        title: 'Problem Set 5: Short Responses',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'auto-graded',
+        itemType: 'Quiz',
+        url: SHORT_RESPONSE_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-short-response/page.json' },
+        notes: 'Synthetic: a single-line input and a plain textarea, typed into the page.'
+      },
+      sheet: {
+        caseId: 'syn-short-response',
+        taskType: 'auto-graded',
+        sources: [
+          {
+            id: 'page',
+            label: 'Problem set page',
+            role: 'assignment-page',
+            anchors: ['Name one determinant of the price elasticity of demand', 'a tax on a good with inelastic demand raises more revenue']
+          }
+        ],
+        requirements: [{ id: 'paragraph', text: 'Question 2 is answered in a short paragraph', anchors: ['short paragraph'] }],
+        targets: [{ kind: 'page-fields', id: 'fields', expectedCount: 2, requiredKinds: ['textarea'] }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: SHORT_RESPONSE_URL, title: 'Problem Set 5: Short Responses', html: SHORT_RESPONSE_HTML, frames: [] } }
     },
     {
       c: {
