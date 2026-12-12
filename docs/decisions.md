@@ -4,6 +4,45 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Can structure replace the gate's label lists? Measured: no, it can only add (design record, A6)
+
+No owner decision. The roadmap's A6 row says "the label word lists in `persist-gate.ts` … replaced
+by structure". Before changing a safety rule, the saved real pages were measured (read-only,
+offline: 78 pages of the corpus and the eval set replayed on 127.0.0.1 in a window never shown,
+the app's action map run on each, every control classed by the gate and, separately, by what its
+structure says; counts only). 6,028 controls:
+
+| Gate's class (by label, plus the structure rules already in) | Controls | What their structure says |
+|---|---|---|
+| navigate | 3,237 | real links 1,800 · disclosure (`aria-expanded`) 505 · script buttons 488 · script links 260 · same-page links 100 · tabs 56 |
+| persist | 531 | submit controls of a form **with no method** 279 · script buttons 208 · disclosure 25 · links 15 — **none in a POST form** |
+| opens an editor | 201 | script buttons 201 |
+| reveal | 89 | disclosure 68 · other 21 |
+| unknown (clicked when asked, in every mode) | 1,970 | disclosure 902 · script buttons 804 · menu items 154 · link roles 48 · toggles (`aria-pressed` / `aria-checked`) 30 · buttons in a dialog 14 · frames 13 · POST-form submit with no answer field 4 |
+
+- **Finding 1: on the real portal structure says nothing about what saves.** Its pages wrap
+  everything in one form with no method and act through script; not one of the 531 controls the
+  labels class as saving is the submit control of a POST form. A structure-only rule would call
+  279 of them navigation. The label lists stay as the floor; structure is added where it exists
+  (`postsAnswers`, `paymentForm`, question scope) and only ever to block.
+- **Finding 2: the open side is the "unknown" class.** A control whose effect cannot be told is
+  clicked when a step asks for it, in Review First too. 804 of those are script buttons whose only
+  evidence is a label outside the lists (507 of them titles of three to six words — the buttons
+  the click-navigation lookup opens course items with). Refusing them would end navigation on
+  script-driven portals, which is the universal fallback; so they stay clickable, and the risk is
+  named here: a script button that saves, with a label outside the English lists, is not stopped
+  by this gate (the autosave rule, the self-tracking rule and the POST-form rule are the other
+  floors). On the owner's English portal the lists cover it.
+- **What structure can settle, next (after the `portal/` split, same files):** a toggle
+  (`aria-pressed`, `aria-checked`, `role="switch"`) changes a state the page keeps by its own
+  ARIA meaning — class it as saving whatever its label (37 controls here, 30 of them "unknown"
+  today, 7 "navigate"); a disclosure (`aria-expanded`, `summary`) only shows more of the page —
+  class it as reveal without needing an English label (902 "unknown" today). Both go through the
+  action map as one `evidence` field. The 4 POST-form submits with no answer field look like tool
+  launches and are left as they are until a case shows otherwise.
+- **Roadmap wording corrected:** "replaced by structure" becomes "structure first, labels as the
+  floor".
+
 ## 2026-12-12 — One compiled page-script package; the field extractor first (design record, A6)
 
 No owner decision; this is the "one compiled page-script package" of the approved order, step 1
