@@ -135,8 +135,13 @@ synthetic regression case so no other platform with that pattern can hit it agai
   password field whether shown or folded away, or is the same page a visitor with no session gets —
   `browser/app-browser-start.ts`; on any other page a password field means a sign-in wall only when
   it is shown together with everything that contains it: portals keep one in a folded-away dialog
-  on signed-in pages)
-- Async navigation & SPA hydration (redirect chains, auto-POST forms, spinners, shadow DOM, iframes)
+  on signed-in pages; no sign-in words are read, so it holds in any language —
+  `page-scripts/src/shared/shown.ts`)
+- Async navigation & SPA hydration (redirect chains, auto-POST forms, spinners, shadow DOM, iframes;
+  a page still on its way is read from its structure — `aria-busy`, `role=progressbar`, a timed
+  redirect, a page whose only text is a status or live region, an endless animation that is shown —
+  never from loading words; a short page whose POST form holds only hidden fields is a hand-off
+  and is let through — `page-scripts/src/browser/page-state.ts`)
 - Self-tracking controls (to-do lists, "mark as done"/progress checkboxes — never fill; they can save
   on click, and a page made only of them is a to-do list, not a form)
 - Script-driven navigation (content trees/collapsible modules whose entries are `javascript:`/onclick
@@ -146,7 +151,11 @@ synthetic regression case so no other platform with that pattern can hit it agai
   instructions is a link to what it shows; a page on the portal that carries a whole outside address
   in a parameter stands for that address; a course page that is only a line of text and a link to
   its deck or handout stands for that document — the documents a read page points at are read too,
-  as documents, never by opening a tab for each)
+  as documents, never by opening a tab for each; the cloud share services and their export
+  addresses are connector data passed to the page script as arguments
+  (`portal/course/connectors/shared-documents.ts`), a portal's own address forms — course home,
+  stored file, reminder folder, hand-off — live in `connectors/portal-addresses.ts`, and the
+  generic reader finds a page's content by its main landmark)
 - Handouts (a document named after one of the course's assignments, discussions or quizzes is that
   activity's instructions, not teaching material, wherever it sits in the course)
 - Document formats (text PDFs, scanned PDFs, PDFs with undecodable fonts, DOCX, PPTX, HTML, transcripts;

@@ -4,6 +4,43 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — The generic page reader names no site (plan B8): merged, whole eval unchanged
+
+Seven site-specific or English-only pieces of the generic path were replaced by structure or moved
+into connectors (one builder, nine commits; whole eval unchanged at 22/24 and 24/24 plain and
+messy, replays clean, simulated student 8 of 8):
+
+- A material page's main content is found by its landmark (`main`, `article`), not by two
+  portals' class names.
+- The cloud share services (Google Docs/Drive, Dropbox) and their export addresses are connector
+  data, handed to the page script as arguments.
+- A portal's own address forms (course home, stored file, reminder folder, hand-off link) live in
+  a connector file.
+- "Still loading" is read from the page's structure (busy and progress markers, a timed redirect,
+  a status region holding all the text, a shown endless animation), not from English words.
+- A hand-off form is recognised by its shape (a POST form with only hidden fields on a short page).
+- A sign-in wall is a password field the student can see; no sign-in words are read.
+- A grading mark is read by the word its class name ends in, not by one homework tool's prefix.
+
+A comparison tool runs every page script against the build before the change on every page the
+tests use (`PAGE_PARITY=1 npm run test:autofill`, about 30 minutes): 6,142 of 6,164 runs
+identical, the 22 differences all intended and listed.
+
+**Kept on purpose:** the safety word lists (controls that save, payment, proctoring products —
+they exist to stop). **Still English or site-named, each needing real pages in other languages
+or from other portals before structure can replace it:** the sign-out words used to find the
+student's name, the post-board chrome words, the document labels ("instructions", "rubric"), the
+select-placeholder and reset-button words, the words correct/incorrect themselves, a list of 17
+homework-tool hosts used to skip the course lookup (to move into a connector), the navigation and
+calendar label lists in the fallback lookup, and the stale-sign-out tab check. These are recorded
+as the remainder of B8, to be taken up with the Canvas and Blackboard work (plan part E), where
+pages to test them on exist.
+
+**Risks only live pages can show** (none seen in the eval or replays): a real page with no
+landmark now reads its whole body; a page that shows only the word "Loading…" with no marker is
+no longer waited on; a shown password field with no sign-in words (a quiz access password) now
+stops with "sign in first".
+
 ## 2026-12-12 — The format an assignment states is applied to the file and checked on it (plan B9)
 
 **What.** When the instructions say how the file must look ("double spaced, 12 point, standard

@@ -20,7 +20,7 @@ Order asked for by the owner: D2L Brightspace fully working first, then Canvas, 
 | B9 | New, from B4: a format the instructions state (spacing, type size, pages, file type) is applied to the file and checked on the file. Next for a builder. |
 | B6 | Proposed as an accepted gap: both failing cases are the click-navigation fallback on a whole-course task; their course-first twins pass, and course-first is the path on D2L and Canvas. Revisit with the first portal that has no connector. |
 | B7 | **Done on the mocks:** a saved default mode; the simulated student proves each mode (8 of 8 steps clean). Fill and Submit on a real item is D-2 (owner names the item). |
-| B8 | Builder at work. |
+| B8 | **Merged:** seven site-specific or English-only pieces replaced by structure or moved into connectors; whole eval unchanged. A named remainder (eight word or host lists) needs pages in other languages or from other portals and goes with part E. |
 | C1–C9 | **Merged**: design system, navigation and vocabulary, first run in three steps, Today, live progress with a step list, result block, mode control, Settings in four groups, problem states. Seen on the mock portals; Today, the sweep and Settings seen on the real app. Left: narrow-window rows, chip clean-up, a line for what the portal marks completed. |
 | C11 | Owner and friends, when B4 is through. |
 | Everything else | Not started. |
