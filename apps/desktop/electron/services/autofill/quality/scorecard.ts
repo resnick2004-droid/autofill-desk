@@ -123,7 +123,8 @@ export interface StageEvidence {
   specCoverage?: SpecCoverage
   /** Open writing only: specificity + length of the written post (`writing_check` event). */
   writingCheck?: WritingCheckEvidence
-  render?: { files: number; integrity: IntegrityReport | null }
+  /** Files the deliverable step built; `labels` names them (live runs). */
+  render?: { files: number; integrity: IntegrityReport | null; labels?: string[] }
   status?: {
     status: string
     note?: string
@@ -220,9 +221,11 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
   const writingDraft = last('writing_draft_only')
   const writingReveal = last('writing_reveal')
   const writingCheckEvent = last('writing_check')
-  // A writing task saved as a draft file is still open writing, not a paper deliverable.
-  const openWriting = Boolean(writingDraft || writingReveal?.outcome === 'revealed' || writingCheckEvent)
-  const writingCheck: WritingCheckEvidence | undefined = writingCheckEvent
+  // A writing task saved as a draft file is still open writing, not a paper deliverable. A task
+  // that ended on the deliverable path (its `deliverable_built`) ran as a deliverable, whatever the
+  // writing steps it tried first (an editor revealed on an upload page): the files decide.
+  const openWriting = !built && Boolean(writingDraft || writingReveal?.outcome === 'revealed' || writingCheckEvent)
+  const writingCheck: WritingCheckEvidence | undefined = writingCheckEvent && openWriting
     ? {
         specific: writingCheckEvent.specific === true,
         measurable: writingCheckEvent.measurable !== false,
@@ -239,6 +242,7 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
   const isDeliverable = !openWriting && Boolean(built || (deliverable && deliverable.files.length > 0))
   const kind = str(built?.kind) || deliverable?.kind || undefined
   const files = deliverable ? deliverable.files.length : Array.isArray(built?.files) ? (built!.files as unknown[]).length : 0
+  const fileLabels = deliverable ? deliverable.files.map((f) => f.label) : Array.isArray(built?.files) ? (built!.files as unknown[]).map(String) : []
 
   const sources: SourceRef[] =
     run.groundingSources ??
@@ -307,7 +311,7 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
     },
     specCoverage: coverage,
     writingCheck,
-    render: isDeliverable ? { files, integrity } : undefined,
+    render: isDeliverable ? { files, integrity, labels: fileLabels } : undefined,
     status: {
       status: run.finalStatus,
       note: run.note,
@@ -611,7 +615,8 @@ function scoreRender(e: StageEvidence): ScorecardLine {
   const r = e.render
   if (!r) return { stage: 'render', result: 'n/a', reason: 'no files built' }
   if (r.files === 0) return { stage: 'render', result: 'fail', bucket: 'D', reason: 'deliverable step produced no files' }
-  if (!r.integrity) return { stage: 'render', result: 'warn', bucket: 'D', reason: `${plural(r.files, 'file')} written, no integrity report` }
+  const named = r.labels?.length ? ` (${clip(r.labels.join(', '), 90)})` : ''
+  if (!r.integrity) return { stage: 'render', result: 'warn', bucket: 'D', reason: `${plural(r.files, 'file')} written${named}, no integrity report` }
   const d = r.integrity.findings.filter((f) => f.bucket === 'D')
   const a = r.integrity.findings.filter((f) => f.bucket === 'A')
   if (d.length > 0) {
@@ -621,7 +626,7 @@ function scoreRender(e: StageEvidence): ScorecardLine {
   if (a.length > 0) {
     return { stage: 'render', result: 'warn', bucket: 'A', reason: `files intact, but the model got less than the page: ${clip(a.map((f) => f.sample).join('; '), 100)}` }
   }
-  return { stage: 'render', result: 'pass', reason: `all ${r.integrity.checked} model-written items reached ${plural(r.files, 'file')}` }
+  return { stage: 'render', result: 'pass', reason: `all ${r.integrity.checked} model-written items reached ${plural(r.files, 'file')}${named}` }
 }
 
 const DONE_STATUSES = new Set(['ready-review', 'completed'])
