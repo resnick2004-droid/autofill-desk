@@ -12,10 +12,13 @@
  *   GET /d2l/api/le/{v}/{ou}/discussions/forums/{f}/topics/  → discussion topics
  *   GET /d2l/api/le/{v}/{ou}/quizzes/ (+ its `Next` pages)   → quizzes (never an attempt)
  *   GET {file address}                                       → one file's bytes (readItem)
+ *   GET /d2l/api/le/{v}/{ou}/content/myItems/ (+ `Next` pages) → the student's own state of each
+ *                                                              scheduled item (listDue)
  *
  * Nothing else is ever requested. No school's host, org unit or course appears here.
  */
 import type {
+  CourseDueItem,
   CourseItemContent,
   CourseLink,
   CourseNode,
@@ -26,6 +29,8 @@ import type {
   PortalFetchResult
 } from '../course-source'
 import { redactUrlForTrace } from '../../../flight-recorder'
+import { dueItemsFromTree } from '../course-due-list'
+import { isSameItemAddress } from '../course-select'
 
 export const D2L_SOURCE_ID = 'd2l'
 /** Used when the versions list cannot be read (known to work on current Brightspace). */
@@ -854,87 +859,110 @@ async function readList<T>(url: string, what: string, r: Reader, pick: (json: un
 
 const asArray = <T>(json: unknown): T[] | null => (Array.isArray(json) ? (json as T[]) : null)
 
-async function readQuizzes(base: string, origin: string, r: Reader): Promise<D2lQuiz[]> {
-  const first = `${base}/quizzes/`
+/**
+ * A paged list (`{ Objects: [...], Next }`, or a bare array): every page, following `Next` only to a
+ * further page of the same list. null when the first page is not readable (logged once).
+ */
+async function readObjectPages<T>(first: string, what: string, origin: string, r: Reader): Promise<T[] | null> {
   const allowedPath = new URL(first).pathname.replace(/\/$/, '')
-  const out: D2lQuiz[] = []
+  const out: T[] = []
   const seen = new Set<string>()
   let next: string | null = first
   for (let page = 0; next && page < MAX_QUIZ_PAGES; page++) {
     seen.add(next)
     let more: string | null = null
-    const items = await readList<D2lQuiz>(next, page ? 'quizzes (next page)' : 'quizzes', r, (json) => {
-      if (Array.isArray(json)) return json as D2lQuiz[]
+    let readable = false
+    const items = await readList<T>(next, page ? `${what} (next page)` : what, r, (json) => {
+      if (Array.isArray(json)) {
+        readable = true
+        return json as T[]
+      }
       if (!json || typeof json !== 'object') return null
       const o = json as Record<string, unknown>
       if (!Array.isArray(o.Objects)) return null
+      readable = true
       const n = str(o.Next)
       if (n) {
         try {
           const u = new URL(n, `${origin}/`)
-          // Only the quizzes list itself (a further page of it) is ever followed.
+          // Only the list itself (a further page of it) is ever followed.
           if (u.origin === origin && u.pathname.replace(/\/$/, '') === allowedPath && !seen.has(u.toString())) more = u.toString()
-          else r.log('warn', `quizzes next page ignored — ${redactUrlForTrace(u.toString())}`)
+          else r.log('warn', `${what} next page ignored — ${redactUrlForTrace(u.toString())}`)
         } catch {
           /* not an address */
         }
       }
-      return o.Objects as D2lQuiz[]
+      return o.Objects as T[]
     })
+    if (!readable && page === 0) return null
     out.push(...items)
     next = more
   }
   return out
 }
 
+async function readQuizzes(base: string, origin: string, r: Reader): Promise<D2lQuiz[]> {
+  return (await readObjectPages<D2lQuiz>(`${base}/quizzes/`, 'quizzes', origin, r)) ?? []
+}
+
 async function listCourse(course: { name: string; courseUrl: string }, ctx: CourseSourceContext): Promise<CourseTree | null> {
   const where = d2lCourseFromUrl(course.courseUrl)
   if (!where || ctx.signal.aborted) return null
-  const { origin, ou } = where
   const r = makeReader(ctx)
   try {
-    const version = await discoverVersion(origin, r)
-    const base = apiBase(origin, version, ou)
-    const tocUrl = `${base}/content/toc`
-    const toc = await r.get(tocUrl)
-    const tocJson = toc.json as D2lToc | undefined
-    if (!tocJson || typeof tocJson !== 'object' || Array.isArray(tocJson) || !Array.isArray(tocJson.Modules)) {
-      r.log('warn', `table of contents not readable (status ${toc.res.status}) — ${redactUrlForTrace(tocUrl)}`)
-      return null
-    }
-
-    const [folders, forums, quizzes] = await Promise.all([
-      readList<D2lFolder>(`${base}/dropbox/folders/`, 'upload folders', r, asArray),
-      readList<D2lForum>(`${base}/discussions/forums/`, 'discussion forums', r, asArray),
-      readQuizzes(base, origin, r)
-    ])
-    const forumData = await Promise.all(
-      forums
-        .filter((f) => idOf(f?.ForumId))
-        .map(async (forum) => ({
-          forum,
-          topics: await readList<D2lDiscussionTopic>(
-            `${base}/discussions/forums/${idOf(forum.ForumId)}/topics/`,
-            `topics of forum "${str(forum.Name)}"`,
-            r,
-            asArray
-          )
-        }))
-    )
-    if (ctx.signal.aborted) return null
-
-    const tree = buildD2lCourseTree({ origin, ou, version, toc: tocJson, folders, forums: forumData, quizzes }, course)
-    const count = (k: CourseNodeKind): number => tree.nodes.filter((n) => n.kind === k).length
-    r.log(
-      'info',
-      `read "${course.name}": ${count('module')} modules, ${count('file')} files, ${count('assignment')} assignments, ` +
-        `${count('discussion')} discussions, ${count('quiz')} quizzes, ${tree.nodes.length} nodes in all`
-    )
-    return tree
+    const version = await discoverVersion(where.origin, r)
+    return await readCourseTree(course, where, version, r, ctx)
   } catch (e) {
     if (!ctx.signal.aborted) r.log('warn', `course read failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 60)}`)
     return null
   }
+}
+
+async function readCourseTree(
+  course: { name: string; courseUrl: string },
+  where: { origin: string; ou: string },
+  version: string,
+  r: Reader,
+  ctx: CourseSourceContext
+): Promise<CourseTree | null> {
+  const { origin, ou } = where
+  const base = apiBase(origin, version, ou)
+  const tocUrl = `${base}/content/toc`
+  const toc = await r.get(tocUrl)
+  const tocJson = toc.json as D2lToc | undefined
+  if (!tocJson || typeof tocJson !== 'object' || Array.isArray(tocJson) || !Array.isArray(tocJson.Modules)) {
+    r.log('warn', `table of contents not readable (status ${toc.res.status}) — ${redactUrlForTrace(tocUrl)}`)
+    return null
+  }
+
+  const [folders, forums, quizzes] = await Promise.all([
+    readList<D2lFolder>(`${base}/dropbox/folders/`, 'upload folders', r, asArray),
+    readList<D2lForum>(`${base}/discussions/forums/`, 'discussion forums', r, asArray),
+    readQuizzes(base, origin, r)
+  ])
+  const forumData = await Promise.all(
+    forums
+      .filter((f) => idOf(f?.ForumId))
+      .map(async (forum) => ({
+        forum,
+        topics: await readList<D2lDiscussionTopic>(
+          `${base}/discussions/forums/${idOf(forum.ForumId)}/topics/`,
+          `topics of forum "${str(forum.Name)}"`,
+          r,
+          asArray
+        )
+      }))
+  )
+  if (ctx.signal.aborted) return null
+
+  const tree = buildD2lCourseTree({ origin, ou, version, toc: tocJson, folders, forums: forumData, quizzes }, course)
+  const count = (k: CourseNodeKind): number => tree.nodes.filter((n) => n.kind === k).length
+  r.log(
+    'info',
+    `read "${course.name}": ${count('module')} modules, ${count('file')} files, ${count('assignment')} assignments, ` +
+      `${count('discussion')} discussions, ${count('quiz')} quizzes, ${tree.nodes.length} nodes in all`
+  )
+  return tree
 }
 
 /**
@@ -979,9 +1007,158 @@ async function readItem(tree: CourseTree, node: CourseNode, ctx: CourseSourceCon
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// What is due, with the student's own state (listDue)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * One entry of the content tool's per-student list (`content/myItems/`). Only the fields read;
+ * `ItemType` / `ActivityType` / `CompletionType` are numbers whose meaning is not verified, so they
+ * are never used: the kind of an item comes from the tree.
+ */
+export interface D2lScheduledItem {
+  ItemId?: number | string
+  ItemName?: string
+  ItemType?: number
+  ItemUrl?: string | null
+  DateCompleted?: string | null
+  StartDate?: string | null
+  DueDate?: string | null
+  EndDate?: string | null
+  CompletionType?: number
+  ActivityType?: number
+  IsExempt?: boolean
+}
+
+/** The content topic id an address names (`/d2l/le/content/{ou}/viewContent/{topic}/View`), or ''. */
+function viewContentTopicId(url: string | undefined, origin: string, ou: string): string {
+  if (!url) return ''
+  try {
+    const u = new URL(url)
+    if (u.origin !== origin) return ''
+    const m = /^\/d2l\/le\/content\/(\d+)\/viewcontent\/(\d+)\/view\/?$/i.exec(u.pathname)
+    return m && m[1] === ou ? m[2] : ''
+  } catch {
+    return ''
+  }
+}
+
+function addressSpecificity(u: string | undefined): number {
+  try {
+    return u ? [...new URL(u).searchParams.keys()].length : -1
+  } catch {
+    return -1
+  }
+}
+
+/**
+ * Joins the per-student list to the course's activities (pure). An entry belongs to an activity
+ * when its address opens the same item (the contract's "same item" rule over the activity's
+ * addresses; the most specific wins), or — only when its address names no item of the tree at all —
+ * when its id is the content topic the activity was linked from. One entry per activity, first wins.
+ *
+ *  - `DateCompleted` set → done; `IsExempt` → exempt; otherwise the entry says the item is open.
+ *  - `EndDate` → `closesAt`; in the past → can no longer be handed in. No end date → still taken.
+ *  - `DueDate` dates an activity whose own data gives no date (the tree's date wins otherwise).
+ *  - An activity with no entry keeps an unknown state (`done` absent): not done, not known open.
+ */
+export function applyD2lScheduledItems(
+  items: CourseDueItem[],
+  entries: unknown[],
+  tree: CourseTree,
+  nowMs = Date.now()
+): { items: CourseDueItem[]; joined: number; unmatched: number } {
+  const where = d2lCourseFromUrl(tree.courseUrl)
+  if (!where) return { items, joined: 0, unmatched: entries.length }
+  const { origin, ou } = where
+  const out = items.map((i) => ({ ...i }))
+  const taken = new Set<number>()
+  const topicOf = out.map((i) => [i.url, ...(i.altUrls ?? [])].map((a) => viewContentTopicId(a, origin, ou)).find(Boolean) || '')
+  const treeAddresses = tree.nodes.flatMap((n) => [n.url, ...(n.altUrls ?? [])]).filter((a): a is string => Boolean(a))
+  let joined = 0
+  let unmatched = 0
+  for (const raw of entries) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const e = raw as D2lScheduledItem
+    let entryUrl = ''
+    const rawUrl = str(e.ItemUrl)
+    if (rawUrl && !/^(javascript|mailto|data):/i.test(rawUrl)) {
+      try {
+        const u = new URL(rawUrl, `${origin}/`)
+        if (u.protocol === 'http:' || u.protocol === 'https:') entryUrl = u.toString()
+      } catch {
+        entryUrl = ''
+      }
+    }
+    let best = -1
+    let bestSpec = -1
+    if (entryUrl) {
+      out.forEach((item, idx) => {
+        if (taken.has(idx)) return
+        for (const a of [item.url, ...(item.altUrls ?? [])]) {
+          if (!isSameItemAddress(a, entryUrl)) continue
+          const spec = addressSpecificity(a)
+          if (spec > bestSpec) {
+            best = idx
+            bestSpec = spec
+          }
+        }
+      })
+    }
+    if (best < 0) {
+      const namesTreeItem = entryUrl ? treeAddresses.some((a) => isSameItemAddress(a, entryUrl)) : false
+      const itemId = idOf(e.ItemId)
+      if (!namesTreeItem && itemId) {
+        const idx = topicOf.findIndex((t, i) => t === itemId && !taken.has(i))
+        if (idx >= 0) best = idx
+      }
+    }
+    if (best < 0) {
+      unmatched++
+      continue
+    }
+    taken.add(best)
+    joined++
+    const item = out[best]
+    item.stateFrom = D2L_SOURCE_ID
+    item.done = Boolean(isoDate(e.DateCompleted))
+    if (e.IsExempt === true) item.exempt = true
+    const closes = isoDate(e.EndDate)
+    if (closes) item.closesAt = closes
+    item.canSubmit = closes ? Date.parse(closes) > nowMs : true
+    if (!item.dueAt) {
+      const due = isoDate(e.DueDate)
+      if (due) item.dueAt = due
+    }
+  }
+  return { items: out, joined, unmatched }
+}
+
+async function listDue(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, given?: CourseTree): Promise<CourseDueItem[] | null> {
+  const where = d2lCourseFromUrl(given?.courseUrl || course.courseUrl)
+  if (!where || ctx.signal.aborted) return null
+  const r = makeReader(ctx)
+  try {
+    const version = await discoverVersion(where.origin, r)
+    const tree = given ?? (await readCourseTree(course, where, version, r, ctx))
+    if (!tree || ctx.signal.aborted) return null
+    const activities = dueItemsFromTree(tree, { includeUndated: true })
+    const entries = await readObjectPages<unknown>(`${apiBase(where.origin, version, where.ou)}/content/myItems/`, 'per-student items', where.origin, r)
+    if (ctx.signal.aborted) return null
+    if (!entries) return activities.filter((i) => i.dueAt) // no information: dates only
+    const { items, joined, unmatched } = applyD2lScheduledItems(activities, entries, tree)
+    r.log('info', `due list "${course.name}": ${items.filter((i) => i.dueAt).length} dated activities, state for ${joined} (${unmatched} per-student entries matched none)`)
+    return items.filter((i) => i.dueAt)
+  } catch (e) {
+    if (!ctx.signal.aborted) r.log('warn', `due list failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 60)}`)
+    return null
+  }
+}
+
 export const d2lCourseSource: CourseSource = {
   id: D2L_SOURCE_ID,
   canServe: (courseUrl: string) => d2lCourseFromUrl(courseUrl) !== null,
   listCourse,
-  readItem
+  readItem,
+  listDue
 }

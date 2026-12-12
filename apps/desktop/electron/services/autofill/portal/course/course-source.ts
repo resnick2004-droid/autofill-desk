@@ -245,7 +245,60 @@ export interface CourseSource {
   listCourse(course: { name: string; courseUrl: string }, ctx: CourseSourceContext): Promise<CourseTree | null>
   /** One readable node's content, whole. null when it could not be fetched. */
   readItem(tree: CourseTree, node: CourseNode, ctx: CourseSourceContext): Promise<CourseItemContent | null>
+  /**
+   * Optional: what the student has to hand in, from the course's own data, with what the portal
+   * says about the student's state of each item when it says it. A connector without it is served
+   * by the generic list over its tree (portal/course/course-due-list.ts `dueItemsFromTree`), which
+   * knows dates but not states. `tree` is a tree this connector has just read, when the caller has
+   * one (no second read). null when the course could not be read. GET only, like everything here.
+   */
+  listDue?(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, tree?: CourseTree): Promise<CourseDueItem[] | null>
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// What is due (the checklist from course data)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Node kinds a student hands work in to. A self-tracking list (`checklist`) is never one. */
+export const DUE_ACTIVITY_KINDS: ReadonlySet<CourseNodeKind> = new Set<CourseNodeKind>(['assignment', 'discussion', 'quiz', 'tool'])
+
+/**
+ * One activity of the course the student hands work in to, as the course's own data states it.
+ * Facts only: no judgement (importance, lane) is ever set here.
+ */
+export interface CourseDueItem {
+  /** The activity's `CourseNode.id` (`<kind>:<portal id>`): the same on every read of the course. */
+  id: string
+  kind: CourseNodeKind
+  title: string
+  /** The address the student opens (`CourseNode.url`), and the other addresses of the same item. */
+  url?: string
+  altUrls?: string[]
+  /** ISO 8601, when the course data gives a due date. */
+  dueAt?: string
+  /** Hidden from students or not yet released. */
+  hidden?: boolean
+  /** The portal says the student has completed it. Absent: the portal says nothing. */
+  done?: boolean
+  /** The portal says the student is exempt from it. */
+  exempt?: boolean
+  /**
+   * Whether the portal still takes work for it: false once its last date for hand-ins has passed
+   * (`closesAt`), true when the portal gives that date and it is ahead or says there is none.
+   * Absent: the portal says nothing.
+   */
+  canSubmit?: boolean
+  /** The portal's last date for hand-ins (ISO 8601), when it gives one. */
+  closesAt?: string
+  /** Connector that supplied the per-student state; absent for the generic list (no states). */
+  stateFrom?: string
+}
+
+/**
+ * The student's state of an item as the portal gives it: `done` / `exempt` when it says so, `open`
+ * when its per-student data holds the item and says neither, `unknown` when it says nothing.
+ */
+export type CourseDueState = 'open' | 'done' | 'exempt' | 'unknown'
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Place and select (portal/course/course-select.ts) — pure, no I/O, no model
