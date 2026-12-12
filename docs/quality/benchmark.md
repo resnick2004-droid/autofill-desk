@@ -208,7 +208,9 @@ mistake).
 In all three cases the one source still missing is the student's assigned reading: a scanned file or
 an outside page that was never saved. A first attempt read the name from the page's visible text and
 found nothing (the account menu is hidden until opened); the name is now read from the container
-around the sign-out control, hidden parts included. Not yet confirmed on the live portal.
+around the sign-out control, hidden parts included. Live, read-only (2026-12-11): the same script
+run in an open portal tab returned the menu, and exactly one name in it is the one the saved group
+lists name. The whole step has not yet been run live inside the app.
 
 ### Model use against the free key's limits (owner condition 5)
 
