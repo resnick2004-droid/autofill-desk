@@ -4,8 +4,9 @@
  * with `data-af-nav="E1".."E180"` (buttons and submit controls first, so action buttons are never
  * crowded out by help links), plus visible external frames. Each entry carries what structure says
  * about it: a form that takes payment details (`paymentForm`), the submit control of a POST form
- * holding answer fields (`postsAnswers`), and the question-block scope the field extractor found
- * (`scope`). Returns the UniversalActionMap JSON (electron/.../portal/types.ts).
+ * holding answer fields (`postsAnswers`), the question-block scope the field extractor found
+ * (`scope`), and what its ARIA state says it is (`evidence`: a toggle that keeps a state, or a
+ * disclosure that only shows or hides part of the page). Returns the UniversalActionMap JSON (electron/.../portal/types.ts).
  */
 import { AF_NAV_ATTR, AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { afPostSendsAnswers } from '../shared/answer-post'
@@ -39,6 +40,22 @@ interface NavElement {
   paymentForm?: boolean
   postsAnswers?: boolean
   scope?: string
+  evidence?: 'toggle' | 'disclosure'
+}
+
+/**
+ * What the control's own ARIA state says it is, in any language: a toggle (`aria-pressed`,
+ * `aria-checked`: it switches a state the page keeps) or a disclosure (`aria-expanded`: it shows or
+ * hides part of this page). A control that carries both is a toggle. Null: no such state.
+ */
+function ariaEvidence(el: any): 'toggle' | 'disclosure' | null {
+  const state = (name: string): boolean => {
+    const v = String(el.getAttribute(name) || '').toLowerCase()
+    return v === 'true' || v === 'false' || v === 'mixed'
+  }
+  if (state('aria-pressed') || state('aria-checked')) return 'toggle'
+  if (state('aria-expanded')) return 'disclosure'
+  return null
 }
 
 function isVisible(el: any): boolean {
@@ -101,6 +118,9 @@ export function actionMap(): string {
         // (data-af-qscope; persist-gate ControlScope). Absent: unknown.
         const qScope = el.getAttribute(AF_QSUBMIT_ATTR) ? el.getAttribute(AF_QSCOPE_ATTR) : null
         if (qScope === 'question' || qScope === 'page') navEl.scope = qScope
+        // Structure: the control's own ARIA state (persist-gate evidence)
+        const evidence = ariaEvidence(el)
+        if (evidence) navEl.evidence = evidence
         elements.push(navEl)
       }
     }

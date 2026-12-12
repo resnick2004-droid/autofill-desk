@@ -59,6 +59,13 @@ export interface ControlDescription {
    * map's `postsAnswers`). Clicking it sends those answers, so it persists whatever it is called.
    */
   postsAnswers?: boolean
+  /**
+   * Structure, not label: the control's own ARIA state (the action map's `evidence`). A `toggle`
+   * (`aria-pressed` / `aria-checked`) switches a state the page keeps, so it persists whatever it
+   * is called; a `disclosure` (`aria-expanded`) shows or hides part of the page, so a control whose
+   * label says nothing is a reveal. Absent: no such state.
+   */
+  evidence?: 'toggle' | 'disclosure'
 }
 
 /**
@@ -66,7 +73,7 @@ export interface ControlDescription {
  * structure and the question scope the page script found travel with the label (controller.ts).
  */
 export function navControlDescription(el: UniversalNavElement | null | undefined): ControlDescription {
-  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope, ...(el?.postsAnswers ? { postsAnswers: true } : {}) }
+  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope, ...(el?.postsAnswers ? { postsAnswers: true } : {}), ...(el?.evidence ? { evidence: el.evidence } : {}) }
 }
 
 /**
@@ -230,6 +237,16 @@ export function classifyControl(c: ControlDescription): ControlClassification {
   // "Next" or "Continue" that saves the step is not navigation.
   if (c.postsAnswers && cls.effect !== 'persist') {
     return { effect: 'persist', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" sends the answers in its form` }
+  }
+  // Structure first: a toggle switches a state the page keeps (a pin, a subscription, "done") —
+  // it changes something whatever its label says, in any language. Only ever a reason to block.
+  if (c.evidence === 'toggle' && cls.effect !== 'persist') {
+    return { effect: 'persist', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" switches a state the page keeps` }
+  }
+  // Structure first: a disclosure shows or hides part of this page. It settles only a control the
+  // labels say nothing about; a label that names a saving action still decides.
+  if (c.evidence === 'disclosure' && cls.effect === 'unknown') {
+    return { effect: 'reveal', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" shows or hides part of the page` }
   }
   return cls
 }

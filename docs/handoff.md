@@ -201,10 +201,11 @@ course-first case passes. **What needs the owner next:** sign in once in the app
 browser (Settings → Your School, then "Use AutoFill Desk's browser") so the whole set can be
 captured through it and one Review First run made; a signed-in Canvas user and the file-read
 decision for A5. **A7 done (`5e80bd9`, `27445e0`):** `portal/` is split into `course/`, `documents/`,
-`fallback/`, `writing/`, `deliver/`, `safety/`, `mission/`; `apps/api` is parked. **Next unblocked
-work:** in the click gate, a structural class for toggles (saving) and disclosures (reveal) —
-measured first on 78 saved pages: structure cannot replace the label lists there, only add
-(decisions.md) — then ARIA widgets (`role="radio"`, `role="option"`) as fields.
+`fallback/`, `writing/`, `deliver/`, `safety/`, `mission/`; `apps/api` is parked. The click gate now classes toggles
+(saving) and disclosures (reveal) from their ARIA state — measured on 78 saved pages: structure
+cannot replace the label lists there, only add (decisions.md). **Next unblocked work:** ARIA
+widgets (`role="radio"`, `role="option"`, `role="checkbox"`, `role="combobox"`) as fields, in the
+extractor and the writer; then the last small string scripts.
 **Update 2026-12-12 (earlier): context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier

@@ -41,6 +41,12 @@ export interface UniversalNavElement {
    * page's structure (portal/safety/persist-gate.ts `ControlScope`). Absent: unknown.
    */
   scope?: 'question' | 'page'
+  /**
+   * What the control's own ARIA state says it is (page-scripts/src/portal/action-map.ts): a toggle
+   * (`aria-pressed` / `aria-checked`: it switches a state the page keeps) or a disclosure
+   * (`aria-expanded`: it shows or hides part of the page). Absent: no such state.
+   */
+  evidence?: 'toggle' | 'disclosure'
 }
 
 export interface UniversalActionMap {

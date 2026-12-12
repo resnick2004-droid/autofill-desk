@@ -201,6 +201,10 @@ synthetic regression case so no other platform with that pattern can hit it agai
   clicks them; and a mode that checks single questions clicks a submit control only when the
   page's structure shows it belongs to one question block (`portal/safety/persist-gate.ts`,
   `policy/execution-policy.ts` `persistScope`)
+- Controls that keep a state (a toggle — `aria-pressed`, `aria-checked` — such as a vote, a pin, a
+  "done" mark): they save whatever their label says, in any language; a control that only shows or
+  hides part of the page (`aria-expanded`) is reading. The label lists stay as the floor: on real
+  pages structure alone cannot tell what saves (measured, docs/decisions.md 2026-12-12)
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard

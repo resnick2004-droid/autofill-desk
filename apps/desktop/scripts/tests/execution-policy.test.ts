@@ -419,6 +419,47 @@ async function finalSubmitLabelCases(win: BrowserWindow): Promise<void> {
   }
 }
 
+/**
+ * A control's own ARIA state, in any language: a toggle (aria-pressed / aria-checked) keeps a
+ * state, so it saves whatever its label; a disclosure (aria-expanded) only shows more of the page.
+ */
+async function ariaEvidenceCases(win: BrowserWindow): Promise<void> {
+  // the gate, pure
+  const toggle = { label: 'Fijar', role: 'button', evidence: 'toggle' as const }
+  const disclosure = { label: 'Semana 3', role: 'button', evidence: 'disclosure' as const }
+  assert.equal(classifyControl({ label: 'Fijar', role: 'button' }).effect, 'unknown', 'the label alone says nothing')
+  assert.equal(classifyControl(toggle).effect, 'persist')
+  assert.equal(classifyControl({ label: 'View as list', role: 'button', evidence: 'toggle' }).effect, 'persist', 'a toggle saves even under a navigation label')
+  assert.deepEqual(
+    [classifyControl(disclosure).effect, classifyControl(disclosure).opensEditor],
+    ['reveal', false],
+    'a disclosure the labels say nothing about is a reveal'
+  )
+  assert.equal(classifyControl({ label: 'Delete', role: 'button', evidence: 'disclosure' }).effect, 'persist', 'a saving label still decides')
+  assert.equal(classifyControl({ label: 'Reply', role: 'button', evidence: 'disclosure' }).opensEditor, true, 'an editor label still decides')
+  for (const m of MODES) {
+    const p = executionPolicy(m)
+    assert.equal(gateControlClick(toggle, m).allowed, p.persistScope === 'any', `${m}: a toggle is clicked only by a mode that may save anything`)
+    assert.equal(gateControlClick(disclosure, m).allowed, true, `${m}: a disclosure is reading`)
+  }
+  // through the action map, on a page (labels in no word list)
+  await load(
+    win,
+    `<!doctype html><title>Semana 3</title><main><h1>Semana 3</h1>
+     <button type="button" aria-pressed="false" style="padding:8px 20px">Fijar</button>
+     <button type="button" role="menuitem" aria-checked="true" style="padding:8px 20px">Hecho</button>
+     <button type="button" aria-expanded="false" aria-controls="p" style="padding:8px 20px">Lecturas</button>
+     <button type="button" aria-expanded="true" aria-pressed="true" style="padding:8px 20px">Ambos</button>
+     <button type="button" aria-pressed="maybe" style="padding:8px 20px">Otro</button>
+     <div id="p" hidden>Texto inventado.</div></main>`
+  )
+  const map = await actionMap(win)
+  const ev = (label: string): string | undefined => map.elements.find((e) => e.label === label)?.evidence
+  assert.deepEqual([ev('Fijar'), ev('Hecho'), ev('Lecturas'), ev('Ambos'), ev('Otro')], ['toggle', 'toggle', 'disclosure', 'toggle', undefined])
+  const allowed = (label: string, m: PortalCompletionMode): boolean => gateControlClick(navControlDescription(map.elements.find((e) => e.label === label)), m).allowed
+  assert.deepEqual([allowed('Fijar', 'fill-and-review'), allowed('Hecho', 'prepare-only'), allowed('Lecturas', 'fill-and-review'), allowed('Fijar', 'fill-and-submit')], [false, false, true, true])
+}
+
 /** One answer whose id is not text (a model's number) fails alone; the answers after it are still written. */
 async function fillerBrokenIdCase(win: BrowserWindow): Promise<void> {
   await load(win, '<!doctype html><title>t</title><label>Name <input data-af-id="af1"></label>')
@@ -451,5 +492,7 @@ export const suite: TestSuite = {
     await finalSubmitLabelCases(win)
     ctx.step?.('filler: a broken id')
     await fillerBrokenIdCase(win)
+    ctx.step?.('toggles and disclosures by ARIA state')
+    await ariaEvidenceCases(win)
   }
 }

@@ -58,6 +58,14 @@ structure says; counts only). 6,028 controls:
   launches and are left as they are until a case shows otherwise.
 - **Roadmap wording corrected:** "replaced by structure" becomes "structure first, labels as the
   floor".
+- **Built the same day:** the action map records a control's own ARIA state as `evidence`, and
+  the gate classes a toggle as saving whatever its label and a disclosure the labels say nothing
+  about as a reveal (`portal/safety/persist-gate.ts` `classifyControl`). Measured again on the
+  same 78 pages: 37 toggles now class as saving — vote counters and "Good response / Bad
+  response" buttons whose labels were outside the lists (they do save), and editor toolbar buttons
+  and caption switches the app never clicks; 902 disclosures moved from "unknown" to reveal;
+  "unknown" fell from 1,970 to 1,038. Unit cases use labels in no word list. Gate, synthetic
+  13/13, whole set 22/24 and 24/24 plain and messy, replays and the self-test unchanged.
 
 ## 2026-12-12 — One compiled page-script package; the field extractor first (design record, A6)
 
