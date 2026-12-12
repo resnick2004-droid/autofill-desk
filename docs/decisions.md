@@ -4,6 +4,32 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — First sweep through the app's own browser: the checklist must come from course data (plan B1)
+
+Read-only on the real portal, expected result written down first. Nothing was clicked that saves,
+no quiz was opened.
+
+- **Find classes (3 s):** 8 found; the 4 of the current term preselected, the 4 of next term offered
+  and not selected. As expected.
+- **Map (66 s):** 4 of 4. The class whose work lives in an outside homework tool was followed
+  through its launch (4 hops) to the tool's list page, read, nothing opened.
+- **Sweep (51 s, 5 stops): listed 2 items.** The reference (`GET /bench/due-list`, the connector's
+  course tree) shows 6 activities with due dates in the coming week in one class and one just past
+  due in each of two others. One of the two listed items carried the class's name as its title.
+  **Bucket A, root cause:** a model reads pages for what the course's own data states exactly.
+  Fix in progress: the checklist is built from course data first (`listDue` on the course
+  interface: kind, name, due date, and the student's own state where the portal gives it — D2L's
+  per-student content list answers done / exempt / closed, shape checked live), the page scout
+  stays for the dashboard, classes without a connector and outside tools; one model call may
+  annotate importance, never add, drop or rename.
+- **A sweep before any class is mapped reads only the dashboard** (1 stop, 5 s) and says it is
+  complete. The redesign's one action ("Check for new work") finds the classes first (plan C2).
+- **A failed page load read as "0 items":** the outside tool's page failed once on a network
+  change and the class was recorded as having nothing due. Being fixed with the checklist work: a
+  failed load is retried once and then shown as "could not be checked".
+- Operator note: `POST /browser/sign-in` opens the visible sign-in window; the check that opens
+  nothing is `GET /browser/sign-in?check=1`.
+
 ## 2026-12-12 — A saved click is named by what it does, not by the script's text (design record, A6 step 3)
 
 Step 3 of the page-script move (every remaining string script but the one-line reads into the
