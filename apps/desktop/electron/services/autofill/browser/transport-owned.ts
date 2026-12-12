@@ -1265,3 +1265,19 @@ export function isOwnedTarget(t: { engine?: string; appName?: string } | null | 
 export function ownedTabHasDialog(target: { tabId: string }): boolean {
   return Boolean(liveTab(target)?.dialog)
 }
+
+/** The tab as it stands now, when it is still open (null once closed). */
+export function liveOwnedTarget(target: { tabId: string }): BrowserTabTarget | null {
+  const tab = liveTab(target)
+  return tab ? targetOf(tab) : null
+}
+
+/**
+ * A picture of the tab's page as it is, for the dev harness: read only. The tab is not shown, not
+ * brought forward and its last-use time is not touched; a hidden tab stays hidden (`stayHidden`).
+ */
+export async function captureOwnedTabPage(target: { tabId: string }): Promise<Electron.NativeImage | null> {
+  const tab = liveTab(target)
+  if (!tab) return null
+  return tab.wc.capturePage(undefined, { stayHidden: true, stayAwake: false })
+}

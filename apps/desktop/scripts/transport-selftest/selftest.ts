@@ -45,6 +45,8 @@ import { createAppBrowserStartHost } from '../../electron/services/autofill/brow
 import { createPagePopupRelay } from '../../electron/services/autofill/browser/page-popup-relay'
 import { onOwnedPageDialogClosed } from '../../electron/services/autofill/browser/transport-owned'
 import { portalFetchForTab } from '../../electron/services/autofill/portal/course/course-context'
+import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
+import { buildTabFieldsScript, parseTabFieldsReport } from '../../electron/services/autofill/browser/tab-fields'
 
 const args = process.argv.slice(2)
 const value = (name: string): string | undefined => {
@@ -301,6 +303,9 @@ async function phase1(A: string, B: string): Promise<void> {
   check('bringBrowserTabToFront shows the window and reports visible', v === 'visible' && pageVis === 'visible', `${v}, page says ${pageVis}`)
   destroy(front)
 
+  // 15b. the dev harness's readers (read only): the tab's picture, and the answer fields the app sees
+  await devHarnessTabReaders(A, form)
+
   // 16. closeBrowserTab closes a tab the app opened
   const temp = await open(`${A}/form`)
   await routed.closeBrowserTab(temp)
@@ -338,6 +343,46 @@ async function phase1(A: string, B: string): Promise<void> {
   check('a late session-only cookie is set (kept only by the quit hook)', Boolean(late && late.session))
 
   await schoolSignInAndPopups(A)
+}
+
+/**
+ * `/student/screenshot` target `portal-tab` and `GET /browser/tab-fields` (dev-harness.ts): the tab the
+ * last task worked in, read without showing it, moving it or changing what it holds.
+ */
+async function devHarnessTabReaders(A: string, otherTab: BrowserTabTarget): Promise<void> {
+  const reply = await open(`${A}/reply`)
+  // The app's own read stamps the fields; then the app writes a formatted reply and a plain note
+  await routed.executeInLockedTab(reply, buildExtractorScript())
+  await routed.executeInLockedTab(
+    reply,
+    `(function(){var b=document.getElementById('body');b.innerHTML='<p>First point.</p><ul><li>One</li><li>Two</li></ul><p>See <a href="https://example.org/x">the reading</a>.</p>';document.getElementById('note').value='**Raw** text a plain box keeps as typed, long enough to be cut at sixty characters for the report.';return 'ok'})()`
+  )
+  const before = await routed.executeInLockedTab(reply, 'document.documentElement.outerHTML')
+  const inspected = await routed.appBrowserTabToInspect(reply)
+  check('the tab to inspect is the last task’s tab while it is open', inspected?.tabId === reply.tabId, inspected ? new URL(inspected.url).pathname : 'none')
+  const fallback = await routed.appBrowserTabToInspect({ ...otherTab, tabId: '999999' })
+  check('with the last task’s tab gone, the most recently used app tab is inspected', Boolean(fallback && fallback.engine === 'app'), fallback ? new URL(fallback.url).pathname : 'none')
+
+  const shot = await routed.captureAppBrowserTabPage(reply)
+  const size = shot?.getSize()
+  check('portal-tab: a picture of the hidden tab, the tab still not shown', Boolean(shot && size && size.width > 0 && size.height > 0 && !shot.isEmpty()) && winOf(reply)?.isVisible() === false, size ? `${size.width}×${size.height}` : 'no picture')
+
+  const report = parseTabFieldsReport(await routed.executeInLockedTab(reply, buildTabFieldsScript()))
+  const body = report?.fields.find((f) => f.richText)
+  const note = report?.fields.find((f) => f.kind === 'textarea')
+  check(
+    'tab-fields: the rich reply box with its paragraphs, list items and links, no raw marks',
+    Boolean(body && body.label === 'Your reply' && body.blocks?.paragraphs === 2 && body.blocks.listItems === 2 && body.blocks.links === 1 && body.rawMarkdown === false),
+    body ? JSON.stringify({ label: body.label, blocks: body.blocks, raw: body.rawMarkdown }) : 'no rich field'
+  )
+  check(
+    'tab-fields: a plain box gives its label, kind and length; its value is cut at 60 characters',
+    Boolean(note && note.label === 'Note to the instructor' && note.textLength > 60 && note.preview.length <= 60 && !note.richText && report?.stamped),
+    note ? JSON.stringify({ label: note.label, len: note.textLength, preview: note.preview.length }) : 'no plain field'
+  )
+  const after = await routed.executeInLockedTab(reply, 'document.documentElement.outerHTML')
+  check('reading the tab changed nothing on the page', before === after, `${before.length} → ${after.length} chars`)
+  destroy(reply)
 }
 
 /** Closes every app-browser tab (a clean start for the sign-in checks). */
@@ -484,6 +529,14 @@ app.whenReady().then(async () => {
   const siteB = await localSite('localhost', tool)
   B = siteB.origin
   const siteA = await localSite('127.0.0.1', {
+    // The dev harness's tab readers: a reply box (rich text) and a plain box, as a discussion page has them
+    '/reply': html(
+      `<h1>Week 16 discussion</h1>${FILLER}<form method="post" action="/reply"><label for="subj">Subject</label><input id="subj">
+       <div id="body" contenteditable="true" role="textbox" aria-label="Your reply" aria-multiline="true"></div>
+       <label for="note">Note to the instructor</label><textarea id="note"></textarea>
+       <button type="submit">Post</button></form>`,
+      'Week 16 discussion'
+    ),
     '/form': html(
       `<h1>Week 3 Quiz</h1>${FILLER}<form><label for="a">Your answer</label><textarea id="a"></textarea>
        <label><input type="checkbox" id="c"> Mark as done</label><input type="search" aria-label="Search course">

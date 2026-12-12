@@ -4,7 +4,14 @@ import { dirname } from 'path'
 import { app } from 'electron'
 import type { PortalCompletionMode } from '@copilot/shared'
 import type { HudWindowManager } from '../window'
-import { openPortalSignInWindow } from './browser/transport'
+import {
+  appBrowserTabHasPopup,
+  appBrowserTabToInspect,
+  captureAppBrowserTabPage,
+  executeInLockedTab,
+  openPortalSignInWindow
+} from './browser/transport'
+import { buildTabFieldsScript, parseTabFieldsReport } from './browser/tab-fields'
 import type { AutoFillController } from './controller'
 import { redactUrlForTrace } from './flight-recorder'
 import { getEvalStatus, startEvalRun, type EvalRunRequest } from './eval/runner'
@@ -334,12 +341,47 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         return sendJson(200, { ok: true, ...getEvalStatus() })
       }
 
+      // The answer fields the app sees in the app-browser tab the last task worked in (else the most
+      // recently used app tab): label, kind, rich text, text length, block counts; never a value
+      // beyond its first 60 characters. Read only: nothing is stamped, typed, clicked or shown.
+      if (req.method === 'GET' && urlPath === '/browser/tab-fields') {
+        const tab = await appBrowserTabToInspect(autofill.getLastTaskTab())
+        if (!tab) return sendJson(404, { ok: false, error: 'No tab of the app browser is open on a web address' })
+        if (appBrowserTabHasPopup(tab)) {
+          return sendJson(409, { ok: false, error: 'A page pop-up is waiting for the student in that tab; nothing runs there until they answer it.' })
+        }
+        const report = parseTabFieldsReport(await executeInLockedTab(tab, buildTabFieldsScript()))
+        if (!report) return sendJson(500, { ok: false, error: 'The page did not answer with its fields' })
+        return sendJson(200, {
+          ok: true,
+          tab: { tabId: tab.tabId, title: tab.title, url: redactUrlForTrace(report.url || tab.url) },
+          stamped: report.stamped,
+          fields: report.fields
+        })
+      }
+
       if (req.method === 'POST' && urlPath === '/student/screenshot') {
         const payload = await readJsonBody<{
-          target?: 'desk' | 'overlay' | 'hud' | 'browser'
+          target?: 'desk' | 'overlay' | 'hud' | 'browser' | 'portal-tab'
           outPath?: string
         }>(req)
         const target = payload.target || 'desk'
+        // The page of the app-browser tab the last task worked in (else the most recently used one),
+        // captured as it is: not shown, not brought forward, not changed
+        if (target === 'portal-tab') {
+          if (!payload.outPath) return sendJson(400, { ok: false, error: 'outPath is required' })
+          const tab = await appBrowserTabToInspect(autofill.getLastTaskTab())
+          const image = tab ? await captureAppBrowserTabPage(tab) : null
+          if (!tab || !image) return sendJson(404, { ok: false, error: 'No tab of the app browser is open on a web address' })
+          mkdirSync(dirname(payload.outPath), { recursive: true })
+          writeFileSync(payload.outPath, image.toPNG())
+          return sendJson(200, {
+            ok: true,
+            outPath: payload.outPath,
+            size: image.getSize(),
+            tab: { tabId: tab.tabId, title: tab.title, url: redactUrlForTrace(tab.url) }
+          })
+        }
         const wc = resolveWebContents(target)
         if (!wc) {
           return sendJson(404, { ok: false, error: `Window "${target}" is not open` })

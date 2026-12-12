@@ -232,6 +232,29 @@ export function readPageAsVisitor(
   return owned.readPageAsVisitor(url, jsSource, signal)
 }
 
+/**
+ * For the dev harness, read only: the app-browser tab the last task worked in when it is still open,
+ * else the one used most recently; null when the app browser has no tab on a web address.
+ */
+export async function appBrowserTabToInspect(lastTaskTab: BrowserTabTarget | null): Promise<BrowserTabTarget | null> {
+  if (lastTaskTab && isAppTarget(lastTaskTab)) {
+    const live = owned.liveOwnedTarget(lastTaskTab)
+    if (live) return live
+  }
+  return (await listAppBrowserTabsByRecentUse())[0] ?? null
+}
+
+/** A picture of an app-browser tab's page, read only (not shown, not brought forward). */
+export function captureAppBrowserTabPage(target: BrowserTabTarget): Promise<Electron.NativeImage | null> {
+  if (!isAppTarget(target)) return Promise.resolve(null)
+  return owned.captureOwnedTabPage(target)
+}
+
+/** Whether a page pop-up holds an app-browser tab (no script runs there until the student answers). */
+export function appBrowserTabHasPopup(target: BrowserTabTarget): boolean {
+  return isAppTarget(target) && owned.ownedTabHasDialog(target)
+}
+
 /** Runs a one-expression script in every frame of an app-browser tab, other origins included. */
 export function executeInAppBrowserFrames(
   target: BrowserTabTarget,
