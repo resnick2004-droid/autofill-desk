@@ -79,6 +79,23 @@ the whole eval set is at parity (owner's condition).
   brackets is accepted; (4) which flag marks a New Quizzes assignment; (5) rubric field names;
   (6) the files list may be refused to students (then file names come from module items);
   (7) very large ids fit a JSON number.
+- **First run on a real Canvas site (2026-12-12), without sign-in.** The owner will not open a
+  Canvas teacher account (the sign-up asks for biometric confirmation), and the free-teacher site
+  itself answered 503. Instead the connector was run, GET only and anonymous, on six public courses
+  of one university's Canvas site (its public course list is open). What held: the site is
+  recognised from the course's own record; each list that needs a sign-in (modules, assignments,
+  discussions, quizzes — 401 to a visitor) is skipped with a log line and the rest still makes a
+  tree (up to 66 nodes, no duplicate ids, no orphans); pages read through the API; **file bytes
+  arrive through the redirect to the file host** (assumption 1) for PDF (up to 90 pages), DOCX and
+  PPTX, with the preview form of the address; answers without the `while(1);` prefix parse. What
+  it showed: a locked file answers 403 and is reported unread; an old-format `.ppt` is fetched but
+  not readable (a format gap, not Canvas's). **Still unverified, all needing a signed-in student
+  or teacher:** modules and their items, assignments and rubrics, discussions, quizzes and the New
+  Quizzes flag, paging past 100 entries, the files list refused to a student, the file redirect
+  through a browser tab (it works through a plain session request, which is what the app-owned
+  browser uses). Ways to close this without a teacher account: a student with a Canvas login
+  signs in once in the app's own window; or the open-source Canvas run locally (needs a container
+  tool, not installed here).
 - **Reads and what they leave behind (owner to decide before live use):** files are requested with
   the preview form of the download address so that reading a file does **not** mark a module
   requirement as viewed (the test-phase rule: change nothing that persists). The same form also
