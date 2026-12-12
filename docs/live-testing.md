@@ -145,10 +145,12 @@ curl -s -X POST http://127.0.0.1:17923/bench/portal-get-shape -H 'Content-Type: 
   -d '{"path":"/…"}'                                     # status, type, size, field names and list lengths
 ```
 
-- `due-list` reads each mapped class's tree through its connector (no page opened, no model call)
-  and saves the activities with their due dates to
+- `due-list` reads each mapped class's due list through its connector (no page opened, no model
+  call) and saves the activities with their due dates, the student's state of each (done, exempt,
+  open, unknown), whether it is still taken and whether the checklist would list it, to
   `<app data>/benchmark/course-first-live/due-list.json`: the reference a sweep's checklist is
-  compared with.
+  compared with. Where the portal keeps a second record of the student (own grade entries), the
+  log line `[Bench] … states against the student's own results` counts how the two agree.
 - `portal-get-shape` makes one GET on the portal's own site through the signed-in tab and returns
   only the shape of the answer, never its values: for working out what a portal's data interface
   offers before a connector reads it.

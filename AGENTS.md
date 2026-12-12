@@ -223,6 +223,18 @@ synthetic regression case so no other platform with that pattern can hit it agai
   read-only textbox only shows a value. Enter is the one key a page may read as "send": pressed
   only in a combobox whose list is open and in a textbox that declares several lines
   (`page-scripts/src/shared/aria.ts`, `field-extractor/aria-widgets.ts`, `writer/aria.ts`)
+- What is due (the checklist): for a class a connector serves it comes from the course's own data —
+  the activities with a due date, and the student's own state of each where the portal gives it
+  (done, exempt, still taken) — never from a model reading the class's pages; a model only adds
+  importance and a one-line summary to items it cannot add, remove or rename. An overdue item is
+  listed only while the portal says it is open and still taken. A page that fails to load is tried
+  once more, then shown as "could not be checked": never "nothing due". A self-tracking list is
+  never offered as work, at whichever of its addresses a page links it
+  (`portal/course/course-due-list.ts`, `portal/mission/course-due.ts`)
+- Progress the student can picture (principle 11): every update carries where the work is — course,
+  task N of M, step, item and page N of M, why it is slow — as structure (`AutoFillProgressWhere`),
+  and the screens build their words from that, never by matching progress text
+  (`progress-position.ts`, renderer `progress-words.ts`)
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard
@@ -339,6 +351,12 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
   `redactUrlForTrace()`. Keys are stored encrypted in the app config.
 - The eval keeps recognised scans in `~/Library/Application Support/@copilot/desktop/eval-ocr-cache`
   (by file content and engine version; safe to delete, the next run takes about 8 minutes longer).
+  The app keeps its own in `…/@copilot/desktop/ocr-results` (256 MB cap, least recently used go
+  first). Change the page-picture code or the recognition settings and `SAVED_RESULT_VERSION`
+  (`portal/documents/text-recognition.ts`) must change with them, or stale text is served.
+- Scanned pages are decoded in a worker thread built as its own file (`ocr-pictures-worker.js`,
+  next to the main bundle; `npm run build:ocr-worker` for the test bundle). Without the file the
+  pictures are made in the calling thread: slower to respond, same text.
 - Saved course material lives in `~/Library/Application Support/@copilot/desktop/course-context.json`;
   generated deliverables in `~/Documents/AutoFill Deliverables/`.
 

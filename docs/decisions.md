@@ -4,6 +4,55 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Checklist from course data, fast visible reading and the new interface merged; second live sweep (plan B1, B3, C1–C5, C8)
+
+Three builders' work merged, each judged on the whole eval (unchanged after every merge:
+22/24 context, 24/24 delivery plain and messy, 105/113 sources, 219/221 requirement lines).
+
+**Checklist from course data (B1).** For a class a connector serves, what is due comes from the
+course's own data, not from a model reading pages: `CourseSource.listDue`, a generic list over any
+course tree, and on D2L the student's own state of each item (the content tool's per-student
+list). One model call per sweep adds importance and a one-line summary and can change nothing
+else. A stop that fails to load is tried once more, then shown as "Could not check …", never as
+"nothing due". Second live sweep (read-only, expected result written first):
+
+- 37 s (first sweep: 51 s); four classes read as data, one stop for the outside homework tool.
+- The checklist is exactly the two items the portal holds open — Week 16 discussion (due tonight)
+  and Final Project (Tuesday) — with their own titles, kinds and local due times. The four items
+  the first sweep's reference counted as upcoming by date alone are marked completed by the
+  portal and are left off.
+- **Found live, fixed generally (bucket A):** (1) the portal's home page links a to-do list at its
+  tool's own address, which the course data did not know, so it was still offered as a task: a
+  self-tracking list node now carries that address and the item is dropped; (2) an upload folder
+  the per-student list is silent on had no state: the folder's own record of the student's
+  hand-ins settles it (one just-overdue final presentation: handed in).
+- **"Completed" checked against a second record** (the student's own grade entries, counts only,
+  `/bench/due-list`): nothing the portal calls open carries a result; 13 older quizzes have a
+  result but no per-student entry (state unknown — they are past and not listed either way).
+- **Known gaps:** one just-overdue upload in the homework-tool class stays unknown (the portal
+  refuses the hand-in record there, status 403); an overdue item of unknown state is not listed;
+  what the portal marks completed is left off without a line saying so; the row's "what the app
+  will do" still comes from the item's words, not from the kind of hand-in.
+
+**Fast, visible course reading (B3, C5 harness side).** Scanned pages are decoded in a worker
+thread (p99 delay of the app's main thread on a 20-page 300 dpi scan: 89 ms → 11 ms, text
+byte-identical); recognised text is kept between runs by file content (256 MB cap; a second read
+takes milliseconds); up to three course documents are read at once, two recognised at once. Every
+progress update now carries where the work is — course, task N of M, step, document and page N of
+M, why it is slow — throttled to about four a second, and a rate-limit pause puts the interrupted
+step back when it ends.
+
+**Interface (C1, C2, C4, C8, C5 screen side).** One design system for the desk and the status
+bar; navigation Today · Stealth · My Voice · Settings with Classes inside Today (the Stealth tab
+is untouched); one name per action ("Check for new work", "Start N tasks", "Fill this page");
+Today as one grouped list with one main button and a footer that says whether anything will be
+submitted; Settings in four groups with Advanced closed; the run panel and the status bar show the
+position above. The main process's own messages were brought to the same words. Seen on the real
+app during and after the live sweep.
+
+Simulated student: 6 of 8 steps clean, as before; the two others expect a submit that a test
+build never makes and are being rewritten for Review First.
+
 ## 2026-12-12 — The fallback lookup reads the same through the app's own browser (A4 parity, last part)
 
 The click-navigation fallback was captured again for the seven ECON 320 assignments through the

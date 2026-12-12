@@ -10,7 +10,9 @@ round) runs when the owner asks. M1–M3 are done or absorbed; M4–M6 wait.
 
 **Approved by the owner 2026-12-12 and now the working list:** [product/polish-plan.md](product/polish-plan.md)
 — the path to a polished product: D2L end to end, the interface and workflow redesign, the quality
-proof, then Canvas, Blackboard, Moodle and shipping.
+proof, then Canvas, Blackboard, Moodle and shipping. Where each task stands is the table at the top
+of that file (2026-12-12: B1–B3 and C1, C2, C4, C8 merged; B4 live runs next; three builders on
+C3/C9, C5–C7/B7 and B8).
 
 ## Approved order (owner, 2026-12-11)
 

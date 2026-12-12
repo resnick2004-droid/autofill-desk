@@ -13,12 +13,16 @@ Order asked for by the owner: D2L Brightspace fully working first, then Canvas, 
 |---|---|
 | A1, A2 | Done. Script move merged; saved clicks now keyed by what they do (the merge had dropped the eval to 17/24; back at 22/24). Live check tools committed. |
 | A3 | Waiting for the owner (four sample sheets). |
-| B1 | Run live. Finding and mapping the four classes works. The checklist missed most of what is due and listed a to-do list as a task: being rebuilt on course data (builder at work). |
-| B2 | Course-first: done, all four classes match the offline eval; it exposed and fixed a real page skipped as "signed out". Fallback lookup through the app's browser: still to do. |
-| B3, C5 (harness side) | Builder at work. |
-| B4 | Waits for B1 and B3. |
+| B1 | **Done on D2L course data** (2026-12-12): the checklist comes from the course's own data with the student's state; second live sweep lists exactly the two open items, 37 s. Left: an overdue item of unknown state is not shown; completed items are left off silently. |
+| B2 | **Done.** Course-first matches the offline eval on all four classes; the fallback lookup through the app's browser gives the same sources as through Chrome on 7 of 7 when replayed with the same code. |
+| B3, C5 (harness side) | **Merged.** Scans decoded off the main thread, results kept between runs, three documents at once; every progress update carries course, task, step, document and page N of M, why slow. Live timing of a first read on a scan-heavy course: next. |
+| B4 | Next: one Review First run per kind of task, expected scorecard first. |
 | B6 | Proposed as an accepted gap: both failing cases are the click-navigation fallback on a whole-course task; their course-first twins pass, and course-first is the path on D2L and Canvas. Revisit with the first portal that has no connector. |
-| C1, C2, C4, C8 | Builder at work. |
+| B7 | Gates exist (roadmap A6). Left, builder at work: a saved default mode for new work, and the simulated student proving each mode on the mock portals. |
+| B8 | Builder at work. |
+| C1, C2, C4, C8 | **Merged**, seen on the real app. |
+| C3, C9 | Builder at work (first run in three steps; problem states). |
+| C5 (screen side), C6, C7 | Run panel and status bar show the position (merged). Step list, result screen, mode control: builder at work. |
 | Everything else | Not started. |
 
 Sizes: **S** about a day, **M** a few days, **L** a week or more of agent work. They are estimates.
