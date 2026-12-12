@@ -47,6 +47,7 @@ import { suite as ariaWidgetsSuite } from './aria-widgets.test'
 import { suite as ocrResponsivenessSuite } from './ocr-responsiveness.test'
 import { suite as progressWhereSuite } from './progress-where.test'
 import { suite as ocrPagesParallelSuite } from './ocr-pages-parallel.test'
+import { suite as courseReadAheadSuite } from './course-read-ahead.test'
 import { suite as courseDueSuite } from './course-due.test'
 import { suite as firstRunSuite } from './first-run.test'
 import { suite as taskModesSuite } from './task-modes.test'
@@ -105,6 +106,7 @@ export const SUITES: TestSuite[] = [
   ariaWidgetsSuite,
   ocrResponsivenessSuite,
   ocrPagesParallelSuite,
+  courseReadAheadSuite,
   progressWhereSuite,
   courseDueSuite,
   firstRunSuite,

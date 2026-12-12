@@ -14,6 +14,7 @@ import {
   isStaleRead,
   COURSE_PACKAGE_CHAR_BUDGET,
   COURSE_PACKAGE_MIN_SOURCE_CHARS,
+  COURSE_READ_AHEAD_MAX,
   COURSE_READ_CONCURRENCY,
   COURSE_SO_FAR_MAX_NEW_READS,
   COURSE_THIN_MATERIAL_CHARS,
@@ -31,6 +32,7 @@ import {
   type CoursePick,
   type CoursePickRole,
   type CourseReadProgress,
+  type CourseSelection,
   type CourseSource,
   type CourseSourceContext,
   type CourseTree,
@@ -472,13 +474,22 @@ async function gather(
   const byId = new Map(tree.nodes.map((n) => [n.id, n]))
   let fetchedCount = 0
   /**
-   * Reads run up to COURSE_READ_CONCURRENCY at a time: the loops below start the next items' reads
-   * early (`readAhead`) and use each result in their own order (`readContent`), so what is saved,
-   * counted and packed is what one-at-a-time reading gives. A read started early and never used is
-   * stopped and its result dropped, unsaved.
+   * Reads run up to COURSE_READ_CONCURRENCY at a time: the loops below say which items they will
+   * need next, in their order and across the phases still to come (`readAhead`), and use each
+   * result in that order (`readContent`), so what is saved, counted and packed is what
+   * one-at-a-time reading gives. A read that ends starts the next one at once, so a long scan at
+   * the head of the order never leaves the other slots idle (finished reads waiting their turn do
+   * not hold a slot; at most COURSE_READ_AHEAD_MAX are kept). The item the order waits for is read
+   * whatever runs, so it never waits behind reads of later items. A read started early and never
+   * used is stopped and its result dropped, unsaved.
    */
   type Started = { promise: Promise<{ item: CourseItemContent | null; error?: unknown }>; stop: () => void; startedAt: number }
   const inflight = new Map<string, Started>()
+  /** Reads not yet ended. */
+  let running = 0
+  /** The items the loops will read next, in order; each part may start at most `mayStart` reads. */
+  let plan: Array<{ nodes: Array<CourseNode | undefined>; mayStart: number }> = []
+  let closed = false
   const needsRead = new Map<string, boolean>()
   /** Whether the item has to be fetched (nothing saved, or a scan an older reader saved unread). */
   const mustFetch = (node: CourseNode): boolean => {
@@ -500,8 +511,8 @@ async function gather(
     }
   }
   const startRead = (node: CourseNode): Started => {
-    const running = inflight.get(node.id)
-    if (running) return running
+    const already = inflight.get(node.id)
+    if (already) return already
     const stopper = new AbortController()
     const signal = AbortSignal.any([p.ctx.signal, stopper.signal])
     const ctx: CourseSourceContext = {
@@ -516,6 +527,7 @@ async function gather(
           }
         })
     }
+    running++
     const started: Started = {
       promise: source.readItem(tree, node, ctx).then(
         (item) => ({ item }),
@@ -525,22 +537,39 @@ async function gather(
       startedAt: now()
     }
     inflight.set(node.id, started)
+    void started.promise.then(() => {
+      running--
+      fillSlots()
+    })
     return started
   }
   unused.push(() => {
+    // The read is over: nothing more is started, and reads not used are stopped
+    plan = []
+    closed = true
     for (const r of inflight.values()) r.stop()
     inflight.clear()
   })
-  /** Starts the reads of the next items that need one, keeping at most COURSE_READ_CONCURRENCY going. */
-  const readAhead = (nodes: Array<CourseNode | undefined>, mayStart = Infinity): void => {
-    if (p.ctx.signal.aborted) return
-    let started = 0
-    for (const node of nodes) {
-      if (inflight.size >= COURSE_READ_CONCURRENCY || started >= mayStart) break
-      if (!node || inflight.has(node.id) || !mustFetch(node)) continue
-      startRead(node)
-      started++
+  /** Starts reads of the planned items that need one while fewer than COURSE_READ_CONCURRENCY run. */
+  const fillSlots = (): void => {
+    if (closed || p.ctx.signal.aborted) return
+    for (const part of plan) {
+      for (const node of part.nodes) {
+        if (running >= COURSE_READ_CONCURRENCY || inflight.size >= COURSE_READ_AHEAD_MAX) return
+        if (part.mayStart <= 0) break
+        if (!node || inflight.has(node.id) || !mustFetch(node)) continue
+        startRead(node)
+        part.mayStart--
+      }
     }
+  }
+  /**
+   * The items the reading order will want next, from the current one on, and those of the phases
+   * after it when they are already known (later parts are read early only when the slots are free).
+   */
+  const readAhead = (...parts: Array<{ nodes: Array<CourseNode | undefined>; mayStart?: number }>): void => {
+    plan = parts.map((x) => ({ nodes: x.nodes, mayStart: x.mayStart ?? Infinity }))
+    fillSlots()
   }
   /** One item's content: the saved copy, else fetched now and saved whatever its quality. */
   const readContent = async (node: CourseNode, title: string, at?: { index: number; total: number }): Promise<CourseItemContent | null> => {
@@ -570,16 +599,23 @@ async function gather(
     return item
   }
   let selection = selectForAssignment(tree, p.assignment)
+  /** What a selection will read: its content picks, then (course-level only) the course so far. */
+  const contentNodesOf = (s: CourseSelection): Array<CourseNode | undefined> => s.picks.filter((x) => x.part !== 'description').map((x) => byId.get(x.nodeId))
+  const soFarPlanOf = (s: CourseSelection, mayStart: number): { nodes: Array<CourseNode | undefined>; mayStart: number } =>
+    s.courseSoFar.courseLevel ? { nodes: s.courseSoFar.nodeIds.map((id) => byId.get(id)), mayStart } : { nodes: [], mayStart: 0 }
   // An assignment handed out as a document: read it first, then select again with its text, so the
   // material it names is found (the first pass could only see titles and descriptions).
   const ownDocs = selection.picks.filter((x) => x.role === 'instructions' && x.part === 'content')
   if (ownDocs.length > 0 && !p.assignment.instructionsText) {
     const texts: string[] = []
     const ownNodes = ownDocs.map((x) => byId.get(x.nodeId))
+    // While the handout is read, the first selection's other items are read early: most stay
+    // picks after the second selection; one that does not is stopped at the end, unsaved
+    const first = selection
     for (const [i, pick] of ownDocs.entries()) {
       const node = byId.get(pick.nodeId)
       if (!node) continue
-      readAhead(ownNodes.slice(i))
+      readAhead({ nodes: ownNodes.slice(i) }, { nodes: contentNodesOf(first) }, soFarPlanOf(first, COURSE_SO_FAR_MAX_NEW_READS))
       const item = await readContent(node, oneLine(node.title), { index: i + 1, total: ownDocs.length })
       if (item?.doc && !qualityProblem(item.doc)) texts.push(item.doc.text)
     }
@@ -676,7 +712,9 @@ async function gather(
       continue
     }
     const at = contentPicks.indexOf(pick)
-    readAhead(contentNodes.slice(at))
+    // A course-level assignment reads the course so far next: its documents are read early when the
+    // picks leave slots free (that phase's own limit on new reads still holds)
+    readAhead({ nodes: contentNodes.slice(at) }, soFarPlanOf(selection, COURSE_SO_FAR_MAX_NEW_READS))
     const item = await readContent(node, title, { index: at + 1, total: contentPicks.length })
     if (!item || !item.doc) {
       left.push({ title, role: pick.role, why: 'it could not be fetched from the portal', nodeId: node.id })
@@ -924,7 +962,7 @@ async function gather(
       const title = oneLine(node.title) || oneLine(node.fileName || '') || 'Untitled item'
       const before = fetchedCount
       // Reads started early stay within what may still be read anew
-      readAhead(soFarNodes.slice(i), Math.max(0, COURSE_SO_FAR_MAX_NEW_READS - newReads - inflight.size))
+      readAhead({ nodes: soFarNodes.slice(i), mayStart: Math.max(0, COURSE_SO_FAR_MAX_NEW_READS - newReads - inflight.size) })
       const item = await readContent(node, title, { index: picksRead + i + 1, total: picksRead + soFar.nodeIds.length })
       if (fetchedCount > before) newReads++
       if (!item?.doc || qualityProblem(item.doc)) continue

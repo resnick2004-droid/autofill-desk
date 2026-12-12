@@ -445,6 +445,13 @@ export const COURSE_SO_FAR_MAX_NEW_READS = 40
  */
 export const COURSE_READ_CONCURRENCY = 3
 
+/**
+ * Reads kept at most, running or ended and waiting for their turn in the reading order: a long
+ * scan at the head of the order does not stop the next items from being read (their text is held
+ * until it is their turn; a course's documents are small next to this).
+ */
+export const COURSE_READ_AHEAD_MAX = 12
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The package
 // ─────────────────────────────────────────────────────────────────────────────────────────────
