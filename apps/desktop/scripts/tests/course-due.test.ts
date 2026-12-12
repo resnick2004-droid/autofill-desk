@@ -27,6 +27,7 @@ import {
   buildAnnotationPrompt,
   courseDuePlan,
   courseDueToMissionItem,
+  checklistAddressesOf,
   dropSelfTrackingItems,
   isListedOnChecklist,
   loadWithOneRetry,
@@ -281,6 +282,12 @@ async function d2lRefinementCases(): Promise<void> {
   const f2 = fakeFetch(routes(fullMyItems()))
   await d2lCourseSource.listDue!(COURSE, ctxFor(f2), tree!)
   assert.ok(!f2.requested.some((u) => u.endsWith('/content/toc')), 'tree not read again')
+
+  // A self-tracking list is known at its tool's own address too (a portal home page links it there)
+  assert.ok(
+    checklistAddressesOf(tree).includes(`${ORIGIN}/d2l/lms/checklist/checklist.d2l?ou=${OU}&checklistId=66`),
+    `the list's own address is among: ${checklistAddressesOf(tree).join(', ')}`
+  )
 
   // An upload folder the per-student list is silent on: its own record of the student's hand-ins settles it
   const OWN_502 = `${API}/dropbox/folders/502/submissions/mysubmissions/`

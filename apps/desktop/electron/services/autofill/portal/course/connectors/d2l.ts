@@ -167,6 +167,10 @@ export function d2lFolderUrl(origin: string, ou: string, folderId: string): stri
   return `${origin}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${folderId}&ou=${ou}`
 }
 
+export function d2lChecklistUrl(origin: string, ou: string, checklistId: string): string {
+  return `${origin}/d2l/lms/checklist/checklist.d2l?ou=${ou}&checklistId=${checklistId}`
+}
+
 export function d2lDiscussionTopicUrl(origin: string, ou: string, topicId: string): string {
   return `${origin}/d2l/le/${ou}/discussions/topics/${topicId}/View`
 }
@@ -655,7 +659,9 @@ export function buildD2lCourseTree(data: D2lCourseData, course: { name: string; 
           }
           d.altUrls = [...(d.url === viewUrl ? [] : [viewUrl]), quick.url]
         } else {
-          d = withText(draft({ id: `${kind}:${topicId}`, kind, title, url: viewUrl, altUrls: [quick.url], readable: false }), desc, links)
+          // A self-tracking list is also reached at its tool's own address (a portal home page links it there)
+          const own = kind === 'checklist' && /^\d+$/.test(toolItemId) ? [d2lChecklistUrl(origin, ou, toolItemId)] : []
+          d = withText(draft({ id: `${kind}:${topicId}`, kind, title, url: viewUrl, altUrls: [quick.url, ...own], readable: false }), desc, links)
           if (hidden) d.hidden = true
         }
         d.sort = t.SortOrder ?? 0
