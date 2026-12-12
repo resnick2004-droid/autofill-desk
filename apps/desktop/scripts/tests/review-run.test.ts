@@ -13,7 +13,7 @@
  * Zero network.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { isTaskFinished, type PortalMissionItem } from '@copilot/shared'
@@ -187,6 +187,16 @@ function folderCases(): void {
     const again = writeDeliverableFiles(blueprint('New Model Title', 'paper'), 'ECON 320', undefined, { exactFolderPath: legacy })
     assert.equal(again.folderPath, legacy, 'exactFolderPath (Refine, the eval) is kept')
     assert.ok(!existsSync(old.files[0].path) && existsSync(again.files[0].path), 'the legacy paper is replaced by the new one')
+
+    // A file the student changed after the app wrote it is theirs: a rerun never removes it
+    const third = writeDeliverableFiles(blueprint('A Third Title For The Same Project'), 'ECON 320', root, { assignmentTitle: 'Final Project' })
+    const edited = third.files[0].path
+    const later = new Date(Date.now() + 60_000)
+    utimesSync(edited, later, later)
+    const fourth = writeDeliverableFiles(blueprint('A Fourth Title, Again Different'), 'ECON 320', root, { assignmentTitle: 'Final Project' })
+    assert.ok(existsSync(edited), 'the file the student changed is kept')
+    for (const f of third.files.slice(1)) assert.ok(!existsSync(f.path), `the untouched ${basename(f.path)} of the earlier run is replaced`)
+    for (const f of fourth.files) assert.ok(existsSync(f.path))
 
     // No assignment title given (older callers): the blueprint's title, as before
     const plain = writeDeliverableFiles(blueprint('Standalone'), 'ECON 320', root)

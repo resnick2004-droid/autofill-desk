@@ -2265,9 +2265,9 @@ export function deliverableFolderName(courseName: string, assignmentTitle: strin
  * (older folders recorded no list: the names this module gives the stored title's files). Bare
  * names only; nothing else in the folder is ever listed.
  */
-function previousDeliverableFiles(folderPath: string): Array<{ name: string; kind: string }> {
-  const stored = loadStoredBlueprint(folderPath) as (StoredBlueprint & { files?: unknown }) | null
-  if (!stored) return []
+function previousDeliverableFiles(folderPath: string): { files: Array<{ name: string; kind: string }>; writtenAt: number } {
+  const stored = loadStoredBlueprint(folderPath) as (StoredBlueprint & { files?: unknown; updatedAt?: unknown }) | null
+  if (!stored) return { files: [], writtenAt: 0 }
   const listed = Array.isArray(stored.files)
     ? (stored.files as unknown[])
         .map((f) => (f && typeof f === 'object' ? (f as Record<string, unknown>) : null))
@@ -2276,8 +2276,14 @@ function previousDeliverableFiles(folderPath: string): Array<{ name: string; kin
     : typeof stored.blueprint?.title === 'string'
       ? DELIVERABLE_FILE_ENDINGS.map((e) => ({ name: `${sanitizeFileName(stored.blueprint.title)} - ${e.ending}`, kind: e.kind }))
       : []
-  return listed.filter((f) => f.name && basename(f.name) === f.name && !f.name.startsWith('.'))
+  return {
+    files: listed.filter((f) => f.name && basename(f.name) === f.name && !f.name.startsWith('.')),
+    writtenAt: typeof stored.updatedAt === 'number' && Number.isFinite(stored.updatedAt) ? stored.updatedAt : 0
+  }
 }
+
+/** A file changed this long after the app wrote it was changed by the student: it is theirs now. */
+const STUDENT_EDIT_MARGIN_MS = 5_000
 
 /**
  * Writes ready-to-review deliverables (.pptx, .docx, Teleprompter Speaker Script) to disk
@@ -2295,7 +2301,7 @@ export function writeDeliverableFiles(
     opts?.exactFolderPath ||
     join(baseDir || deliverablesRoot(), deliverableFolderName(courseName, String(opts?.assignmentTitle || '').trim() || bp.title))
   mkdirSync(folderPath, { recursive: true })
-  const predecessors = previousDeliverableFiles(folderPath)
+  const { files: predecessors, writtenAt: predecessorsWrittenAt } = previousDeliverableFiles(folderPath)
 
   const safeTitle = sanitizeFileName(bp.title)
   const files: PortalDeliverableSummary['files'] = []
@@ -2349,7 +2355,11 @@ export function writeDeliverableFiles(
     if (written.has(old.name) || !kindsWritten.has(old.kind as PortalDeliverableSummary['files'][number]['kind'])) continue
     try {
       const p = join(folderPath, old.name)
-      if (statSync(p).isFile()) unlinkSync(p)
+      const st = statSync(p)
+      // A file the student changed after the app wrote it is never removed (when the app wrote it
+      // is unknown for a folder from before this record: such a file is kept too)
+      const studentChanged = predecessorsWrittenAt <= 0 || st.mtimeMs > predecessorsWrittenAt + STUDENT_EDIT_MARGIN_MS
+      if (st.isFile() && !studentChanged) unlinkSync(p)
     } catch {
       // Already gone
     }
