@@ -118,10 +118,10 @@ Confirmed live the same day, read-only (benchmark.md "Live confirmation").
 
 **Next 0 — finish R2's exit** (roadmap R2 "Status"). Live confirmation is done (benchmark.md "Live
 confirmation": a read-only probe on 4 cases in 3 courses matched the replay exactly, and one Review
-First run in the app passed every scorecard stage). Open: add course-first copies of the 7 ECON 320
-regression cases (give a copy of each `case.json` a `courseSnapshot` pointing at the saved ECON 320
-snapshot; keep the originals as the fallback set) because the product now runs those courses
-course-first and the eval does not measure that yet; save the outside pages the cases link so `not-captured` goes to
+First run in the app passed every scorecard stage). Three ECON 320 cases were copied as course-first
+cases (`econ320-cf-*`; the set is now 23 cases: recall 76%, delivery 22/23). Open, in order: a
+whole-course selection rule that does not add noise (tried once and reverted — benchmark.md "A rule
+tried and not kept" says what a kept version needs); save the outside pages the cases link so `not-captured` goes to
 0; local text recognition for scanned readings; mark the ranker, navigator and judge fallback-only;
 a visible "the question could not be read, type it here" step.
 

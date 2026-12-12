@@ -157,10 +157,28 @@ a deck, a script and a paper. Scorecard: find, classify, ground, write (12/12 re
 the run opened was closed. Two things this run does not show: the outside-page steps (this item
 links none), and the model's writing (not judged).
 
-**A gap in what the eval measures.** In the eval the 8 regression cases run through the fallback
-lookup on purpose (owner condition 2). In the product the same courses now go course-first, because
-their portal has a connector. The ECON 320 course snapshot is saved; course-first copies of those
-cases are the next addition to the set, so the eval measures what the product actually runs.
+**The set is now 23 cases.** In the eval the 8 regression cases run through the fallback lookup on
+purpose (owner condition 2), but in the product the same courses now go course-first, because their
+portal has a connector. Three of the ECON 320 cases were therefore copied as course-first cases
+(`econ320-cf-*`: same saved pages and sheets, plus the saved course snapshot; three, so that course
+stays under half the set). Course-first is not worse than the fallback on them:
+
+| Case | Recall, fallback | Recall, course-first |
+|---|---|---|
+| whole-course reflection (discussion) | 50% | 50% |
+| question of the week (discussion) | 50% | 50% |
+| final project presentation | 63% | 83% |
+
+Whole set of 23: context 2/23, mean recall 76%, noise 2%, delivery 22/23 (landed 97%), no call over
+the budget.
+
+**A rule tried and not kept.** Two of those copies and both ECON/WGSS 361 papers ask about the course
+as a whole or "the readings so far". A rule that added up to two documents from each of six units
+spread across the term was run on the whole set: recall 76% → 77%, noise 2% → 8%, two cases gained
+a noise failure (long readings filled the package; one false trigger from a module description).
+Reverted. What a kept version needs: a trigger taken from the assignment's own instructions only, a
+size cap per added document, and the course's own lecture decks before readings (most of the readings
+it picked were scans with no text). This is the first item for the error-analysis round.
 
 The owner has not confirmed the sheets.
 
