@@ -323,6 +323,13 @@ export interface CourseSelection {
    * screenshot read → ask the student (AGENTS.md, Generalization rule).
    */
   outsideLinks: Array<CourseLink & { fromNodeId: string }>
+  /**
+   * The course items the instructions NAME (by link, by title or a part of a listed title, by
+   * author and year), whatever role they were picked under, in tree order. Not the assignment's own
+   * instruction items, and not items reached only through a unit number ("Week 3"). `href` is set
+   * for a named link item: the outside address it was listed under in `outsideLinks`.
+   */
+  named: Array<{ nodeId: string; title: string; why: string; href?: string }>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -385,13 +392,46 @@ export interface CourseFirstResult {
    */
   instructionsText: string
   /** Picks that could not be given: not readable, over budget, scanned with no text. */
-  left: Array<{ title: string; role: CoursePickRole | 'outside'; why: string }>
+  left: Array<{ title: string; role: CoursePickRole | 'outside'; why: string; nodeId?: string }>
+  /**
+   * Every course item the instructions name (`CourseSelection.named`) and whether it reached the
+   * writer: `whole`, `part` (a spread extract inside the size budget), `none` (with `why`, from the
+   * `left` reasons), or `no-text` (the course holds nothing readable for it: no file, no text, no
+   * link). The scorecard's ground stage reads this (quality/scorecard.ts).
+   */
+  named: CourseNamedItem[]
+  /**
+   * Packed sources that are course MATERIAL (readings, slides, unit material, named items, outside
+   * pages and boards), as opposed to instruction-type sources (instructions, unit or series
+   * instructions, rubric, syllabus, the student-share note).
+   */
+  materialSources: number
   /**
    * Set when the instructions point at a question that could not be read anywhere. The caller asks
    * the student for it instead of writing without one.
    */
   missingQuestion?: { where: string }
 }
+
+export type CourseNamedPresence = 'whole' | 'part' | 'none' | 'no-text'
+
+export interface CourseNamedItem {
+  title: string
+  /** How the instructions name it, e.g. "The instructions name it by title." */
+  how: string
+  presence: CourseNamedPresence
+  /** Why it is not in the package (presence `none` / `no-text`). */
+  why?: string
+}
+
+/** Roles whose sources are instructions about the task, not course material. */
+export const INSTRUCTION_TYPE_ROLES: ReadonlySet<CoursePickRole | 'outside'> = new Set<CoursePickRole | 'outside'>([
+  'instructions',
+  'unit-instructions',
+  'series-instructions',
+  'rubric',
+  'syllabus'
+])
 
 /** Reads an outside page through the browser (the reading ladder). Injected by the caller. */
 export type OutsidePageReader = (

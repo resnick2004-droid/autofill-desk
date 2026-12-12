@@ -238,7 +238,14 @@ export const suite: TestSuite = {
         assignmentTitle: ASSIGNMENT,
         detection,
         snapshot,
-        courseContextBlock: `<course_materials>\n${SPEC_DOC}\nReadings: ${CITATIONS.join(' ')}\n</course_materials>`,
+        // The three cited works are sent as sources of their own (a reference is kept only when it
+        // matches a sent source, not a reading-list line inside the instructions)
+        courseContextBlock: [
+          '<course_materials>',
+          `[Source 1 | instructions] Policy Brief 2 Instructions (Google Doc)\n${SPEC_DOC}`,
+          ...CITATIONS.map((c, i) => `\n[Source ${i + 2} | reading] Reading ${i + 1}\n${c}\nChapter 1. Carbon prices and the people who pay them.`),
+          '</course_materials>'
+        ].join('\n'),
         courseSources: [{ title: 'Policy Brief 2 Instructions (Google Doc)', sourceKind: 'reading' }],
         requirementsChecklist: plan.checklistBlock,
         baseDir

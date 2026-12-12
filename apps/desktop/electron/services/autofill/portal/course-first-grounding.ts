@@ -10,6 +10,7 @@
  */
 import {
   DOCUMENT_READER_VERSION,
+  INSTRUCTION_TYPE_ROLES,
   isStaleRead,
   COURSE_PACKAGE_CHAR_BUDGET,
   COURSE_PACKAGE_MIN_SOURCE_CHARS,
@@ -20,6 +21,7 @@ import {
   type CourseFirstResult,
   type CourseItemContent,
   type CourseLink,
+  type CourseNamedItem,
   type CourseNode,
   type CoursePackageSource,
   type CoursePackageSourceKind,
@@ -481,7 +483,13 @@ async function gather(
   // ── 3/4. Read each pick and keep real text
   const left: CourseFirstResult['left'] = []
   const candidates: Candidate[] = []
-  const seenText = new Set<string>()
+  const seenText = new Map<string, Candidate>()
+  /** Each course item's sources: its own, or the one already in that holds the same text. */
+  const candidatesOfNode = new Map<string, Candidate[]>()
+  const noteCandidate = (nodeId: string | undefined, c: Candidate | undefined): void => {
+    if (!nodeId || !c) return
+    candidatesOfNode.set(nodeId, [...(candidatesOfNode.get(nodeId) || []), c])
+  }
   let order = 0
   const contentPicked = new Set(selection.picks.filter((x) => x.part === 'content').map((x) => x.nodeId))
   const titleOf = (n: CourseNode, pick: CoursePick): string => {
@@ -492,18 +500,25 @@ async function gather(
     }
     return t
   }
-  const accept = (c: Omit<Candidate, 'order'>): void => {
+  /** Adds a source; returns it, or the source already in that holds the same text. */
+  const accept = (c: Omit<Candidate, 'order'>): Candidate | undefined => {
     const k = dedupKey(c.text)
-    if (seenText.has(k)) {
+    const same = seenText.get(k)
+    if (same) {
       log('info', `“${c.title}” is the same text as a source already in; not repeated`)
-      return
+      noteCandidate(c.nodeId, same)
+      return same
     }
-    if (c.role === 'outside' && candidates.some((o) => o.role === 'outside' && isSamePageText(o.text, c.text))) {
+    const samePage = c.role === 'outside' ? candidates.find((o) => o.role === 'outside' && isSamePageText(o.text, c.text)) : undefined
+    if (samePage) {
       log('info', `“${c.title}” is a page already read through another address; not repeated`)
-      return
+      return samePage
     }
-    seenText.add(k)
-    candidates.push({ ...c, order: order++ })
+    const added: Candidate = { ...c, order: order++ }
+    seenText.set(k, added)
+    candidates.push(added)
+    noteCandidate(c.nodeId, added)
+    return added
   }
 
   for (const pick of selection.picks) {
@@ -514,24 +529,24 @@ async function gather(
       const text = sanitizeBody(node.description || '')
       const problem = qualityProblem({ text, quality: 'text' })
       if (problem) {
-        left.push({ title, role: pick.role, why: problem })
+        left.push({ title, role: pick.role, why: problem, nodeId: node.id })
         continue
       }
       accept({ title, role: pick.role, kind: sourceKindFor(pick.role, node), nodeId: node.id, text })
       continue
     }
     if (p.ctx.signal.aborted && !p.store.loadItem(courseName, node.id)) {
-      left.push({ title, role: pick.role, why: 'stopped before it was read' })
+      left.push({ title, role: pick.role, why: 'stopped before it was read', nodeId: node.id })
       continue
     }
     const item = await readContent(node, title)
     if (!item || !item.doc) {
-      left.push({ title, role: pick.role, why: 'it could not be fetched from the portal' })
+      left.push({ title, role: pick.role, why: 'it could not be fetched from the portal', nodeId: node.id })
       continue
     }
     const problem = qualityProblem(item.doc)
     if (problem) {
-      left.push({ title, role: pick.role, why: problem })
+      left.push({ title, role: pick.role, why: problem, nodeId: node.id })
       continue
     }
     accept({ title, role: pick.role, kind: sourceKindFor(pick.role, node, item.doc.kind), nodeId: node.id, text: sanitizeBody(item.doc.text) })
@@ -565,6 +580,12 @@ async function gather(
   const linksInOrder = [...selection.outsideLinks].sort((a, b) => shareOrder(a) - shareOrder(b))
   let splitCertain = Boolean(listShare && listShare.strength >= 2)
   let outsideOpened = 0
+  /** What became of each outside address: the source it gave, or why nothing came of it. */
+  const outsideByHref = new Map<string, { source?: Candidate; why?: string }>()
+  const leaveOutside = (link: { href: string }, title: string, why: string): void => {
+    left.push({ title, role: 'outside', why })
+    outsideByHref.set(hrefKey(link.href), { why })
+  }
   for (const link of linksInOrder) {
     const origin = originOf(link.fromNodeId)
     linkOrigins.push(origin)
@@ -572,19 +593,19 @@ async function gather(
     // A link whose text is a list of students is named by the list's label, never by the names
     const label = findPeopleLists(link.text)[0]?.label || oneLine(link.text) || hostOf(link.href) || 'Outside page'
     if (linkShare.get(link) === 'others' && splitCertain) {
-      left.push({ title: label, role: 'outside', why: 'assigned to other students; not opened' })
+      leaveOutside(link, label, 'assigned to other students; not opened')
       continue
     }
     if (outsideOpened >= MAX_OUTSIDE_LINKS) {
-      left.push({ title: label, role: 'outside', why: 'over the limit of outside pages for one task' })
+      leaveOutside(link, label, 'over the limit of outside pages for one task')
       continue
     }
     if (!p.readOutside) {
-      left.push({ title: label, role: 'outside', why: 'outside pages are not read on this path' })
+      leaveOutside(link, label, 'outside pages are not read on this path')
       continue
     }
     if (p.ctx.signal.aborted) {
-      left.push({ title: label, role: 'outside', why: 'stopped before it was read' })
+      leaveOutside(link, label, 'stopped before it was read')
       continue
     }
     let page: Awaited<ReturnType<OutsidePageReader>> = null
@@ -598,11 +619,12 @@ async function gather(
     const text = sanitizeBody(page?.text || '')
     const problem = page ? qualityProblem({ text, quality: 'text' }) : 'the outside page could not be read'
     if (!page || problem) {
-      left.push({ title: label, role: 'outside', why: problem || 'the outside page could not be read' })
+      leaveOutside(link, label, problem || 'the outside page could not be read')
       continue
     }
     outsideReadOk = true
-    accept({ title: oneLine(page.title) || label, role: 'outside', kind, text, linkText: oneLine(link.text), host: hostOf(link.href) })
+    const got = accept({ title: oneLine(page.title) || label, role: 'outside', kind, text, linkText: oneLine(link.text), host: hostOf(link.href) })
+    outsideByHref.set(hrefKey(link.href), { source: got })
     if (listShare && linkShare.get(link) === 'own' && addressedLines(text, listShare.identity).length > 0) splitCertain = true
   }
 
@@ -642,12 +664,15 @@ async function gather(
   const chunks: string[] = []
   const packed: CoursePackageSource[] = []
   let stopped = false
+  const packedOf = new Map<Candidate, CoursePackageSource>()
   const headOf = (c: Candidate): string => `${sourceHeadLine(packed.length + 1, c.kind, shareTitle(c))}\n`
   const put = (c: Candidate, body: string, whole: boolean): void => {
     const head = headOf(c)
     const sep = chunks.length > 0 ? 2 : 0
     chunks.push(`${head}${body}`)
-    packed.push({ title: shareTitle(c), sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: body.length, whole })
+    const entry: CoursePackageSource = { title: shareTitle(c), sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: body.length, whole }
+    packed.push(entry)
+    packedOf.set(c, entry)
     remaining -= sep + head.length + body.length
   }
   /** One source into what is left: whole, else a spread of it. False when nothing of it went in. */
@@ -663,7 +688,7 @@ async function gather(
     return true
   }
   const leave = (c: Candidate): void => {
-    left.push({ title: c.title, role: c.role, why: 'over the size budget' })
+    left.push({ title: c.title, role: c.role, why: 'over the size budget', ...(c.nodeId ? { nodeId: c.nodeId } : {}) })
   }
   for (let at = 0; at < ordered.length; ) {
     const rank = shareRank(ordered[at])
@@ -687,7 +712,7 @@ async function gather(
       for (const c of tier) {
         const cost = (chunks.length > 0 ? 2 : 0) + headOf(c).length + c.text.length
         if (cost <= remaining) put(c, c.text, true)
-        else left.push({ title: c.title, role: c.role, why: 'assigned to other students; left out for size' })
+        else left.push({ title: c.title, role: c.role, why: 'assigned to other students; left out for size', ...(c.nodeId ? { nodeId: c.nodeId } : {}) })
       }
       continue
     }
@@ -721,6 +746,25 @@ async function gather(
   const missing = detectMissingQuestion({ instructionsText, linkOrigins, outsideReadOk })
   if (missing) log('warn', `the instructions point at a question in ${missing.where} that could not be read; ask the student for it`)
 
+  // ── 9. What the instructions name, and whether each reached the writer (the scorecard's ground
+  //       stage reads this, quality/scorecard.ts). Reported only: nothing above changes with it.
+  const named: CourseNamedItem[] = selection.named.map((item): CourseNamedItem => {
+    const outside = item.href ? outsideByHref.get(hrefKey(item.href)) : undefined
+    const sources = item.href ? (outside?.source ? [outside.source] : []) : candidatesOfNode.get(item.nodeId) || []
+    const inPackage = sources.map((c) => packedOf.get(c)).filter((x): x is CoursePackageSource => Boolean(x))
+    const base = { title: item.title, how: item.why }
+    if (inPackage.length > 0) return { ...base, presence: inPackage.every((x) => x.whole) ? 'whole' : 'part' }
+    const reasons = item.href ? (outside?.why ? [outside.why] : []) : left.filter((l) => l.nodeId === item.nodeId).map((l) => l.why)
+    if (reasons.length > 0) return { ...base, presence: 'none', why: [...new Set(reasons)].join('; ') }
+    if (sources.length > 0) return { ...base, presence: 'none', why: 'over the size budget' }
+    if (item.href || byId.get(item.nodeId)?.kind === 'link') return { ...base, presence: 'none', why: 'its link is not one the app opens' }
+    return { ...base, presence: 'no-text', why: 'the course holds no text for it' }
+  })
+  const materialSources = packed.filter((s) => !INSTRUCTION_TYPE_ROLES.has(s.role)).length
+  for (const x of named) {
+    if (x.presence !== 'whole') log(x.presence === 'none' ? 'warn' : 'info', `named by the instructions: “${x.title}” — ${x.presence === 'part' ? 'in part (size budget)' : x.why}`)
+  }
+
   return {
     block,
     sources: packed.map((s) => ({ title: s.title, sourceKind: s.sourceKind })),
@@ -732,8 +776,15 @@ async function gather(
       .join('\n\n'),
     packed,
     left,
+    named,
+    materialSources,
     ...(missing ? { missingQuestion: missing } : {})
   }
+}
+
+/** Key for one outside address (the selection's duplicate-check normalisation). */
+function hrefKey(href: string): string {
+  return (href || '').trim().split('#')[0].replace(/\/+$/, '').toLowerCase()
 }
 
 function hostOf(href: string): string {

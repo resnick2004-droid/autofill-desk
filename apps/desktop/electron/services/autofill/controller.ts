@@ -741,10 +741,14 @@ export class AutoFillController {
         packed: cf.packed.map((s) => ({ title: s.title, role: s.role, chars: s.chars, whole: s.whole })),
         left: cf.left.map((l) => ({ title: l.title, why: l.why }))
       })
+      // The scorecard's ground stage reads `named`, `materialSources` and `used` (quality/scorecard.ts)
       this.flightRecorder.record('course_first', {
         placement: cf.placement.how,
         packed: cf.packed.map((s) => ({ title: s.title.slice(0, 80), role: s.role, chars: s.chars, whole: s.whole })),
         left: cf.left.length,
+        named: cf.named.map((x) => ({ title: x.title.slice(0, 120), how: x.how, presence: x.presence, ...(x.why ? { why: x.why } : {}) })),
+        materialSources: cf.materialSources,
+        used: Boolean(cf.block),
         missingQuestion: cf.missingQuestion?.where ?? null
       })
       if (cf.missingQuestion) {

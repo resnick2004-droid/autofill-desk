@@ -63,6 +63,27 @@ export interface SourceRef {
   sourceKind: string
 }
 
+/**
+ * What the course-first lookup reports about its package (portal/course-first-grounding.ts,
+ * recorded as the `course_first` flight event). Absent on the click-navigation fallback, which
+ * knows nothing of what the instructions name: the checks that need it are then n/a.
+ */
+export interface CourseFirstGroundEvidence {
+  /** Course items the instructions name and whether each reached the writer. */
+  named: Array<{ title: string; presence: 'whole' | 'part' | 'none' | 'no-text'; why?: string }>
+  /** Packed sources that are course material (not instructions, rubric, syllabus). */
+  materialSources: number
+  /** Roles of the packed sources, in package order (to say plainly what did reach the writer). */
+  packedRoles?: string[]
+}
+
+/** References in the output's References section, by the reference check's outcome. */
+export interface ReferenceCountsEvidence {
+  verified: number
+  titleMismatch: number
+  noSentSource: number
+}
+
 /** Normalized per-stage evidence. Every block is optional: a missing block scores n/a. */
 export interface StageEvidence {
   title: string
@@ -88,8 +109,16 @@ export interface StageEvidence {
     sources: SourceRef[]
     /** Replay only: per required source, whether the app's link selection reaches it. */
     reach?: Array<{ label: string; result: StageResult; reason: string }>
+    /** Course-first runs only (see CourseFirstGroundEvidence). */
+    courseFirst?: CourseFirstGroundEvidence
   }
-  write?: { produced: boolean; unverifiedCitations: number }
+  write?: {
+    produced: boolean
+    /** References kept off the References for want of a match (older runs: the review step's list). */
+    unverifiedCitations: number
+    /** By outcome, when the reference check recorded them (portal/deliverable-engine.ts). */
+    references?: ReferenceCountsEvidence
+  }
   specCoverage?: SpecCoverage
   /** Open writing only: specificity + length of the written post (`writing_check` event). */
   writingCheck?: WritingCheckEvidence
@@ -132,6 +161,8 @@ export interface TaskRunEvidence {
   events: FlightEventLike[]
   /** Course sources the grounding step returned (defaults to the deliverable's groundedSources). */
   groundingSources?: SourceRef[]
+  /** Course-first report (defaults to the last `course_first` flight event whose package was used). */
+  courseFirst?: CourseFirstGroundEvidence | null
   /** `.integrity.json` of the deliverable (defaults to the deliverable_integrity event). */
   integrity?: IntegrityReport | null
   deliverable?: {
@@ -139,6 +170,7 @@ export interface TaskRunEvidence {
     files: Array<{ label: string; kind?: string }>
     humanSteps: string[]
     groundedSources?: SourceRef[]
+    references?: ReferenceCountsEvidence
   } | null
   finalStatus: string
   note?: string
@@ -182,6 +214,7 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
   const integrityEvent = last('deliverable_integrity')
   const coverageEvent = last('spec_coverage')
   const groundingEvent = last('grounding')
+  const courseFirstEvent = [...ev].reverse().find((e) => e.event === 'course_first' && e.used !== false)
 
   const writingDraft = last('writing_draft_only')
   const writingReveal = last('writing_reveal')
@@ -210,6 +243,9 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
     run.groundingSources ??
     deliverable?.groundedSources ??
     (Array.isArray(groundingEvent?.sources) ? (groundingEvent!.sources as SourceRef[]) : [])
+
+  const courseFirst: CourseFirstGroundEvidence | undefined =
+    run.courseFirst === null ? undefined : run.courseFirst ?? (courseFirstEvent ? courseFirstFromEvent(courseFirstEvent) : undefined)
 
   let integrity: IntegrityReport | null = run.integrity ?? null
   if (!integrity && integrityEvent) {
@@ -257,10 +293,15 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       answerableFields: isDeliverable ? 0 : run.totalFields,
       questionBlocks: num(groups?.totalBlocks)
     },
-    ground: { attempted: isDeliverable || Boolean(groundingEvent), sources },
+    ground: { attempted: isDeliverable || Boolean(groundingEvent) || Boolean(courseFirst), sources, ...(courseFirst ? { courseFirst } : {}) },
     write: {
       produced: isDeliverable || writingDraft?.drafted === true || Boolean(writingCheckEvent),
-      unverifiedCitations: deliverable ? countUnverifiedCitations(deliverable.humanSteps || []) : 0
+      unverifiedCitations: deliverable
+        ? deliverable.references
+          ? deliverable.references.titleMismatch + deliverable.references.noSentSource
+          : countUnverifiedCitations(deliverable.humanSteps || [])
+        : 0,
+      ...(deliverable?.references ? { references: deliverable.references } : {})
     },
     specCoverage: coverage,
     writingCheck,
@@ -281,6 +322,23 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       trackingExposed
     }
   }
+}
+
+/** The `course_first` flight event as ground evidence (controller.ts gatherCourseContext). */
+function courseFirstFromEvent(e: FlightEventLike): CourseFirstGroundEvidence | undefined {
+  // Events from before the named-item report carry no `named`: nothing to judge
+  if (!Array.isArray(e.named)) return undefined
+  const presences = new Set(['whole', 'part', 'none', 'no-text'])
+  const named = (e.named as unknown[])
+    .map((x) => (x && typeof x === 'object' ? (x as Record<string, unknown>) : null))
+    .filter((x): x is Record<string, unknown> => Boolean(x) && presences.has(str(x!.presence)))
+    .map((x) => ({
+      title: str(x.title),
+      presence: str(x.presence) as CourseFirstGroundEvidence['named'][number]['presence'],
+      ...(str(x.why) ? { why: str(x.why) } : {})
+    }))
+  const packedRoles = Array.isArray(e.packed) ? (e.packed as unknown[]).map((x) => str((x as Record<string, unknown> | null)?.role)) : undefined
+  return { named, materialSources: num(e.materialSources), ...(packedRoles ? { packedRoles } : {}) }
 }
 
 /** Candidate task types (goals.md §3) the classify evidence supports. */
@@ -387,7 +445,48 @@ function sourceMatches(m: MustFindSource, title: string): boolean {
   return m.pattern ? new RegExp(m.pattern, 'i').test(title) : title.toLowerCase().includes(m.label.toLowerCase())
 }
 
+/**
+ * Course-first checks on the package (deterministic, from the course's own data — no wording rules):
+ *  - a course item the instructions name that is not in the package at all → fail;
+ *  - a named item that is in the package only in part → warn;
+ *  - a deliverable (presentation or file task) whose package holds no course material at all
+ *    (only instruction-type sources: instructions, rubric, syllabus) → warn.
+ * Named items the course holds no text for (`no-text`) are not judged. n/a (no findings) without a
+ * course-first report: the click-navigation fallback does not know what the instructions name.
+ */
+function courseFirstGroundFindings(e: StageEvidence): { fails: string[]; warns: string[] } {
+  const cf = e.ground?.courseFirst
+  const fails: string[] = []
+  const warns: string[] = []
+  if (!cf) return { fails, warns }
+  for (const x of cf.named) {
+    if (x.presence === 'none') fails.push(`the instructions name “${clip(x.title, 60)}”, but it did not reach the writer (${clip(x.why || 'not found in the course', 70)})`)
+    else if (x.presence === 'part') warns.push(`“${clip(x.title, 60)}”, named by the instructions, reached the writer only in part (too long for the size limit)`)
+  }
+  const types = e.classify ? deriveTaskTypes(e.classify) : []
+  const deliverable = Boolean(e.classify?.isDeliverable) && (types.includes('presentation') || types.includes('file-deliverable'))
+  if (deliverable && cf.materialSources === 0) {
+    const roles = new Set(cf.packedRoles || [])
+    const what = [
+      'the instructions',
+      ...(roles.has('rubric') ? ['the rubric'] : []),
+      ...(roles.has('syllabus') ? ['the syllabus'] : [])
+    ]
+    const list = what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}` : what[0]
+    warns.push(`only ${list} reached the writer — no readings, slides or other course material`)
+  }
+  return { fails, warns }
+}
+
 function scoreGround(e: StageEvidence, exp?: CaseExpectations['ground']): ScorecardLine {
+  const base = scoreGroundSources(e, exp)
+  const { fails, warns } = courseFirstGroundFindings(e)
+  if (fails.length === 0 && warns.length === 0) return base
+  const result: StageResult = fails.length > 0 || base.result === 'fail' ? 'fail' : 'warn'
+  return { stage: 'ground', result, bucket: 'A', reason: [...fails, ...warns, base.reason].join('; ') }
+}
+
+function scoreGroundSources(e: StageEvidence, exp?: CaseExpectations['ground']): ScorecardLine {
   const g = e.ground
   const must = exp?.mustFind ?? []
   if (g?.reach && g.reach.length > 0) {
@@ -450,27 +549,54 @@ function scoreOpenWrite(e: StageEvidence, wc: WritingCheckEvidence): ScorecardLi
   return { stage: 'write', result: 'pass', reason: parts.join('; ') }
 }
 
-function scoreWrite(e: StageEvidence, exp?: CaseExpectations['write']): ScorecardLine {
-  if (e.writingCheck && e.classify?.openWriting !== false) return scoreOpenWrite(e, e.writingCheck)
-  const cov = e.specCoverage
-  if (cov) {
-    if (cov.total === 0) return { stage: 'write', result: 'warn', bucket: 'A', reason: 'no requirements could be extracted from the instructions' }
-    if (cov.covered >= cov.total) return { stage: 'write', result: 'pass', reason: `covers ${cov.covered}/${cov.total} requirements` }
+/**
+ * The References section by the reference check's outcome (portal/deliverable-engine.ts
+ * applyReferenceCheck): a reference whose author is a sent source's but whose title is not that
+ * source's → fail (B: the writer had the source and named it wrongly); a reference that matches no
+ * sent source → warn (B), as before. Both are already kept off the References and listed in the
+ * student's review steps; the scorecard makes them visible. null when there is nothing to say.
+ */
+function referenceFinding(w: StageEvidence['write']): { result: 'fail' | 'warn' | 'pass'; reason: string } | null {
+  if (!w?.produced) return null
+  const r = w.references ?? (w.unverifiedCitations > 0 ? { verified: 0, titleMismatch: 0, noSentSource: w.unverifiedCitations } : null)
+  if (!r) return null
+  const parts: string[] = []
+  if (r.titleMismatch > 0) parts.push(`${plural(r.titleMismatch, 'cited source')} with a title that does not match the course source it seems to cite`)
+  if (r.noSentSource > 0) parts.push(`${plural(r.noSentSource, 'cited source')} not matching any source sent to the writer`)
+  if (parts.length > 0) {
     return {
-      stage: 'write',
-      result: 'fail',
-      bucket: 'B',
-      reason: `covers ${cov.covered}/${cov.total} — missing: ${cov.missing.slice(0, 4).map((m) => clip(m, 50)).join('; ')}${cov.missing.length > 4 ? '; …' : ''}`
+      result: r.titleMismatch > 0 ? 'fail' : 'warn',
+      reason: `${parts.join(' and ')} (kept off the References, listed in review steps)${w.references ? `; ${r.verified} kept` : ''}`
     }
   }
-  const w = e.write
-  if (w?.produced && w.unverifiedCitations > 0) {
-    return {
-      stage: 'write',
-      result: 'warn',
-      bucket: 'B',
-      reason: `${plural(w.unverifiedCitations, 'cited source')} not traceable to course material (moved to review steps); requirement coverage not measured yet`
+  return r.verified > 0 ? { result: 'pass', reason: `${plural(r.verified, 'reference')} match a source sent to the writer` } : null
+}
+
+function scoreWrite(e: StageEvidence, exp?: CaseExpectations['write']): ScorecardLine {
+  if (e.writingCheck && e.classify?.openWriting !== false) return scoreOpenWrite(e, e.writingCheck)
+  const refs = referenceFinding(e.write)
+  const cov = e.specCoverage
+  if (cov) {
+    let line: ScorecardLine
+    if (cov.total === 0) line = { stage: 'write', result: 'warn', bucket: 'A', reason: 'no requirements could be extracted from the instructions' }
+    else if (cov.covered >= cov.total) line = { stage: 'write', result: 'pass', reason: `covers ${cov.covered}/${cov.total} requirements` }
+    else {
+      line = {
+        stage: 'write',
+        result: 'fail',
+        bucket: 'B',
+        reason: `covers ${cov.covered}/${cov.total} — missing: ${cov.missing.slice(0, 4).map((m) => clip(m, 50)).join('; ')}${cov.missing.length > 4 ? '; …' : ''}`
+      }
     }
+    if (!refs) return line
+    const rank = (x: StageResult): number => (x === 'fail' ? 2 : x === 'warn' ? 1 : 0)
+    const worst = rank(refs.result) > rank(line.result) ? refs.result : line.result
+    const bucket = worst === 'pass' ? undefined : rank(refs.result) >= rank(line.result) ? 'B' : line.bucket
+    return { stage: 'write', result: worst, ...(bucket ? { bucket } : {}), reason: `${line.reason}; ${refs.reason}` }
+  }
+  const w = e.write
+  if (refs && refs.result !== 'pass') {
+    return { stage: 'write', result: refs.result, bucket: 'B', reason: `${refs.reason}; requirement coverage not measured yet` }
   }
   if (exp?.requirements?.length) {
     return { stage: 'write', result: 'n/a', reason: `${exp.requirements.length} requirement(s) listed — coverage not measured yet` }
