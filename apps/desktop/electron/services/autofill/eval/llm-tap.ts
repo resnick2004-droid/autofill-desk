@@ -98,6 +98,17 @@ export function classifyLlmCall(req: Pick<LlmJsonRequest, 'systemInstruction' | 
   return 'other'
 }
 
+/**
+ * A call made by the older course lookup (portal/reactive-grounding.ts): the relevance ranker, the
+ * grounding judge or the course navigator. They are the fallback for portals with no connector; a
+ * run whose course-first step handed over a package must make none of them (process.md §0, roadmap
+ * R2 exit).
+ */
+export function isFallbackLookupCall(systemInstruction: string | undefined): boolean {
+  const sys = systemInstruction || ''
+  return sys === NAVIGATOR_SYSTEM_INSTRUCTION || sys === GROUNDING_JUDGE_SYSTEM || startsWith(sys, 'You choose which course materials a student needs')
+}
+
 /** sha256 of system instruction + prompt + schema + image bytes: the cassette key. */
 export function requestHash(req: Pick<LlmJsonRequest, 'systemInstruction' | 'promptText' | 'geminiSchema' | 'images'>): string {
   const h = createHash('sha256')

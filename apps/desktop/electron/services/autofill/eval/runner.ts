@@ -77,7 +77,7 @@ import {
   type PreRunObservation
 } from './delivery-observe'
 import { describeActState } from './act-probe'
-import { classifyLlmCall, createEvalTap, DEFAULT_RECORD_PURPOSES, type EvalTap } from './llm-tap'
+import { classifyLlmCall, createEvalTap, DEFAULT_RECORD_PURPOSES, isFallbackLookupCall, type EvalTap } from './llm-tap'
 import { installFetchGuard, MODEL_PROVIDER_HOSTS } from './network-guard'
 import { PauseClock, settleWithinActive } from './pause-clock'
 import { buildCaseResult, errorDetail, summarize } from './report'
@@ -737,6 +737,11 @@ async function runOneCase(
     `case ${c.id}: timing — ${Object.entries(phase).map(([k, v]) => `${k} ${v} ms`).join(', ')}${pausedMs ? ` (rate-limit pause ${Math.round(pausedMs / 1000)} s)` : ''}; ${tap.calls().length} model call(s), ${itemActsReplayed} saved click(s) replayed`
   )
 
+  // The older lookup's helpers are the fallback only: none may run once course-first has packed
+  const courseFirstPacked = courseFirst.some((r) => r.packed.length > 0)
+  const fallbackHelperCalls = courseFirstPacked ? tap.calls().filter((call) => isFallbackLookupCall(call.systemInstruction)).length : 0
+  if (fallbackHelperCalls > 0) log(`case ${c.id}: ${fallbackHelperCalls} call(s) to the older lookup's helpers although course-first handed over a package`)
+
   const result = buildCaseResult({
     evalCase: c,
     sheet: p.sheet,
@@ -745,6 +750,7 @@ async function runOneCase(
     cassetteMisses: tap.misses(),
     notCaptured: notCaptured.size,
     ...(snapshotMisses !== undefined ? { snapshotMisses } : {}),
+    fallbackHelperCalls,
     ms,
     error
   })

@@ -169,7 +169,9 @@ an activity is that activity's handout, not teaching material (`activityHandoutO
 `scripts/tests/course-so-far.test.ts`. **What still fails context (13 cases), by root cause:** the
 click-navigation regression cases (6, the fallback path); requirement lines inside the homework
 tool (ECON 321 ×3); units larger than one call (modules 7 and 8); topical pointers ("the three
-pieces on …", "the ethics readings"). Not yet run live: the linked-document step (a Review First
+pieces on …", "the ethics readings"). The older lookup's ranker, navigator and judge are
+fallback-only and the eval enforces it (`fallback-helper`: 0 calls in the 16 course-first cases).
+Not yet run live: the linked-document step (a Review First
 run of an ECON 320 item would show it; nothing is posted). The spike window (A3) still waits for
 the owner's sign-in inside it.
 

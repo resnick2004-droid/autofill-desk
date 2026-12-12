@@ -729,6 +729,11 @@ export class AutoFillController {
    * Course material for one assignment: the course-first selection when the portal has a connector
    * and it found something; otherwise the click-navigation lookup, unchanged (the fallback for
    * every other portal).
+   *
+   * FALLBACK ONLY: the click-navigation lookup's model helpers (relevance ranker, course navigator,
+   * grounding judge — portal/reactive-grounding.ts) run only on that second branch. Once
+   * course-first has handed over a package none of them may be called; the eval fails a case that
+   * does (`fallback-helper`, eval/runner.ts).
    */
   private async gatherCourseContext(
     args: Parameters<typeof gatherReactiveCourseContext>[0]

@@ -474,6 +474,11 @@ export type FailureCode =
   | 'snapshot-miss'
   /** One model call was larger than EVAL_CALL_TOKEN_BUDGET (an observation; no pass rule uses it). */
   | 'over-budget'
+  /**
+   * The course-first step handed over a package and the run still called the older lookup's
+   * helpers (relevance ranker, grounding judge, course navigator): they are the fallback only.
+   */
+  | 'fallback-helper'
   | 'run-error'
 
 export interface FailureNote {

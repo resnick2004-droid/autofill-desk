@@ -1,3 +1,9 @@
+/**
+ * FALLBACK ONLY (roadmap R2): part of the click-navigation course lookup
+ * (portal/reactive-grounding.ts), used for portals with no course connector or when the course
+ * tree had nothing for the task. A run whose course-first step handed over a package never calls
+ * this; the eval fails a case that does (`fallback-helper`).
+ */
 import { Type, type Schema } from '@google/genai'
 import { detectProviderFromKey, generateStructuredJson } from '../llm-router'
 import { withRateLimitPause } from '../rate-limit'

@@ -99,9 +99,10 @@ work named by a name alone, and "the course so far" added whole in the room left
 5/24 → 8/24, sources 59% → 70%, noise 2%; benchmark.md "The course so far") — a page
 that only points at its document now brings the document (ECON 320's week pages; context pass
 8/24 → 11/24, sources 80%; benchmark.md "A page that only points at its document"); what is left
-of it is topical pointers ("the three pieces on …"); (b) the ranker,
-navigator and judge are still used on the fallback path and are not yet marked fallback-only in the
-code; (c) ~~scanned readings~~ done 2026-12-11 (local text recognition measured on real scans; benchmark.md "Scanned readings read"; set now 24 cases: context pass 5/24, recall 81%, delivery 23/24); (d) ~~outside pages saved for the
+of it is topical pointers ("the three pieces on …"); (b) ~~the ranker,
+navigator and judge are not yet marked fallback-only~~ done 2026-12-11: they run only when
+course-first hands over nothing, the three modules say so, and the eval fails a course-first case
+that calls one (`fallback-helper`; 0 calls in the 16 course-first cases); (c) ~~scanned readings~~ done 2026-12-11 (local text recognition measured on real scans; benchmark.md "Scanned readings read"; set now 24 cases: context pass 5/24, recall 81%, delivery 23/24); (d) ~~outside pages saved for the
 eval~~ done 2026-12-11 (`not-captured` 8 → 3, none of them outside reading); (e) the app has no visible "ask the student for the question" step yet (it
 logs and records it); (f) the app's own in-run scorecard passes "ground" when the instructions name
 course material that is not in the package (live final-project run, 2026-12-11): it should fail or

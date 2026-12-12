@@ -16,6 +16,10 @@ import {
   type CourseSnapshotManifest
 } from '../../electron/services/autofill/eval/course-snapshot-fetch'
 import { buildCaseResult, formatEvalReport, summarize } from '../../electron/services/autofill/eval/report'
+import { isFallbackLookupCall } from '../../electron/services/autofill/eval/llm-tap'
+import { TASK_STEP_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal-autopilot'
+import { NAVIGATOR_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/ai-course-navigator'
+import { JUDGE_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/grounding-judge'
 import type { EvalCase, ExpectedSheet } from '../../electron/services/autofill/eval/types'
 import { writeSyntheticSet } from '../eval/synthetic-set'
 import type { TestSuite } from './suites'
@@ -272,6 +276,15 @@ export const suite: TestSuite = {
       assert.ok(!noMiss.failures.some((f) => f.code === 'snapshot-miss'))
       const plain = buildCaseResult({ evalCase: { ...caseRef, id: 'plain' }, sheet: sheet('plain') })
       assert.ok(!('snapshotMisses' in plain), 'a case without a snapshot has no snapshot field')
+
+      // The older lookup's helpers are the fallback only: a call to one after course-first packed
+      // is a run failure, and only those three helpers count
+      const helperUsed = buildCaseResult({ evalCase: caseRef, sheet: sheet('cf-ok'), snapshotMisses: 0, fallbackHelperCalls: 2 })
+      assert.ok(helperUsed.failures.some((f) => f.side === 'run' && f.code === 'fallback-helper' && /^2 call\(s\)/.test(f.detail)))
+      assert.ok(!noMiss.failures.some((f) => f.code === 'fallback-helper'))
+      assert.ok(isFallbackLookupCall(NAVIGATOR_SYSTEM_INSTRUCTION) && isFallbackLookupCall(JUDGE_SYSTEM_INSTRUCTION))
+      assert.ok(isFallbackLookupCall('You choose which course materials a student needs for one assignment.'))
+      assert.ok(!isFallbackLookupCall(TASK_STEP_SYSTEM_INSTRUCTION) && !isFallbackLookupCall('') && !isFallbackLookupCall(undefined))
       const summary = summarize([withMiss, plain], { runId: 'r', startedAt: '2031-01-01T00:00:00Z', codeRev: 'abc', llmMode: 'replay' })
       assert.equal(summary.failureCounts['snapshot-miss'], 1)
       const report = formatEvalReport(summary)

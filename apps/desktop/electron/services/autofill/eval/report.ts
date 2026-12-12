@@ -58,6 +58,8 @@ export function buildCaseResult(p: {
   notCaptured?: number
   /** Course-first cases only: addresses the course connector asked for that the snapshot does not hold. */
   snapshotMisses?: number
+  /** Calls to the older lookup's helpers in a run whose course-first step handed over a package. */
+  fallbackHelperCalls?: number
   ms?: number
   error?: string
 }): CaseResult {
@@ -88,6 +90,8 @@ export function buildCaseResult(p: {
   if (notCaptured > 0) failures.push({ side: 'run', code: 'not-captured', detail: `${notCaptured} page(s) or document(s) not saved` })
   const snapshotMisses = p.snapshotMisses === undefined ? undefined : Math.max(0, p.snapshotMisses)
   if (snapshotMisses) failures.push({ side: 'run', code: 'snapshot-miss', detail: `${snapshotMisses} address(es) not in the course snapshot` })
+  const fallbackHelperCalls = Math.max(0, p.fallbackHelperCalls || 0)
+  if (fallbackHelperCalls > 0) failures.push({ side: 'run', code: 'fallback-helper', detail: `${fallbackHelperCalls} call(s) to the older lookup after course-first packed` })
   if (p.error) failures.push({ side: 'run', code: 'run-error', detail: errorDetail(p.error) })
   return {
     caseId: p.evalCase.id,
