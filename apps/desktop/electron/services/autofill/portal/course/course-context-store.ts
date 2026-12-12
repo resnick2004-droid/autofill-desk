@@ -3,6 +3,7 @@ import { basename, join } from 'path'
 import { app } from 'electron'
 import { extractTextFromFile } from '../documents/document-extractor'
 import { orderCourseSpanSnippets } from './course-span'
+import { isPortalReminderAddress, isPortalStoredFile } from './connectors/portal-addresses'
 
 export type CourseContextSourceKind =
   | 'rubric'
@@ -26,13 +27,11 @@ export interface CourseContextSnippet {
 }
 
 /** LMS calendar / event / submission-folder URLs: reminders and dropboxes, never reading material. */
-const STUB_SOURCE_URL_RE =
-  /\/(?:calendar|events?|detailsview|folder_submit|dropbox)\b|[?&]event_?id=/i
+const STUB_SOURCE_URL_RE = /\/(?:calendar|events?)\b|[?&]event_?id=/i
 // "Due Dec 12 …" / "Due: 12/15" entries are calendar/to-do widgets pointing at a due item, not material
 const STUB_SOURCE_TITLE_RE =
   /\b(view\s*event|upcoming\s*event|due\s*date)\b|^\s*due\s*[:\-]?\s*(?:on\s+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\d{1,2}\/\d{1,2}|today|tomorrow)\b/i
-const FILE_SOURCE_URL_RE =
-  /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b|content\/enforced\/|bbcswebdav\/|d2l\/common\/viewFile)/i
+const FILE_SOURCE_URL_RE = /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b)/i
 
 /**
  * True for cached snippets too thin to count as course material: calendar/event/dropbox stubs
@@ -87,8 +86,8 @@ export function isLowSubstanceSnippet(
   const url = s.sourceUrl || ''
   const len = (s.excerpt || '').trim().length
   if (looksLikeGarbledText(s.excerpt || '') || looksLikeViewerChrome(s.excerpt || '')) return true
-  if (url && FILE_SOURCE_URL_RE.test(url)) return len < 100
-  if (url && STUB_SOURCE_URL_RE.test(url)) return true
+  if (url && (FILE_SOURCE_URL_RE.test(url) || isPortalStoredFile(url))) return len < 100
+  if (url && (STUB_SOURCE_URL_RE.test(url) || isPortalReminderAddress(url))) return true
   if (STUB_SOURCE_TITLE_RE.test(s.title || '')) return true
   if (s.sourceKind === 'transcript') return len < 120
   return len < 260

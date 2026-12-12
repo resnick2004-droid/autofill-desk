@@ -1,5 +1,6 @@
 import type { PortalScoutLink, PortalScoutSnapshot } from '../types'
 import { pageScriptCall } from '../../browser/page-script-call'
+import { isPortalCourseHome } from '../course/connectors/portal-addresses'
 import {
   PAGE_ACTION_MAP,
   PAGE_CLICK_NAV_ELEMENT,
@@ -42,7 +43,8 @@ export function extractCourseLinks(scout: PortalScoutSnapshot, maxCourses = 6): 
     if (out.length >= maxCourses) break
     const isCourseUrl =
       /\/courses?\/[^/?#]+(?:\/?$|\?)/i.test(link.href) ||
-      /course_id=|courseid=|\/d2l\/home\/\d+/i.test(link.href)
+      /course_id=|courseid=/i.test(link.href) ||
+      isPortalCourseHome(link.href)
     if (!isCourseUrl) continue
     const cleanHref = link.href.split('#')[0]
     if (seen.has(cleanHref)) continue

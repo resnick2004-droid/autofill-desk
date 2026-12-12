@@ -11,7 +11,10 @@ import type { BrowserWindow } from 'electron'
 import { PAGE_MATERIAL_PAGE } from '../../electron/services/autofill/browser/page-bundle.generated'
 import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../../electron/services/autofill/portal/course/connectors/shared-documents'
-import { buildMaterialPageExtractorScript } from '../../electron/services/autofill/portal/fallback/reactive-grounding'
+import { isPortalCourseHome, isPortalReminderAddress, isPortalStoredFile } from '../../electron/services/autofill/portal/course/connectors/portal-addresses'
+import { buildMaterialPageExtractorScript, isDocumentLink } from '../../electron/services/autofill/portal/fallback/reactive-grounding'
+import { extractCourseLinks } from '../../electron/services/autofill/portal/mission/page-scripts'
+import type { PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
 import type { SuiteContext, TestSuite } from './suites'
 
 async function load(win: BrowserWindow, html: string): Promise<void> {
@@ -98,10 +101,58 @@ async function sharedDocuments(ctx: SuiteContext): Promise<void> {
   win.destroy()
 }
 
+// ── 3. A portal's own address forms: its connector's knowledge ────────────────────────────────────
+
+/** The patterns the generic modules carried before B8 (reference). */
+const OLD_FILE_HINT = /\/(?:files\/\d+(?:\/download)?|attachments?\/|download\b|content\/enforced\/|bbcswebdav\/|d2l\/common\/viewFile)/i
+const OLD_STORE_FILE = /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b|content\/enforced\/|bbcswebdav\/|d2l\/common\/viewFile)/i
+const OLD_REMINDER = /\/(?:calendar|events?|detailsview|folder_submit|dropbox)\b|[?&]event_?id=/i
+const OLD_COURSE_HOME = /\/courses?\/[^/?#]+(?:\/?$|\?)/i
+const OLD_COURSE_PARAM = /course_id=|courseid=|\/d2l\/home\/\d+/i
+
+const ADDRESSES = [
+  'https://learn.school.edu/d2l/home/12345',
+  'https://learn.school.edu/D2L/HOME/12345?x=1',
+  'https://learn.school.edu/d2l/le/content/12345/viewContent/9/View',
+  'https://learn.school.edu/content/enforced/12345-ECON/week5.pdf?ou=12345',
+  'https://learn.school.edu/d2l/common/viewFile.d2lfile/Database/MTIz/rubric?ou=1',
+  'https://learn.school.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1&ou=2',
+  'https://learn.school.edu/d2l/le/calendar/12345/event/9/detailsview',
+  'https://bb.school.edu/bbcswebdav/pid-123-dt-content-rid-456_1/xid-456_1',
+  'https://canvas.school.edu/courses/77',
+  'https://canvas.school.edu/courses/77/files/901/download',
+  'https://canvas.school.edu/calendar?event_id=4',
+  'https://moodle.school.edu/course/view.php?id=8',
+  'https://moodle.school.edu/mod/resource/view.php?courseid=8',
+  'https://aula.ejemplo.es/curso/42/inicio',
+  'https://aula.ejemplo.es/ficheros/descargar/42',
+  'https://aula.ejemplo.es/attachments/42/tarea.docx',
+  'https://aula.ejemplo.es/agenda/eventos/9'
+]
+
+function portalAddresses(): void {
+  for (const a of ADDRESSES) {
+    // The fallback reader's file hint, the saved-course filters and the course span decide as before
+    assert.equal(/\/(?:files\/\d+(?:\/download)?|attachments?\/|download\b)/i.test(a) || isPortalStoredFile(a), OLD_FILE_HINT.test(a), `file hint: ${a}`)
+    assert.equal(/\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b)/i.test(a) || isPortalStoredFile(a), OLD_STORE_FILE.test(a), `saved file: ${a}`)
+    assert.equal(/\/(?:calendar|events?)\b|[?&]event_?id=/i.test(a) || isPortalReminderAddress(a), OLD_REMINDER.test(a), `reminder: ${a}`)
+    assert.equal(isDocumentLink(a), /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])/i.test(a) || OLD_FILE_HINT.test(a), `document link: ${a}`)
+    // The scout's course links
+    const links = [{ text: 'A course', href: a, context: '' }] as unknown as PortalScoutSnapshot['links']
+    const picked = extractCourseLinks({ links } as PortalScoutSnapshot).length === 1
+    assert.equal(picked, OLD_COURSE_HOME.test(a) || OLD_COURSE_PARAM.test(a), `course link: ${a}`)
+  }
+  // The generic module names no portal: an invented portal's forms are read by the generic conventions only
+  assert.equal(isPortalCourseHome('https://aula.ejemplo.es/curso/42/inicio'), false)
+  assert.equal(isPortalStoredFile('https://aula.ejemplo.es/ficheros/descargar/42'), false)
+  assert.equal(isDocumentLink('https://aula.ejemplo.es/attachments/42/tarea'), true, 'the generic /attachments/ convention')
+}
+
 export const suite: TestSuite = {
-  name: 'Generic page reader names no site (B8): landmarks for the main content, share links from their connector',
+  name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors',
   async run(ctx) {
     await materialContent(ctx)
     await sharedDocuments(ctx)
+    portalAddresses()
   }
 }

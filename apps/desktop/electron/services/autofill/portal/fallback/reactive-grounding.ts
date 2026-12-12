@@ -24,6 +24,7 @@ import {
 } from '../documents/document-extractor'
 import { buildPortalScoutScript } from '../mission/page-scripts'
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../course/connectors/shared-documents'
+import { isPortalReminderAddress, isPortalStoredFile } from '../course/connectors/portal-addresses'
 import { looksLikeScannedPdfText, type ScannedDocumentReader } from '../documents/scanned-document-reader'
 import type { AiCourseNavigator } from './ai-course-navigator'
 import {
@@ -144,19 +145,21 @@ const NAV_CHROME_LINK_REGEX =
  * Hard-blocks calendar / event / due-date / dropbox / submission stubs from EVER being selected as
  * a course reading. These are tiny metadata reminders (e.g. a 136-char "View Event - FINAL PROJECT
  * PRESENTATION - Due" calendar entry) that overlap the assignment title but contain no real
- * content — matched universally by URL path or link label across D2L/Canvas/Blackboard/Moodle with
- * zero school-specific hardcoding.
+ * content — matched by URL path or link label; a portal's own reminder addresses are its connector's
+ * knowledge (portal/course/connectors/portal-addresses.ts).
  */
-const CALENDAR_EVENT_STUB_URL_REGEX =
-  /\/(?:calendar|events?|detailsview|folder_submit|dropbox)\b|[?&]event_?id=/i
+const CALENDAR_EVENT_STUB_URL_REGEX = /\/(?:calendar|events?)\b|[?&]event_?id=/i
+/** A reminder address: the generic calendar/event forms, or a portal's own (its connector's knowledge). */
+const isCalendarEventStubUrl = (href: string): boolean => CALENDAR_EVENT_STUB_URL_REGEX.test(href) || isPortalReminderAddress(href)
 
 const CALENDAR_EVENT_STUB_LABEL_REGEX =
   /\b(view\s*event|upcoming\s*event|due\s*date|submission|dropbox|quiz|announcements?|news)\b|^\s*due\s*[:\-]?\s*(?:on\s+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\d{1,2}\/\d{1,2}|today|tomorrow)\b/i
 
 const ATTACHMENT_EXT_REGEX = /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])/i
 
-const ATTACHMENT_URL_HINT_REGEX =
-  /\/(?:files\/\d+(?:\/download)?|attachments?\/|download\b|content\/enforced\/|bbcswebdav\/|d2l\/common\/viewFile)/i
+const ATTACHMENT_URL_HINT_REGEX = /\/(?:files\/\d+(?:\/download)?|attachments?\/|download\b)/i
+/** A file address: the generic forms, or a portal's stored-file address (its connector's knowledge). */
+const isAttachmentUrlHint = (href: string): boolean => ATTACHMENT_URL_HINT_REGEX.test(href) || isPortalStoredFile(href)
 
 const ATTACHMENT_LABEL_HINT_REGEX =
   /\b(rubric|instructions|prompt|reading|readings|slides?|powerpoint|lecture\s*notes?|guidelines|syllabus|handout|case\s*study|article|worksheet|template|grading\s*criteria)\b/i
@@ -424,10 +427,10 @@ function extractDirectAttachments(links: PageLinkInput[] | undefined, pageUrl: s
     if (NAV_CHROME_LINK_REGEX.test(label) && !ATTACHMENT_EXT_REGEX.test(rawHref)) continue
 
     // Never treat calendar/event/due-date/dropbox submission stubs as readings
-    if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+    if (isCalendarEventStubUrl(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
 
     const isFileExt = ATTACHMENT_EXT_REGEX.test(rawHref) || isSharedDocumentLink(rawHref)
-    const isLmsFileUrl = ATTACHMENT_URL_HINT_REGEX.test(rawHref)
+    const isLmsFileUrl = isAttachmentUrlHint(rawHref)
     const isMaterialLabel = ATTACHMENT_LABEL_HINT_REGEX.test(label)
 
     if (!isFileExt && !isLmsFileUrl && !isMaterialLabel) continue
@@ -916,7 +919,7 @@ function findBestModuleFolderLink(
     const label = (link.text || '').trim()
     const context = (link.context || '').trim()
     if (!label || NAV_CHROME_LINK_REGEX.test(label)) continue
-    if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+    if (isCalendarEventStubUrl(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
     if (store.findBySourceUrl(courseName, rawHref)) continue
 
     const labelLower = label.toLowerCase()
@@ -943,7 +946,7 @@ function findBestModuleFolderLink(
 
 /** A link to a file or a cloud document (read it as a document; never navigate into it as a page). */
 export function isDocumentLink(href: string): boolean {
-  return ATTACHMENT_EXT_REGEX.test(href) || ATTACHMENT_URL_HINT_REGEX.test(href) || toDirectDocumentUrl(href) !== null
+  return ATTACHMENT_EXT_REGEX.test(href) || isAttachmentUrlHint(href) || toDirectDocumentUrl(href) !== null
 }
 
 const normalizeCaptureLikeUrl = (u: string): string => (u || '').split('#')[0].replace(/\/+$/, '')
@@ -998,7 +1001,7 @@ export function selectCueMatchingLinks(
     const context = (link.context || '').trim()
     if (!label || NAV_CHROME_LINK_REGEX.test(label)) continue
     // Never spend a Tier 2 slot on a calendar/event/due-date/dropbox submission stub
-    if (CALENDAR_EVENT_STUB_URL_REGEX.test(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+    if (isCalendarEventStubUrl(rawHref) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
     if (/^(?:home|course\s*home|overview|assignments|quizzes|exams|discussions|announcements|grades|people|modules|content|files)$/i.test(label)) continue
     if (COURSE_INDEX_LINK_REGEX.test(label) && !normalizedCues.includes(label.toLowerCase())) continue
     // The assignment's own entry in the content tree is the prompt again, not course material
@@ -1031,7 +1034,7 @@ export function selectCueMatchingLinks(
     if (score < 2.5) continue
 
     // Slight tie-breaker for direct documents / rubrics / readings / slides / transcripts
-    if (ATTACHMENT_EXT_REGEX.test(rawHref) || ATTACHMENT_URL_HINT_REGEX.test(rawHref)) score += 1.2
+    if (ATTACHMENT_EXT_REGEX.test(rawHref) || isAttachmentUrlHint(rawHref)) score += 1.2
     if (/\b(rubric|reading|slides?|lecture|transcript|case\s*study|syllabus)\b/i.test(labelLower)) score += 1.0
 
     const kind: CourseContextSourceKind = /\b(transcript|video|recording|panopto|echo360|kaltura)\b/i.test(
@@ -1242,10 +1245,10 @@ function selectRevealedTopicLinks(
     seen.add(href)
     if (pageOrigin && getOrigin(href) !== pageOrigin) continue
     if (NAV_CHROME_LINK_REGEX.test(label) || isUiChromePhrase(label)) continue
-    if (CALENDAR_EVENT_STUB_URL_REGEX.test(href) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
+    if (isCalendarEventStubUrl(href) || CALENDAR_EVENT_STUB_LABEL_REGEX.test(label)) continue
     if (store.findBySourceUrl(courseName, href)) continue
     let score = 1
-    if (ATTACHMENT_EXT_REGEX.test(href) || ATTACHMENT_URL_HINT_REGEX.test(href)) score += 1.5
+    if (ATTACHMENT_EXT_REGEX.test(href) || isAttachmentUrlHint(href)) score += 1.5
     if (/\bsyllabus\b/i.test(label)) score += 2.5
     else if (/\b(rubric|reading|slides?|lecture|chapter|article)\b/i.test(label)) score += 1
     out.push({ link, score, kind: classifyAttachmentKind(label, href, link.context || '') })

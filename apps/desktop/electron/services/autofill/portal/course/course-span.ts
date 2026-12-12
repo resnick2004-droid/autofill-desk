@@ -17,6 +17,7 @@
 
 import type { CourseContextSnippet, CourseContextSourceKind } from './course-context-store'
 import type { PortalScoutLink } from '../types'
+import { isPortalReminderAddress, isPortalStoredFile } from './connectors/portal-addresses'
 
 // ── Scope ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -197,8 +198,8 @@ const CONTENT_LABEL_RE =
 const NAV_ONLY_LABEL_RE =
   /^(?:home|course\s*home|content|modules?|files|grades|calendar|classlist|discussions?|quizzes|assignments|announcements|people|syllabus|table\s+of\s+contents|bookmarks|course\s+schedule|upcoming\s+events)$/i
 // External-tool launches (LTI) are tools and graded activities (video assignments, publisher homework), not lecture text
-const STUB_URL_RE = /\/(?:calendar|events?|detailsview|folder_submit|dropbox|quizzes?|discussions?|grades|lti|framedlaunch)\b|[?&]event_?id=/i
-const DOC_URL_RE = /\.(?:pdf|pptx?|docx?)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b|content\/enforced\/|bbcswebdav\/|d2l\/common\/viewFile)/i
+const STUB_URL_RE = /\/(?:calendar|events?|quizzes?|discussions?|grades|lti|framedlaunch)\b|[?&]event_?id=/i
+const DOC_URL_RE = /\.(?:pdf|pptx?|docx?)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b)/i
 
 export interface CourseSpanTarget {
   link: PortalScoutLink
@@ -237,10 +238,10 @@ export function selectCourseSpanLinks(params: {
     const clean = href.split('#')[0].replace(/\/+$/, '')
     if (self.has(clean) || byHref.has(clean)) continue
     if (params.pageUrl && !sameOrigin(href, params.pageUrl)) continue
-    if (NAV_ONLY_LABEL_RE.test(label) || STUB_URL_RE.test(href)) continue
+    if (NAV_ONLY_LABEL_RE.test(label) || STUB_URL_RE.test(href) || isPortalReminderAddress(href)) continue
     if (isAdministrativeSource({ title: label })) continue
     if (params.isCached(href)) continue
-    const isDoc = DOC_URL_RE.test(href)
+    const isDoc = DOC_URL_RE.test(href) || isPortalStoredFile(href)
     if (!CONTENT_LABEL_RE.test(label) && !isDoc) continue
     let score = 1
     if (isDoc) score += 2
