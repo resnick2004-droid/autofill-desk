@@ -2663,9 +2663,12 @@ function referenceTokens(text: string): string[] {
 }
 
 /** Distinctive author words: the segment before "(Year)" (APA) or the first sentence, minus initials. */
-function citationAuthorTokens(cite: string): string[] {
+function citationAuthorSegment(cite: string): string {
   const yearIdx = cite.search(/\((?:19|20)\d{2}[a-z]?[^)]*\)|\(n\.d\.\)/i)
-  const segment = yearIdx > 0 ? cite.slice(0, yearIdx) : cite.split(/\.\s/)[0] || ''
+  return yearIdx > 0 ? cite.slice(0, yearIdx) : cite.split(/\.\s/)[0] || ''
+}
+function citationAuthorTokens(cite: string): string[] {
+  const segment = citationAuthorSegment(cite)
   return [...new Set(referenceTokens(segment).filter((w) => w.length >= 3 && !REFERENCE_NAME_STOPWORDS.has(w) && !/^\d+$/.test(w)))]
 }
 
@@ -2859,6 +2862,8 @@ export const REFERENCE_OWN_TITLE_SHARE = 0.85
  *     title). When the listing itself carries the reference's author ("Title – Author"), rule 3
  *     decides instead, so a partial title plus the author's name cannot pass on the listing alone —
  *     unless the reference has no author and puts the title in the author's place.
+ *  2b. Nothing stands in the title's place at all ("ECON 210 Syllabus. (2026)."): the words before
+ *     the year are the title; 3+ of them and 80%+ as a phrase in the source's listed title → verified.
  *  3. The reference's author occurs in the source's identity (its title, its head, the record's
  *     authors/publisher): at least half of its author words, and at least one (the surnames of the
  *     persons, the words of an organisation's name; initials and "et al." are not author words)
@@ -2871,7 +2876,7 @@ export const REFERENCE_OWN_TITLE_SHARE = 0.85
  * `title-mismatch` (the title does not match the source it seems to cite); else no match.
  */
 function matchReference(
-  ref: { authors: string[]; title: string[]; doi?: string; tokens: Set<string> },
+  ref: { authors: string[]; authorSlot: Set<string>; title: string[]; doi?: string; tokens: Set<string> },
   src: SentSource
 ): ReferenceOutcome | null {
   if (ref.doi && src.doi && ref.doi === src.doi) return 'verified'
@@ -2885,7 +2890,9 @@ function matchReference(
   const ownShare = (words: Set<string>): number => ownTitle.filter((w) => words.has(w)).length / ownTitle.length
   const authorInListing = ref.authors.some((a) => ownTitle.includes(a))
   // A reference with no author puts the title where the author goes ("Title. (2023). Publisher.")
-  const titleInAuthorSlot = ownTitle.length > 0 && ownShare(new Set(ref.authors)) >= REFERENCE_OWN_TITLE_SHARE
+  // Every word written there counts, numbers too: a course document's name is often mostly numbers
+  // ("ECON 210 Syllabus 2026", "Module 4 Slides")
+  const titleInAuthorSlot = ownTitle.length > 0 && ownShare(ref.authorSlot) >= REFERENCE_OWN_TITLE_SHARE
   if (ownTitle.length >= 3 && (!authorInListing || titleInAuthorSlot) && ownShare(ref.tokens) >= REFERENCE_OWN_TITLE_SHARE) {
     return 'verified'
   }
@@ -2898,6 +2905,13 @@ function matchReference(
     const hits = Math.max(phraseHits(ref.title, titleTokens, span), phraseHits(ref.title, headTokens, span))
     if (authorHit && hits >= Math.max(Math.min(2, n), Math.ceil(n * REFERENCE_TITLE_SHARE_WITH_AUTHOR))) return 'verified'
     if (ref.authors.length === 0 && n >= 2 && hits >= Math.max(2, Math.ceil(n * REFERENCE_TITLE_SHARE_NO_AUTHOR))) return 'verified'
+  } else {
+    // Nothing stands in the title's place: the words before the year are the title ("ECON 210
+    // Syllabus. (2026)."), held to rule 4 against the source's listed title only
+    const slot = [...ref.authorSlot].filter((w) => w.length >= 2 && !REFERENCE_NAME_STOPWORDS.has(w) && !/^(?:19|20)\d{2}$/.test(w))
+    if (slot.length >= 3 && phraseHits(slot, titleTokens, slot.length + 3) >= Math.max(2, Math.ceil(slot.length * REFERENCE_TITLE_SHARE_NO_AUTHOR))) {
+      return 'verified'
+    }
   }
   // No title apart from the author's place: nothing to call a mismatch
   return authorHit && n > 0 ? 'title-mismatch' : null
@@ -2912,7 +2926,13 @@ function matchReference(
 export function checkReferences(citations: string[], sources: SentSource[]): ReferenceVerdict[] {
   return citations.map((citation) => {
     const authors = citationAuthorTokens(citation)
-    const ref = { authors, title: referenceTitleWords(citation, authors), doi: doiOf(citation), tokens: new Set(referenceTokens(citation)) }
+    const ref = {
+      authors,
+      authorSlot: new Set(referenceTokens(citationAuthorSegment(citation))),
+      title: referenceTitleWords(citation, authors),
+      doi: doiOf(citation),
+      tokens: new Set(referenceTokens(citation))
+    }
     let mismatch: string | undefined
     for (const src of sources) {
       const outcome = matchReference(ref, src)

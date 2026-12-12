@@ -389,6 +389,28 @@ function referenceCases(): void {
   // A post board is known by its title: a book a post mentions is not that board
   const board = sentSourcesFromBlock(block([{ kind: 'board', title: 'Week 12 Question Board', body: 'Ana: I liked Saltmarsh Commons and the Right to Moor by Brightwater (2019).' }]))
   assert.equal(checkReferences(['Brightwater, S. (2019). Saltmarsh Commons and the Right to Moor.'], board)[0].outcome, 'no-sent-source')
+
+  // A course document named mostly by numbers, cited title-first with no author: the numbers are
+  // part of the name (regression: two eval cases lost their syllabus reference)
+  const numbered = sentSourcesFromBlock(
+    block([INSTRUCTIONS_SRC, { kind: 'syllabus', title: '000 MARS 210 Syllabus 2031 REVISED', body: SYLLABUS_TEXT }, { kind: 'syllabus', title: 'MARS_HARB 361 Syllabus Fall 2031', body: SYLLABUS_TEXT }])
+  )
+  assert.deepEqual(
+    checkReferences(
+      [
+        '000 MARS 210 Syllabus 2031 REVISED. Course document.',
+        'MARS_HARB 361 Syllabus Fall 2031. Course document.',
+        // nothing in the title's place: the words before the year are the title
+        'MARS 210 Syllabus. (2031).',
+        // a different course's syllabus is not this one
+        'MARS 480 Syllabus. (2031).',
+        // two surnames and nothing else name no document
+        'Mars, H., & Syllabus, K. (2031).'
+      ],
+      numbered
+    ).map((v) => v.outcome),
+    ['verified', 'verified', 'verified', 'no-sent-source', 'no-sent-source']
+  )
 }
 
 function referenceFlowCases(dir: string): void {

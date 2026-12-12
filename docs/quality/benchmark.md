@@ -335,6 +335,30 @@ markers hid all of it. The fix is one capability — read the writer's markup on
 headings, lists, emphasis and links, then render that per target (editor nodes, Word paragraphs and
 runs, slide paragraphs and runs, clean text for plain boxes) — not three patches.
 
+### Scorecard checks merged: what the whole set caught (2026-12-11)
+
+The two in-run checks (named material missing from the package; a reference that matches no sent
+source) change what the app does with a reference: one that matches nothing sent is kept off the
+References and listed for the student. Whole set, plain stand-in answers:
+
+| Build | Context pass | Mean recall | Delivery pass |
+|---|---|---|---|
+| Before the checks | 5/24 | 81% | 23/24 |
+| Checks merged | 5/24 | 81% | 21/24 |
+| Reference rule fixed | 5/24 | 81% | 23/24 |
+
+The two lost cases (a short paper and a reflection paper, two courses) shared one cause, bucket D:
+the stand-in's second reference names the syllabus title-first with no author, the syllabus's
+listed name is mostly numbers (a course number, a year, a file prefix), and the rule dropped
+numbers when it compared the words before the year with the source's name — so a correct reference
+to a sent source was removed. The rule now counts every word written there, and a reference with
+nothing in the title's place ("ECON 210 Syllabus. (2026).") is matched on those words against the
+source's listed name (three or more, 80% as a phrase). Messy mode is unchanged (3/24).
+
+Still open in the rule: a book chapter cited by the book's title reads as a title mismatch (the
+write stage fails and the reference is kept off); a reference the student names in Refine is not
+verified. Neither appears in the eval set yet — each needs a case before the rule is changed.
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).
