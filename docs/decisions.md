@@ -4,6 +4,49 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — First run, problem states, task view, result block and mode control merged; first read of a real course timed (plan C3, C5–C7, C9, B7, B3)
+
+**Interface, second round** (two builders, merged; whole eval unchanged at 22/24 and 24/24 plain
+and messy; simulated student 8 of 8 clean, up from 6):
+
+- **First run in three steps (C3):** your school (paste the portal's address) → sign in, in the
+  app's own browser → finding your classes and what is due, with live progress; it ends on Today
+  with a real list. The step is derived from saved state, so reopening the app resumes in the
+  right place. No engine-key field in setup. On the mock portal a fresh profile reaches a
+  checklist without opening Settings.
+- **Problem states (C9):** signed out, paused for a rate limit (says when it resumes), a class
+  that could not be checked, a task that needs its question, a tab frozen by a page pop-up: one
+  sentence and one button each, on Today and on the status bar.
+- **Task view (C5):** a step list (reading the assignment → reading the course → writing →
+  filling in → ready for you) driven by the structured position, with the document and page
+  under the current step.
+- **Result block (C6):** per finished task — what was filled or made, the files with Open and
+  Show in folder, the course sources used, what is left for the student, one button to the page.
+  The facts are recorded by the run (`PortalMissionItem.result`), never parsed from notes.
+- **Mode control (C7) and the modes proved on the mocks (B7):** a saved default mode that new
+  work takes; Today's footer always says whether anything will be sent; Fill and Submit asks once
+  when a run that submits is started. The simulated student now checks each mode: Review First
+  fills and sends nothing, Prepare Only touches nothing on the page and writes a file, Fill and
+  Submit in a test build runs as Review First and says so. The gates and the test-build rule
+  were not touched. One general fix came out of it (bucket D): when the app read the course in
+  the one-tab fallback it restored the page and so closed the editor it had opened; it now opens
+  the editor again before typing.
+
+One builder reported that its tool refused the eval command by name and that it ran the same
+script's steps directly. Builders are now told to report a refused command instead; the gate was
+run again here on the merged tree in any case.
+
+**First read of a real course, timed (B3, read-only, ECON/WGSS 361, nothing saved from before):**
+the first whole-course task took 11 min 13 s (about 17 min before); the seven tasks after it on
+the same course took 3–28 s each, because recognised text is kept. The app answered within 93 ms
+throughout (385 samples, median 10 ms). Course files identical to the offline eval on every case;
+only live outside pages differ, as before. The read used one processor core: pages of one
+document are recognised one after another, and few scanned documents were being read side by
+side. Follow-up with a builder: pages of one document on several engines, text unchanged.
+
+**Seen and still open:** at the narrowest window a row's title is squeezed ("Chap…"); the row's
+type chip repeats the title on some items; importance and kind share one chip slot.
+
 ## 2026-12-12 — Checklist from course data, fast visible reading and the new interface merged; second live sweep (plan B1, B3, C1–C5, C8)
 
 Three builders' work merged, each judged on the whole eval (unchanged after every merge:

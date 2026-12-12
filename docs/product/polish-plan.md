@@ -15,14 +15,13 @@ Order asked for by the owner: D2L Brightspace fully working first, then Canvas, 
 | A3 | Waiting for the owner (four sample sheets). |
 | B1 | **Done on D2L course data** (2026-12-12): the checklist comes from the course's own data with the student's state; second live sweep lists exactly the two open items, 37 s. Left: an overdue item of unknown state is not shown; completed items are left off silently. |
 | B2 | **Done.** Course-first matches the offline eval on all four classes; the fallback lookup through the app's browser gives the same sources as through Chrome on 7 of 7 when replayed with the same code. |
-| B3, C5 (harness side) | **Merged.** Scans decoded off the main thread, results kept between runs, three documents at once; every progress update carries course, task, step, document and page N of M, why slow. Live timing of a first read on a scan-heavy course: next. |
+| B3 | **Merged and timed live:** a first whole-course read 11 min (was about 17), later tasks on the course 3–28 s, the app answering within 93 ms throughout. Follow-up at work: pages of one document on several processor cores. |
 | B4 | Next: one Review First run per kind of task, expected scorecard first. |
 | B6 | Proposed as an accepted gap: both failing cases are the click-navigation fallback on a whole-course task; their course-first twins pass, and course-first is the path on D2L and Canvas. Revisit with the first portal that has no connector. |
-| B7 | Gates exist (roadmap A6). Left, builder at work: a saved default mode for new work, and the simulated student proving each mode on the mock portals. |
+| B7 | **Done on the mocks:** a saved default mode; the simulated student proves each mode (8 of 8 steps clean). Fill and Submit on a real item is D-2 (owner names the item). |
 | B8 | Builder at work. |
-| C1, C2, C4, C8 | **Merged**, seen on the real app. |
-| C3, C9 | Builder at work (first run in three steps; problem states). |
-| C5 (screen side), C6, C7 | Run panel and status bar show the position (merged). Step list, result screen, mode control: builder at work. |
+| C1–C9 | **Merged**: design system, navigation and vocabulary, first run in three steps, Today, live progress with a step list, result block, mode control, Settings in four groups, problem states. Seen on the mock portals; Today, the sweep and Settings seen on the real app. Left: narrow-window rows, chip clean-up, a line for what the portal marks completed. |
+| C11 | Owner and friends, when B4 is through. |
 | Everything else | Not started. |
 
 Sizes: **S** about a day, **M** a few days, **L** a week or more of agent work. They are estimates.
