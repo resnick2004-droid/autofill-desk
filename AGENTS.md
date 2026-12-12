@@ -114,6 +114,10 @@ synthetic regression case so no other platform with that pattern can hit it agai
   instance of a series, the syllabus, an outside board the page links to): the reading ladder is page
   text → the same page in a visible tab → a screenshot read by the vision engine → ask the student
   for the missing piece (e.g. the question). Never write from a guess of what was asked
+- Page chrome that names other tasks (a page's text can be mostly the course menu: "Reflection Paper",
+  "Slides", a "Video Assignment" tool): the item's own title and the course's instructions for it
+  decide what kind of task it is and what it names; the page's wider text decides only when they
+  are silent
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard

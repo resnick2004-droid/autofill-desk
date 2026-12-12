@@ -545,6 +545,14 @@ export const suite: TestSuite = {
     const noParts = scoreDelivery(deckSheet, delivery({ landing: 'deliverable-files', parts: [], files: deckFiles }))
     assert.equal(noParts.score.landed, 0)
     assert.ok(noParts.failures.some((f) => f.code === 'part-missing' && f.detail === 'no stand-in part reached the page or a file'))
+    // a file target that names a kind of file is not met by another kind in the same format
+    const paperSheet: ExpectedSheet = { ...sheet, taskType: 'file-deliverable', targets: [{ kind: 'file', id: 'paper', format: 'docx' }] }
+    const sheetOnly = scoreDelivery(paperSheet, delivery({ landing: 'deliverable-files', files: [{ name: 'Short paper - Talking Points.docx', format: 'docx', bytes: 900 }, { name: 'Short paper - Teleprompter Script.md', format: 'md', bytes: 900 }] }))
+    assert.ok(sheetOnly.failures.some((f) => f.code === 'target-unfilled' && f.detail === 'paper'), "a recording's talking-points sheet is not the paper")
+    const realPaper = scoreDelivery(paperSheet, delivery({ landing: 'deliverable-files', files: [{ name: 'Short paper - Paper.docx', format: 'docx', bytes: 900 }] }))
+    assert.equal(realPaper.failures.some((f) => f.code === 'target-unfilled'), false)
+    const unnamed = scoreDelivery(paperSheet, delivery({ landing: 'deliverable-files', files: [{ name: 'p.docx', format: 'docx', bytes: 900 }] }))
+    assert.equal(unnamed.failures.some((f) => f.code === 'target-unfilled'), false, 'a name that does not say what the file is counts by format')
     // txt target: a draft or a prepared-answers file both land right
     const txtSheet: ExpectedSheet = { ...sheet, targets: [{ kind: 'file', id: 'draft', format: 'txt' }] }
     for (const landing of ['draft-file', 'prepared-answers-file'] as const) {

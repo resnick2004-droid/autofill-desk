@@ -354,8 +354,42 @@ async function gather(
   }
 
   // ── 2. Place and select
-  const selection = selectForAssignment(tree, p.assignment)
   const byId = new Map(tree.nodes.map((n) => [n.id, n]))
+  let fetchedCount = 0
+  /** One item's content: the saved copy, else fetched now and saved whatever its quality. */
+  const readContent = async (node: CourseNode, title: string): Promise<CourseItemContent | null> => {
+    let item: CourseItemContent | null = p.store.loadItem(courseName, node.id)
+    if (item || p.ctx.signal.aborted) return item
+    try {
+      item = await source.readItem(tree, node, p.ctx)
+    } catch (e) {
+      log('warn', `reading “${title}” failed (${errText(e)})`)
+      item = null
+    }
+    if (item) {
+      fetchedCount++
+      // Saved whatever its quality, so an unreadable item is not fetched again while this tree is in use
+      if (!p.store.saveItem(courseName, { ...item, nodeId: node.id })) log('warn', `“${title}” could not be saved on this computer`)
+    }
+    return item
+  }
+  let selection = selectForAssignment(tree, p.assignment)
+  // An assignment handed out as a document: read it first, then select again with its text, so the
+  // material it names is found (the first pass could only see titles and descriptions).
+  const ownDocs = selection.picks.filter((x) => x.role === 'instructions' && x.part === 'content')
+  if (ownDocs.length > 0 && !p.assignment.instructionsText) {
+    const texts: string[] = []
+    for (const pick of ownDocs) {
+      const node = byId.get(pick.nodeId)
+      if (!node) continue
+      const item = await readContent(node, oneLine(node.title))
+      if (item?.doc && !qualityProblem(item.doc)) texts.push(item.doc.text)
+    }
+    if (texts.length > 0) {
+      selection = selectForAssignment(tree, { ...p.assignment, instructionsText: texts.join('\n\n') })
+      log('info', `read the assignment’s own instruction document(s) (${texts.length}) and selected again with what they name`)
+    }
+  }
   const placedNode = selection.placement.nodeId ? byId.get(selection.placement.nodeId) : undefined
   const unitNode = selection.placement.moduleId ? byId.get(selection.placement.moduleId) : undefined
   log(
@@ -370,7 +404,6 @@ async function gather(
   const left: CourseFirstResult['left'] = []
   const candidates: Candidate[] = []
   const seenText = new Set<string>()
-  let fetchedCount = 0
   let order = 0
   const contentPicked = new Set(selection.picks.filter((x) => x.part === 'content').map((x) => x.nodeId))
   const titleOf = (n: CourseNode, pick: CoursePick): string => {
@@ -405,24 +438,11 @@ async function gather(
       accept({ title, role: pick.role, kind: sourceKindFor(pick.role, node), nodeId: node.id, text })
       continue
     }
-    let item: CourseItemContent | null = p.store.loadItem(courseName, node.id)
-    if (!item) {
-      if (p.ctx.signal.aborted) {
-        left.push({ title, role: pick.role, why: 'stopped before it was read' })
-        continue
-      }
-      try {
-        item = await source.readItem(tree, node, p.ctx)
-      } catch (e) {
-        log('warn', `reading “${title}” failed (${errText(e)})`)
-        item = null
-      }
-      if (item) {
-        fetchedCount++
-        // Saved whatever its quality, so an unreadable item is not fetched again while this tree is in use
-        if (!p.store.saveItem(courseName, { ...item, nodeId: node.id })) log('warn', `“${title}” could not be saved on this computer`)
-      }
+    if (p.ctx.signal.aborted && !p.store.loadItem(courseName, node.id)) {
+      left.push({ title, role: pick.role, why: 'stopped before it was read' })
+      continue
     }
+    const item = await readContent(node, title)
     if (!item || !item.doc) {
       left.push({ title, role: pick.role, why: 'it could not be fetched from the portal' })
       continue
@@ -537,6 +557,10 @@ async function gather(
     sources: packed.map((s) => ({ title: s.title, sourceKind: s.sourceKind })),
     fetchedCount,
     placement: selection.placement,
+    instructionsText: candidates
+      .filter((c) => c.role === 'instructions' || c.role === 'unit-instructions' || c.role === 'series-instructions')
+      .map((c) => c.text)
+      .join('\n\n'),
     packed,
     left,
     ...(missing ? { missingQuestion: missing } : {})

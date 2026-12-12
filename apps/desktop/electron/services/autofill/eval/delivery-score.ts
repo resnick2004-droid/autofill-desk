@@ -45,12 +45,40 @@ function compile(src: string): RegExp | null {
 }
 
 /** Target ids with nothing in them. */
+/** What a file the app wrote is, from the label the app ends its name with ("… - Paper.docx"). */
+const FILE_ROLE_SUFFIXES: Array<[RegExp, string]> = [
+  [/ - Paper$/i, 'paper'],
+  [/ - Slides$/i, 'deck'],
+  [/ - (?:Teleprompter|Speaker) Script$/i, 'script'],
+  [/ - Talking Points$/i, 'talking-points'],
+  [/ - Study Guide$/i, 'study-guide'],
+  [/ - Quick-Review Cues$/i, 'cues']
+]
+
+/** The role of a delivered file by its name, or null when the name does not say. */
+export function deliveredFileRole(name: string): string | null {
+  const base = (name.split(/[\\/]/).pop() || '').replace(/\.[a-z0-9]+$/i, '')
+  for (const [re, role] of FILE_ROLE_SUFFIXES) if (re.test(base)) return role
+  return null
+}
+
+/** Target ids that name a kind of file, not only a format. */
+const FILE_ROLE_BY_TARGET_ID: Record<string, string> = { paper: 'paper', deck: 'deck', script: 'script' }
+
 export function unmetTargets(sheet: Pick<ExpectedSheet, 'targets'>, d: DeliveryResult): string[] {
   const unmet: string[] = []
   const filled = (d.fields || []).filter((f) => f.filled)
   for (const t of sheet.targets || []) {
     if (t.kind === 'file') {
-      if (!(d.files || []).some((f) => f.format === t.format)) unmet.push(t.id)
+      // The format alone is not the file: a recording's talking-points sheet is a .docx too, and is
+      // not the paper. A file the app names by what it is must be the thing the target asks for.
+      const wanted = FILE_ROLE_BY_TARGET_ID[t.id]
+      const ok = (d.files || []).some((f) => {
+        if (f.format !== t.format) return false
+        const role = deliveredFileRole(f.name)
+        return !wanted || !role || role === wanted
+      })
+      if (!ok) unmet.push(t.id)
       continue
     }
     const tooFew = typeof t.expectedCount === 'number' && filled.length < t.expectedCount

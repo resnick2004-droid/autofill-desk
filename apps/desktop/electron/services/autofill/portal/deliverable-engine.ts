@@ -14,6 +14,7 @@ import type { DomPageSnapshot } from '../browser/types'
 import { parseSolverJsonWithRepair } from '../calc-engine'
 import { detectOpenWritingTask } from './open-writing'
 import { isAdministrativeSource, unitNumberOf } from './course-span'
+import { COURSE_PACKAGE_CHAR_BUDGET } from './course-source'
 import { detectProviderFromKey, generateStructuredJson, type LlmJsonRequest } from '../llm-router'
 import { isMockSolverEnabled } from '../mock-solver'
 import {
@@ -107,11 +108,13 @@ const SLIDE_DECK_RE =
 const PRESENTATION_RE =
   /\b(powerpoint|\.pptx\b|pptx|slide\s*deck|slides?|presentation|keynote|pitch\s*deck|google\s*slides)\b/i
 const PAPER_RE =
-  /\b(essay|research\s*paper|term\s*paper|lab\s*report|report|literature\s*review|case\s*study|memo|\.docx\b|docx|\.pdf\b|word\s*document|written\s*paper|reflection\s*paper)\b/i
+  /\b(essay|research\s*paper|term\s*paper|lab\s*report|report|literature\s*review|case\s*study|memo|\.docx\b|docx|\.pdf\b|word\s*document|written\s*paper|(?:reflection|short|final|response|reaction|position|critical|analytical|argumentative|policy|seminar|midterm)\s*paper)\b/i
 const PAPER_UPLOAD_META_RE =
   /\b(file\s+upload|dropbox|essay|research\s*paper|term\s*paper|lab\s*report|case\s*study|literature\s*review|written\s*paper|reflection\s*paper|\.docx\b|\.pdf\b)\b/i
 const RECORDING_RE =
   /\b(video\s*(?:recording|assignment|submission|pitch|reflection|response)|record\s+(?:a\s+)?(?:video|presentation|yourself|audio)|webcam\s*record(?:er|ing)?|record\s+from\s+webcam|panopto|bongo|\bflip\b|flipgrid|voicethread|narrated|spoken\s*(?:presentation|pitch)|audio\s*reflection|5-minute\s*spoken|\.mp4\b|\.mov\b|\.webm\b|\.m4a\b|\.mp3\b)\b/i
+/** A title that says outright the work is done in writing, whatever else it names. */
+const WRITTEN_WORK_TITLE_RE = /\b(?:written|in\s+writing|text\s+(?:repl(?:y|ies)|posts?|responses?|reflections?))\b/i
 const FILE_UPLOAD_TEXT_RE =
   /\b(add\s+a\s+file|upload\s+(?:your\s+)?(?:file|submission|slides?|paper|deck|document|video|audio|recording)|drop\s+files?\s+here|accepted\s+file\s+types|\.pptx|\.docx|\.pdf|\.mp4|\.mov)\b/i
 const INTERACTIVE_TEXT_TYPE_RE =
@@ -184,9 +187,17 @@ export function classifyWorkLaneFromMetadata(item: {
  */
 export function detectDeliverablePage(
   snapshot: DomPageSnapshot,
-  meta?: { titleHint?: string; itemTypeHint?: string }
+  meta?: {
+    titleHint?: string
+    itemTypeHint?: string
+    /**
+     * The assignment's instructions as the course itself holds them (module description, upload
+     * folder), for a page that says almost nothing. Read like the page's own text.
+     */
+    instructionsHint?: string
+  }
 ): DeliverableDetectionResult {
-  const combinedText = `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''} ${snapshot.title} ${snapshot.documentText.slice(0, 8000)}`
+  const combinedText = `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''} ${snapshot.title} ${snapshot.documentText.slice(0, 8000)} ${(meta?.instructionsHint || '').slice(0, 8000)}`
   const actionableFields = snapshot.fields || []
   const hasPerQuestionQuiz = (snapshot.stepSubmitGroups?.length ?? 0) > 0
   const hasOnlyCommentInputs =
@@ -236,6 +247,22 @@ export function detectDeliverablePage(
     kind = 'presentation'
   } else if (wantsPaper) {
     kind = 'paper'
+  }
+  // A page with nothing on it to act on (no fields, no upload control) is often mostly the course's
+  // own menu, which names every other assignment ("Reflection Paper", "Presentation"). What the
+  // item's own title and the course's instructions for it say outranks that wider text: when they
+  // name a recording and no deck or paper, the task is a recording.
+  const namedText = `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''} ${(meta?.instructionsHint || '').slice(0, 8000)}`
+  if (
+    actionableFields.length === 0 &&
+    !hasFileInputInText &&
+    RECORDING_RE.test(namedText) &&
+    !SLIDE_DECK_RE.test(namedText) &&
+    !PAPER_RE.test(namedText) &&
+    // a title that says the work is written ("… (written replies)") stays a writing task
+    !WRITTEN_WORK_TITLE_RE.test(meta?.titleHint || '')
+  ) {
+    kind = 'video-script'
   }
 
   // A to-do list page (its progress checkboxes were already removed and are never ticked) whose
@@ -291,20 +318,40 @@ export function detectDeliverablePage(
     hasOnlyCommentInputs &&
     (wantsSlides || wantsPaper || requiresRecording || actionableFields.length <= 2)
 
-  const isDeliverablePage = isVideoRecordingDeliverable || isFileUploadDeliverable
+  // The item's own title names a paper or a deck, its page has nothing on it to act on, and the
+  // course's own instructions for it were found: the work is that file, wherever it is handed in.
+  // The kind comes from the title alone (the page's wider text may be the course menu).
+  const titleNamesPaper = PAPER_RE.test(metaText)
+  const titleNamesDeck = PRESENTATION_RE.test(metaText)
+  const isTitledDeliverable =
+    !hasPerQuestionQuiz &&
+    actionableFields.length === 0 &&
+    Boolean(meta?.instructionsHint?.trim()) &&
+    (titleNamesPaper || titleNamesDeck) &&
+    !RECORDING_RE.test(metaText) &&
+    !WRITTEN_WORK_TITLE_RE.test(meta?.titleHint || '')
+  if (isTitledDeliverable && !isVideoRecordingDeliverable && !isFileUploadDeliverable) {
+    kind = titleNamesPaper && titleNamesDeck ? 'mixed' : titleNamesPaper ? 'paper' : 'presentation'
+  }
 
+  const isDeliverablePage = isVideoRecordingDeliverable || isFileUploadDeliverable || isTitledDeliverable
+
+  // A file named by the title alone: a recording mentioned only in the page's wider text is not asked for
+  const titledOnly = isTitledDeliverable && !isVideoRecordingDeliverable && !isFileUploadDeliverable
   return {
     isDeliverablePage,
     kind,
     hasFileUpload: hasFileInputInText,
     hasOnlyCommentInputs,
-    requiresRecording,
+    requiresRecording: titledOnly ? false : requiresRecording,
     isProctoredExam: false,
     requiresProctoring: false,
     reason: isVideoRecordingDeliverable
-      ? 'Detected video/audio recording assignment — blocked Comments misfill; writing Teleprompter script & cue sheet.'
-      : isDeliverablePage
+      ? `Detected video/audio recording assignment (named by “${(combinedText.match(RECORDING_RE)?.[0] || '').slice(0, 40)}”) — blocked Comments misfill; writing Teleprompter script & cue sheet.`
+      : isFileUploadDeliverable
         ? `Detected file-upload ${kind} deliverable — blocked Dropbox Comments misfill.`
+        : isDeliverablePage
+          ? `The title names a ${kind} and the course holds its instructions — preparing the file.`
         : 'Standard interactive form page.'
   }
 }
@@ -1959,9 +2006,17 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
       `</w:p>`
   ]
 
+  // A recording's sheet lists each segment's talking points first (the script file holds the spoken
+  // words), then any written sections: nothing the writer produced is left out of both files.
+  const talkingPoints: DeliverableSectionSpec[] =
+    bp.kind === 'video-script' && bp.sections.length > 0
+      ? bp.slides
+          .filter((s) => s.bullets.length > 0)
+          .map((s) => ({ heading: s.heading, paragraphs: s.bullets.map((b) => `• ${b}`) }))
+      : []
   const effectiveSections: DeliverableSectionSpec[] =
     bp.sections.length > 0
-      ? bp.sections
+      ? [...talkingPoints, ...bp.sections]
       : bp.slides.map((s) => ({
           heading: s.heading,
           paragraphs: [
@@ -2815,8 +2870,12 @@ async function polishPaperSectionsWithVoice(params: {
   }
 }
 
-/** Prompt caps — exceeding them is reported as a bucket-A (context) finding. */
-const COURSE_MATERIALS_PROMPT_CHARS = 18_000
+/**
+ * Prompt caps — exceeding them is reported as a bucket-A (context) finding. Course material is
+ * selected and sized before it gets here (course-source.ts COURSE_PACKAGE_CHAR_BUDGET, measured
+ * against the free key's limits), so the writer sends the whole package and does not cut it again.
+ */
+const COURSE_MATERIALS_PROMPT_CHARS = COURSE_PACKAGE_CHAR_BUDGET + 4_000
 const ASSIGNMENT_PAGE_PROMPT_CHARS = 14_000
 
 function buildCourseMaterialsPromptBlock(

@@ -30,6 +30,14 @@ export const MAX_OUTSIDE_LINKS = 8
 export const THIN_INSTRUCTIONS_CHARS = 400
 /** A description at least this long counts as holding a series' instructions. */
 export const SUBSTANTIAL_DESCRIPTION_CHARS = 250
+/**
+ * A page that names more course items than this is not naming material, it is showing the course
+ * menu (portal pages often carry the whole table of contents beside the assignment). What only the
+ * page names is then ignored; what the course's own instruction texts name always counts.
+ */
+export const PAGE_NAMED_MAX = 6
+/** A module holding more than this share of a course's documents is the course, not a unit. */
+export const UNIT_SCOPE_MAX_SHARE = 0.5
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Addresses
@@ -151,13 +159,14 @@ export function realTextLength(s: string): number {
 // Unit numbers ("Week 6", "Module 8", "Ch. 7", "Weeks 3, 5 and 9", "Modules 2–4")
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const UNIT_LABEL_SRC = String.raw`weeks?|wk|modules?|units?|chapters?|ch\.?|lessons?|sessions?|topics?`
+const UNIT_LABEL_SRC = String.raw`weeks?|wk|modules?|mod\.?|units?|chapters?|ch\.?|lessons?|sessions?|topics?`
 const UNIT_REF_RE = new RegExp(String.raw`\b(${UNIT_LABEL_SRC})\s*#?\s*(\d{1,3})\b`, 'gi')
 
 function unitLabel(raw: string): string {
   const l = raw.toLowerCase().replace(/\.$/, '')
   if (l === 'wk' || l.startsWith('week')) return 'week'
   if (l === 'ch' || l.startsWith('chapter')) return 'chapter'
+  if (l === 'mod') return 'module'
   return l.replace(/s$/, '')
 }
 
@@ -235,14 +244,27 @@ function moduleUnits(title: string): { refs: UnitRef[]; leading: number | null }
   return { refs: unitRefsIn(title), leading: lead ? Number(lead[1]) : null }
 }
 
-/** Visible modules carrying unit number `ref.n`: same label first, then any label or a leading number. */
+/**
+ * Labels that count the same things. A course's containers are called module, unit, lesson, session
+ * or topic interchangeably; weeks count the calendar and chapters count a textbook, and neither
+ * lines up with container numbers ("Module 8 (Week 10)", "Unit 3: Chapters 5–6").
+ */
+const CONTAINER_LABELS = new Set(['module', 'unit', 'lesson', 'session', 'topic'])
+function sameCounting(a: string, b: string): boolean {
+  return a === b || (CONTAINER_LABELS.has(a) && CONTAINER_LABELS.has(b))
+}
+
+/**
+ * Visible modules carrying unit number `ref.n`: the same label first; else a label that counts the
+ * same things, or a title that begins with the bare number and carries no unit label of its own.
+ */
 function modulesForUnit(tree: TreeIndex, ref: UnitRef): CourseNode[] {
   const mods = tree.nodes.filter((n) => n.kind === 'module' && !tree.isHidden(n))
   const sameLabel = mods.filter((n) => moduleUnits(n.title).refs.some((r) => r.n === ref.n && r.label === ref.label))
   if (sameLabel.length > 0) return sameLabel
   return mods.filter((n) => {
     const u = moduleUnits(n.title)
-    return u.refs.some((r) => r.n === ref.n) || u.leading === ref.n
+    return u.refs.some((r) => r.n === ref.n && sameCounting(r.label, ref.label)) || (u.refs.length === 0 && u.leading === ref.n)
   })
 }
 
@@ -346,7 +368,7 @@ function placeAssignment(t: TreeIndex, a: AssignmentRef): CoursePlacement {
   let best: { node: CourseNode; spec: number } | null = null
   for (const n of t.nodes) {
     if (n.kind === 'checklist') continue
-    const spec = nodeMatchesAddress(n, a.url)
+    const spec = Math.max(...[a.url, ...(a.altUrls || [])].filter(Boolean).map((u) => nodeMatchesAddress(n, u)), -1)
     if (spec < 0) continue
     const better =
       !best ||
@@ -591,32 +613,59 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
     }
   }
 
-  // The instructions as written so far: page text + every description already picked
+  // The instructions as written so far. Two kinds of text, kept apart:
+  //  - trusted: the descriptions already picked and the assignment's own instruction documents
+  //    (written by the instructor for this item) — what they name is named;
+  //  - the page: it also carries whatever surrounds the assignment on screen (course menu, list of
+  //    modules), so what only the page names counts only while it names a few items (PAGE_NAMED_MAX).
   const instrNodes = [...byRole.get('instructions')!, ...byRole.get('unit-instructions')!, ...byRole.get('series-instructions')!]
     .filter((p) => p.part === 'description')
     .map((p) => t.byId.get(p.nodeId)!)
-  const instrText = [a.pageText || '', ...instrNodes.map((n) => n.description || '')].join('\n')
-  const instrNorm = phraseNorm(instrText)
-  const instrLinks: CourseLink[] = [...(a.pageLinks || []), ...instrNodes.flatMap((n) => n.descriptionLinks || [])]
-  const authorRefs = authorYearRefsIn(instrText)
+  const trustedText = [a.instructionsText || '', ...instrNodes.map((n) => n.description || '')].join('\n')
+  const pageOnlyText = a.pageText || ''
+  const instrText = `${pageOnlyText}\n${trustedText}`
+  interface NameSource {
+    norm: string
+    links: CourseLink[]
+    authors: AuthorYearRef[]
+  }
+  const trustedNames: NameSource = {
+    norm: phraseNorm(trustedText),
+    links: instrNodes.flatMap((n) => n.descriptionLinks || []),
+    authors: authorYearRefsIn(trustedText)
+  }
+  const pageNames: NameSource = { norm: phraseNorm(pageOnlyText), links: a.pageLinks || [], authors: authorYearRefsIn(pageOnlyText) }
   // Units named per text: a description naming its own unit ("Module 1 Video Reflection: …" in
   // Module 1's description) is talking about itself, not pointing at other material
-  const unitRefs: Array<{ ref: UnitRef; selfIds: Set<string> }> = []
+  const unitRefs: Array<{ ref: UnitRef; selfIds: Set<string>; fromPage: boolean }> = []
   const chainIds = (x: CourseNode | null): Set<string> => {
     const m = x ? t.moduleOf(x) : null
     return new Set(m ? [m.id, ...t.ancestors(m).map((y) => y.id)] : [])
   }
-  for (const ref of namedUnitsIn(a.pageText || '')) unitRefs.push({ ref, selfIds: new Set() })
-  for (const x of instrNodes) for (const ref of namedUnitsIn(x.description || '')) unitRefs.push({ ref, selfIds: chainIds(x) })
+  for (const ref of namedUnitsIn(a.instructionsText || '')) unitRefs.push({ ref, selfIds: new Set(), fromPage: false })
+  for (const x of instrNodes) for (const ref of namedUnitsIn(x.description || '')) unitRefs.push({ ref, selfIds: chainIds(x), fromPage: false })
+  const pageUnitRefs = namedUnitsIn(pageOnlyText)
 
-  /** Why the instructions name this node, or null. */
-  const namedBy = (n: CourseNode): string | null => {
-    if (instrLinks.some((l) => nodeAddresses(n).some((u) => isSameItemAddress(u, l.href)))) return 'The instructions link to it.'
-    if (titleNamedIn(n.title, instrNorm) || (n.fileName && titleNamedIn(n.fileName, instrNorm))) return 'The instructions name it by title.'
-    const ay = authorRefs.length > 0 ? matchesAuthorYear(n, authorRefs) : null
+  const namedIn = (n: CourseNode, src: NameSource): string | null => {
+    if (src.links.some((l) => nodeAddresses(n).some((u) => isSameItemAddress(u, l.href)))) return 'The instructions link to it.'
+    if (titleNamedIn(n.title, src.norm) || (n.fileName && titleNamedIn(n.fileName, src.norm))) return 'The instructions name it by title.'
+    const ay = src.authors.length > 0 ? matchesAuthorYear(n, src.authors) : null
     if (ay) return `The instructions cite ${ay.surnames[0]} (${ay.year}).`
     return null
   }
+  // Does the page name a few things, or everything? Count what only the page names.
+  const pageOnlyNamed = new Set<string>()
+  for (const n of t.nodes) {
+    if (!pickable(n) || n.kind === 'module') continue
+    if (!namedIn(n, trustedNames) && namedIn(n, pageNames)) pageOnlyNamed.add(n.id)
+  }
+  const pageUnitModules = new Set<string>()
+  for (const ref of pageUnitRefs) for (const m of modulesForUnit(t, ref)) pageUnitModules.add(m.id)
+  const pageIsMenu = pageOnlyNamed.size > PAGE_NAMED_MAX || pageUnitModules.size > PAGE_NAMED_MAX
+  if (!pageIsMenu) for (const ref of pageUnitRefs) unitRefs.push({ ref, selfIds: new Set(), fromPage: true })
+
+  /** Why the instructions name this node, or null. */
+  const namedBy = (n: CourseNode): string | null => namedIn(n, trustedNames) ?? (pageIsMenu ? null : namedIn(n, pageNames))
 
   // ── rubric
   const aWords = new Set(significantWords(a.title))
@@ -673,10 +722,24 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   }
 
   // ── unit-material
-  if (unit) {
-    for (const n of t.descendants(unit)) {
+  // The unit is the nearest module around the assignment that holds documents: an assignment often
+  // sits in a folder of its own inside its week, with the week's readings in sibling folders.
+  const allFiles = t.nodes.filter((n) => n.kind === 'file' && n.readable && pickable(n)).length
+  let scope: CourseNode | null = null
+  for (const m of unitChain) {
+    const files = t.descendants(m).filter((n) => n.kind === 'file' && n.readable && pickable(n)).length
+    if (files === 0) continue
+    // Widening past the assignment's own module: a module that holds most of the course is the
+    // course itself, not this assignment's unit
+    if (m !== unit && allFiles > 8 && files > allFiles * UNIT_SCOPE_MAX_SHARE) break
+    scope = m
+    break
+  }
+  if (scope) {
+    const why = scope === unit ? 'Material in the assignment’s own module.' : `Material of the assignment’s unit (“${scope.title.slice(0, 60)}”).`
+    for (const n of t.descendants(scope)) {
       if (n.kind !== 'file') continue
-      add(n, 'unit-material', 'content', 'Material in the assignment’s own module.')
+      add(n, 'unit-material', 'content', why)
     }
   }
 
@@ -716,8 +779,9 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
     for (const l of n.descriptionLinks || []) pushLink(l, n.id)
   }
   for (const n of namedLinkNodes) if (n.url) pushLink({ text: n.title, href: n.url }, n.id)
-  if (unit) {
-    for (const n of t.descendants(unit)) if (n.kind === 'link' && pickable(n) && n.url) pushLink({ text: n.title, href: n.url }, n.id)
+  const linkScope = scope ?? unit
+  if (linkScope) {
+    for (const n of t.descendants(linkScope)) if (n.kind === 'link' && pickable(n) && n.url) pushLink({ text: n.title, href: n.url }, n.id)
   }
   for (const l of a.pageLinks || []) pushLink(l, ASSIGNMENT_PAGE_ID)
 

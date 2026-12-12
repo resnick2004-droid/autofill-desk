@@ -39,7 +39,7 @@ const META_RE: Array<[OpenWritingKind, RegExp]> = [
   ['reply', /\b(reply|replies|respond\s+to\s+(?:a\s+|two\s+|\d+\s+)?(?:classmates?|peers?|posts?))\b/i],
   ['journal', /\b(journal|blog|learning\s+log|diary)\b/i],
   ['reflection', /\b(reflection|reflect|reflective\s+(?:response|writing))\b/i],
-  ['short-answer', /\b(short[-\s]answer|written\s+response|free[-\s]response|open[-\s]ended\s+(?:question|response))\b/i]
+  ['short-answer', /\b(short[-\s]answer|written\s+response|free[-\s]response|open[-\s]ended\s+(?:question|response)|writing\s+(?:exercise|assignment|task|prompt|response)|free[-\s]?write)\b/i]
 ]
 const PAGE_WRITING_RE =
   /\b(start\s+a\s+new\s+thread|new\s+thread|create\s+(?:a\s+)?(?:new\s+)?(?:thread|post)|reply\s+to\s+(?:this\s+)?(?:thread|topic|post)|discussion\s+(?:forum|board|topic)|journal\s+entr(?:y|ies)|add\s+(?:an?\s+)?entry|initial\s+post|post\s+your\s+(?:response|answer|reply))\b/i

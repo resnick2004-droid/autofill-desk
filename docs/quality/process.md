@@ -46,8 +46,9 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   course snapshot. A writing case also needs the page state after the "new post" control was
   clicked (saved once, live, nothing typed: `"only":"item-acts"` on the capture request).
 - **Reading the report.** Failure codes are observations, not failure types: read the failing cases,
-  then name the types (step 3). `not-captured` and `cassette-miss` are gaps in the saved data, not
-  product failures. `over-budget` marks a call larger than the working per-call token budget.
+  then name the types (step 3). `not-captured`, `cassette-miss` and `snapshot-miss` (a request the saved course
+  snapshot could not answer) are gaps in the saved data, not product failures. A file target is met
+  only by the right kind of file (a recording's talking-points sheet is not the paper). `over-budget` marks a call larger than the working per-call token budget.
 - **Expected sheets** are drafted by an agent from the saved pages and the course snapshot, checked
   by rule (every anchor must be found in its source text) and confirmed by the owner in samples; the
   report counts unconfirmed items.

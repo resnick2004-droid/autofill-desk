@@ -206,9 +206,20 @@ export interface AssignmentRef {
   title: string
   /** The address the checklist item opens. */
   url: string
+  /**
+   * Other addresses the same assignment is known by: the page the checklist listed when `url` is
+   * where the run has moved since (an outside tool the assignment opened in its own tab).
+   */
+  altUrls?: string[]
   itemType?: string
   /** The assignment page's text ('' when the page has none). */
   pageText: string
+  /**
+   * Text of the assignment's own instruction documents in the course, once they have been read (an
+   * assignment handed out as a file). Trusted like a description: what it names is named.
+   * Selection runs a second time with it, so material named inside such a document is found.
+   */
+  instructionsText?: string
   pageLinks?: CourseLink[]
   isDeliverable: boolean
 }
@@ -325,6 +336,12 @@ export interface CourseFirstResult {
   fetchedCount: number
   placement: CoursePlacement
   packed: CoursePackageSource[]
+  /**
+   * The instructions found in the course for this assignment (its own node, its unit, its series),
+   * as plain text. Callers use it where they would use the assignment page's text: to recognise the
+   * kind of task when the page itself says almost nothing, and to list the requirements.
+   */
+  instructionsText: string
   /** Picks that could not be given: not readable, over budget, scanned with no text. */
   left: Array<{ title: string; role: CoursePickRole | 'outside'; why: string }>
   /**

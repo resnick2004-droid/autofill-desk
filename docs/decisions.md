@@ -4,6 +4,30 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — R2 built: what the real courses taught (no owner decision; design record)
+
+- **Result:** whole set, mean recall 53% → 78%, delivery 13/20 → 19/20, largest call about 42,000
+  tokens (benchmark.md "R2 result"). Offline only so far.
+- **Rules that came out of real course data** (each has a synthetic test; none names a site):
+  1. *A page's text can be the course menu.* Names found only in the page's wider text are ignored
+     when they name more than a handful of course items, and such text never decides the kind of
+     task over the item's own title and the course's instructions (AGENTS.md Generalization rule,
+     "Page chrome that names other tasks").
+  2. *An assignment often sits in its own sub-module.* The unit's material is the nearest enclosing
+     module that holds readable files (never one holding most of the course).
+  3. *"Week 5" in instructions is a calendar week, not "Module 5".* Unit numbers match only under
+     the same kind of label; "Mod 8" is "Module 8".
+  4. *An assignment handed out as a file* needs a second selection pass once its text is read.
+  5. *File names can hold "#", "?" and "%".* Stored-file addresses are encoded segment by segment.
+  6. *The run can leave the assignment's page* (an outside tool in its own tab): the address the
+     checklist listed is what places the item in the course.
+  7. *Size the package once.* The writer's own 18,000-character cap silently undid the selection;
+     the only budget is where sources are chosen.
+- **Eval honesty fix:** a file target is met by the right kind of file, not any file of that format.
+- **Recorded, not fixed:** a task with two parts (a recording and written replies) gets one part
+  prepared; one case's title carries "(written replies)", added when the case was captured, and the
+  app follows it. The owner's open question on that case stands (handoff.md §9).
+
 ## 2026-12-11 — Course-first plan (owner approved, five conditions)
 
 - **Owner's question:** would it be easier to "replicate exact student tasks — go week by week,

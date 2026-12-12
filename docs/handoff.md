@@ -109,10 +109,18 @@ the repo and out of the conversation (snippets of 60 characters at most), close 
 
 ## 5. Next steps, in order (details and exit criteria in [roadmap.md](roadmap.md))
 
-**Where things stand (end of 2026-12-11):** R0 done. R1's measure is built and the whole-set baseline
-is taken ([quality/benchmark.md](quality/benchmark.md) Part 1: 20 cases, context 2/20, delivery
-13/20). The owner switched the plan to **course-first** with five conditions (decisions.md, entry
-"Course-first plan") — read that entry before anything else. R2 has not been started.
+**Where things stand (end of 2026-12-11, second session):** R0 done. R1's measure is built and the
+whole-set baseline is taken ([quality/benchmark.md](quality/benchmark.md) Part 1: 20 cases, context
+2/20, delivery 13/20). The owner switched the plan to **course-first** with five conditions
+(decisions.md, entry "Course-first plan"). **R2 is built and wired in**: mean recall 53% → 78%,
+delivery 13/20 → 19/20, no call over the budget (benchmark.md "R2 result"; decisions.md "R2 built").
+It has only run offline against saved copies of the portal's answers; nothing was confirmed live.
+
+**Next 0 — finish R2's exit** (roadmap R2 "Status"): one read-only live confirmation of the
+course-first path (open one assignment in Review First, watch `[Course] [course-first]` lines in the
+log: tree read, placement, package); save the outside pages the cases link so `not-captured` goes to
+0; local text recognition for scanned readings; mark the ranker, navigator and judge fallback-only;
+a visible "the question could not be read, type it here" step.
 
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
@@ -123,7 +131,8 @@ for), both applied to the sheets; an explicit "confirmed" has not been given, so
 stays unset. Condition 1 (sheets drafted and shown before the build) is met, so R2 may proceed;
 later sheet corrections change the scores, not the design.
 
-**Next 2 — R2, course-first** (roadmap R2 has the design: place the assignment in the course tree,
+**Next 2 — R2, course-first — DONE except the exit items in "Next 0"; kept for the design notes**
+(roadmap R2 has the design: place the assignment in the course tree,
 take instructions from where they are, send the week's material whole, select by rule with no extra
 model request).
 - Orchestrator first writes the contract: `CourseSource` (list the course tree, read one item) and
@@ -171,9 +180,15 @@ higher education, so a handful of connectors plus the fallback covers most stude
   baseline · the commit that holds this file (replay fixes, whole-set baseline, docs, workflow).
   Commit locally at milestone ends; push only when asked. Keep tags
   `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09`.
-- **Gate:** `npm run test:autofill` · `npm run typecheck` · `npm run eval -- --synthetic` (5 cases;
-  `syn-deliverable-pair` fails delivery on purpose: a known product gap, a "short paper" wording gets
-  no .docx). The measure for a product change: `npm run eval` (20 cases, about 40 s, 0 model calls).
+- **R2 code** (all under `apps/desktop/electron/services/autofill/portal/`): `course-source.ts`
+  (the contract) · `connectors/d2l.ts` · `portal-fetch-tab.ts` (read-only GET through the signed-in
+  tab) · `course-select.ts` (place and select by rule) · `course-first-grounding.ts` (read, pack
+  whole, budget) · `course-snapshot-store.ts` · `document-reader.ts` (whole text, pdf.js) ·
+  `outside-page-reader.ts` + `screen-page-reader.ts` (reading ladder) · `course-context.ts` (wires
+  them to the browser). Controller entry: `gatherCourseContext()` (course-first, else the older
+  lookup) and the second-chance classification in the launch loop.
+- **Gate:** `npm run test:autofill` · `npm run typecheck` · `npm run eval -- --synthetic` (6 cases,
+  all pass both scores). The measure for a product change: `npm run eval` (20 cases, about 40 s, 0 model calls).
 - **Eval code:** `apps/desktop/electron/services/autofill/eval/` (contract `types.ts`; scorers;
   runner; `act-probe.ts` explains in the run log why a saved editor was or was not found),
   `apps/desktop/scripts/eval/` (CLI, synthetic set). Product seams are marked `// eval seam`. An eval
@@ -256,3 +271,8 @@ Per milestone:
    be read (AGENTS.md principle 8 and Generalization rule). R2 builds this ladder.
 6. The free key's real per-minute token limits (visible only in the provider's console) — the eval
    uses a cautious working budget until they are known.
+7. From the sheet drafts (ECON/WGSS 361), unanswered: which group's board is the owner's in modules
+   4 and 7 (the sheets cannot tell); module 10 lists five optional questions (answer one or all?);
+   whether module 7 really takes written replies in place of a recording (the case's title says so,
+   the portal's item title does not); two readings with no text; module 4's boards carry module 3's
+   topic in their titles.

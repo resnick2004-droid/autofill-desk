@@ -35,6 +35,8 @@ import {
   spreadExtract
 } from '../../electron/services/autofill/portal/course-first-grounding'
 import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
+import { buildDocxBuffer, buildSpeakerScriptMarkdown, detectDeliverablePage } from '../../electron/services/autofill/portal/deliverable-engine'
+import { readDocument } from '../../electron/services/autofill/portal/document-reader'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'
@@ -561,6 +563,82 @@ function missingQuestionCases(): void {
   assert.equal(instructionsHoldQuestion('Why do firms hire fewer workers when wages rise?'), true)
 }
 
+/** What the first whole-set run with the course-first lookup exposed (2026-12-11). */
+function runFlowCases(): void {
+  const t = courseTree()
+  // The run has moved to an outside tool in its own tab: the checklist's own address still places it
+  const moved = selectForAssignment(
+    t,
+    ref({ title: 'Something else entirely', url: 'https://board.example.com/embed/abc123', altUrls: [`${ORIGIN}/dropbox/view?ou=501&db=18`] })
+  )
+  assert.deepEqual(moved.placement, { nodeId: 'assignment:vr8', moduleId: 'module:m8', how: 'address' }, 'the listed address places an item whose tab moved on')
+  // "Mod 8" is "Module 8"
+  const abbreviated = selectForAssignment(t, ref({ title: 'Mod 8 Quiz' }))
+  assert.deepEqual(abbreviated.placement, { nodeId: null, moduleId: 'module:m8', how: 'number' }, 'the short form of "module" names the same unit')
+
+  // A page with nothing to act on whose text is the course menu: the item's own title decides
+  const menuPage = (title: string, text: string) =>
+    ({
+      target: { appName: 't', engine: 'chromium', windowId: '1', tabId: '1', url: `${ORIGIN}/x`, title },
+      url: `${ORIGIN}/x`,
+      title,
+      documentText: text,
+      fields: [],
+      figures: [],
+      totalControlsOnPage: 0,
+      alreadyAnsweredCount: 0,
+      stepSubmitGroups: []
+    }) as unknown as Parameters<typeof detectDeliverablePage>[0]
+  const menu = 'Course Home Content SYLLABUS REFLECTION PAPER #1 FINAL PRESENTATION SLIDES Video Assignment Grades Classlist'
+  const alone = detectDeliverablePage(menuPage('Module 4 Video Reflection', menu), { titleHint: 'Module 4 Video Reflection & Reply' })
+  assert.equal(alone.isDeliverablePage, true, 'the menu naming a paper and slides does not hide a recording named by the title')
+  assert.equal(alone.kind, 'video-script')
+  const hinted = detectDeliverablePage(menuPage('Module 4', menu), {
+    titleHint: 'Module 4 Reflection',
+    instructionsHint: 'Record a video of two to three minutes responding to the question on the board.'
+  })
+  assert.equal(hinted.kind, 'video-script', "the course's own instructions name the recording")
+  const both = detectDeliverablePage(menuPage('Module 4', menu), {
+    titleHint: 'Module 4 Video Reflection',
+    instructionsHint: 'Record your video and also hand in a two-page essay.'
+  })
+  assert.notEqual(both.kind, 'video-script', 'instructions that also ask for a paper keep the paper')
+  const written = detectDeliverablePage(menuPage('Module 7', menu), { titleHint: 'Module 7 Video Reflection & Reply (written replies)' })
+  assert.equal(written.isDeliverablePage, false, 'a title that names written work stays a writing task')
+  // A paper named by the title, nothing on the page to act on, instructions held by the course
+  const paperTitle = 'End of term short paper assignment'
+  assert.equal(detectDeliverablePage(menuPage(paperTitle, menu), { titleHint: paperTitle }).isDeliverablePage, false, 'without the course instructions the page alone decides nothing')
+  const titled = detectDeliverablePage(menuPage(paperTitle, menu), { titleHint: paperTitle, instructionsHint: 'Four to five pages on one theme of the course.' })
+  assert.equal(titled.isDeliverablePage, true, 'a paper named by the title with instructions from the course is prepared')
+  assert.equal(titled.kind, 'paper', "the menu's slides and video tool do not change the kind")
+  const plain = detectDeliverablePage(menuPage('Module 4 Reading Notes', menu), { titleHint: 'Module 4 Reading Notes' })
+  assert.equal(plain.isDeliverablePage, false, 'a title that names no recording gains nothing from the menu')
+}
+
+/** A recording's two files together hold everything written: points in the sheet, words in the script. */
+async function recordingSheetCase(): Promise<void> {
+  const bp = {
+    title: 'Module 4 Reflection',
+    subtitle: '',
+    kind: 'video-script' as const,
+    slides: [
+      { heading: 'Opening', bullets: ['zqpoint one alpha', 'zqpoint two beta'], speakerNotes: 'zqspoken words for the opening' },
+      { heading: 'Close', bullets: ['zqpoint three gamma'], speakerNotes: 'zqspoken words for the close' }
+    ],
+    sections: [{ heading: 'Background', paragraphs: ['zqsection paragraph delta'] }],
+    citations: [],
+    humanStepsRemaining: []
+  }
+  const sheet = await readDocument(buildDocxBuffer(bp), 'sheet.docx')
+  for (const part of ['zqpoint one alpha', 'zqpoint two beta', 'zqpoint three gamma', 'zqsection paragraph delta']) {
+    assert.ok(sheet.text.includes(part), `the talking-points sheet holds "${part}"`)
+  }
+  const script = buildSpeakerScriptMarkdown(bp)
+  assert.ok(script.includes('zqspoken words for the opening') && script.includes('zqspoken words for the close'), 'the script holds the spoken words')
+  const paper = await readDocument(buildDocxBuffer({ ...bp, kind: 'paper' as const }), 'paper.docx')
+  assert.equal(paper.text.includes('zqpoint one alpha'), false, 'a paper stays its sections only')
+}
+
 export const suite: TestSuite = {
   name: 'course-first grounding (place, select, pack whole)',
   run: async (sctx) => {
@@ -575,6 +653,8 @@ export const suite: TestSuite = {
       authorYearCase()
       rubricCase()
       outsideLinksCase()
+      runFlowCases()
+      await recordingSheetCase()
       sctx.step?.('snapshot store')
       storeCases(join(dir, 'store'))
       sctx.step?.('gather: tree, reads, block')

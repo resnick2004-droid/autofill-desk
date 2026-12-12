@@ -26,7 +26,11 @@ import {
 import { findEmptySections, repairCoverageGaps, snapshotDeliverableFolder } from './portal/coverage-repair'
 import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources } from './portal/outside-research'
 import { isMockSolverEnabled } from './mock-solver'
-import { gatherReactiveCourseContext } from './portal/reactive-grounding'
+import { gatherReactiveCourseContext, type ReactiveGroundingResult } from './portal/reactive-grounding'
+import { CourseSnapshotStore } from './portal/course-snapshot-store'
+import { courseSourceFor, gatherCourseFirst } from './portal/course-context'
+import type { CourseFirstResult } from './portal/course-source'
+import { readPageFromScreen } from './portal/screen-page-reader'
 import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/scanned-document-reader'
 import { createAiCourseNavigator, type AiCourseNavigator } from './portal/ai-course-navigator'
 import { createRelevanceRanker, type RelevanceRanker } from './portal/relevance-ranker'
@@ -111,7 +115,7 @@ import {
   type WritingVoiceTestResult
 } from '@copilot/shared'
 import { formatAiErrorMessage } from '../ai'
-import { capturePrimaryScreen, fingerprintDiff, type PrimaryScreenCapture } from '../capture'
+import { capturePrimaryScreen, capturePrimaryScreenJpegBase64, fingerprintDiff, type PrimaryScreenCapture } from '../capture'
 import { validateCustomKeybind } from '../shortcuts'
 import {
   applyBrowserDomAnswerAnimated,
@@ -288,6 +292,12 @@ export class AutoFillController {
   private readonly campusMemory = new CampusMemoryStore()
   private readonly courseMap = new CourseMapStore()
   private readonly courseContextStore = new CourseContextStore()
+  /** Courses read once as data (portal/course-source.ts) and saved on this computer. */
+  private readonly courseSnapshotStore = new CourseSnapshotStore(app.getPath('userData'))
+  /** One course-first lookup per assignment page and run (classification and grounding share it). */
+  private readonly courseFirstRuns = new Map<string, Promise<CourseFirstResult | null>>()
+  /** The checklist item being worked on now: its title and the address the checklist listed. */
+  private courseFirstItem: { title: string; url: string } | null = null
   private readonly flightRecorder = new FlightRecorder()
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
@@ -639,6 +649,142 @@ export class AutoFillController {
     return { built: result.summary, coverage: result.coverage }
   }
 
+  /**
+   * Course-first lookup for one assignment page (docs/roadmap.md R2): the course read once as a
+   * tree, the assignment placed in it, its instructions and its unit's material selected by rule.
+   * Null when the portal has no connector or the course could not be read. One lookup per page and
+   * run: recognising the task and grounding it both use the same result.
+   */
+  private courseFirstFor(args: Parameters<typeof gatherReactiveCourseContext>[0]): Promise<CourseFirstResult | null> {
+    if (!args.courseUrl || !courseSourceFor(args.courseUrl)) return Promise.resolve(null)
+    // The item being worked on keeps the address the checklist listed, wherever the run has gone
+    // since (an outside tool in its own tab): its place in the course is found from that address.
+    const itemUrl = this.courseFirstItem && this.courseFirstItem.title === args.assignmentTitle ? this.courseFirstItem.url : ''
+    const key = `${normalizeCourseKey(args.courseName)}|${args.assignmentTitle}|${(itemUrl || args.pageUrl).split('#')[0]}`
+    const running = this.courseFirstRuns.get(key)
+    if (running) return running
+    if (this.courseFirstRuns.size > 40) this.courseFirstRuns.clear()
+    const live = !isEvalMode()
+    const apiKey = this.store.getApiKey().key
+    const run = gatherCourseFirst(
+      {
+        tabTarget: args.tabTarget,
+        courseName: args.courseName,
+        courseUrl: args.courseUrl,
+        assignmentTitle: args.assignmentTitle,
+        itemType: args.itemType,
+        pageText: args.pageText,
+        pageUrl: args.pageUrl,
+        ...(itemUrl ? { itemUrl } : {}),
+        pageLinks: args.pageLinks,
+        isDeliverable: args.isDeliverable,
+        signal: args.signal
+      },
+      {
+        store: this.courseSnapshotStore,
+        browser: this.evalOverrides?.groundingBrowser ?? liveGroundingBrowser, // eval seam (docs/quality/process.md §0)
+        portalFetch: this.evalOverrides?.portalFetch, // eval seam: the case's saved course answers every request
+        allowLiveFetch: live,
+        // Live only: a board that draws its posts only when shown is put on screen, read, and what
+        // was in front is put back; a page with no readable text is read from a picture of it.
+        ...(live
+          ? {
+              showTab: async (tab: BrowserTabTarget) => {
+                const before = await detectActiveBrowserTab().catch(() => null)
+                const vis = await bringBrowserTabToFront(tab)
+                this.flightRecorder.record('tab_brought_forward', { reason: 'outside-page', visibility: vis })
+                return async () => {
+                  if (before) await bringBrowserTabToFront(before)
+                }
+              },
+              readScreen: (tab: BrowserTabTarget, signal: AbortSignal) =>
+                readPageFromScreen(
+                  {
+                    captureScreen: () => capturePrimaryScreenJpegBase64(),
+                    pageDown: async () =>
+                      (await liveGroundingBrowser.read(
+                        tab,
+                        '(function(){var y=window.scrollY;window.scrollBy(0,Math.round(window.innerHeight*0.9));return String(window.scrollY>y+4)})()'
+                      )) === 'true',
+                    backToTop: async () => {
+                      await liveGroundingBrowser.read(tab, '(function(){window.scrollTo(0,0);return "ok"})()')
+                    }
+                  },
+                  { apiKey, backupApiKey: this.getBackupKey() },
+                  signal
+                )
+            }
+          : {}),
+        onLog: (lvl, msg) => this.log(lvl, msg)
+      }
+    ).catch((err: unknown) => {
+      this.log('warn', `[Course] course-first lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)})`)
+      return null
+    })
+    this.courseFirstRuns.set(key, run)
+    return run
+  }
+
+  /**
+   * Course material for one assignment: the course-first selection when the portal has a connector
+   * and it found something; otherwise the click-navigation lookup, unchanged (the fallback for
+   * every other portal).
+   */
+  private async gatherCourseContext(
+    args: Parameters<typeof gatherReactiveCourseContext>[0]
+  ): Promise<ReactiveGroundingResult & { courseInstructions?: string }> {
+    const cf = await this.courseFirstFor(args)
+    if (cf) {
+      // eval seam (docs/quality/process.md §0)
+      this.evalOverrides?.onCourseFirst?.({
+        placement: cf.placement.how,
+        packed: cf.packed.map((s) => ({ title: s.title, role: s.role, chars: s.chars, whole: s.whole })),
+        left: cf.left.map((l) => ({ title: l.title, why: l.why }))
+      })
+      this.flightRecorder.record('course_first', {
+        placement: cf.placement.how,
+        packed: cf.packed.map((s) => ({ title: s.title.slice(0, 80), role: s.role, chars: s.chars, whole: s.whole })),
+        left: cf.left.length,
+        missingQuestion: cf.missingQuestion?.where ?? null
+      })
+      if (cf.missingQuestion) {
+        this.log('warn', `[Course] The question for this task is in ${cf.missingQuestion.where} and could not be read — the student has to give it (Refine box).`)
+      }
+      if (cf.block) return { block: cf.block, sources: cf.sources, fetchedCount: cf.fetchedCount, courseInstructions: cf.instructionsText }
+      this.log('info', '[Course] The course tree had nothing for this task — using the older lookup.')
+    }
+    return gatherReactiveCourseContext(args)
+  }
+
+  /** The page's text plus the instructions the course itself holds for this assignment, when any. */
+  private withCourseInstructions(pageText: string, grounding: unknown): string {
+    const instr = String((grounding as { courseInstructions?: string } | null)?.courseInstructions || '').trim()
+    return instr ? `${pageText}\n\nInstructions for this assignment, from the course:\n${instr}` : pageText
+  }
+
+  /**
+   * The instructions the course holds for an assignment whose own page says almost nothing (they
+   * sit in the module's description, the upload folder, an earlier item of the series). '' when the
+   * portal has no connector or nothing was found.
+   */
+  private async courseInstructionsFor(item: PortalMissionPlan['items'][number], snap: DomPageSnapshot, tab: BrowserTabTarget, signal: AbortSignal): Promise<string> {
+    const entry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, item.course))
+    if (!entry?.courseUrl) return ''
+    const cf = await this.courseFirstFor({
+      tabTarget: tab,
+      courseName: item.course || entry.name || 'General',
+      courseUrl: entry.courseUrl,
+      assignmentTitle: item.title,
+      itemType: item.itemType,
+      pageText: snap.documentText,
+      pageUrl: snap.url,
+      isDeliverable: true,
+      store: this.courseContextStore,
+      signal
+    })
+    return cf?.instructionsText || ''
+  }
+
   /** Course material grounding has saved for a course, as spec-source candidates. */
   private specSnippets(courseName: string) {
     return this.courseContextStore.listForCourse(courseName).filter((sn) => !isLowSubstanceSnippet(sn))
@@ -685,12 +831,13 @@ export class AutoFillController {
     this.log('warn', `[Autopilot] Writing task: no editor found (${p.why}) — drafting the ${noun} for the student to paste.`)
     this.setStatus('thinking')
     let grounding = ''
+    let courseInstr: unknown = null
     let groundedTitles: string[] = []
     const course = this.courseMap
       .list()
       .find((c) => this.courseNameMatchesItem(c.name, item.course))
     try {
-      const g = await gatherReactiveCourseContext({
+      const g = await this.gatherCourseContext({
         tabTarget: snapshot.target,
         courseName: item.course || course?.name || 'General',
         courseUrl: course?.courseUrl,
@@ -709,6 +856,7 @@ export class AutoFillController {
       })
       this.evalOverrides?.onGrounding?.(g.sources) // eval seam (docs/quality/process.md §0)
       grounding = g.block
+      courseInstr = g
       groundedTitles = g.sources.map((src) => src.title)
       this.flightRecorder.record('grounding', {
         title: item.title,
@@ -717,7 +865,7 @@ export class AutoFillController {
     } catch (err) {
       this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — drafting from the page alone`)
     }
-    const plan = await this.prepareOpenWritingPlan(item, task, snapshot.documentText, grounding, groundedTitles, signal)
+    const plan = await this.prepareOpenWritingPlan(item, task, this.withCourseInstructions(snapshot.documentText, courseInstr), grounding, groundedTitles, signal)
     // ── Writing style + learned voice (writingStyleFor) ──
     const writingStyleBlock = await this.writingStyleFor({
       item,
@@ -2137,6 +2285,7 @@ export class AutoFillController {
         this.lastDeliverable = null
         this.courseMap.clear()
         this.courseContextStore.clear()
+        this.courseFirstRuns.clear()
         this.campusMemory.clear()
         this.clearHistory()
         try {
@@ -4769,6 +4918,7 @@ export class AutoFillController {
         // run end as "deliverable ready" and skip its own checks (live 2026-12-10).
         item.deliverable = undefined
         this.mission.currentItemId = item.id
+        this.courseFirstItem = item.url ? { title: item.title, url: item.url } : null
         this.broadcastMission()
 
         this.log(
@@ -4915,6 +5065,9 @@ export class AutoFillController {
           let writingExistingSubject = ''
           let writingRevealTried = false
           let writingNoEditorWhy = 'no compose or reply button on the page'
+          // Instructions found in the course for a page that says almost nothing (course-first)
+          let courseHintTried = false
+          let courseInstructionsHint = ''
 
           // 3) Universal Observe -> Decide -> Act gate & launch loop (up to 4 hops:
           //    e.g. click assignment on WebAssign list -> Start Quiz -> Confirm & Start -> questions)
@@ -4934,6 +5087,30 @@ export class AutoFillController {
               // A to-do list page has nothing to launch, and its buttons (Update / Save) persist the
               // student's progress marks: never click anything on it.
               if (initialSnap.selfTracking?.todoChecklist) break
+              // A page with nothing on it to fill and no stated task: the instructions may live in
+              // the course itself (module description, upload folder, an earlier item of the series).
+              // Read them once and judge the kind of task from them before clicking anything.
+              if (
+                launchHop === 0 &&
+                !courseHintTried &&
+                !writingTask.isWriting &&
+                initialSnap.fields.length === 0 &&
+                (initialSnap.stepSubmitGroups?.length ?? 0) === 0
+              ) {
+                courseHintTried = true
+                courseInstructionsHint = await this.courseInstructionsFor(item, initialSnap, activeTab, taskSignal)
+                if (courseInstructionsHint) {
+                  const withHint = detectDeliverablePage(initialSnap, {
+                    titleHint: item.title,
+                    itemTypeHint: item.itemType,
+                    instructionsHint: courseInstructionsHint
+                  })
+                  if (withHint.isDeliverablePage) {
+                    this.log('info', `[Autopilot] The page itself says little; the course's own instructions for "${item.title}" describe the task — ${withHint.reason}`)
+                    break
+                  }
+                }
+              }
             }
             // Page only wraps an embedded external tool (LTI frame): continue in the tool's own tab.
             const viaTool: Awaited<ReturnType<typeof followEmbeddedToolFromSnapshot>> = initialSnap
@@ -5171,7 +5348,8 @@ export class AutoFillController {
               }
               const deliv = detectDeliverablePage(snapshot, {
                 titleHint: item.title,
-                itemTypeHint: item.itemType
+                itemTypeHint: item.itemType,
+                instructionsHint: courseInstructionsHint || undefined
               })
               if (deliv.isDeliverablePage) {
                 const isStudyGuide = deliv.kind === 'study-guide' || deliv.isProctoredExam
@@ -5224,7 +5402,7 @@ export class AutoFillController {
                     return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
                   })
                 const pageScoutForLinks = await captureExternalPortalScout(activeTab).catch(() => null)
-                const grounding = await gatherReactiveCourseContext({
+                const grounding = await this.gatherCourseContext({
                   tabTarget: activeTab,
                   courseName: item.course || matchedCourseEntry?.name || 'General',
                   courseUrl: matchedCourseEntry?.courseUrl,
@@ -5250,7 +5428,7 @@ export class AutoFillController {
                 const specPlan = isStudyGuide ? null : await prepareSpecPlan({
                   ...this.specCoverageDeps(taskSignal, `Task ${tIdx + 1}/${totalTasks}`),
                   assignmentTitle: item.title,
-                  pageText: snapshot.documentText,
+                  pageText: this.withCourseInstructions(snapshot.documentText, grounding),
                   snippets: this.specSnippets(item.course || matchedCourseEntry?.name || 'General'),
                   groundedTitles: grounding.sources.map((s) => s.title)
                 })
@@ -5600,7 +5778,7 @@ export class AutoFillController {
                       return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
                     })
                   const pageScoutForLinks = await captureExternalPortalScout(activeTab).catch(() => null)
-                  const formGrounding = await gatherReactiveCourseContext({
+                  const formGrounding = await this.gatherCourseContext({
                     tabTarget: activeTab,
                     courseName: item.course || matchedCourseEntry?.name || 'General',
                     courseUrl: matchedCourseEntry?.courseUrl,
@@ -5632,7 +5810,7 @@ export class AutoFillController {
                     // Re-tag DOM fields after single-tab restore so data-af-id handles stay valid
                     await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
                   }
-                  writingPlan = await this.prepareOpenWritingPlan(item, writingTask, writingPromptText || snapshot.documentText, formGrounding.block, formGrounding.sources.map((s) => s.title), taskSignal)
+                  writingPlan = await this.prepareOpenWritingPlan(item, writingTask, this.withCourseInstructions(writingPromptText || snapshot.documentText, formGrounding), formGrounding.block, formGrounding.sources.map((s) => s.title), taskSignal)
                 }
                 // ── Writing style + learned voice (writingStyleFor; portal/writing-style.ts) ──
                 const writingStyleBlock = writingTask.isWriting
@@ -6743,7 +6921,7 @@ export class AutoFillController {
       const quickTab = await detectActiveBrowserTab().catch(() => null)
       const quickScout = quickTab ? await captureExternalPortalScout(quickTab).catch(() => null) : null
       const quickGrounding = quickTab
-        ? await gatherReactiveCourseContext({
+        ? await this.gatherCourseContext({
             tabTarget: quickTab,
             courseName: '',
             assignmentTitle: snapshot.title || 'Assignment Deliverable',

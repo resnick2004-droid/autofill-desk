@@ -87,6 +87,57 @@ Measurement notes:
 - `not-captured` on course-first cases is by design: today's lookup clicks through pages that were
   not saved. R2 reads the course snapshot instead.
 
+### R2 result 2026-12-11 — course-first lookup wired into the assignment run (same 20 cases)
+
+Same set, same sheets, same stand-in answers; replay, 0 model calls. The 12 course-first cases read the
+saved course snapshot through the D2L connector; the 8 regression cases still run through the
+click-navigation fallback. Synthetic set: 6 cases, context 6/6, delivery 6/6.
+
+| Task type | Cases | Context pass | Mean recall (was) | Mean noise | Delivery pass (was) | Mean landed (was) |
+|---|---|---|---|---|---|---|
+| auto-graded (homework) | 3 | 0/3 | 88% (88%) | 0% | 2/3 (2/3) | 79% (79%) |
+| file-deliverable (papers) | 3 | 0/3 | 78% (53%) | 0% | 3/3 (2/3) | 100% (89%) |
+| open-writing | 8 | 2/8 | 77% (63%) | 5% | 8/8 (7/8) | 100% (88%) |
+| presentation / recorded video | 6 | 0/6 | 74% (22%) | 0% | 6/6 (2/6) | 100% (44%) |
+| **All** | 20 | 2/20 | **78% (53%)** | 2% | **19/20 (13/20)** | **97% (73%)** |
+
+| Course | Cases | Mean recall (was) | Delivery pass (was) |
+|---|---|---|---|
+| ANTH/SUST 335 | 2 | 69% (6%) | 2/2 (0/2) |
+| ECON 320 (regression, fallback path) | 7 | 76% (76%) | 7/7 (7/7) |
+| ECON 321 (outside homework tool) | 3 | 88% (88%) | 2/3 (2/3) |
+| ECON/WGSS 361 | 8 | 79% (32%) | 8/8 (3/8) |
+
+Largest single call about 42,000 tokens (working budget 50,000); mean 5.2 requests per case; selection
+costs no model request. No call over the budget.
+
+What moved the scores (each a general rule with a synthetic regression test, none tied to a site):
+1. Instructions are taken from where the course holds them (the item's module description, its
+   upload folder, a file handed out as the assignment), and the unit's material is sent whole.
+2. A page with nothing on it to act on is classified from the item's own title and the course's
+   instructions, not from the page's wider text, which is often the course menu naming every other
+   assignment. Three cases never reached the writer before this (context 0%).
+3. The writer no longer cuts course material to 18,000 characters; the package is sized once, where
+   it is selected (160,000 characters).
+4. An assignment that opens in an outside tool keeps its place in the course (the address the
+   checklist listed), instead of losing it when the tab moves.
+5. A recording's talking points are written into its sheet (they were written by the model and
+   dropped); "short paper" and "writing exercise" titles are recognised.
+6. The delivery check now needs the right kind of file, not only the right format (a recording's
+   sheet no longer counts as the paper). This made one case fail honestly before fix 5 landed.
+
+Context still passes only 2/20 (a pass needs recall 100%). What is still missing, by count of cases:
+- **source-missing 11** — readings that are scanned pages (no text; 34 such files in two courses,
+  local text recognition is not built) · outside pages the instructions link that were never saved
+  for the eval (`not-captured`, 8 cases: videos and articles) · "the lectures and readings so far" in
+  two papers (nothing by rule selects "so far") · the regression cases' decks (fallback path).
+- **requirement-missing 7** — requirement lines the sheet expects and the package does not hold.
+- **source-partial 5** — all on the fallback path (ECON 320), which still sends excerpts.
+- Delivery, 1 case: one homework set (43 parts) where checkbox answers do not land (known, bucket D).
+
+Not shown by this run: nothing here was confirmed on the live portal (the connector has only read
+saved copies of what the portal returned), and the owner has not confirmed the sheets.
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).
