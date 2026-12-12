@@ -20,8 +20,15 @@ function classifyMarker(node: Element | null): FieldFeedback {
     ' ' +
     (typeof className === 'string' ? className : '')
   ).toLowerCase()
-  if (/\b(incorrect|wrong|mark-?wrong|mark-?incorrect|icon-?incorrect|wa-?incorrect|red-?x)\b/.test(sig)) return 'incorrect'
-  if (/\b(correct|mark-?correct|icon-?correct|wa-?correct)\b/.test(sig) && !/incorrect/.test(sig)) return 'correct'
+  // A mark's class names often glue a prefix to the word ("icon-correct", "markwrong", a library's
+  // or a product's own prefix): a class token that ENDS in the word counts, whatever the prefix.
+  const tokens = typeof className === 'string' ? className.toLowerCase().split(/\s+/) : []
+  const tokenEnds = function (re: RegExp): boolean {
+    for (let i = 0; i < tokens.length; i++) if (tokens[i] && re.test(tokens[i])) return true
+    return false
+  }
+  if (/\b(incorrect|wrong|mark-?wrong|mark-?incorrect|icon-?incorrect|red-?x)\b/.test(sig) || tokenEnds(/(?:incorrect|wrong)$/)) return 'incorrect'
+  if ((/\b(correct|mark-?correct|icon-?correct)\b/.test(sig) || tokenEnds(/correct$/)) && !/incorrect/.test(sig)) return 'correct'
   return null
 }
 

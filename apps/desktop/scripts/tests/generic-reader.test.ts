@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import type { BrowserWindow } from 'electron'
+import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { PAGE_MATERIAL_PAGE, PAGE_NAVIGATION_STATE } from '../../electron/services/autofill/browser/page-bundle.generated'
 import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../../electron/services/autofill/portal/course/connectors/shared-documents'
@@ -226,13 +227,42 @@ async function signInWall(ctx: SuiteContext): Promise<void> {
   win.destroy()
 }
 
+// ── 6. A grading mark: no product's class prefix ─────────────────────────────────────────────────
+
+async function gradingMarks(ctx: SuiteContext): Promise<void> {
+  const win = ctx.newWindow()
+  const read = async (mark: string): Promise<{ documentText: string; fields: Array<{ previousWrongValue?: string }> }> => {
+    await load(
+      win,
+      `<!DOCTYPE html><html><body><main><p>Question 1 : combien font 6 × 7 ?</p><form><span><input name="q1" value="42"></span>${mark}</form></main></body></html>`
+    )
+    return run(win, buildExtractorScript())
+  }
+  const box = 'style="display:inline-block;width:12px;height:12px"'
+  // Any prefix glued to the word, from an invented homework tool
+  const right = await read(`<span class="qz-feedback qzcorrect" ${box}></span>`)
+  assert.ok(/\[ALREADY CORRECT: "42"\]/.test(right.documentText), 'a class token ending in "correct" marks a right answer')
+  const wrong = await read(`<span class="qz-feedback qzincorrect" ${box}></span>`)
+  assert.equal(wrong.fields[0]?.previousWrongValue, '42', 'a class token ending in "incorrect" marks a wrong answer')
+  // The forms read before (hyphenated prefixes, alt text) read the same
+  const hyphen = await read(`<span class="wa-incorrect" ${box}></span>`)
+  assert.equal(hyphen.fields[0]?.previousWrongValue, '42')
+  const alt = await read(`<img alt="Correct" ${box} src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`)
+  assert.ok(/\[ALREADY CORRECT: "42"\]/.test(alt.documentText))
+  // A word inside a longer class name is not a mark
+  const other = await read(`<span class="correction-notes" ${box}></span>`)
+  assert.ok(/\[ALREADY FILLED: "42"\]/.test(other.documentText))
+  win.destroy()
+}
+
 export const suite: TestSuite = {
-  name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors, a page on its way by structure, a sign-in wall by a shown password field',
+  name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors, a page on its way by structure, a sign-in wall by a shown password field, grading marks without a product prefix',
   async run(ctx) {
     await materialContent(ctx)
     await sharedDocuments(ctx)
     portalAddresses()
     await stillOnItsWay(ctx)
     await signInWall(ctx)
+    await gradingMarks(ctx)
   }
 }
