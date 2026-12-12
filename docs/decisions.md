@@ -4,6 +4,55 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — The format an assignment states is applied to the file and checked on it (plan B9)
+
+**What.** When the instructions say how the file must look ("double spaced, 12 point, standard
+font, 3–4 pages, submit as a PDF"), the app now reads that once as a short list of fields (line
+spacing, type size, type face, margins, title page, pages or words, slides, speaking minutes, file
+type, citation style) and uses it three times:
+
+1. **Building the file.** The Word file is built in that spacing, size, face and margins, with a
+   title page when one is asked for (and none when told not to). Code keeps its own face. A deck
+   gets the stated slide count in the writer's instructions.
+2. **The length.** Pages become a word target with one formula: lines on a page × words on a line
+   × 0.85 for short last lines and headings. Times New Roman 12 pt double spaced comes out at about
+   310 words a page. The formula was checked against 563 words of academic prose typeset with each
+   face's own letter widths (Times New Roman 12 pt double: 322; single: 645; Arial: 293; today's
+   Georgia 11 pt: 494 — the formula is within 10% of each) and against the commonly quoted
+   275–300. The writer is given the target, and the app's own check uses the same formula on the
+   file it built.
+3. **The check.** After the files are written, the app reads the file itself back and decides those
+   requirements from what the file has, not from what the text says. A file type the app does not
+   build ("submit as a PDF") is never reported as covered: it becomes a step for the student on the
+   result, as structure (`convert-file`, from `docx` to `pdf`, the file and the line that asks).
+
+Nothing stated, a failed call or no key: the same file as before, byte for byte (pinned by a
+test).
+
+**Why.** The live run of Reflection Paper #1 listed all four format lines and reported them
+covered, yet built a single-spaced 11-point file about six pages long, and nothing told the
+student to hand in a PDF. The check read the text, not the file; the eval did not look either.
+
+**How it was built.** The fields come from one small extra model call made only for deliverables
+whose requirement list has format lines, fed only those lines. The requirement call itself is
+unchanged, so every saved eval reply stays valid. The eval gained an optional stated-format line
+per file target in a case's expected sheet (spacing, size, face, margins, title page, the convert
+step; length is left out because the eval's stand-in text decides it) and two synthetic cases (a
+paper with a stated format and a PDF, a paper with none).
+
+**Still open.**
+
+- The private eval set needs one recording of the new call for the nine cases whose lists have
+  format lines (`npm run eval -- --record`, which records only the missing replies). Until then
+  those cases run as "nothing stated" and their scores do not move.
+- Their sheets need the new line.
+- The screens do not show the convert step yet: it is on the result for them to word.
+- A name/date header block, speaking minutes and citation style are still judged on the text
+  only.
+- A deck's type face is not checked.
+- The eval reads the Word layout with the app's own reader, so a reader bug would hide on both
+  sides.
+
 ## 2026-12-12 — Pages of one scan on several engines, merged and timed on the real course; a time limit that cut long scans, fixed (plan B3)
 
 **Merged:** the pages of one scanned document are recognised on up to four engines at once

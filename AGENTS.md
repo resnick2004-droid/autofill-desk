@@ -197,6 +197,13 @@ synthetic regression case so no other platform with that pattern can hit it agai
   rich-text box, paragraphs, lists, links and runs in a Word file, runs on a slide. A plain box takes
   the text as written; math stays literal; text that cannot be carried whole is written unchanged
   (`format/markup.ts`)
+- Stated format (the instructions set the file's form: "double spaced, 12 point, 3–4 pages, submit
+  as a PDF"): read once as typed fields from the requirement list's format lines, never by a wording
+  rule; applied by the file builder (spacing, size, face, margins, title page — code keeps its own
+  face), turned into the writer's word target by one words-per-page formula, and checked on the
+  built file, which decides those requirements. A file type the app does not build is a step for
+  the student (`convert-file`), never "covered". Nothing stated = today's file, byte for byte
+  (`portal/deliver/stated-format.ts`, `portal/deliver/file-format-check.ts`)
 - What a page says only to assistive technology (an input's format hint in a hidden tooltip, a
   figure's long description in a hidden part of its caption, described picture choices — named by
   `aria-describedby` / `aria-details` on the control, the image or its `figure`): read whether shown
