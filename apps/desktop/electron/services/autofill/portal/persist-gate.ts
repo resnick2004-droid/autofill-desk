@@ -54,6 +54,11 @@ export interface ControlDescription {
   paymentForm?: boolean
   /** Structure, not label: what the control acts on (see `ControlScope`). Absent: unknown. */
   scope?: ControlScope
+  /**
+   * Structure, not label: the submit control of a POST form that holds answer fields (the action
+   * map's `postsAnswers`). Clicking it sends those answers, so it persists whatever it is called.
+   */
+  postsAnswers?: boolean
 }
 
 /**
@@ -61,7 +66,7 @@ export interface ControlDescription {
  * structure and the question scope the page script found travel with the label (controller.ts).
  */
 export function navControlDescription(el: UniversalNavElement | null | undefined): ControlDescription {
-  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope }
+  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope, ...(el?.postsAnswers ? { postsAnswers: true } : {}) }
 }
 
 /**
@@ -220,6 +225,11 @@ export function classifyControl(c: ControlDescription): ControlClassification {
       payment: true,
       reason: cls.payment ? cls.reason : `"${normalizeControlLabel(c.label) || 'this control'}" is part of a payment form`
     }
+  }
+  // Structure first: the submit control of a POST form that holds answer fields sends them — a
+  // "Next" or "Continue" that saves the step is not navigation.
+  if (c.postsAnswers && cls.effect !== 'persist') {
+    return { effect: 'persist', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" sends the answers in its form` }
   }
   return cls
 }

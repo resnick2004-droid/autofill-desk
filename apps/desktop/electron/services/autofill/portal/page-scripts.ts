@@ -1,6 +1,6 @@
 import { EMBEDDED_FRAME_SCAN_FN } from './embedded-frames'
 import type { PortalScoutLink, PortalScoutSnapshot } from './types'
-import { PAYMENT_PAGE_FNS } from '../policy/payment-signals'
+import { ANSWER_POST_PAGE_FNS, PAYMENT_PAGE_FNS } from '../policy/payment-signals'
 
 /**
  * Async in-page scroll sweep for Study Browser: smoothly scrolls main window AND
@@ -317,6 +317,7 @@ export function buildStepNavigationScript(
 export function buildUniversalActionMapScript(): string {
   return `(function(){
   ${PAYMENT_PAGE_FNS}
+  ${ANSWER_POST_PAGE_FNS}
   function clean(s){ return String(s || '').replace(/\\u00a0/g, ' ').replace(/[ \\t\\r\\n]+/g, ' ').trim(); }
   function isVisible(el){
     if(!el || el.nodeType !== 1) return false;
@@ -389,6 +390,9 @@ export function buildUniversalActionMapScript(): string {
         var navEl = { id: id, role: role, label: label, href: href, context: ctx };
         // Structure: the control belongs to a form that takes payment details (persist-gate paymentForm)
         if(afPayInForm(el)) navEl.paymentForm = true;
+        // Structure: the submit control of a POST form that holds answer fields sends those answers
+        // whatever it is called (persist-gate postsAnswers)
+        if(afPostSendsAnswers(el)) navEl.postsAnswers = true;
         // Structure: the scope the field extractor found for a question block's submit control
         // (browser/dom-extractor.ts data-af-qscope; persist-gate ControlScope). Absent: unknown.
         var qScope = el.getAttribute('data-af-qsubmit') ? el.getAttribute('data-af-qscope') : null;

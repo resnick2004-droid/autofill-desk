@@ -281,12 +281,23 @@ async function pageCases(win: BrowserWindow): Promise<void> {
   }
 
   // The 3-step wizard: each step's control is the only submit of the only form, covering every answer
-  // field — the last step cannot be told from the others by structure. A step control the classifier
-  // reads as navigation ("Next Question") is clicked as in every mode today; a persisting one ("Finish
-  // & Submit", or "Save and continue" on a wizard that labels every step so) is left to the student.
+  // field — the last step cannot be told from the others by structure. Every step control is the
+  // submit of a POST form that holds the step's answer, so it SENDS that answer whatever it is called
+  // ("Next Question" included): only Auto-Fill & Submit clicks it; the other modes leave it to the student.
   {
     const s1 = await walk(win, wizard(1, 'Next Question'), 'submit-steps')
-    assert.equal(s1.clicks['Next Question'], 1, 'wizard step 1: advanced (navigation, as in Review First)')
+    assert.ok(s1.map.elements.find((e) => e.label === 'Next Question')?.postsAnswers, 'the step control posts the form of answers')
+    assert.ok(!s1.clicks['Next Question'], 'wizard step 1: a "next" that sends the answer is not clicked in Step-by-Step')
+    for (const m of ['fill-and-review', 'prepare-only'] as const) {
+      const r = await walk(win, wizard(1, 'Next Question'), m)
+      assert.ok(!r.clicks['Next Question'], `${m}: a "next" that sends the answer is not clicked`)
+    }
+    const s1auto = await walk(win, wizard(1, 'Next Question'), 'fill-and-submit')
+    assert.equal(s1auto.clicks['Next Question'], 1, 'Auto-Fill & Submit: advances as before')
+    // A "next" that sends nothing (no form, or a GET form) is still navigation in every mode
+    const plainNext = await walk(win, shell('Reading 2', `<p>Page 1 of 3.</p><form method="GET" action="#p2"><input type="text" name="q"><button type="submit">Next Page</button></form><button type="button">Continue</button>`), 'fill-and-review')
+    assert.equal(plainNext.clicks['Next Page'], 1, 'a GET form sends no answers')
+    assert.equal(plainNext.clicks['Continue'], 1, 'a control with no form is judged by the rules as before')
     const s3 = await walk(win, wizard(3, 'Finish &amp; Submit'), 'submit-steps')
     assert.ok(!s3.clicks['Finish & Submit'], 'wizard last step: never submitted')
     assert.deepEqual(s3.left, ['Finish & Submit'])

@@ -52,3 +52,39 @@ export const PAYMENT_PAGE_FNS = `
     } catch (e) { return false; }
   }
 `
+
+/**
+ * A control that sends answers, told from structure (HTTP semantics, any language): the submit
+ * control of a form whose method is POST and which holds a field the student can fill. Clicking it
+ * sends what is in those fields whatever its label says ("Next", "Continue", an arrow), so it saves.
+ * A GET form (a search, a filter) and a control with no form are not judged here.
+ *
+ * In-page helper (plain ES5, prefixed `afPost`): `afPostSendsAnswers(el)`.
+ */
+export const ANSWER_POST_PAGE_FNS = `
+  function afPostSendsAnswers(el) {
+    try {
+      if (!el || el.nodeType !== 1) return false;
+      var tag = el.tagName;
+      var type = String(el.getAttribute('type') || '').toLowerCase();
+      var submits = (tag === 'BUTTON' && (type === '' || type === 'submit')) || (tag === 'INPUT' && (type === 'submit' || type === 'image'));
+      if (!submits) return false;
+      var f = el.form || null;
+      if (!f) return false;
+      var method = String(el.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase();
+      if (method !== 'post') return false;
+      var ctl = f.elements || [];
+      for (var i = 0; i < ctl.length; i++) {
+        var c = ctl[i];
+        if (c === el || c.disabled) continue;
+        if (c.tagName === 'TEXTAREA' || c.tagName === 'SELECT') return true;
+        if (c.tagName === 'INPUT') {
+          var t = String(c.type || 'text').toLowerCase();
+          if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image' || t === 'search') continue;
+          return true;
+        }
+      }
+      return Boolean(f.querySelector && f.querySelector('[contenteditable="true"], [contenteditable=""]'));
+    } catch (e) { return false; }
+  }
+`
