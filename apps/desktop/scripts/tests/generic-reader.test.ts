@@ -18,8 +18,16 @@ import { buildStepNavigationScript, buildUniversalActionMapScript, extractCourse
 import type { PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
 import type { SuiteContext, TestSuite } from './suites'
 
+/**
+ * Marks a page as one of B8's own regression pages: the page-script comparison with the baseline
+ * build (page-parity.test.ts) expects these pages to read differently, since showing the new answer
+ * is what each one is for. A comment node: no script reads it.
+ */
+export const B8_PAGE_MARK = '<!--b8-regression-->'
+
 async function load(win: BrowserWindow, html: string): Promise<void> {
-  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+  const marked = /^<!DOCTYPE html>/i.test(html) ? html.replace(/^<!DOCTYPE html>/i, (d) => d + B8_PAGE_MARK) : B8_PAGE_MARK + html
+  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(marked))
 }
 
 async function run<T>(win: BrowserWindow, code: string): Promise<T> {

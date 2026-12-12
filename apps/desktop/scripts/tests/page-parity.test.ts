@@ -80,6 +80,7 @@ import {
 import { buildVoiceLearningPageScript } from '../../electron/services/autofill/portal/writing/voice-learning'
 import { startMockPortalServer, type RunningMockPortalServer } from '../mock-portal-server'
 import * as BASE from './fixtures/page-bundle.baseline'
+import { B8_PAGE_MARK } from './generic-reader.test'
 import * as CURRENT from '../../electron/services/autofill/browser/page-bundle.generated'
 import { buildPortalScoutScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
 import type { SuiteContext, TestSuite } from './suites'
@@ -179,7 +180,12 @@ const SPECS = {
     decode: (a: any) => [a.docUrl]
   },
   'pdf.js poll': { page: PAGE_PDFJS_EXTRACT_POLL, pkg: buildPdfJsExtractPollScript, decode: none },
-  'material page': { page: PAGE_MATERIAL_PAGE, pkg: buildMaterialPageExtractorScript, decode: none },
+  // The app's call carries the share services (connector data); a test may pass its own
+  'material page': {
+    page: PAGE_MATERIAL_PAGE,
+    pkg: (args?: unknown) => (args === undefined ? buildMaterialPageExtractorScript() : pageScriptCall(PAGE_MATERIAL_PAGE, args)),
+    decode: (a: unknown) => [a]
+  },
   'in-page nav entries': { page: PAGE_IN_PAGE_NAV_ENTRIES, pkg: buildInPageNavEntriesScript, decode: none },
   'in-page nav click': {
     page: PAGE_IN_PAGE_NAV_CLICK,
@@ -745,9 +751,15 @@ const EXPECTED_DIFFERENCES: ExpectedDifference[] = [
   },
   {
     script: 'action map',
-    page: /^invented .*\/(?:signin\/password|controls)$/,
-    why: 'a password field the student can see is a sign-in wall in any language (safetyFlag set); the English sign-in words are no longer needed'
-  }
+    page: /^invented .*\/(?:signin\/password|controls|outside)$/,
+    why: 'a password field the student can see is a sign-in wall in any language (safetyFlag set); the English sign-in words are no longer needed (the invented board page /outside carries a shown, unlabelled password input)'
+  },
+  ...(['material page', 'navigation state', 'action map', 'field extractor'] as ScriptName[]).map((script) => ({
+    script,
+    // The pages generic-reader.test.ts writes to show each change (marked with B8_PAGE_MARK)
+    page: new RegExp('^recorded test page data:.*' + encodeURIComponent(B8_PAGE_MARK).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    why: "B8's own regression pages (generic-reader.test.ts: landmark-less material page, waiting shown by structure in Spanish/Japanese, plain \"Loading…\", hand-off form by shape, Spanish sign-in page, French grading marks): each asserts the new answer"
+  }))
 ]
 
 /** Every difference accepted, for the summary. */
