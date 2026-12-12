@@ -31,6 +31,11 @@ export interface UniversalNavElement {
   context: string
   /** The control belongs to a form that takes payment details (policy/payment-signals.ts): never clicked. */
   paymentForm?: boolean
+  /**
+   * The control is a question block's submit control and the extractor found its scope from the
+   * page's structure (portal/persist-gate.ts `ControlScope`). Absent: unknown.
+   */
+  scope?: 'question' | 'page'
 }
 
 export interface UniversalActionMap {

@@ -991,7 +991,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       var prev = doc.querySelectorAll('[' + ATTR + ']');
       for (var i = 0; i < prev.length; i++) prev[i].removeAttribute(ATTR);
       var prevQ = doc.querySelectorAll('[data-af-qsubmit]');
-      for (var q = 0; q < prevQ.length; q++) prevQ[q].removeAttribute('data-af-qsubmit');
+      for (var q = 0; q < prevQ.length; q++) { prevQ[q].removeAttribute('data-af-qsubmit'); prevQ[q].removeAttribute('data-af-qscope'); }
       var frames = doc.querySelectorAll('iframe');
       for (var j = 0; j < frames.length; j++) {
         try { if (frames[j].contentDocument) clearTags(frames[j].contentDocument); } catch (e) {}
@@ -1083,9 +1083,12 @@ export function buildExtractorScript(idPrefix = 'af'): string {
         }
         box = box.parentElement;
       }
+      var wholePageBox = false;
       if (!bestBox && stepBtnEls.length === 1) {
         bestBox = sb.el.closest('form, main') || sb.el.ownerDocument.body;
+        wholePageBox = true;
       }
+      sb.box = wholePageBox ? null : bestBox;
 
       var groupFieldIds = [];
       var groupIncorrectIds = [];
@@ -1197,8 +1200,42 @@ export function buildExtractorScript(idPrefix = 'af'): string {
         incorrectFieldIds: groupIncorrectIds,
         filledInputCount: filledInputCount,
         submissionState: submissionState,
-        remainingAttempts: remainingAttempts
+        remainingAttempts: remainingAttempts,
+        scope: 'page',
+        paymentForm: afPayInForm(sb.el)
       });
+    }
+
+    // Scope of each block's submit control, from structure only (portal/persist-gate.ts ControlScope;
+    // the gate lets a mode that never makes the final submit click a 'question' control only). The
+    // blocks above are disjoint by construction (each is the largest container around its control
+    // that holds no other block's control). A block is per-question when the page holds at least two
+    // blocks that each hold answer fields and carry their own submit control, and this block holds a
+    // strict subset of the page's answer fields. One block, the form / main / body fallback, or a
+    // block without fields covers the page (or nothing) and stays 'page'. The control is stamped so
+    // the action map carries the same scope (data-af-qscope, cleared with data-af-qsubmit).
+    var SCOPE_FIELD_SEL = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"]';
+    var scopeFieldCount = function(root) {
+      var n = 0;
+      try {
+        var list = root.querySelectorAll ? root.querySelectorAll(SCOPE_FIELD_SEL) : [];
+        for (var li = 0; li < list.length; li++) { if (!isHidden(list[li])) n++; }
+      } catch (e) {}
+      return n;
+    };
+    var pageAnswerFields = 0;
+    for (var pr = 0; pr < allRoots.length; pr++) pageAnswerFields += scopeFieldCount(allRoots[pr]);
+    var boxFieldCounts = [];
+    var blocksWithFields = 0;
+    for (var bc = 0; bc < stepBtnEls.length; bc++) {
+      var cnt = stepBtnEls[bc].box ? scopeFieldCount(stepBtnEls[bc].box) : 0;
+      boxFieldCounts.push(cnt);
+      if (cnt > 0) blocksWithFields++;
+    }
+    for (var sc = 0; sc < stepBtnEls.length; sc++) {
+      var perQuestion = blocksWithFields >= 2 && boxFieldCounts[sc] > 0 && boxFieldCounts[sc] < pageAnswerFields;
+      stepSubmitGroups[sc].scope = perQuestion ? 'question' : 'page';
+      try { stepBtnEls[sc].el.setAttribute('data-af-qscope', stepSubmitGroups[sc].scope); } catch (e) {}
     }
   }
 

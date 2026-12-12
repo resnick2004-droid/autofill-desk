@@ -36,7 +36,7 @@ import {
   TEST_BUILD_DOWNGRADE_NOTE
 } from '../../electron/services/autofill/policy/execution-policy'
 import { buildStepNavigationScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
-import { agentRunMode, classifyControl, gateControlClick, setClickGateObserver, testBuildRunMode } from '../../electron/services/autofill/portal/persist-gate'
+import { agentRunMode, classifyControl, gateControlClick, navControlDescription, setClickGateObserver, testBuildRunMode } from '../../electron/services/autofill/portal/persist-gate'
 import { stripNonAnswerControls } from '../../electron/services/autofill/portal/non-answer-controls'
 import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
 import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
@@ -56,6 +56,8 @@ const TABLE: Row[] = [
   ['clickPersist', false, false, true, true],
   ['submitSteps', false, false, true, true],
   ['finalSubmit', false, false, false, true],
+  // Derived: which persisting controls the click gate lets through (Step-by-Step: one question block only)
+  ['persistScope', 'none', 'none', 'question', 'any'],
   ['fillSelfTracking', false, false, false, false],
   ['answerPagePopups', false, false, false, false],
   ['makePayments', false, false, false, false],
@@ -109,10 +111,12 @@ function gateCases(): void {
   for (const m of MODES) {
     const p = executionPolicy(m)
     for (const c of persist) {
+      // No scope on the control (unknown): only a mode that may make the final submit clicks it
       const d = gateControlClick(c, m)
-      assert.equal(d.allowed, p.clickPersist, `${m}: "${c.label}"`)
+      assert.equal(d.allowed, p.persistScope === 'any', `${m}: "${c.label}"`)
       assert.equal(d.effect, 'persist')
       if (!d.allowed) assert.match(d.reason, new RegExp(`^${p.label}: not clicking "${c.label}" — `), d.reason)
+      assert.equal(Boolean(d.finalSubmitLeft), p.persistScope === 'question', `${m}: "${c.label}" left to the student as a whole-assignment control`)
     }
     const ed = gateControlClick(editor, m)
     assert.equal(ed.allowed, p.clickEditorReveal, `${m}: editor reveal`)
@@ -290,7 +294,7 @@ async function walk(
   }
   const map = await actionMap(win)
   for (const el of map.elements) {
-    const g = gateControlClick({ label: el.label, role: el.role, href: el.href, context: el.context, paymentForm: el.paymentForm }, mode)
+    const g = gateControlClick(navControlDescription(el), mode)
     if (!g.allowed) continue
     await win.webContents.executeJavaScript(`(function(){ var e = document.querySelector('[data-af-nav="${el.id}"]'); if (e) e.click(); return true; })()`)
     clicked.push(el.label)
@@ -330,8 +334,13 @@ async function pageCases(win: BrowserWindow): Promise<void> {
         assert.ok(!clicks['Submit Assignment'] && !clicks['Save draft'], 'Review First never clicks a persist control')
         assert.equal(clicks['Next Question'], 1, 'navigation still allowed')
       }
-      if (m === 'submit-steps' || m === 'fill-and-submit') {
-        assert.ok(clicks['Submit Assignment'] >= 1, `${m}: submit modes keep clicking persist controls (today's behaviour)`)
+      if (m === 'fill-and-submit') {
+        assert.ok(clicks['Submit Assignment'] >= 1, `${m}: Auto-Fill & Submit keeps clicking persist controls (today's behaviour)`)
+      }
+      if (m === 'submit-steps') {
+        // One form covers every answer field: its controls act on the whole assignment
+        assert.ok(!clicks['Submit Assignment'] && !clicks['Save draft'], 'Step-by-Step never clicks a whole-assignment control')
+        assert.equal(clicks['Next Question'], 1, 'navigation still allowed')
       }
     }
 

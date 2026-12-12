@@ -389,6 +389,10 @@ export function buildUniversalActionMapScript(): string {
         var navEl = { id: id, role: role, label: label, href: href, context: ctx };
         // Structure: the control belongs to a form that takes payment details (persist-gate paymentForm)
         if(afPayInForm(el)) navEl.paymentForm = true;
+        // Structure: the scope the field extractor found for a question block's submit control
+        // (browser/dom-extractor.ts data-af-qscope; persist-gate ControlScope). Absent: unknown.
+        var qScope = el.getAttribute('data-af-qsubmit') ? el.getAttribute('data-af-qscope') : null;
+        if(qScope === 'question' || qScope === 'page') navEl.scope = qScope;
         elements.push(navEl);
       }
     }

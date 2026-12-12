@@ -43,7 +43,7 @@ import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-ba
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
-import { classifyControl, gateControlClick, testBuildRunMode } from './portal/persist-gate'
+import { classifyControl, gateControlClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/persist-gate'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -175,6 +175,7 @@ import {
 } from './browser/autosave-guard'
 import {
   executionPolicy,
+  finalSubmitLeftNote,
   isPortalCompletionMode,
   PAYMENT_LEFT_TO_STUDENT_NOTE,
   TEST_BUILD_DOWNGRADE_NOTE,
@@ -1893,7 +1894,7 @@ export class AutoFillController {
           captureActionMap: async () => (lastMap = await captureBrowserUniversalActionMap(tabNow)),
           click: async (id) => {
             const el = lastMap?.elements.find((e) => e.id === id)
-            const desc = { label: el?.label ?? '', role: el?.role, href: el?.href, context: el?.context }
+            const desc = navControlDescription(el)
             if (!el || classifyControl(desc).effect !== 'reveal' || !gateControlClick(desc, 'fill-and-review').allowed) {
               gateStop = true
               return { ok: false }
@@ -5569,10 +5570,7 @@ export class AutoFillController {
               const targetEl = preActionMap.elements.find((e) => e.id === preDecision.elementId)
               // Persist gate (policy): Review First / Prepare Only never click a control that saves,
               // posts or starts an attempt; no mode clicks a control that pays.
-              const gate = gateControlClick(
-                { label: targetEl?.label || '', role: targetEl?.role, href: targetEl?.href, context: targetEl?.context, paymentForm: targetEl?.paymentForm },
-                policy.mode
-              )
+              const gate = gateControlClick(navControlDescription(targetEl), policy.mode)
               if (!gate.allowed) {
                 this.log('warn', `[Autopilot] ${gate.reason}`)
                 this.flightRecorder.record('click_blocked', { stage: 'before-solve', label: (targetEl?.label || '').slice(0, 60), effect: gate.effect })
@@ -5623,6 +5621,9 @@ export class AutoFillController {
           let submittedStepsCount = 0
           let retriedIncorrectSteps = 0
           let pausedAtAnswerWall = false
+          // A persisting control the gate left to the student because it acts on the whole assignment
+          // in a mode that never makes the final submit (policy `persistScope: 'question'`)
+          let finalSubmitLeft = false
           // Answers held back from the page and saved to a file instead (browser/autosave-guard.ts):
           // always in Prepare Only (policy `typeAnswers` off); on a page that saves while you type when
           // the policy says not to type into it (`typeIntoAutosavingPage`, checked before the first write).
@@ -6375,6 +6376,16 @@ export class AutoFillController {
 
               if (activeStepGroup) {
                 const activeGroupKey = keyForGroup(activeStepGroup)
+                // The block's own submit passes the click gate too: a mode that never makes the final
+                // submit clicks it only when the page's structure shows it acts on this one block
+                const qGate = filledThisStep > 0 || isSubmittingPreFilledGroup ? gateControlClick(stepGroupControlDescription(activeStepGroup), policy.mode) : null
+                if (qGate && !qGate.allowed) {
+                  this.log('warn', `[Autopilot] ${qGate.reason}`)
+                  this.flightRecorder.record('click_blocked', { stage: 'question-submit', label: activeStepGroup.label.slice(0, 60), effect: qGate.effect })
+                  if (qGate.finalSubmitLeft) finalSubmitLeft = true
+                  blockedGroupKeys.add(activeGroupKey)
+                  continue
+                }
                 if (filledThisStep > 0 || isSubmittingPreFilledGroup) {
                   this.emitOverlay(
                     'filling',
@@ -6513,12 +6524,10 @@ export class AutoFillController {
                 break
               }
               const nextEl = postMap.elements.find((e) => e.id === nextDecision.elementId)
-              const nextGate = gateControlClick(
-                { label: nextEl?.label || '', role: nextEl?.role, href: nextEl?.href, context: nextEl?.context, paymentForm: nextEl?.paymentForm },
-                policy.mode
-              )
+              const nextGate = gateControlClick(navControlDescription(nextEl), policy.mode)
               if (nextDecision.action === 'click' && nextDecision.elementId && !nextGate.allowed) {
                 this.log('warn', `[Autopilot] ${nextGate.reason}`)
+                if (nextGate.finalSubmitLeft) finalSubmitLeft = true
                 this.flightRecorder.record('click_blocked', { stage: 'after-solve', label: (nextEl?.label || '').slice(0, 60), effect: nextGate.effect })
               } else if (nextDecision.action === 'click' && nextDecision.elementId) {
                 const clk = await clickBrowserNavElement(activeTab, nextDecision.elementId, taskSignal)
@@ -6541,12 +6550,7 @@ export class AutoFillController {
                       /\b(confirm\s+(submission|submit|and\s+submit|&?\s*submit)|yes,?\s*submit)\b/i.test(e.label)
                     )
                     // The confirm click passes the gate too: in this mode it only ever stops a payment
-                    const confirmGate = confirmEl
-                      ? gateControlClick(
-                          { label: confirmEl.label, role: confirmEl.role, href: confirmEl.href, context: confirmEl.context, paymentForm: confirmEl.paymentForm },
-                          policy.mode
-                        )
-                      : null
+                    const confirmGate = confirmEl ? gateControlClick(navControlDescription(confirmEl), policy.mode) : null
                     if (confirmEl && confirmGate && !confirmGate.allowed) {
                       this.log('warn', `[Autopilot] ${confirmGate.reason}`)
                       this.flightRecorder.record('click_blocked', { stage: 'confirm', label: confirmEl.label.slice(0, 60), effect: confirmGate.effect })
@@ -6654,6 +6658,11 @@ export class AutoFillController {
                       ? `Filled ${taskFilled} answer(s) & submitted ${submittedStepsCount} question step(s).`
                       : `Submitted ${submittedStepsCount} saved question step(s).`
                     : `Completed ${taskFilled} answer(s).`
+              completedTasks += 1
+            } else if (finalSubmitLeft && !policy.finalSubmit) {
+              // Filled (and questions checked one by one); the whole-assignment control was left alone
+              item.status = 'ready-review'
+              item.note = finalSubmitLeftNote(taskFilled, submittedStepsCount)
               completedTasks += 1
             } else if (pausedAtAnswerWall) {
               item.status = 'ready-review'

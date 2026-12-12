@@ -114,6 +114,15 @@ export interface DomStepSubmitGroup {
   submissionState: 'unsubmitted' | 'submitted' | 'unknown'
   /** Parsed remaining submission attempts if shown on the question (null when not shown) */
   remainingAttempts: number | null
+  /**
+   * What the block's submit control acts on, from structure only (portal/persist-gate.ts
+   * `ControlScope`): `question` when the page holds at least two disjoint blocks that each hold
+   * answer fields and carry their own submit control (so this block holds a strict subset of the
+   * page's answer fields); otherwise `page`. Absent (older snapshots): unknown.
+   */
+  scope?: 'question' | 'page'
+  /** The block's submit control belongs to a form that takes payment details (never clicked). */
+  paymentForm?: boolean
 }
 
 export interface DomFigureDescriptor {

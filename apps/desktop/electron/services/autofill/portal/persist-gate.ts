@@ -16,13 +16,26 @@
  *
  * Which effects a mode may click is read from the execution policy (policy/execution-policy.ts):
  * Review First and Prepare Only never click a persist control, Prepare Only never opens an editor,
- * and no mode ever clicks a control that pays (`payment`). The read-only course navigator uses the
- * same classifier as an extra check.
+ * Step-by-Step clicks a persist control only when the page's structure shows it acts on one question
+ * block (`scope: 'question'`, never the final submit), and no mode ever clicks a control that pays
+ * (`payment`). The read-only course navigator uses the same classifier as an extra check.
  */
 import type { PortalCompletionMode } from '@copilot/shared'
 import { DEFAULT_COMPLETION_MODE, executionPolicy, isPortalCompletionMode, isTestBuild } from '../policy/execution-policy'
+import type { DomStepSubmitGroup } from '../browser/types'
+import type { UniversalNavElement } from './types'
 
 export type ControlEffect = 'persist' | 'reveal' | 'navigate' | 'unknown'
+
+/**
+ * What a control acts on, told from the page's structure (browser/dom-extractor.ts, never its
+ * label): `question` — the submit control of one question block, on a page where at least two
+ * disjoint blocks each hold answer fields and carry their own submit control, so the block holds a
+ * strict subset of the page's answer fields; `page` — a block that covers every answer field (one
+ * block, or the extractor's form / main / body fallback). Absent: unknown (outside every question
+ * block). The gate treats `page` and unknown alike.
+ */
+export type ControlScope = 'question' | 'page'
 
 export interface ControlDescription {
   label: string
@@ -39,6 +52,24 @@ export interface ControlDescription {
    * `autocomplete` payment token or a card field; the action map's `paymentForm`).
    */
   paymentForm?: boolean
+  /** Structure, not label: what the control acts on (see `ControlScope`). Absent: unknown. */
+  scope?: ControlScope
+}
+
+/**
+ * The gate's view of an action-map element, as every click site in the run passes it: the payment
+ * structure and the question scope the page script found travel with the label (controller.ts).
+ */
+export function navControlDescription(el: UniversalNavElement | null | undefined): ControlDescription {
+  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope }
+}
+
+/**
+ * The gate's view of a question block's own submit control (the extractor's step-submit group): it
+ * submits the block's answers whatever its label says, hence `type: 'submit'`.
+ */
+export function stepGroupControlDescription(g: Pick<DomStepSubmitGroup, 'label' | 'heading' | 'scope' | 'paymentForm'>): ControlDescription {
+  return { label: g.label, role: 'button', type: 'submit', context: g.heading, paymentForm: g.paymentForm, scope: g.scope }
 }
 
 export interface ControlClassification {
@@ -244,28 +275,41 @@ export interface ClickGateDecision {
   allowed: boolean
   effect: ControlEffect
   reason: string
+  /**
+   * Blocked because the control acts on the whole assignment (or its scope is unknown) in a mode
+   * that clicks per-question controls only: the final submit is left to the student.
+   */
+  finalSubmitLeft?: boolean
 }
 
 /**
  * The single click gate. What a mode may click comes from the execution policy
  * (policy/execution-policy.ts): a control that pays is never clicked in any mode; Review First and
- * Prepare Only never click a persisting control; Prepare Only never opens an editor. Submit modes
- * keep their existing behaviour otherwise (they are the student's explicit choice).
+ * Prepare Only never click a persisting control (`persistScope: 'none'`); a mode that never makes
+ * the final submission (`persistScope: 'question'`) clicks a persisting control only when its
+ * structure shows it acts on one question block (`c.scope === 'question'`); Prepare Only never
+ * opens an editor. Auto-Fill & Submit (`persistScope: 'any'`) keeps its existing behaviour.
  */
 export function gateControlClick(c: ControlDescription, mode: PortalCompletionMode): ClickGateDecision {
   const policy = executionPolicy(mode)
   const cls = classifyControl(c)
   const name = String(c.label || '').trim().slice(0, 60)
-  const block = (reason: string): ClickGateDecision => {
-    const blocked: ClickGateDecision = { allowed: false, effect: cls.effect, reason }
+  const block = (reason: string, finalSubmitLeft?: boolean): ClickGateDecision => {
+    const blocked: ClickGateDecision = { allowed: false, effect: cls.effect, reason, ...(finalSubmitLeft ? { finalSubmitLeft } : {}) }
     if (cls.effect === 'persist') reportGateDecision(c, blocked)
     return blocked
   }
   if (cls.payment && !policy.makePayments) {
     return block(`Not clicking "${name}" — ${cls.reason}; the app never pays for anything, paying is left to you.`)
   }
-  if (cls.effect === 'persist' && !policy.clickPersist) {
+  if (cls.effect === 'persist' && (!policy.clickPersist || policy.persistScope === 'none')) {
     return block(`${policy.label}: not clicking "${name}" — ${cls.reason}.`)
+  }
+  if (cls.effect === 'persist' && policy.persistScope === 'question' && c.scope !== 'question') {
+    return block(
+      `${policy.label}: not clicking "${name}" — ${cls.reason}, and it acts on the whole assignment, not one question; that is left to you.`,
+      true
+    )
   }
   if (cls.effect === 'reveal' && cls.opensEditor && !policy.clickEditorReveal) {
     return block(`${policy.label}: not clicking "${name}" — ${cls.reason}; nothing on the page is touched.`)

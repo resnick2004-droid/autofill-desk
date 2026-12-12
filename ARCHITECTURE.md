@@ -78,7 +78,16 @@ step loop in `controller.ts`, the step-decision prompt in `portal-autopilot.ts`.
 (persist classifier, autosave probe, self-tracking, payment fields in `policy/payment-signals.ts`)
 are the safety floor; the policy decides what a mode does with them. Prepare Only is the autosave
 hold taken on every fillable page: answers worked out, saved to a file, task flagged, nothing typed
-or clicked. In a test build (`isTestBuild`, the dev harness's condition) a run's submit modes are
+or clicked. Which persisting controls a mode clicks is the derived `persistScope`: `none` (Review
+First, Prepare Only), `question` (Step-by-Step), `any` (Auto-Fill & Submit; payments never). For
+`question` the gate needs the control's scope from structure, not its label: the extractor's
+question blocks (`browser/dom-extractor.ts`) mark a block's submit control `question` only when the
+page holds at least two disjoint blocks that each hold answer fields and carry their own submit
+control; a single block, the form/body fallback, and every control outside a block (a page-level
+"Submit", "Start quiz", a wizard's last step) are page-level or unknown and left to the student
+(`finalSubmitLeftNote`). The scope travels on `ControlDescription.scope` via the action map
+(`data-af-qscope`) and the step-submit groups; every click site builds its description with
+`navControlDescription` / `stepGroupControlDescription`. In a test build (`isTestBuild`, the dev harness's condition) a run's submit modes are
 held to Review First unless the owner starts the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`
 (`testBuildRunMode`); packaged builds are not affected.
 

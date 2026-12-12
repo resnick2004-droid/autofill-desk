@@ -14,13 +14,21 @@
  * | typeAnswers              | no           | yes             | yes          | yes             |
  * | typeIntoAutosavingPage   | no           | no (file+flag)  | no (today)*  | no (today)*     |
  * | clickEditorReveal        | no           | yes             | yes          | yes             |
- * | clickPersist             | no           | no              | yes (today)  | yes (today)     |
+ * | clickPersist             | no           | no              | yes          | yes (today)     |
  * | submitSteps              | no           | no              | yes          | yes             |
  * | finalSubmit              | no           | no              | no           | yes             |
+ * | persistScope (derived)   | none         | none            | question     | any             |
  * | fillSelfTracking         | never        | never           | never        | never           |
  * | answerPagePopups         | never        | never           | never        | never           |
  * | makePayments             | never        | never           | never        | never           |
  * | navigateAndRead          | yes          | yes             | yes          | yes             |
+ *
+ * `persistScope` is not a stored cell: it follows from the three rows above it and is what the click
+ * gate reads (portal/persist-gate.ts `gateControlClick`). `question`: a persisting control is clicked
+ * only when the page's structure shows it acts on one question block (`ControlDescription.scope`,
+ * browser/dom-extractor.ts); a control on the whole page, or of unknown scope, is left to the student,
+ * so Step-by-Step can check each question but never make the final submission. `any`: every
+ * persisting control but a payment. `none`: no persisting control.
  *
  * * The A6 contract table says "yes" for the submit modes; the code before this module held every
  *   mode on such pages (a global constant), and the submit modes keep today's behaviour. Turning it
@@ -44,6 +52,12 @@ export interface ExecutionPolicy {
   readonly submitSteps: boolean
   /** Submit the whole assignment at the end. */
   readonly finalSubmit: boolean
+  /**
+   * Which persisting controls the click gate lets through (derived from `clickPersist`,
+   * `submitSteps`, `finalSubmit`; see the table): `none`, `question` (only a control whose structure
+   * shows it acts on one question block — never the whole assignment), or `any`.
+   */
+  readonly persistScope: PersistScope
   /** Fill a self-tracking control (to-do / mark-as-done checkbox; portal/self-tracking.ts). Never. */
   readonly fillSelfTracking: false
   /** Answer a page pop-up ("Leave site?", "Start the quiz?") for the student (browser/page-dialog.ts). Never. */
@@ -61,7 +75,20 @@ export interface ExecutionPolicy {
   readonly maxSteps: number
 }
 
-type ModeRow = Omit<ExecutionPolicy, 'mode' | 'label' | 'fillSelfTracking' | 'answerPagePopups' | 'makePayments' | 'navigateAndRead' | 'keepTabOpen' | 'maxSteps'>
+/** Which persisting controls a mode may click (derived; see `ExecutionPolicy.persistScope`). */
+export type PersistScope = 'none' | 'question' | 'any'
+
+type ModeRow = Omit<
+  ExecutionPolicy,
+  'mode' | 'label' | 'fillSelfTracking' | 'answerPagePopups' | 'makePayments' | 'navigateAndRead' | 'keepTabOpen' | 'maxSteps' | 'persistScope'
+>
+
+/** A mode that may not make the final submission clicks only per-question persisting controls. */
+function persistScopeOf(row: ModeRow): PersistScope {
+  if (!row.clickPersist) return 'none'
+  if (row.finalSubmit) return 'any'
+  return row.submitSteps ? 'question' : 'none'
+}
 
 const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
   'prepare-only': {
@@ -114,6 +141,7 @@ function build(mode: PortalCompletionMode): ExecutionPolicy {
     answerPagePopups: false as const,
     makePayments: false as const,
     navigateAndRead: true as const,
+    persistScope: persistScopeOf(row),
     keepTabOpen: !row.finalSubmit,
     maxSteps: row.submitSteps ? 70 : 3
   })
@@ -157,6 +185,26 @@ export function isTestBuild(build: { isPackaged: boolean; env: Record<string, st
 /** What a task on a page that takes payment details says (every mode). */
 export const PAYMENT_LEFT_TO_STUDENT_NOTE =
   "This page asks for payment details — the app never pays for anything, so nothing was entered or clicked. Paying is left to you."
+
+/**
+ * What a task says when the gate left a whole-assignment control to the student in a mode that
+ * checks single questions only (policy `persistScope: 'question'`).
+ */
+export const FINAL_SUBMIT_LEFT_TO_STUDENT_NOTE =
+  'Submitting the whole assignment is left to you — this mode checks single questions only and never makes the final submit.'
+
+/** The end-of-task note of such a task: what was filled and checked, then the note above. */
+export function finalSubmitLeftNote(filled: number, checkedSteps: number): string {
+  const done =
+    filled > 0 && checkedSteps > 0
+      ? `Filled ${filled} answer(s) and checked ${checkedSteps} question(s)`
+      : filled > 0
+        ? `Filled ${filled} answer(s)`
+        : checkedSteps > 0
+          ? `Checked ${checkedSteps} saved question(s)`
+          : 'Nothing was filled'
+  return `${done}. ${FINAL_SUBMIT_LEFT_TO_STUDENT_NOTE}`
+}
 
 /** What a downgraded task says (plain words, principle 10). */
 export const TEST_BUILD_DOWNGRADE_NOTE = 'Submitting is off in test builds — filled for you to review.'
