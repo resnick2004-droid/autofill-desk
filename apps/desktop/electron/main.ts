@@ -19,6 +19,7 @@ import { startDevHarnessServer } from './services/autofill/dev-harness'
 import { isEvalMode } from './services/autofill/eval/eval-mode'
 import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
+import { shutdownTextRecognition } from './services/autofill/portal/text-recognition'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
 import {
@@ -326,6 +327,7 @@ app.on('will-quit', () => {
   abortActiveStream()
   mockBrowser.dispose()
   autofill.dispose()
+  void shutdownTextRecognition()
   devHarnessServer?.close()
   trayManager?.dispose()
   unregisterGlobalShortcuts()

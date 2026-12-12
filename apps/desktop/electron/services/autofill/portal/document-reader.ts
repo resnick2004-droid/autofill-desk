@@ -4,7 +4,9 @@
  * - PDF: Mozilla pdf.js (`pdfjs-dist`, legacy build, run in-process with its "fake worker"). Every
  *   page, in content order, a `[[page n]]` line before each page's text. Lines are rebuilt from the
  *   text items' positions. Pages with (almost) no text items are counted as image pages; a document
- *   whose pages are mostly image pages is `scanned`.
+ *   whose pages are mostly image pages is `scanned`. A scan's image pages then go through local
+ *   text recognition (text-recognition.ts; `opts.recognizeText === false` skips it): readable
+ *   recognised text makes it `text` (with `recognizedPages`), anything else leaves it `scanned`.
  * - DOCX / PPTX / HTML / plain text: the hand-written extractors of document-extractor.ts, without
  *   their 35,000-character cap. PPTX slides carry page marks; HTML also returns its links.
  * - Audio, video and images: `media`, no text.
@@ -12,8 +14,6 @@
  * Never throws, never logs document text. Work has a ceiling (see PDF_LIMITS) far above a 600-page
  * book; `opts.signal` stops it between pages.
  */
-import { existsSync, readFileSync } from 'fs'
-import { join } from 'path'
 import { pageMark, type CourseLink, type DocumentReader, type DocumentText } from './course-source'
 import {
   cleanExtractedText,
@@ -25,6 +25,8 @@ import {
   listZipEntries
 } from './document-extractor'
 import { looksLikeGarbledText } from './course-context-store'
+import { findCMapDir, loadPdfJs, LocalBinaryData, type PdfJsModule } from './pdfjs-node'
+import { recognizePdfPages } from './text-recognition'
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Ceilings and thresholds
@@ -355,79 +357,6 @@ export function joinHyphenatedLineEnds(text: string): string {
   })
 }
 
-type PdfJsModule = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
-
-let pdfjsPromise: Promise<PdfJsModule> | null = null
-
-/**
- * Loads pdf.js once, in-process: the worker module is put on `globalThis.pdfjsWorker`, which pdf.js
- * uses as its same-thread ("fake") worker, so nothing is fetched or spawned. pdf.js prints a few
- * environment warnings at load (no canvas package for rendering — rendering is not used); they are
- * held back so the app log stays quiet.
- */
-function loadPdfJs(): Promise<PdfJsModule> {
-  if (!pdfjsPromise) {
-    pdfjsPromise = (async () => {
-      const origLog = console.log
-      const origWarn = console.warn
-      const quiet = (orig: (...a: unknown[]) => void) => (...args: unknown[]) => {
-        if (typeof args[0] === 'string' && args[0].startsWith('Warning:')) return
-        orig(...args)
-      }
-      console.log = quiet(origLog)
-      console.warn = quiet(origWarn)
-      try {
-        const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
-        // @ts-ignore -- the worker module ships without type declarations
-        const worker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs')
-        ;(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker
-        return pdfjs
-      } finally {
-        console.log = origLog
-        console.warn = origWarn
-      }
-    })()
-    pdfjsPromise.catch(() => {
-      pdfjsPromise = null
-    })
-  }
-  return pdfjsPromise
-}
-
-/**
- * Where pdf.js's packed CMaps are (needed only for CJK fonts that use a predefined CMap). The
- * build copies them next to the main bundle (electron.vite.config.ts, `out/main/pdfjs-cmaps/`);
- * scripts and tests run from the repo and use the package's own folder. Read from disk, never
- * fetched. null when neither exists (such fonts then give no text; everything else is unaffected).
- */
-let cmapDirCache: string | null | undefined
-function findCMapDir(): string | null {
-  if (cmapDirCache !== undefined) return cmapDirCache
-  // Next to the bundle (out/main/), or one up when this code sits in a chunk (out/main/chunks/).
-  const candidates: string[] = [join(__dirname, 'pdfjs-cmaps'), join(__dirname, '..', 'pdfjs-cmaps')]
-  try {
-    candidates.push(join(require.resolve('pdfjs-dist/package.json'), '..', 'cmaps'))
-  } catch {
-    /* not resolvable in a packaged app */
-  }
-  candidates.push(join(process.cwd(), 'node_modules', 'pdfjs-dist', 'cmaps'))
-  cmapDirCache = candidates.find((d) => existsSync(join(d, 'Adobe-Japan1-UCS2.bcmap'))) ?? null
-  return cmapDirCache
-}
-
-/** pdf.js asks this for CMaps; standard font files and image-decoder code are refused (not needed
- * for text). Reads local files only. */
-class LocalBinaryData {
-  constructor(_opts: unknown) {}
-  async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
-    if (kind === 'cMapUrl') {
-      const dir = findCMapDir()
-      if (dir && /^[\w.-]+$/.test(filename)) return new Uint8Array(readFileSync(join(dir, filename)))
-    }
-    throw new Error(`${kind} data is not available (text extraction only)`)
-  }
-}
-
 class ReadStopped extends Error {}
 
 function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal | undefined, what: string): Promise<T> {
@@ -456,9 +385,58 @@ interface PdfReadResult {
   quality: DocumentText['quality']
   pages?: number
   imagePages?: number
+  recognizedPages?: number
 }
 
-async function readPdf(bytes: Buffer, signal: AbortSignal | undefined): Promise<PdfReadResult> {
+/**
+ * Recognised text needs at least this many letters and digits, over all recognised pages, before a
+ * scan counts as read: a page number, a stamp or a few fragments of a photo are not a reading.
+ */
+export const RECOGNIZED_MIN_CHARS = 200
+
+/**
+ * Text recognition of a scan's image pages (text-recognition.ts), merged page by page with the
+ * text layer it has (a cover page, a scanner's stamp): each page keeps its `pageMark(n)` line, the
+ * text layer first, then the recognised text. The OUTCOME is judged with the same checks as any
+ * text: readable text → `quality: 'text'` (also when the page/time limit stopped recognition early;
+ * `recognizedPages` < `imagePages` then says so); glyph noise, too little or nothing → null (the
+ * caller keeps the scan as `scanned`, as before recognition existed).
+ */
+async function recognizeImagePages(bytes: Buffer, layerTexts: string[], signal: AbortSignal | undefined): Promise<PdfReadResult | null> {
+  const imagePageNumbers: number[] = []
+  layerTexts.forEach((t, i) => {
+    if (t.replace(/\s+/g, '').length < IMAGE_PAGE_MAX_CHARS) imagePageNumbers.push(i + 1)
+  })
+  if (imagePageNumbers.length === 0) return null
+  const rec = await recognizePdfPages(bytes, imagePageNumbers, { signal })
+  if (!rec || rec.pagesRecognized === 0 || signal?.aborted) return null
+  const recognizedOnly = imagePageNumbers.map((n) => rec.pageTexts[n - 1] || '').join('\n\n')
+  const recognizedChars = (recognizedOnly.match(/[\p{L}\p{N}]/gu) || []).length
+  if (recognizedChars < RECOGNIZED_MIN_CHARS || isGlyphNoise(recognizedOnly)) return null
+  const merged = layerTexts.map((layer, i) => {
+    const ocr = (rec.pageTexts[i] || '').trim()
+    const own = layer.trim()
+    const body = own && ocr ? `${own}\n\n${ocr}` : own || ocr
+    return body ? `${pageMark(i + 1)}\n${body}` : pageMark(i + 1)
+  })
+  const text = joinHyphenatedLineEnds(merged.join('\n\n'))
+  if (qualityOfText(text) !== 'text') return null
+  return { text, quality: 'text', recognizedPages: rec.pagesRecognized }
+}
+
+/** The text layer, then (for a scan, unless turned off) text recognition with the text layer closed. */
+async function readPdf(bytes: Buffer, signal: AbortSignal | undefined, recognize: boolean): Promise<PdfReadResult> {
+  const { layerTexts, ...layer } = await readPdfTextLayer(bytes, signal)
+  if (layer.quality !== 'scanned' || !layerTexts || !recognize || signal?.aborted) return layer
+  try {
+    const recognized = await recognizeImagePages(bytes, layerTexts, signal)
+    return recognized ? { ...recognized, pages: layer.pages, imagePages: layer.imagePages } : layer
+  } catch {
+    return layer
+  }
+}
+
+async function readPdfTextLayer(bytes: Buffer, signal: AbortSignal | undefined): Promise<PdfReadResult & { layerTexts?: string[] }> {
   const started = Date.now()
   let pdfjs: PdfJsModule
   try {
@@ -527,8 +505,8 @@ async function readPdf(bytes: Buffer, signal: AbortSignal | undefined): Promise<
     text = joinHyphenatedLineEnds(text)
     const scanned = read > 0 && imagePages / read >= SCANNED_MIN_IMAGE_PAGE_SHARE
     if (scanned) {
-      // `text` keeps whatever text layer exists; text recognition is a later step.
-      return { text: isGlyphNoise(stripPageMarks(text)) ? '' : text, quality: 'scanned', pages: total, imagePages }
+      // `text` keeps whatever text layer exists; readPdf then runs text recognition on the image pages.
+      return { text: isGlyphNoise(stripPageMarks(text)) ? '' : text, quality: 'scanned', pages: total, imagePages, layerTexts: pageTexts }
     }
     const quality = qualityOfText(text)
     return { text: quality === 'text' ? text : '', quality: quality === 'empty' ? 'unreadable' : quality, pages: total, imagePages }
@@ -571,7 +549,7 @@ export const readDocument: DocumentReader = async (bytes, nameOrMime, opts) => {
       case 'pdf': {
         // A file named .pdf that is not one (an HTML error page): read as what it really is.
         if (buf.subarray(0, 1024).indexOf('%PDF-') < 0) break
-        const r = await readPdf(buf, opts?.signal)
+        const r = await readPdf(buf, opts?.signal, opts?.recognizeText !== false)
         return { kind, byteLength, ...r }
       }
       case 'docx': {
@@ -593,6 +571,8 @@ export const readDocument: DocumentReader = async (bytes, nameOrMime, opts) => {
           return pageMark(Number(n))
         })
         const imagePages = Math.max(0, slides - marked)
+        // Slides that are only pictures are not run through text recognition (out of scope: PDF
+        // scans only); a deck with no text at all stays `scanned`.
         if (!text) {
           return { text: '', quality: slides > 0 ? 'scanned' : 'unreadable', kind, byteLength, pages: slides, imagePages }
         }
