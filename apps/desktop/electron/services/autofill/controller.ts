@@ -1785,12 +1785,18 @@ export class AutoFillController {
     sequential?: boolean
     /** Capture: 'item-acts' = only the saved after-click states of open-writing pages (no grounding run) */
     only?: 'item-acts'
+    /**
+     * A label added to the course's folder name (letters, digits, dashes): the capture goes to
+     * `<course>--<label>` and leaves the course's own capture — which eval cases point at — untouched.
+     */
+    label?: string
   }): { ok: boolean; error?: string; dir?: string } {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     const courseEntry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
     if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
     const slug = courseEntry.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-    const dir = join(app.getPath('userData'), 'benchmark', 'course-capture', slug)
+    const label = (input.label || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    const dir = join(app.getPath('userData'), 'benchmark', 'course-capture', label ? `${slug}--${label}` : slug)
     if (input.mode === 'capture' && !input.assignments?.length) return { ok: false, error: 'assignments are required to capture' }
     if (input.mode === 'replay' && !existsSync(join(dir, 'capture.json'))) return { ok: false, error: 'no capture for this course yet' }
     this.courseBenchRunning = true

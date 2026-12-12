@@ -4,6 +4,18 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — The fallback lookup reads the same through the app's own browser (A4 parity, last part)
+
+The click-navigation fallback was captured again for the seven ECON 320 assignments through the
+app's own browser (read-only, 222 s, 54 page states, 16 documents; saved beside the Chrome capture
+under a label, which the eval cases never read). Live it matched the older Chrome capture on 5 of
+7; the two that differed had dropped sources from the wrong unit. Replayed offline with today's
+code, **both captures give the same sources and verdicts on 7 of 7** (4 pass, 2 warn, 1 fail,
+6 of 21 sources noise): the two differences were code changes since the old capture, not the
+browser. So both ways of finding course material — course data and the fallback — read the same
+through the app's own browser as through Chrome. Left before AppleScript can go: one Review First
+run through it (plan B4), and Windows.
+
 ## 2026-12-12 — A real assignment page was skipped as "signed out": a password field in a hidden dialog (A4 parity, fourth class)
 
 The live comparison for ANTH 335 stopped at once: the assignment's own page, signed in and settled

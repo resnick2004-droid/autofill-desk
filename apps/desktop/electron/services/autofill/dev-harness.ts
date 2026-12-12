@@ -270,6 +270,8 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           sequential?: boolean
           /** capture only: 'item-acts' = saved editor states of open-writing pages, no grounding run */
           only?: 'item-acts'
+          /** saves to `<course>--<label>`: a second capture that leaves the first untouched */
+          label?: string
         }>(req)
         if (payload.mode !== 'capture' && payload.mode !== 'replay') return sendJson(400, { ok: false, error: 'mode must be capture or replay' })
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
@@ -284,7 +286,8 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           judge: payload.judge,
           ids: payload.ids,
           sequential: payload.sequential,
-          only: payload.only === 'item-acts' ? 'item-acts' : undefined
+          only: payload.only === 'item-acts' ? 'item-acts' : undefined,
+          label: typeof payload.label === 'string' ? payload.label : undefined
         })
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }

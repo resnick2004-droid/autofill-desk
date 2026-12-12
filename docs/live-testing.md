@@ -166,6 +166,10 @@ curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: applicatio
   -d '{"mode":"replay","course":"ECON-320-351","ai":false}'
 ```
 
+- `"label":"app-browser"` (capture and replay) saves to `<course>--<label>`: a second capture that
+  leaves the course's own capture — the one eval cases point at — untouched. Used to compare the
+  fallback lookup through two browsers: replay both with the same code and compare the sources.
+
 - Capture runs the app's own grounding through a recording browser and saves every page state (per
   assignment run: LMS pages change with session state), every click result and every document fetch,
   plus what live grounding gave the writer. Saved under
