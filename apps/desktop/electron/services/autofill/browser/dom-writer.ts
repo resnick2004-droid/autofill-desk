@@ -1,7 +1,127 @@
 import { ACCENT_RGB, DEFAULT_VISUAL, type DomAnswerAction, type DomVisualConfig } from './types'
+import { hasFormatting, markupPlainText, parseMarkup, type MarkupBlock } from '../format/markup'
+
+/**
+ * A text answer with the writer's markup read once (format/markup.ts): `rich` is what a rich-text box
+ * is built from, `plain` what the typing animation shows. Absent when the text has no formatting
+ * or cannot be carried faithfully; plain boxes (textarea, input) always take `value` as it is.
+ */
+type RichAnswer = DomAnswerAction & { rich?: MarkupBlock[]; plain?: string }
+
+function withRich(answer: DomAnswerAction): RichAnswer {
+  if (answer.action !== 'fill' || typeof answer.value !== 'string' || !answer.value) return answer
+  const blocks = parseMarkup(answer.value)
+  if (!blocks || blocks.length === 0 || !hasFormatting(blocks, answer.value)) return answer
+  return { ...answer, rich: blocks, plain: markupPlainText(blocks) }
+}
+
+/**
+ * Page-side writer of a rich-text (contenteditable) box. With `rich` blocks it builds the box's own
+ * elements (paragraphs, headings, lists, emphasis, links, tables) node by node — never innerHTML.
+ * Without them: blank-line-separated paragraphs become <p> elements so a multi-paragraph post
+ * doesn't collapse into one block; single-line text stays plain.
+ */
+const RICH_TEXT_WRITER_JS = String.raw`
+  function buildRichBlocks(doc, el, blocks) {
+    function addRuns(parent, runs) {
+      for (var i = 0; i < runs.length; i++) {
+        var r = runs[i];
+        if (r.br) { parent.appendChild(doc.createElement('br')); continue; }
+        var node = doc.createTextNode(r.text);
+        var tags = [];
+        if (r.code) tags.push('code');
+        if (r.strike) tags.push('s');
+        if (r.italic) tags.push('em');
+        if (r.bold) tags.push('strong');
+        if (r.href) tags.push('a');
+        for (var t = 0; t < tags.length; t++) {
+          var w = doc.createElement(tags[t]);
+          w.appendChild(node);
+          node = w;
+        }
+        if (r.href) node.setAttribute('href', r.href);
+        parent.appendChild(node);
+      }
+    }
+    function block(tag, runs, parent) {
+      var n = doc.createElement(tag);
+      addRuns(n, runs || []);
+      (parent || el).appendChild(n);
+      return n;
+    }
+    var open = [];
+    for (var b = 0; b < blocks.length; b++) {
+      var bl = blocks[b];
+      if (bl.kind === 'item') {
+        while (open.length > bl.depth + 1) open.pop();
+        if (open.length === bl.depth + 1 && open[bl.depth].id !== bl.listId) open.pop();
+        while (open.length < bl.depth + 1) {
+          var host = open.length > 0 && open[open.length - 1].li ? open[open.length - 1].li : el;
+          var list = doc.createElement(bl.ordered ? 'ol' : 'ul');
+          if (bl.ordered && bl.number !== 1 && open.length === bl.depth) list.setAttribute('start', String(bl.number));
+          host.appendChild(list);
+          open.push({ list: list, id: open.length === bl.depth ? bl.listId : -1, li: null });
+        }
+        var li = doc.createElement('li');
+        addRuns(li, bl.runs);
+        open[bl.depth].list.appendChild(li);
+        open[bl.depth].li = li;
+        continue;
+      }
+      if (bl.kind === 'paragraph' && bl.indent && open.length >= bl.indent && open[bl.indent - 1].li) {
+        while (open.length > bl.indent) open.pop();
+        block('p', bl.runs, open[bl.indent - 1].li);
+        continue;
+      }
+      open = [];
+      if (bl.kind === 'heading') {
+        block('h' + Math.min(6, Math.max(3, bl.level + 1)), bl.runs);
+      } else if (bl.kind === 'paragraph') {
+        if (bl.quote) block('p', bl.runs, block('blockquote', []));
+        else block('p', bl.runs);
+      } else if (bl.kind === 'code') {
+        var pre = doc.createElement('pre');
+        pre.appendChild(doc.createTextNode(bl.text));
+        el.appendChild(pre);
+      } else if (bl.kind === 'table') {
+        var table = doc.createElement('table');
+        var body = doc.createElement('tbody');
+        table.appendChild(body);
+        for (var r2 = 0; r2 < bl.rows.length; r2++) {
+          var tr = doc.createElement('tr');
+          for (var c = 0; c < bl.rows[r2].length; c++) block(bl.header && r2 === 0 ? 'th' : 'td', bl.rows[r2][c], tr);
+          body.appendChild(tr);
+        }
+        el.appendChild(table);
+      }
+    }
+  }
+  function writeRichText(el, value, rich) {
+    try { el.setAttribute('data-af-written', '1'); } catch (e) {}
+    var text = String(value == null ? '' : value);
+    var doc = el.ownerDocument || document;
+    if (rich && rich.length) {
+      while (el.firstChild) el.removeChild(el.firstChild);
+      buildRichBlocks(doc, el, rich);
+      return;
+    }
+    if (text.indexOf('\n') < 0) { el.textContent = text; return; }
+    while (el.firstChild) el.removeChild(el.firstChild);
+    var paras = text.split(/\n{2,}/);
+    for (var pi = 0; pi < paras.length; pi++) {
+      var p = doc.createElement('p');
+      var lines = paras[pi].split('\n');
+      for (var li2 = 0; li2 < lines.length; li2++) {
+        if (li2 > 0) p.appendChild(doc.createElement('br'));
+        p.appendChild(doc.createTextNode(lines[li2]));
+      }
+      el.appendChild(p);
+    }
+  }
+`
 
 export function buildFillerScript(answers: DomAnswerAction[]): string {
-  const payloadJson = JSON.stringify(answers).replace(/[\u2028\u2029]/g, (ch) =>
+  const payloadJson = JSON.stringify(answers.map(withRich)).replace(/[\u2028\u2029]/g, (ch) =>
     `\\u${ch.charCodeAt(0).toString(16)}`
   )
 
@@ -10,6 +130,7 @@ export function buildFillerScript(answers: DomAnswerAction[]): string {
   var ACTIONS = ${payloadJson};
   var filled = [];
   var failed = [];
+  ${RICH_TEXT_WRITER_JS}
 
   function norm(s) {
     return String(s || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();
@@ -189,8 +310,7 @@ export function buildFillerScript(answers: DomAnswerAction[]): string {
 
       if (el.isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox') {
         el.focus && el.focus();
-        try { el.setAttribute('data-af-written', '1'); } catch (e) {}
-        el.textContent = item.value;
+        writeRichText(el, item.value, item.rich);
         fireEvents(el, ['input', 'change', 'blur']);
         if (norm(el.textContent).length > 0) {
           filled.push({ id: item.id, label: item.id, value: item.value });
@@ -318,25 +438,7 @@ function buildVisualHelpers(visual: DomVisualConfig = DEFAULT_VISUAL): string {
       fireEvents(el, ['keydown', 'input', 'keyup']);
     }
   }
-  // Final text for a rich-text (contenteditable) box: blank-line-separated paragraphs become <p>
-  // elements so a multi-paragraph post doesn't collapse into one block; single-line text stays plain.
-  function writeRichText(el, value) {
-    try { el.setAttribute('data-af-written', '1'); } catch (e) {}
-    var text = String(value == null ? '' : value);
-    if (!/\\n/.test(text)) { el.textContent = text; return; }
-    var doc = el.ownerDocument || document;
-    while (el.firstChild) el.removeChild(el.firstChild);
-    var paras = text.split(/\\n{2,}/);
-    for (var pi = 0; pi < paras.length; pi++) {
-      var p = doc.createElement('p');
-      var lines = paras[pi].split('\\n');
-      for (var li = 0; li < lines.length; li++) {
-        if (li > 0) p.appendChild(doc.createElement('br'));
-        p.appendChild(doc.createTextNode(lines[li]));
-      }
-      el.appendChild(p);
-    }
-  }
+  ${RICH_TEXT_WRITER_JS}
   function getHighlightTarget(el) {
     if (el.tagName === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox')) {
       var lbl = el.closest && el.closest('label');
@@ -419,7 +521,7 @@ export function buildSingleFieldAsyncScript(
   answer: DomAnswerAction,
   visual: DomVisualConfig = DEFAULT_VISUAL
 ): string {
-  const itemJson = JSON.stringify(answer).replace(/[\u2028\u2029]/g, (ch) =>
+  const itemJson = JSON.stringify(withRich(answer)).replace(/[\u2028\u2029]/g, (ch) =>
     `\\u${ch.charCodeAt(0).toString(16)}`
   )
 
@@ -507,7 +609,7 @@ export function buildSingleFieldAsyncScript(
 
     if (el.isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox') {
       el.focus && el.focus();
-      var cePlan = computeTypePlan(item.value);
+      var cePlan = computeTypePlan(item.plain || item.value);
       if (cePlan.stepMs > 0) {
         var ceBuilt = '';
         for (var j = 0; j < cePlan.chars.length; j += cePlan.chunkSize) {
@@ -517,7 +619,7 @@ export function buildSingleFieldAsyncScript(
           await wait(cePlan.stepMs);
         }
       }
-      writeRichText(el, item.value);
+      writeRichText(el, item.value, item.rich);
       fireEvents(el, ['input', 'change', 'blur']);
       var ceOk = norm(el.textContent).length > 0;
       finishGlow(saved, ceOk);
@@ -548,7 +650,7 @@ export function buildSingleFieldAnimateStartScript(
   answer: DomAnswerAction,
   visual: DomVisualConfig = DEFAULT_VISUAL
 ): string {
-  const itemJson = JSON.stringify(answer).replace(/[\u2028\u2029]/g, (ch) =>
+  const itemJson = JSON.stringify(withRich(answer)).replace(/[\u2028\u2029]/g, (ch) =>
     `\\u${ch.charCodeAt(0).toString(16)}`
   )
 
@@ -601,12 +703,12 @@ export function buildSingleFieldAnimateStartScript(
   }
 
   if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox') {
-    var plan = computeTypePlan(item.value);
     var isCE = tag !== 'INPUT' && tag !== 'TEXTAREA';
+    var plan = computeTypePlan(isCE && item.plain ? item.plain : item.value);
     if (plan.stepMs === 0) {
       el.focus && el.focus();
       if (isCE) {
-        writeRichText(el, item.value);
+        writeRichText(el, item.value, item.rich);
         fireEvents(el, ['keydown', 'input', 'keyup', 'change', 'focusout', 'blur']);
       } else {
         writeTextControl(el, item.value, true);
@@ -636,7 +738,7 @@ export function buildSingleFieldAnimateStartScript(
         if (idx >= plan.chars.length) {
           clearInterval(timer);
           if (isCE) {
-            writeRichText(el, item.value);
+            writeRichText(el, item.value, item.rich);
             fireEvents(el, ['keydown', 'input', 'keyup', 'change', 'focusout', 'blur']);
           } else {
             writeTextControl(el, item.value, true);

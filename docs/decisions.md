@@ -4,6 +4,24 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — Writer markup is read once and rendered per target (design record)
+
+- **Why:** the messy-format stand-in showed one bucket-D cause behind 20 of 24 delivery failures:
+  nothing turned the writer's markdown into the target's formatting.
+- **Parser:** markdown-it (MIT, pure JS, bundled into the main process; engineering rule 2). No
+  math plug-in: the ones available pull in a renderer the app does not ship, so two small inline
+  rules sit on top of the parser (math kept literal; an asterisk inside a word or number is text).
+- **Choices made, each reversible:** math is written literally, delimiters included (rendering it
+  is a later product decision); a plain box (`textarea`, `input`), `.md` and `.txt` take the text as
+  written, because markdown is a valid value there and stripping it could damage a code or math
+  answer; a typed line break stays a line break; a link on a slide shows its address after its text
+  (a Word link is live); only `http(s)` and `mailto` addresses become links; page elements are
+  built node by node, never from an HTML string.
+- **Outcome check:** the parsed structure must hold every letter and digit of the source in order
+  (apart from link addresses, list numbers, a fence's language); otherwise the text is written
+  unchanged. The output-integrity audit compares the text a reader sees.
+- **Measured:** messy delivery 3/24 → 23/24 = the plain run (benchmark.md "Markup rendered per target").
+
 ## 2026-12-11 — Outside audit: product vision locked, engineering rules, approved order (owner)
 
 An outside auditor reviewed the repository and proposed a structural overhaul. The orchestrator's

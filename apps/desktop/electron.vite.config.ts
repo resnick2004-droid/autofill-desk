@@ -34,7 +34,7 @@ function pdfjsInMain(): Plugin {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@copilot/shared', 'pdfjs-dist'] }), pdfjsInMain()],
+    plugins: [externalizeDepsPlugin({ exclude: ['@copilot/shared', 'pdfjs-dist', 'markdown-it'] }), pdfjsInMain()],
     build: {
       outDir: 'out/main',
       rollupOptions: {

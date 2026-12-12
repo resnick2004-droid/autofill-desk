@@ -166,6 +166,11 @@ synthetic regression case so no other platform with that pattern can hit it agai
   "Slides", a "Video Assignment" tool): the item's own title and the course's instructions for it
   decide what kind of task it is and what it names; the page's wider text decides only when they
   are silent
+- Writer markup (a model answers with markdown, lists and LaTeX whatever it is told): the app reads
+  it once into one structure and renders it in each target's own formatting — elements in a
+  rich-text box, paragraphs, lists, links and runs in a Word file, runs on a slide. A plain box takes
+  the text as written; math stays literal; text that cannot be carried whole is written unchanged
+  (`format/markup.ts`)
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard

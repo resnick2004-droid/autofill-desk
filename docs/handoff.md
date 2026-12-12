@@ -151,8 +151,9 @@ finds). A3 (transport spike) needs the owner to sign in once inside the app-owne
 Messy mode is merged and run: delivery 3/24 with formatted answers against 23/24 with plain ones,
 one root cause (benchmark.md "Messy-format stand-in"). The two scorecard checks are merged too (the
 whole set caught and fixed one fault in the reference rule: benchmark.md "Scorecard checks merged");
-A2 is done. The rendering step is the next build, after
-the scorecard-checks builder (same file, `deliverable-engine.ts`) is merged. Spike so far: the
+A2 is done. The rendering step is built too (`format/markup.ts`, `format/markup-office.ts`): messy
+delivery is 23/24, the same as the plain run, with no formatting fault in any target; what is left
+is one live Review First look at a real rich-text editor (nothing posted). Spike so far: the
 university sign-in works in the app-owned browser; the portal's sign-in cookies are session-only
 and must be kept by the app (done in the spike); Cengage's launch inside the portal's frame is
 still to be read (`apps/desktop/scripts/spike/transport-spike.cjs`).

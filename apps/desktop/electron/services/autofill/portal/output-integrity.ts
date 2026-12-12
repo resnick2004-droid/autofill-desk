@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs'
 import { extractTextFromBuffer } from './document-extractor'
+import { markupPlainText, parseMarkup } from '../format/markup'
 import type { DeliverableBlueprint } from './deliverable-engine'
 
 /**
@@ -129,11 +130,23 @@ function unitsForScript(bp: DeliverableBlueprint, label: string): ExpectedUnit[]
   return units
 }
 
+/** The unit as a rendered file shows it: markup read, link addresses and list numbers not text. */
+function visibleNorm(unitText: string, links: boolean): string {
+  const blocks = parseMarkup(unitText)
+  return blocks ? normalizeForIntegrity(markupPlainText(blocks, { numbers: false, links })) : normalizeForIntegrity(unitText)
+}
+
 /** Present in full → null; present only as a shortened prefix → 'cut'; absent → 'dropped'. */
 function locateUnit(unitText: string, fileNorm: string): 'cut' | 'dropped' | null {
-  const norm = normalizeForIntegrity(unitText)
-  if (norm.trim().length === 0) return null
-  if (fileNorm.includes(norm)) return null
+  const raw = normalizeForIntegrity(unitText)
+  if (raw.trim().length === 0) return null
+  if (fileNorm.includes(raw)) return null
+  // A rendered file shows the writer's markup as formatting: a link's address and a list item's
+  // number are no longer words of the text. Compare what the reader sees (format/markup.ts).
+  const norm = visibleNorm(unitText, false)
+  if (norm.trim().length === 0 || fileNorm.includes(norm)) return null
+  // Where a link cannot be live (a slide) its address follows its text
+  if (fileNorm.includes(visibleNorm(unitText, true))) return null
   const words = norm.trim().split(' ')
   if (words.length >= 4) {
     // A word-aligned prefix of at least a third of the text means it was shortened, not lost

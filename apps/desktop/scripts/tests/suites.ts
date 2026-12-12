@@ -34,6 +34,7 @@ import { suite as courseFirstSuite } from './course-first.test'
 import { suite as documentReaderSuite } from './document-reader.test'
 import { suite as textRecognitionSuite } from './text-recognition.test'
 import { suite as groundingChecksSuite } from './grounding-checks.test'
+import { suite as markupSuite } from './markup.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -77,4 +78,5 @@ export const SUITES: TestSuite[] = [
   documentReaderSuite,
   textRecognitionSuite,
   groundingChecksSuite,
+  markupSuite,
 ]

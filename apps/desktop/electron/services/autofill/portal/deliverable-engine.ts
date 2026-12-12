@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { parseInlineMarkup, parseMarkup, runsPlainText } from '../format/markup'
+import { docxBlocksXml, docxLinkRelsXml, docxNumberingXml, docxRunsXml, newDocxContext, pptxNotesParasXml, pptxRunsXml, type DocxBodyStyle } from '../format/markup-office'
 import { homedir } from 'os'
 import { join } from 'path'
 import { deflateRawSync } from 'zlib'
@@ -607,16 +609,18 @@ function buildPlainParaXml(
   const spcAft = opts.spcAft ? `<a:spcAft><a:spcPts val="${opts.spcAft}"/></a:spcAft>` : ''
   const lnSpc = opts.linePct ? `<a:lnSpc><a:spcPct val="${opts.linePct}"/></a:lnSpc>` : ''
   const pPr = algnAttr || spcBef || spcAft || lnSpc ? `<a:pPr${algnAttr}>${lnSpc}${spcBef}${spcAft}</a:pPr>` : ''
-  const bAttr = opts.bold ? ' b="1"' : ''
-  const iAttr = opts.italic ? ' i="1"' : ''
-  return (
-    `<a:p>${pPr}` +
-    `<a:r><a:rPr lang="en-US" sz="${opts.sz}"${bAttr}${iAttr}>` +
-    `<a:solidFill><a:srgbClr val="${opts.colorHex}"/></a:solidFill>` +
-    `<a:latin typeface="${font}"/>` +
-    `</a:rPr><a:t>${xmlEsc(text)}</a:t></a:r></a:p>`
-  )
+  // The writer's inline markup becomes run formatting on top of the paragraph's own style
+  const runs = pptxRunsXml(parseInlineMarkup(text), { sz: opts.sz, colorHex: opts.colorHex, font, bold: opts.bold, italic: opts.italic })
+  return `<a:p>${pPr}${runs}</a:p>`
 }
+
+/** The visible text of one line of the writer's text (inline markup read, not shown). */
+function visibleText(text: string): string {
+  return runsPlainText(parseInlineMarkup(String(text || '')), { links: true })
+}
+
+/** A list marker the writer put before a bullet ("- ", "* ", "• "); never the first sign of "**bold**". */
+const LEADING_BULLET_MARK = /^(?:[•▪▸]\s*|[-–—*]\s+)/
 
 function buildBulletListXml(
   items: string[],
@@ -630,7 +634,7 @@ function buildBulletListXml(
   }
 ): string {
   const marker = opts.marker ?? '▸  '
-  const clean = items.map((b) => String(b || '').replace(/^[•▪▸\-–—*]\s*/, '').trim()).filter(Boolean)
+  const clean = items.map((b) => String(b || '').replace(LEADING_BULLET_MARK, '').trim()).filter(Boolean)
   if (clean.length === 0) {
     return buildPlainParaXml('', { sz: opts.sz, colorHex: opts.colorHex })
   }
@@ -641,7 +645,7 @@ function buildBulletListXml(
       return (
         `<a:p><a:pPr marL="240000" indent="-190000">${lnSpc}${spcBef ? `<a:spcBef><a:spcPts val="${spcBef}"/></a:spcBef>` : ''}</a:pPr>` +
         `<a:r><a:rPr lang="en-US" sz="${opts.sz}" b="1"><a:solidFill><a:srgbClr val="${opts.markerHex}"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>${xmlEsc(marker)}</a:t></a:r>` +
-        `<a:r><a:rPr lang="en-US" sz="${opts.sz}"><a:solidFill><a:srgbClr val="${opts.colorHex}"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>${xmlEsc(item)}</a:t></a:r>` +
+        pptxRunsXml(parseInlineMarkup(item), { sz: opts.sz, colorHex: opts.colorHex, font: 'Calibri' }) +
         `</a:p>`
       )
     })
@@ -741,10 +745,12 @@ export function fitTextToBox(
   opts: TextFitOptions = {}
 ): { text: string; sz: number; cut: boolean } {
   const clean = String(text || '').replace(/\s+/g, ' ').trim()
-  const sz = fitFontSizeToBox([clean], boxCx, boxCy, baseSz, minSz, opts)
+  // Measured as the reader sees it; markup is kept when the text fits and dropped when it must be cut
+  const visible = visibleText(clean)
+  const sz = fitFontSizeToBox([visible], boxCx, boxCy, baseSz, minSz, opts)
   const boxH = boxCy / EMU_PER_PT
-  if (estimateTextHeightPt([clean], boxCx, sz, opts) <= boxH) return { text: clean, sz, cut: false }
-  const words = clean.split(' ')
+  if (estimateTextHeightPt([visible], boxCx, sz, opts) <= boxH) return { text: clean, sz, cut: false }
+  const words = visible.split(' ')
   let lo = 1
   let hi = words.length - 1
   let best = 1
@@ -763,15 +769,16 @@ export function fitTextToBox(
 /** Shortens a single-line label (file names, footers) at a word boundary, never mid-word. */
 export function shortenAtWordBoundary(text: string, maxChars: number): string {
   const clean = String(text || '').replace(/\s+/g, ' ').trim()
-  if (clean.length <= maxChars) return clean
-  const cut = clean.slice(0, maxChars - 1)
+  const visible = visibleText(clean)
+  if (visible.length <= maxChars) return clean
+  const cut = visible.slice(0, maxChars - 1)
   const lastSpace = cut.lastIndexOf(' ')
   return `${(lastSpace > maxChars * 0.5 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:(–—-]+$/, '')}…`
 }
 
 /** Bullet-list font size: the usual density-based size, reduced further if the list would overflow its box. */
 function fitBulletFontSize(items: string[], boxCx: number, boxCy: number, compact: boolean, spcBef: number): number {
-  const clean = items.map((b) => String(b || '').trim()).filter(Boolean)
+  const clean = items.map((b) => visibleText(String(b || '').trim())).filter(Boolean)
   const preferred = pickBulletFontSize(clean, compact)
   return fitFontSizeToBox(clean.map((b) => `▸  ${b}`), boxCx, boxCy, preferred, 1000, {
     linePct: 122000,
@@ -1226,15 +1233,19 @@ function buildNotesSlideXml(notesText: string): string {
     .split(/\n+/)
     .map((p) => p.trim())
     .filter(Boolean)
+  // The writer's markup as paragraphs and runs; text that cannot be carried faithfully goes in as it is
+  const blocks = parseMarkup(notesText)
   const parasXml =
-    paragraphs.length > 0
-      ? paragraphs
-          .map(
-            (p) =>
-              `<a:p><a:r><a:rPr lang="en-US" sz="1200"/><a:t>${xmlEsc(p)}</a:t></a:r></a:p>`
-          )
-          .join('')
-      : `<a:p><a:endParaRPr lang="en-US"/></a:p>`
+    blocks && blocks.length > 0
+      ? pptxNotesParasXml(blocks, { sz: 1200 })
+      : paragraphs.length > 0
+        ? paragraphs
+            .map(
+              (p) =>
+                `<a:p><a:r><a:rPr lang="en-US" sz="1200"/><a:t>${xmlEsc(p)}</a:t></a:r></a:p>`
+            )
+            .join('')
+        : `<a:p><a:endParaRPr lang="en-US"/></a:p>`
 
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -1991,6 +2002,13 @@ function buildDocxStylesXml(): string {
     `<w:pPr><w:keepNext/><w:spacing w:before="320" w:after="120" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
     `<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>` +
     `</w:style>` +
+    `<w:style w:type="paragraph" w:styleId="Heading2">` +
+    `<w:name w:val="heading 2"/>` +
+    `<w:basedOn w:val="Normal"/>` +
+    `<w:next w:val="Normal"/>` +
+    `<w:pPr><w:keepNext/><w:spacing w:before="200" w:after="100" w:line="276" w:lineRule="auto"/></w:pPr>` +
+    `<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>` +
+    `</w:style>` +
     `<w:style w:type="paragraph" w:styleId="Reference">` +
     `<w:name w:val="Reference"/>` +
     `<w:basedOn w:val="Normal"/>` +
@@ -2008,16 +2026,22 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
     year: 'numeric'
   })
   const subtitleLine = [bp.subtitle?.trim(), dateLabel].filter(Boolean).join('  ·  ')
+  const ctx = newDocxContext()
+  const bodyStyle: DocxBodyStyle = {
+    body: { font: 'Georgia', colorHex: '1E293B', sz: 22 },
+    heading: { font: 'Calibri', colorHex: '0F172A', sz: 24, bold: true },
+    spacing: `<w:spacing w:before="0" w:after="160" w:line="320" w:lineRule="auto"/>`
+  }
 
   const paras: string[] = [
     // Title header block with navy bottom rule
     `<w:p>` +
       `<w:pPr><w:pStyle w:val="Title"/><w:spacing w:before="0" w:after="60" w:line="264" w:lineRule="auto"/></w:pPr>` +
-      `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t>${xmlEsc(bp.title)}</w:t></w:r>` +
+      `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t>${xmlEsc(visibleText(bp.title))}</w:t></w:r>` +
       `</w:p>`,
     `<w:p>` +
       `<w:pPr><w:pStyle w:val="Subtitle"/><w:spacing w:before="0" w:after="280" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="10" w:color="1E293B"/></w:pBdr></w:pPr>` +
-      `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:i/><w:color w:val="475569"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>${xmlEsc(subtitleLine)}</w:t></w:r>` +
+      `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:i/><w:color w:val="475569"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>${xmlEsc(visibleText(subtitleLine))}</w:t></w:r>` +
       `</w:p>`
   ]
 
@@ -2044,13 +2068,31 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
     paras.push(
       `<w:p>` +
         `<w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/><w:spacing w:before="320" w:after="120" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
-        `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t>${xmlEsc(sec.heading)}</w:t></w:r>` +
+        `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t>${xmlEsc(visibleText(sec.heading))}</w:t></w:r>` +
         `</w:p>`
     )
     for (const rawP of sec.paragraphs) {
       const text = String(rawP || '').trim()
       if (!text) continue
-      const isBullet = /^[•▪▸\-]\s+/.test(text)
+      // The app's own bullet sign (talking points): one hanging paragraph, inline markup as runs
+      const ownBullet = /^[•▪▸]\s+/.exec(text)
+      if (ownBullet) {
+        paras.push(
+          `<w:p>` +
+            `<w:pPr><w:pStyle w:val="Normal"/>${bodyStyle.spacing}<w:ind w:left="480" w:hanging="240"/></w:pPr>` +
+            docxRunsXml([{ text: '•  ' }, ...parseInlineMarkup(text.slice(ownBullet[0].length))], ctx, bodyStyle.body) +
+            `</w:p>`
+        )
+        continue
+      }
+      // The writer's markup as Word paragraphs, lists, tables and runs
+      const blocks = parseMarkup(text)
+      if (blocks && blocks.length > 0) {
+        paras.push(docxBlocksXml(blocks, ctx, bodyStyle))
+        continue
+      }
+      // Text that cannot be carried faithfully goes in as it is
+      const isBullet = /^-\s+/.test(text)
       const indXml = isBullet ? `<w:ind w:left="480" w:hanging="240"/>` : ''
       paras.push(
         `<w:p>` +
@@ -2074,7 +2116,7 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
       paras.push(
         `<w:p>` +
           `<w:pPr><w:pStyle w:val="Reference"/><w:spacing w:before="0" w:after="120" w:line="300" w:lineRule="auto"/><w:ind w:left="720" w:hanging="720"/></w:pPr>` +
-          `<w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/><w:color w:val="1E293B"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr><w:t xml:space="preserve">${xmlEsc(cite)}</w:t></w:r>` +
+          docxRunsXml(parseInlineMarkup(cite), ctx, { font: 'Georgia', colorHex: '1E293B', sz: 21 }) +
           `</w:p>`
       )
     }
@@ -2096,6 +2138,7 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
         `<Default Extension="xml" ContentType="application/xml"/>` +
         `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
         `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
+        (ctx.usesLists ? `<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>` : '') +
         `</Types>`
     },
     {
@@ -2112,17 +2155,20 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
         `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+        (ctx.usesLists ? `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>` : '') +
+        docxLinkRelsXml(ctx) +
         `</Relationships>`
     },
     {
       name: 'word/styles.xml',
       content: buildDocxStylesXml()
     },
+    ...(ctx.usesLists ? [{ name: 'word/numbering.xml', content: docxNumberingXml(ctx) }] : []),
     {
       name: 'word/document.xml',
       content:
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
         `<w:body>${paras.filter(Boolean).join('')}${sectPr}</w:body></w:document>`
     }
   ])

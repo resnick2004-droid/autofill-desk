@@ -355,6 +355,30 @@ to a sent source was removed. The rule now counts every word written there, and 
 nothing in the title's place ("ECON 210 Syllabus. (2026).") is matched on those words against the
 source's listed name (three or more, 80% as a phrase). Messy mode is unchanged (3/24).
 
+### Markup rendered per target (2026-12-11)
+
+The one root cause of the messy run is fixed as one capability. The writer's text is read once
+(markdown-it; math, money and asterisks inside words kept literal; raw HTML is text) into blocks and
+runs, and each target renders them: a rich-text box gets its own elements built node by node, a
+Word file gets paragraphs, real lists, links, tables and bold/italic runs, a slide gets runs (a
+link's address follows its text), speaker notes get paragraphs. A plain box, `.md` and `.txt` take
+the text as written. If the structure does not hold every letter and digit of the source, the text
+is written unchanged.
+
+Whole set, 24 cases:
+
+| Stand-in answers | Delivery before | Delivery after |
+|---|---|---|
+| Plain | 23/24 | 23/24 |
+| Messy (markdown, lists, curly quotes, LaTeX, a link) | 3/24 | 23/24 |
+
+Format checks after, messy run: 231 landings of formatted parts (Word 120, slides 64, `.md` 36,
+rich-text boxes 8, `.txt` 3) — probes missing 0, structure lost 0, markup leak 0, characters
+altered 0. LaTeX is literal in all of them (recorded, not a fault). The one case still failing
+delivery is the checkbox homework, unrelated. Context scores did not move (5/24, recall 81%).
+Synthetic set 7/7 in both modes. Evidence level: unit + whole eval set on saved real pages; not yet
+seen in a live editor (editors that keep their own document model may re-read the box differently).
+
 Still open in the rule: a book chapter cited by the book's title reads as a title mismatch (the
 write stage fails and the reference is kept off); a reference the student names in Refine is not
 verified. Neither appears in the eval set yet — each needs a case before the rule is changed.
