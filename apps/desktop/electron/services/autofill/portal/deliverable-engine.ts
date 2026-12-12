@@ -5,6 +5,7 @@ import { deflateRawSync } from 'zlib'
 import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
 import { Type, type Schema } from '@google/genai'
 import type {
+  DeliverableReferenceCounts,
   PortalDeliverableKind,
   PortalDeliverableSummary,
   PortalWorkLane,
@@ -97,6 +98,20 @@ export interface DeliverableBlueprint {
   sections: DeliverableSectionSpec[]
   citations: string[]
   humanStepsRemaining: string[]
+  /**
+   * What the reference check kept off the References (applyReferenceCheck), carried across
+   * re-checks (Refine, coverage repair) so a reference flagged once stays counted and listed.
+   */
+  referenceCheck?: ReferenceCheckRecord
+}
+
+export interface ReferenceCheckRecord {
+  /** References left in the References section after the check (all match a sent source). */
+  verified: number
+  /** Author matches a sent source, title does not; `source` is the title of that source. */
+  titleMismatch: Array<{ citation: string; source: string }>
+  /** Match no source that was sent to the writer. */
+  noSentSource: string[]
 }
 
 const COMMENT_FIELD_RE =
@@ -2271,12 +2286,21 @@ export function writeDeliverableFiles(
     // Diagnostic only — never block delivering the files.
   }
 
+  const references = referenceCounts(bp)
   return {
     kind: bp.kind,
     folderPath,
     files,
-    humanSteps
+    humanSteps,
+    ...(references ? { references } : {})
   }
+}
+
+/** The reference check's counts for a blueprint that went through it (undefined otherwise). */
+export function referenceCounts(bp: Pick<DeliverableBlueprint, 'referenceCheck'>): DeliverableReferenceCounts | undefined {
+  const r = bp.referenceCheck
+  if (!r) return undefined
+  return { verified: r.verified, titleMismatch: r.titleMismatch.length, noSentSource: r.noSentSource.length }
 }
 
 const DELIVERABLE_BLUEPRINT_FILE = '.blueprint.json'
@@ -2619,7 +2643,7 @@ export function cleanAndDedupeCitations(
   return out
 }
 
-// ── Reference check: every cited work must trace to material the app actually read ──────────
+// ── Reference check: every reference must match a source that was sent to the writer ────────
 
 const REFERENCE_NAME_STOPWORDS = new Set([
   ...CITATION_TITLE_STOPWORDS,
@@ -2646,114 +2670,359 @@ function citationAuthorTokens(cite: string): string[] {
 }
 
 /**
- * True when the citation's title appears as a PHRASE in the evidence (most of its words within a
- * span barely longer than the title itself) with an author name close by: a reading's own
- * reference line, a syllabus reading list, a video's title + channel, the assignment page.
- * Scattered generic words ("women", "workers", "India" somewhere in the notes) never add up to a
- * citation, so a real course author attached to an invented title is still caught.
+ * A source that was SENT to the writer, known by its own identity (applyReferenceCheck):
+ *  - `title`: its title as the course lists it, or the retrieved research record's title;
+ *  - `head`: the start of its own text (SOURCE_HEAD_CHARS), where a paper, chapter, slide deck or
+ *    article prints its own title and authors. Only material documents have one (readings, slides,
+ *    transcripts, the student's own files). An instruction-type source (instructions, rubric,
+ *    syllabus) or a post board is known by its title alone: the works named in its body (a
+ *    syllabus's reading list, a post mentioning a book) are other works, not that source;
+ *  - `authors` / `year` / `doi`: what a retrieved research record carries (its "Cite as" line).
  */
-function citationAppearsInEvidence(cite: string, evidenceTokens: string[]): boolean {
-  const authors = citationAuthorTokens(cite)
-  let title = [...citationTitleTokens(cite)].filter((w) => !/^(?:19|20)\d{2}$/.test(w))
-  if (title.length < 2) {
-    const authorSet = new Set(authors)
-    title = [...new Set(referenceTokens(cite).filter((w) => w.length >= 3 && !authorSet.has(w) && !REFERENCE_NAME_STOPWORDS.has(w) && !/^\d+$/.test(w)))]
-  }
-  if (title.length === 0) return false
-  const titleSet = new Set(title)
-  const needTitle = authors.length === 0 ? Math.max(Math.min(2, title.length), Math.ceil(title.length * 0.85)) : Math.max(Math.min(2, title.length), Math.ceil(title.length * 0.6))
-  const maxSpan = title.length + 3
-  const AUTHOR_RADIUS = 40
-  const needAuthors = Math.max(1, Math.ceil(authors.length * 0.5))
+export interface SentSource {
+  title: string
+  kind: string
+  origin: 'course' | 'research'
+  head?: string
+  authors?: string
+  year?: string
+  doi?: string
+}
 
+/** Source kinds whose own text opens with the work's title and authors. */
+const HEAD_IDENTITY_KINDS = new Set(['reading', 'slides', 'transcript', 'lecture', 'local-file'])
+
+/**
+ * How much of a material source's own text counts as its head: 800 characters, about 120–140
+ * words. A paper's or chapter's first page prints a journal or running-head line, the title, a
+ * subtitle and the authors with their affiliations within roughly its first 100 words; a slide
+ * deck's title slide and a web article's headline and byline are shorter. Past that window is the
+ * work's body, where it names OTHER works (its literature review, its bibliography at the end),
+ * and those must not stand for the source itself.
+ */
+export const SOURCE_HEAD_CHARS = 800
+
+const SOURCE_HEAD_LINE_RE = /^\[Source \d+ \| ([^\]]+)\] (.*)$/
+const RESEARCH_HEAD_LINE_RE = /^\[W\d+\] (.+)$/
+const DOI_RE = /\b10\.\d{4,9}\/[^\s"<>]+/i
+const YEAR_PAREN_RE = /\((?:19|20)\d{2}[a-z]?[^)]*\)|\(n\.d\.\)/i
+
+function doiOf(text: string): string | undefined {
+  const m = DOI_RE.exec(text || '')
+  return m ? m[0].replace(/[.,;:)\]]+$/, '').toLowerCase() : undefined
+}
+
+function sourceHead(bodyLines: string[]): string {
+  return bodyLines
+    .filter((l) => !/^\[\[page \d+\]\]$/.test(l.trim()))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, SOURCE_HEAD_CHARS)
+}
+
+function titleKey(t: string): string {
+  return referenceTokens(t).join(' ')
+}
+
+/**
+ * The sources a writer was sent, read back from the material block it was given: course sources
+ * by their `[Source N | kind] Title` head lines (course-first package and the click-navigation
+ * lookup use the same shape) and retrieved research records by their `[W1] Title — Publisher,
+ * Year` + `Cite as:` lines (portal/outside-research.ts buildResearchBlock). Sources listed in
+ * `listed` (the manifest) but not found in the block are added by title only. Pure.
+ */
+export function sentSourcesFromBlock(block: string, listed: Array<{ title: string; sourceKind: string }> = []): SentSource[] {
+  const out: SentSource[] = []
+  let course: { title: string; kind: string; body: string[] } | null = null
+  let record: SentSource | null = null
+  const closeCourse = (c: { title: string; kind: string; body: string[] } | null): void => {
+    if (!c) return
+    out.push({ title: c.title, kind: c.kind, origin: 'course', ...(HEAD_IDENTITY_KINDS.has(c.kind) ? { head: sourceHead(c.body) } : {}) })
+  }
+  for (const raw of (block || '').split('\n')) {
+    const line = raw.trimEnd()
+    const s = SOURCE_HEAD_LINE_RE.exec(line)
+    if (s) {
+      closeCourse(course)
+      record = null
+      course = { kind: s[1].trim().toLowerCase(), title: s[2].trim(), body: [] }
+      continue
+    }
+    const w = course ? null : RESEARCH_HEAD_LINE_RE.exec(line)
+    if (w) {
+      // "[W1] Title — Publisher, Year": the title is what comes before the last " — "
+      const at = w[1].lastIndexOf(' — ')
+      const tail = at > 0 ? w[1].slice(at + 3) : ''
+      const year = /,\s*((?:19|20)\d{2}|n\.d\.)\s*$/.exec(tail)
+      record = {
+        title: (at > 0 ? w[1].slice(0, at) : w[1]).trim(),
+        kind: 'research',
+        origin: 'research',
+        authors: (year ? tail.slice(0, year.index) : tail).trim(),
+        ...(year ? { year: year[1] } : {})
+      }
+      out.push(record)
+      continue
+    }
+    if (/^<\/?course_materials\b/i.test(line.trim())) {
+      closeCourse(course)
+      course = null
+      record = null
+      continue
+    }
+    if (record && /^Cite as:\s*/i.test(line)) {
+      const citation = line.replace(/^Cite as:\s*/i, '')
+      const at = citation.search(YEAR_PAREN_RE)
+      if (at > 0) record.authors = `${record.authors || ''} ${citation.slice(0, at)}`.trim()
+      const doi = doiOf(citation)
+      if (doi) record.doi = doi
+      continue
+    }
+    if (course) course.body.push(line)
+  }
+  closeCourse(course)
+  const seen = new Set(out.map((x) => titleKey(x.title)))
+  for (const l of listed) {
+    const key = titleKey(l.title || '')
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push({ title: l.title, kind: (l.sourceKind || '').toLowerCase(), origin: l.sourceKind === 'web-article' ? 'research' : 'course' })
+  }
+  return out
+}
+
+/** Significant words of a reference's title (APA "Author (Year). Title.", MLA quoted, "Author. Title."). */
+function referenceTitleWords(cite: string, authors: string[]): string[] {
+  let segment = ''
+  const apa = cite.match(/\((?:19|20)\d{2}[a-z]?\)\.?\s*(.+)/)
+  if (apa) {
+    segment = apa[1].split(/\.\s|\s\[/)[0]
+  } else {
+    const quoted = cite.match(/[“"‘]([^“”"’]{4,})[”"’]|\s'([^']{4,})'/)
+    segment = quoted ? quoted[1] || quoted[2] || '' : cite.split(/\.\s/).slice(1, 2).join(' ')
+  }
+  const significant = (w: string): boolean => w.length >= 3 && !CITATION_TITLE_STOPWORDS.has(w) && !/^(?:19|20)\d{2}$/.test(w)
+  let words = [...new Set(referenceTokens(segment).filter(significant))]
+  if (words.length < 2) {
+    const authorSet = new Set(authors)
+    words = [...new Set(referenceTokens(cite).filter((w) => significant(w) && !authorSet.has(w) && !REFERENCE_NAME_STOPWORDS.has(w) && !/^\d+$/.test(w)))]
+  }
+  return words
+}
+
+/** Most distinct `words` found inside any run of `span` consecutive `tokens` (a title is printed as a phrase). */
+function phraseHits(words: string[], tokens: string[], span: number): number {
+  const want = new Set(words)
   const hits: Array<{ idx: number; word: string }> = []
-  evidenceTokens.forEach((w, idx) => {
-    if (titleSet.has(w)) hits.push({ idx, word: w })
+  tokens.forEach((w, idx) => {
+    if (want.has(w)) hits.push({ idx, word: w })
   })
-  // Sliding window over title-word hits: smallest spans that contain enough distinct title words
   const counts = new Map<string, number>()
+  let best = 0
   let left = 0
   for (let right = 0; right < hits.length; right++) {
     counts.set(hits[right].word, (counts.get(hits[right].word) || 0) + 1)
-    while (hits[right].idx - hits[left].idx + 1 > maxSpan) {
-      const w = hits[left].word
-      const c = (counts.get(w) || 0) - 1
-      if (c <= 0) counts.delete(w)
-      else counts.set(w, c)
+    while (hits[right].idx - hits[left].idx + 1 > span) {
+      const c = (counts.get(hits[left].word) || 0) - 1
+      if (c <= 0) counts.delete(hits[left].word)
+      else counts.set(hits[left].word, c)
       left++
     }
-    if (counts.size < needTitle) continue
-    if (authors.length === 0) return true
-    const near = new Set(
-      evidenceTokens.slice(Math.max(0, hits[left].idx - AUTHOR_RADIUS), hits[right].idx + AUTHOR_RADIUS + 1)
-    )
-    if (authors.filter((w) => near.has(w)).length >= needAuthors) return true
+    best = Math.max(best, counts.size)
   }
-  return false
+  return best
 }
 
-/** Citing a course document by its own title (e.g. the syllabus file) also counts as traced. */
-function citationNamesCourseSource(cite: string, sourceTitles: string[]): boolean {
-  const citeTokens = new Set(referenceTokens(cite))
-  return sourceTitles.some((t) => {
-    const tokens = [...new Set(referenceTokens(t).filter((w) => !SOURCE_TITLE_NOISE.has(w) && !/^(?:19|20)\d{2}$/.test(w) && !REFERENCE_NAME_STOPWORDS.has(w)))]
-    if (tokens.length < 3) return false
-    return tokens.filter((w) => citeTokens.has(w)).length / tokens.length >= 0.85
+export type ReferenceOutcome = 'verified' | 'title-mismatch' | 'no-sent-source'
+
+export interface ReferenceVerdict {
+  citation: string
+  outcome: ReferenceOutcome
+  /** The sent source it matched (verified) or seems to cite (title-mismatch). */
+  source?: string
+}
+
+/** Share of a reference's title words that must be a sent source's own when its author is too. */
+export const REFERENCE_TITLE_SHARE_WITH_AUTHOR = 0.6
+/** Share needed when the reference names no author: the title alone carries the identity. */
+export const REFERENCE_TITLE_SHARE_NO_AUTHOR = 0.8
+/** Share of a source's own listed title a reference must carry to cite that course document by name. */
+export const REFERENCE_OWN_TITLE_SHARE = 0.85
+
+/**
+ * One reference against one sent source. The rule, in order:
+ *  1. DOI: the reference carries the DOI of a retrieved record → verified.
+ *  2. The source's own listed title: it has 3+ distinctive words and 85%+ of them are in the
+ *     reference, and none of the reference's author words is in that title → verified (a course
+ *     document cited by its own name: "Course Syllabus, HIST 210"; a record cited by its exact
+ *     title). When the listing itself carries the reference's author ("Title – Author"), rule 3
+ *     decides instead, so a partial title plus the author's name cannot pass on the listing alone —
+ *     unless the reference has no author and puts the title in the author's place.
+ *  3. The reference's author occurs in the source's identity (its title, its head, the record's
+ *     authors/publisher): at least half of its author words, and at least one (the surnames of the
+ *     persons, the words of an organisation's name; initials and "et al." are not author words)
+ *     AND at least max(min(2, n), ⌈60% of n⌉) of the reference's n
+ *     significant title words occur as a phrase — within n + 3 consecutive words — in the source's
+ *     title or in its head → verified.
+ *  4. The reference names no author, has 2+ title words, and at least max(2, ⌈80% of n⌉) of them
+ *     occur as such a phrase in the source's title or head → verified.
+ * Otherwise, when rule 3's author condition held but its title condition did not, the outcome is
+ * `title-mismatch` (the title does not match the source it seems to cite); else no match.
+ */
+function matchReference(
+  ref: { authors: string[]; title: string[]; doi?: string; tokens: Set<string> },
+  src: SentSource
+): ReferenceOutcome | null {
+  if (ref.doi && src.doi && ref.doi === src.doi) return 'verified'
+  const titleTokens = referenceTokens(src.title)
+  const headTokens = src.head && HEAD_IDENTITY_KINDS.has(src.kind) ? referenceTokens(src.head) : []
+  const recordTokens = src.authors ? referenceTokens(src.authors) : []
+  const identity = new Set([...titleTokens, ...headTokens, ...recordTokens])
+  const ownTitle = [
+    ...new Set(titleTokens.filter((w) => w.length >= 2 && !SOURCE_TITLE_NOISE.has(w) && !/^(?:19|20)\d{2}$/.test(w) && !REFERENCE_NAME_STOPWORDS.has(w)))
+  ]
+  const ownShare = (words: Set<string>): number => ownTitle.filter((w) => words.has(w)).length / ownTitle.length
+  const authorInListing = ref.authors.some((a) => ownTitle.includes(a))
+  // A reference with no author puts the title where the author goes ("Title. (2023). Publisher.")
+  const titleInAuthorSlot = ownTitle.length > 0 && ownShare(new Set(ref.authors)) >= REFERENCE_OWN_TITLE_SHARE
+  if (ownTitle.length >= 3 && (!authorInListing || titleInAuthorSlot) && ownShare(ref.tokens) >= REFERENCE_OWN_TITLE_SHARE) {
+    return 'verified'
+  }
+  const n = ref.title.length
+  // A person is one surname; an organisation as author is several words ("Self-Employed Women's
+  // Association"), half of which must be there so one common word ("women") is not an author match
+  const authorHit = ref.authors.length > 0 && ref.authors.filter((a) => identity.has(a)).length >= Math.max(1, Math.ceil(ref.authors.length * 0.5))
+  if (n > 0) {
+    const span = n + 3
+    const hits = Math.max(phraseHits(ref.title, titleTokens, span), phraseHits(ref.title, headTokens, span))
+    if (authorHit && hits >= Math.max(Math.min(2, n), Math.ceil(n * REFERENCE_TITLE_SHARE_WITH_AUTHOR))) return 'verified'
+    if (ref.authors.length === 0 && n >= 2 && hits >= Math.max(2, Math.ceil(n * REFERENCE_TITLE_SHARE_NO_AUTHOR))) return 'verified'
+  }
+  // No title apart from the author's place: nothing to call a mismatch
+  return authorHit && n > 0 ? 'title-mismatch' : null
+}
+
+/**
+ * Each reference's outcome against the sources that were actually sent to the writer (pure):
+ * `verified` when it matches one (matchReference), `title-mismatch` when its author matches a sent
+ * source but its title does not, `no-sent-source` otherwise. A name or title found only inside a
+ * source's body never counts.
+ */
+export function checkReferences(citations: string[], sources: SentSource[]): ReferenceVerdict[] {
+  return citations.map((citation) => {
+    const authors = citationAuthorTokens(citation)
+    const ref = { authors, title: referenceTitleWords(citation, authors), doi: doiOf(citation), tokens: new Set(referenceTokens(citation)) }
+    let mismatch: string | undefined
+    for (const src of sources) {
+      const outcome = matchReference(ref, src)
+      if (outcome === 'verified') return { citation, outcome, source: src.title }
+      if (outcome === 'title-mismatch' && mismatch === undefined) mismatch = src.title
+    }
+    return mismatch !== undefined ? { citation, outcome: 'title-mismatch', source: mismatch } : { citation, outcome: 'no-sent-source' }
   })
 }
 
+/** What the writer was sent, for the reference check. */
+export interface ReferenceEvidence {
+  /** Instructions and other text; used only to tell whether references are required. */
+  texts: string[]
+  /** Titles of the course sources the writer was given (the manifest). */
+  sourceTitles: string[]
+  /** Course material the writer was given; cited when the work requires references but none remain */
+  courseSources?: Array<{ title: string; sourceKind: string }>
+  courseName?: string
+  /** The material block the writer was given (course sources and retrieved research records). */
+  courseContextBlock?: string
+  /** Sent sources given directly (tests); otherwise read from `courseContextBlock`. */
+  sentSources?: SentSource[]
+  /**
+   * References an earlier check already matched to a sent source (a Refine of a finished
+   * deliverable, where the material may not be given again): kept as verified, not judged anew.
+   */
+  alreadyVerified?: string[]
+}
+
+function sentSourcesOf(evidence: ReferenceEvidence): SentSource[] {
+  if (evidence.sentSources) return evidence.sentSources
+  return sentSourcesFromBlock(evidence.courseContextBlock || '', [
+    ...(evidence.courseSources || []),
+    ...(evidence.sourceTitles || []).map((title) => ({ title, sourceKind: '' }))
+  ])
+}
+
 /**
- * Splits citations into those traceable to material the app actually read (assignment page,
- * course documents, student-supplied context) and those it cannot confirm. Universal: works on
- * any citation style and any platform's material because it only compares words.
+ * Splits references into those that match a source sent to the writer and those that do not
+ * (`unverified` = title mismatches + no sent source, in input order). Universal: any citation
+ * style, any platform, because it compares a reference with each sent source's own identity.
  */
 export function verifyCitationsAgainstEvidence(
   citations: string[],
-  evidence: { texts: string[]; sourceTitles: string[] }
-): { verified: string[]; unverified: string[] } {
-  const evidenceTokens = referenceTokens([...evidence.sourceTitles, ...evidence.texts].join('\n'))
-  const verified: string[] = []
-  const unverified: string[] = []
-  for (const cite of citations) {
-    if (citationNamesCourseSource(cite, evidence.sourceTitles) || citationAppearsInEvidence(cite, evidenceTokens)) {
-      verified.push(cite)
-    } else {
-      unverified.push(cite)
-    }
+  evidence: ReferenceEvidence
+): {
+  verified: string[]
+  unverified: string[]
+  titleMismatch: Array<{ citation: string; source: string }>
+  noSentSource: string[]
+  verdicts: ReferenceVerdict[]
+} {
+  const kept = new Set(evidence.alreadyVerified || [])
+  const fresh = citations.filter((c) => !kept.has(c))
+  const judged = new Map(checkReferences(fresh, fresh.length > 0 ? sentSourcesOf(evidence) : []).map((v) => [v.citation, v]))
+  const verdicts = citations.map((c): ReferenceVerdict => judged.get(c) ?? { citation: c, outcome: 'verified' })
+  return {
+    verified: verdicts.filter((v) => v.outcome === 'verified').map((v) => v.citation),
+    unverified: verdicts.filter((v) => v.outcome !== 'verified').map((v) => v.citation),
+    titleMismatch: verdicts.filter((v) => v.outcome === 'title-mismatch').map((v) => ({ citation: v.citation, source: v.source || '' })),
+    noSentSource: verdicts.filter((v) => v.outcome === 'no-sent-source').map((v) => v.citation),
+    verdicts
   }
-  return { verified, unverified }
 }
 
 export const UNVERIFIED_SOURCES_STEP_PREFIX = 'Look up and confirm these outside sources before citing them'
+export const TITLE_MISMATCH_STEP_PREFIX = 'Fix these references before you use them'
+
+const quoteCitation = (c: string): string => `“${c.length > 160 ? `${c.slice(0, 157)}…` : c}”`
 
 /**
- * Applies the reference check to a finished blueprint: only traced works stay in the References
- * slide/section; the rest move to the student's review steps so nothing unconfirmed is submitted
- * as if it were real.
+ * Applies the reference check to a finished blueprint: only references that match a sent source
+ * stay in the References slide/section; the rest move to the student's review steps (one step for
+ * references that match no sent source, one for references whose title is not the one the course
+ * gives for that author), so nothing unconfirmed is submitted as if it were real. What was moved
+ * is kept on the blueprint (`referenceCheck`) so a later re-check (Refine, coverage repair) still
+ * lists and counts it.
  */
-export function applyReferenceCheck(
-  blueprint: DeliverableBlueprint,
-  evidence: {
-    texts: string[]
-    sourceTitles: string[]
-    /** Course material the writer was given; cited when the work requires references but none remain */
-    courseSources?: Array<{ title: string; sourceKind: string }>
-    courseName?: string
-  }
-): DeliverableBlueprint {
+export function applyReferenceCheck(blueprint: DeliverableBlueprint, evidence: ReferenceEvidence): DeliverableBlueprint {
   let checked = blueprint
+  const prior = blueprint.referenceCheck
+  const titleMismatch = [...(prior?.titleMismatch ?? [])]
+  const noSentSource = [...(prior?.noSentSource ?? [])]
   if (blueprint.citations.length > 0) {
-    const { verified, unverified } = verifyCitationsAgainstEvidence(blueprint.citations, evidence)
-    if (unverified.length > 0) {
-      const steps = blueprint.humanStepsRemaining.filter((s) => !s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX))
-      const step = `${UNVERIFIED_SOURCES_STEP_PREFIX} — they weren't in your course materials, so they were left off the References: ${unverified.map((c) => `“${c.length > 160 ? `${c.slice(0, 157)}…` : c}”`).join('; ')}`
-      checked = { ...blueprint, citations: verified, humanStepsRemaining: [step, ...steps] }
-    }
+    const r = verifyCitationsAgainstEvidence(blueprint.citations, evidence)
+    for (const m of r.titleMismatch) if (!titleMismatch.some((x) => x.citation === m.citation)) titleMismatch.push(m)
+    for (const c of r.noSentSource) if (!noSentSource.includes(c)) noSentSource.push(c)
+    checked = { ...blueprint, citations: r.verified }
   }
-  if (checked.citations.length > 0 || !evidence.courseSources?.length) return checked
-  if (!referencesRequired(evidence.texts.join('\n'))) return checked
-  const fromCourse = courseMaterialCitations(checked, evidence.courseSources, evidence.courseName || '')
-  return fromCourse.length > 0 ? { ...checked, citations: fromCourse } : checked
+  if (titleMismatch.length > 0 || noSentSource.length > 0) {
+    const steps = checked.humanStepsRemaining.filter((s) => !s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX) && !s.startsWith(TITLE_MISMATCH_STEP_PREFIX))
+    const added: string[] = []
+    if (noSentSource.length > 0) {
+      added.push(`${UNVERIFIED_SOURCES_STEP_PREFIX} — they weren't in your course materials, so they were left off the References: ${noSentSource.map(quoteCitation).join('; ')}`)
+    }
+    if (titleMismatch.length > 0) {
+      added.push(
+        `${TITLE_MISMATCH_STEP_PREFIX} — the author is in your course materials but the title is not the one given there, so they were left off the References: ${titleMismatch
+          .map((m) => `${quoteCitation(m.citation)}${m.source ? ` (your course has “${m.source.length > 100 ? `${m.source.slice(0, 97)}…` : m.source}”)` : ''}`)
+          .join('; ')}`
+      )
+    }
+    checked = { ...checked, humanStepsRemaining: [...added, ...steps] }
+  }
+  if (checked.citations.length === 0 && evidence.courseSources?.length && referencesRequired(evidence.texts.join('\n'))) {
+    const fromCourse = courseMaterialCitations(checked, evidence.courseSources, evidence.courseName || '')
+    if (fromCourse.length > 0) checked = { ...checked, citations: fromCourse }
+  }
+  return { ...checked, referenceCheck: { verified: checked.citations.length, titleMismatch, noSentSource } }
 }
 
 /** The instructions ask for a reference list / citations (any common wording). Pure. */
@@ -2993,12 +3262,14 @@ export async function generateDeliverableFromPage(params: {
     })
   }
 
-  // What the app actually read: citations must trace back to this (see applyReferenceCheck).
-  const referenceEvidence = {
+  // What the writer was sent: each reference must match one of these sources (applyReferenceCheck).
+  // `texts` only decide whether the work requires a reference list.
+  const referenceEvidence: ReferenceEvidence = {
     texts: [snapshot.documentText, userContext || '', topicHint || '', courseContextBlock || ''],
     sourceTitles: (courseSources || []).map((s) => s.title),
     courseSources,
-    courseName: course
+    courseName: course,
+    courseContextBlock
   }
 
   const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
@@ -3498,15 +3769,21 @@ export async function refineDeliverableFromFeedback(params: {
     humanStepsRemaining:
       Array.isArray(refined.humanStepsRemaining) && refined.humanStepsRemaining.length > 0
         ? refined.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
-        : existing.humanStepsRemaining
+        : existing.humanStepsRemaining,
+    // References an earlier check kept off the References stay listed and counted
+    ...(existing.referenceCheck ? { referenceCheck: existing.referenceCheck } : {})
   }
 
-  // The student's own refine request counts as evidence (they may name a source to cite).
+  // References must match a source sent to the writer. The refine request is not a source: it can
+  // be the app's own coverage-repair instruction quoting the assignment's reading list.
   const checkedBlueprint = applyReferenceCheck(refinedBlueprint, {
     texts: [refineInstruction, courseContextBlock || ''],
     sourceTitles: (courseSources || []).map((s) => s.title),
     courseSources,
-    courseName: effectiveCourse
+    courseName: effectiveCourse,
+    courseContextBlock,
+    // Already matched by the first check (the student's Refine is not given the material again)
+    ...(existing.referenceCheck ? { alreadyVerified: existing.citations } : {})
   })
   return writeDeliverableFiles(checkedBlueprint, effectiveCourse, undefined, {
     exactFolderPath: folderPath

@@ -845,7 +845,22 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   }
   for (const l of a.pageLinks || []) pushLink(l, ASSIGNMENT_PAGE_ID)
 
-  return { placement, picks, outsideLinks }
+  // ── what the instructions name (reported, not picked: the picks above are unchanged by this).
+  // The assignment's own instruction items are not "named material" even when the page shows
+  // their titles.
+  const ownInstructionIds = new Set(
+    [...byRole.get('instructions')!, ...byRole.get('unit-instructions')!, ...byRole.get('series-instructions')!].map((p) => p.nodeId)
+  )
+  const named: CourseSelection['named'] = []
+  for (const n of t.nodes) {
+    if (!pickable(n) || n.kind === 'module' || n === placed || ownInstructionIds.has(n.id)) continue
+    const why = namedBy(n)
+    if (!why) continue
+    const href = n.kind === 'link' && n.url ? carriedOutsideAddress(n.url.trim(), tree.courseUrl) : ''
+    named.push({ nodeId: n.id, title: (n.title || n.fileName || '').replace(/\s+/g, ' ').trim(), why, ...(href ? { href } : {}) })
+  }
+
+  return { placement, picks, outsideLinks, named }
 }
 
 /** `fromNodeId` of an outside link found on the assignment's own page. */

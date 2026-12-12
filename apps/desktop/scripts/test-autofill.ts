@@ -39,6 +39,7 @@ import {
   fitTextToBox,
   readDeliverableIntegrityReport,
   shortenAtWordBoundary,
+  TITLE_MISMATCH_STEP_PREFIX,
   UNVERIFIED_SOURCES_STEP_PREFIX,
   verifyCitationsAgainstEvidence,
   writeDeliverableFiles
@@ -279,22 +280,32 @@ async function runUnitTests(): Promise<void> {
   assert.equal(deduped.length, 5, `Expected 5 unique real citations, got ${deduped.length}`)
 
   // 3b. Reference check (Lamaku run 7: the deck cited a made-up "SEWA (2025). Annual Report…").
-  // A citation stays in References only when its author AND title appear together in material the
-  // app actually read; anything else moves to the student's review steps. Synthetic evidence in
-  // several shapes (AI reading notes, syllabus list, video page, plain assignment page).
+  // A reference stays in References only when it matches a source that was SENT to the writer, by
+  // that source's own identity (its listed title, the head of its own text); a name found only in
+  // another source's body (a syllabus reading list, the assignment page) does not count. Anything
+  // else moves to the student's review steps. Synthetic sources in several shapes (a reading that
+  // opens with its reference line, a syllabus, a video page, research records).
   {
     const evidence = {
-      sourceTitles: ['ECON_WGSS 361 Syllabus Fall 2026', 'Economics, She Wrote - Barker & Feiner', 'Ecofeminsim Explained (26:28)', 'Week 3 Reading List'],
-      texts: [
-        // AI notes on a scanned reading start with its reference line
-        'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.\nCentral argument: mainstream economics ignores unpaid labor, women, development, workers, reports of annual informal cooperative activity in india and elsewhere.',
-        // syllabus notes listing required readings in a different style
+      texts: ['Final Project: use the World Bank Gender Data Portal and at least two course readings.'],
+      sourceTitles: [],
+      courseContextBlock: [
+        '<course_materials course="ECON 361">',
+        '[Source 1 | instructions] Final Project',
+        'Final Project: use the World Bank Gender Data Portal and at least two course readings.',
+        '',
+        '[Source 2 | syllabus] ECON_WGSS 361 Syllabus Fall 2026',
         'Course description: women in international economic development. Required readings: Kabeer, Naila — "Gender Equality and Women\'s Empowerment: A Critical Analysis of the Third Millennium Development Goal" (Gender & Development). Final project: research an international organization.',
-        // video page chrome around a real title + channel
+        '',
+        '[Source 3 | reading] Economics, She Wrote - Barker & Feiner',
+        '[[page 1]]',
+        'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.',
+        'Central argument: mainstream economics ignores unpaid labor, women, development, workers, reports of annual informal cooperative activity in india and elsewhere.',
+        '',
+        '[Source 4 | reading] Ecofeminsim Explained (26:28)',
         'Skip navigation 0:00 / 26:28 introduction Ecofeminism explained Isaias Hernandez 5.11K subscribers Subscribe',
-        // assignment page naming a specific source
-        'Final Project: use the World Bank Gender Data Portal and at least two course readings.'
-      ]
+        '</course_materials>'
+      ].join('\n')
     }
     const cites = [
       'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.',
@@ -306,23 +317,33 @@ async function runUnitTests(): Promise<void> {
       'Sen, A. (1999). Development as Freedom. Oxford University Press.',
       'Barker, D. (2012). Globalization and Women Workers in India. Journal of Development Studies.'
     ]
-    const { verified, unverified } = verifyCitationsAgainstEvidence(cites, evidence)
-    for (const name of ['Barker, D., & Feiner', 'Lasky', 'Hernandez', 'Kabeer', 'World Bank']) {
+    const result = verifyCitationsAgainstEvidence(cites, evidence)
+    const { verified, unverified } = result
+    // The reading by its own head, the syllabus by its own title, the video page by its own head
+    for (const name of ['Barker, D., & Feiner', 'Lasky', 'Hernandez']) {
       assert.ok(verified.some((c) => c.startsWith(name)), `traced citation wrongly rejected: ${name} (unverified: ${unverified.join(' || ')})`)
     }
-    for (const name of ["Self-Employed", 'Sen,', 'Barker, D. (2012)']) {
-      assert.ok(unverified.some((c) => c.startsWith(name)), `untraceable citation wrongly kept: ${name} (verified: ${verified.join(' || ')})`)
+    // Named only inside the syllabus's reading list / on the assignment page: not a sent source
+    for (const name of ['Kabeer', 'World Bank', 'Self-Employed', 'Sen,']) {
+      assert.ok(result.noSentSource.some((c) => c.startsWith(name)), `${name} must match no sent source (verified: ${verified.join(' || ')})`)
     }
+    // A course author with a title the reading does not carry ("women … workers" are body words)
+    assert.deepEqual(result.titleMismatch, [{ citation: cites[7], source: 'Economics, She Wrote - Barker & Feiner' }])
     const checked = applyReferenceCheck(
       { title: 't', subtitle: 's', kind: 'presentation', slides: [], sections: [], citations: cites, humanStepsRemaining: ['Upload the file.'] },
       evidence
     )
     assert.equal(checked.citations.length, verified.length)
     assert.ok(checked.humanStepsRemaining[0].startsWith(UNVERIFIED_SOURCES_STEP_PREFIX) && /SEWA/.test(checked.humanStepsRemaining[0]), 'unconfirmed sources must be listed for the student')
-    assert.equal(checked.humanStepsRemaining.length, 2)
-    // Re-checking (e.g. after Refine) replaces the step instead of stacking a second copy
+    assert.ok(checked.humanStepsRemaining[1].startsWith(TITLE_MISMATCH_STEP_PREFIX) && /Barker, D\. \(2012\)/.test(checked.humanStepsRemaining[1]), 'a title mismatch is listed on its own')
+    assert.equal(checked.humanStepsRemaining.length, 3)
+    assert.deepEqual(checked.referenceCheck && { v: checked.referenceCheck.verified, m: checked.referenceCheck.titleMismatch.length, n: checked.referenceCheck.noSentSource.length }, { v: 3, m: 1, n: 4 })
+    // Re-checking (e.g. after Refine) replaces the steps instead of stacking a second copy, and keeps
+    // what the first check moved out listed and counted
     const again = applyReferenceCheck({ ...checked, citations: [...checked.citations, cites[6]] }, evidence)
     assert.equal(again.humanStepsRemaining.filter((s) => s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX)).length, 1)
+    assert.equal(again.humanStepsRemaining.filter((s) => s.startsWith(TITLE_MISMATCH_STEP_PREFIX)).length, 1)
+    assert.deepEqual(again.referenceCheck && { m: again.referenceCheck.titleMismatch.length, n: again.referenceCheck.noSentSource.length }, { m: 1, n: 4 })
   }
 
   // 3c. Output integrity (Lamaku run 7: statistic captions were chopped at 90 chars mid-citation,
