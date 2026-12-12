@@ -1,0 +1,334 @@
+/**
+ * Course material as data — the R2 contract (docs/roadmap.md R2, docs/decisions.md "Course-first plan").
+ *
+ * One universal interface (`CourseSource`): list a course as a tree, read one item of it. Behind it,
+ * a small read-only connector per major portal (the portal's own data interface, reached through the
+ * student's signed-in tab). A portal with no connector is served by today's click-navigation lookup
+ * (portal/reactive-grounding.ts), which stays as the fallback and takes no per-site patches.
+ *
+ * For one assignment the package is then selected by rule, not searched for:
+ *   1. place the assignment in the tree (its own node, its module/week, its siblings);
+ *   2. take its instructions from where they really are (its node, its module's description, its
+ *      upload folder, the same series' earlier instance, the syllabus);
+ *   3. take the material of its own unit and every document the instructions name;
+ *   4. send each chosen source whole, in priority order, inside a measured budget.
+ * No model request is spent on any of this (requests per day is the free key's tight limit).
+ *
+ * This file is types and constants only. Nothing here knows a portal. Change it only through the
+ * orchestrator: builders build against it.
+ *
+ * Rules every implementation keeps:
+ *  - Read-only. A connector issues GET requests only, through `PortalFetch`, and never an address
+ *    that submits, posts, marks done or starts an attempt.
+ *  - Never cut text. A node description and an item's text are returned whole; the only place text
+ *    is ever dropped is the package step, by the budget below, and it says so in its log.
+ *  - Validate outcomes. Text that is viewer buttons, glyph noise or empty is reported by `quality`,
+ *    never passed on as material.
+ *  - Nothing private in logs: titles may be logged, addresses only through `redactUrlForTrace()`,
+ *    never a query string, never body text beyond 60 characters.
+ */
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The course tree
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export type CourseNodeKind =
+  /** A container: a week, unit, module or folder. */
+  | 'module'
+  /** A document the portal stores: PDF, DOCX, PPTX, an HTML page, a media file. */
+  | 'file'
+  /** An outside address (a reading on the web, a post board, a shared document, a video). */
+  | 'link'
+  /** Something the student hands work in to (an upload folder, an assignment). */
+  | 'assignment'
+  | 'discussion'
+  | 'quiz'
+  /** An outside tool launched from the course (a homework platform). */
+  | 'tool'
+  /** A self-tracking list ("mark as done"). Never material, never filled (AGENTS.md). */
+  | 'checklist'
+  | 'other'
+
+export interface CourseLink {
+  text: string
+  /** Absolute address. */
+  href: string
+}
+
+export interface CourseNode {
+  /** Unique in the tree and the same on every read of the course: `<kind>:<portal id>`. */
+  id: string
+  parentId: string | null
+  kind: CourseNodeKind
+  title: string
+  /** Position among its siblings, from 0, in the order the portal shows them. */
+  order: number
+  /**
+   * Plain text that comes with the tree itself: a module's description, an upload folder's
+   * instructions, a discussion topic's prompt. Whole. Empty or absent when there is none.
+   */
+  description?: string
+  /** Addresses found in the description's markup (post boards, shared documents, readings). */
+  descriptionLinks?: CourseLink[]
+  /** The address the student would open for this node (absolute), when there is one. */
+  url?: string
+  /** For a file: its name with extension, when the tree gives it. */
+  fileName?: string
+  /**
+   * True when `readItem` has something to fetch beyond the description (a file's bytes, a page).
+   * False for containers and for nodes whose whole content is the description.
+   */
+  readable: boolean
+  /** ISO 8601, when the portal gives a due date. */
+  dueAt?: string
+  /** Hidden from students or not yet released: kept in the tree, never selected. */
+  hidden?: boolean
+}
+
+export interface CourseTree {
+  version: 1
+  /** `CourseSource.id` of the connector that read it. */
+  sourceId: string
+  courseName: string
+  courseUrl: string
+  /** Epoch ms of the read. */
+  readAt: number
+  /** Parents before their children, siblings in `order`. */
+  nodes: CourseNode[]
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Reading documents whole
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What a reader could get out of a document.
+ *  - `text`: readable language, whole.
+ *  - `scanned`: pages are images; `text` is what local text recognition returned ('' if none ran).
+ *  - `unreadable`: bytes are a document but no readable text came out (undecodable fonts, damaged).
+ *  - `media`: audio, video or an image; no text.
+ *  - `empty`: nothing there.
+ */
+export type DocumentTextQuality = 'text' | 'scanned' | 'unreadable' | 'media' | 'empty'
+
+/** A page of a paged document starts with this line: `[[page 12]]`. */
+export const PAGE_MARK_RE = /^\[\[page (\d+)\]\]$/m
+export function pageMark(n: number): string {
+  return `[[page ${n}]]`
+}
+
+export interface DocumentText {
+  /** Whole text. Paged documents carry a `pageMark(n)` line before each page's text. */
+  text: string
+  quality: DocumentTextQuality
+  kind: 'pdf' | 'docx' | 'pptx' | 'html' | 'text' | 'unknown'
+  /** Pages (PDF) or slides (PPTX), when known. */
+  pages?: number
+  /** Pages that had no text layer (candidates for text recognition). */
+  imagePages?: number
+  byteLength: number
+  /** Addresses found in an HTML document's markup. */
+  links?: CourseLink[]
+}
+
+/**
+ * Reads a document's bytes into its whole text (portal/document-reader.ts). Never throws: a
+ * document it cannot read comes back with `quality: 'unreadable'` or `'empty'`.
+ */
+export type DocumentReader = (
+  bytes: Buffer,
+  nameOrMime: string,
+  opts?: { signal?: AbortSignal; baseUrl?: string }
+) => Promise<DocumentText>
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The connector interface
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface PortalFetchResult {
+  ok: boolean
+  /** HTTP status; 0 when the request could not be made. */
+  status: number
+  mime: string
+  bytes: Buffer | null
+  finalUrl?: string
+  error?: string
+}
+
+/**
+ * The student's signed-in tab as a read-only HTTP client. The only operation is GET of an address
+ * on the portal's own site; there is no way to send a body or another method through it.
+ * Live: the signed-in browser tab. Eval: answers from a saved course snapshot, no network.
+ */
+export interface PortalFetch {
+  get(url: string, signal: AbortSignal): Promise<PortalFetchResult>
+}
+
+export interface CourseSourceContext {
+  fetch: PortalFetch
+  readDocument: DocumentReader
+  signal: AbortSignal
+  onLog?: (level: 'info' | 'warn', msg: string) => void
+}
+
+export interface CourseItemContent {
+  nodeId: string
+  doc: DocumentText
+}
+
+export interface CourseSource {
+  /** Short lower-case id, e.g. `d2l`. Saved with every tree it reads. */
+  readonly id: string
+  /**
+   * Whether this connector is the one for a course at this address. Decided from the address's
+   * shape alone (no request); `listCourse` returning null is the real answer when the shape lies.
+   */
+  canServe(courseUrl: string): boolean
+  /** The whole course as a tree. null when it could not be read (the caller falls back). */
+  listCourse(course: { name: string; courseUrl: string }, ctx: CourseSourceContext): Promise<CourseTree | null>
+  /** One readable node's content, whole. null when it could not be fetched. */
+  readItem(tree: CourseTree, node: CourseNode, ctx: CourseSourceContext): Promise<CourseItemContent | null>
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Place and select (portal/course-select.ts) — pure, no I/O, no model
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The assignment as the checklist and its own page give it. */
+export interface AssignmentRef {
+  title: string
+  /** The address the checklist item opens. */
+  url: string
+  itemType?: string
+  /** The assignment page's text ('' when the page has none). */
+  pageText: string
+  pageLinks?: CourseLink[]
+  isDeliverable: boolean
+}
+
+/** Why a node was picked. Also the order sources are packed in, first to last. */
+export type CoursePickRole =
+  /** The assignment's own node, or the node its page stands for. */
+  | 'instructions'
+  /** The description of the module/week the assignment sits in. */
+  | 'unit-instructions'
+  /** Instructions of an earlier item of the same series, when this one's own text is thin. */
+  | 'series-instructions'
+  | 'rubric'
+  /** A document the instructions name (by title, number, author or link). */
+  | 'named'
+  /** Material in the assignment's own module/week. */
+  | 'unit-material'
+  /** The course syllabus. */
+  | 'syllabus'
+
+export const PICK_ROLE_ORDER: CoursePickRole[] = [
+  'instructions',
+  'unit-instructions',
+  'series-instructions',
+  'rubric',
+  'named',
+  'unit-material',
+  'syllabus'
+]
+
+export interface CoursePick {
+  nodeId: string
+  role: CoursePickRole
+  /** Which part of the node is wanted: the text carried by the tree, or the item's content. */
+  part: 'description' | 'content'
+  /** One plain sentence for the log, e.g. "same module as the assignment". */
+  reason: string
+}
+
+export interface CoursePlacement {
+  /** The assignment's own node, when the tree has one. */
+  nodeId: string | null
+  /** The module/week it belongs to. */
+  moduleId: string | null
+  /**
+   * How it was placed: `address` (the node's address is the assignment's), `title` (same item
+   * title), `number` (a week/module/chapter/unit number shared with a module), `none`.
+   */
+  how: 'address' | 'title' | 'number' | 'none'
+}
+
+export interface CourseSelection {
+  placement: CoursePlacement
+  /** In packing order (`PICK_ROLE_ORDER`, then tree order). No node/part twice. */
+  picks: CoursePick[]
+  /**
+   * Outside addresses the instructions point at (a post board, a shared document). They are read
+   * through the browser, not the connector: page text → the same page in a visible tab → a
+   * screenshot read → ask the student (AGENTS.md, Generalization rule).
+   */
+  outsideLinks: Array<CourseLink & { fromNodeId: string }>
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The package
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Room for course material in one model request, in characters. Measured, not assumed
+ * (docs/quality/benchmark.md "Model use"): the eval's working budget is 50,000 tokens a call at 4
+ * characters a token; this leaves a fifth of it for the prompt, the page and the requirement list.
+ */
+export const COURSE_PACKAGE_CHAR_BUDGET = 160_000
+
+/**
+ * A source that does not fit whole in what is left of the budget is not cut blindly: sources of a
+ * later role are dropped first; a single source larger than what is left is given as whole pages
+ * spread over the document (start, middle, end) with a line saying how much was left out.
+ */
+export const COURSE_PACKAGE_MIN_SOURCE_CHARS = 4_000
+
+/** A saved tree older than this is read again before it is used (new items get posted). */
+export const COURSE_TREE_MAX_AGE_MS = 12 * 60 * 60 * 1000
+
+/**
+ * The head line of one source inside the `<course_materials course="…">` block. Same shape as
+ * course-context-store.ts `formatContextBlock`, which the prompt builders and the eval's package
+ * reader (eval/package-blocks.ts) already understand.
+ */
+export function sourceHeadLine(n: number, kind: string, title: string): string {
+  return `[Source ${n} | ${kind}] ${title}`
+}
+
+/** Kind labels used in head lines by the course-first package. */
+export type CoursePackageSourceKind = 'instructions' | 'rubric' | 'syllabus' | 'reading' | 'slides' | 'transcript' | 'board'
+
+export interface CoursePackageSource {
+  title: string
+  sourceKind: CoursePackageSourceKind
+  nodeId?: string
+  role: CoursePickRole | 'outside'
+  chars: number
+  /** False when the budget rule above left part of it out. */
+  whole: boolean
+}
+
+/**
+ * What the course-first path hands the writer. `block` and `sources` are what
+ * `ReactiveGroundingResult` carries, so the callers of the old lookup take it unchanged.
+ */
+export interface CourseFirstResult {
+  block: string
+  sources: Array<{ title: string; sourceKind: string }>
+  fetchedCount: number
+  placement: CoursePlacement
+  packed: CoursePackageSource[]
+  /** Picks that could not be given: not readable, over budget, scanned with no text. */
+  left: Array<{ title: string; role: CoursePickRole | 'outside'; why: string }>
+  /**
+   * Set when the instructions point at a question that could not be read anywhere. The caller asks
+   * the student for it instead of writing without one.
+   */
+  missingQuestion?: { where: string }
+}
+
+/** Reads an outside page through the browser (the reading ladder). Injected by the caller. */
+export type OutsidePageReader = (
+  link: CourseLink,
+  signal: AbortSignal
+) => Promise<{ title: string; text: string; how: 'text' | 'visible-tab' | 'screenshot' } | null>
