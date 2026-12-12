@@ -8,6 +8,7 @@
  * details is never clicked, in any mode (policy makePayments).
  * Returns `{kind:'gate-flagged',reason}`, `{kind:'clicked',label}` or `{kind:'none'}` as JSON.
  */
+import { showsPasswordField } from '../shared/shown'
 import { afPayInForm } from '../shared/payment'
 
 /** Arguments passed by `buildStepNavigationScript()` (portal/mission/page-scripts.ts) as a JSON literal. */
@@ -16,7 +17,6 @@ export interface StepNavigationArgs {
 }
 
 const PROCTORING_RE = /respondus|lockdown browser|honorlock|proctorio|proctoru|examity/
-const SIGN_IN_TEXT_RE = /sign in|log in|duo|two-factor|verify your identity/
 const CAPTCHA_FRAME_SEL = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"]'
 const CANDIDATE_SEL = 'button, input[type="button"], input[type="submit"], a[role="button"], a.btn'
 
@@ -52,7 +52,7 @@ export function stepNavigation(args: StepNavigationArgs): string {
   if (PROCTORING_RE.test(bodyText)) {
     return JSON.stringify({ kind: 'gate-flagged', reason: 'Proctored exam detected \u2014 skipped for manual handling.' })
   }
-  if (document.querySelector('input[type="password"]') && SIGN_IN_TEXT_RE.test(bodyText)) {
+  if (showsPasswordField(document)) {
     return JSON.stringify({ kind: 'gate-flagged', reason: 'Login or MFA screen detected \u2014 sign in first.' })
   }
   if (document.querySelector(CAPTCHA_FRAME_SEL)) {

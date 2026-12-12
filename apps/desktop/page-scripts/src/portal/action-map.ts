@@ -8,6 +8,7 @@
  * (`scope`), and what its ARIA state says it is (`evidence`: a toggle that keeps a state, or a
  * disclosure that only shows or hides part of the page). Returns the UniversalActionMap JSON (electron/.../portal/types.ts).
  */
+import { showsPasswordField } from '../shared/shown'
 import { AF_NAV_ATTR, AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { afPostSendsAnswers } from '../shared/answer-post'
 import { afPayInForm } from '../shared/payment'
@@ -20,7 +21,6 @@ const MAX_ELEMENTS = 180
 const MAX_WITH_FRAMES = 125
 
 const PROCTORING_RE = /respondus|lockdown browser|honorlock|proctorio|proctoru|examity/
-const SIGN_IN_TEXT_RE = /sign in|log in|duo|two-factor|verify your identity|sso/
 const CAPTCHA_FRAME_SEL = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"]'
 /** Frames never listed (verification, analytics, video players). */
 const SKIP_FRAME_RE = /recaptcha|hcaptcha|turnstile|google-analytics|doubleclick|youtube|vimeo/i
@@ -74,7 +74,7 @@ export function actionMap(): string {
   let safetyFlag: string | null = null
   if (PROCTORING_RE.test(lowerBody)) {
     safetyFlag = 'Proctored exam environment detected \u2014 flagged for manual completion.'
-  } else if (document.querySelector('input[type="password"]') && SIGN_IN_TEXT_RE.test(lowerBody)) {
+  } else if (showsPasswordField(document)) {
     safetyFlag = 'Login or multi-factor authentication screen detected \u2014 sign in manually first.'
   } else if (document.querySelector(CAPTCHA_FRAME_SEL)) {
     safetyFlag = 'CAPTCHA verification detected \u2014 paused for user.'

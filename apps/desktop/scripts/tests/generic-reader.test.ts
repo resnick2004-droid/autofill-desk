@@ -13,7 +13,7 @@ import { pageScriptCall } from '../../electron/services/autofill/browser/page-sc
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../../electron/services/autofill/portal/course/connectors/shared-documents'
 import { isPortalCourseHome, isPortalHandOff, isPortalReminderAddress, isPortalStoredFile } from '../../electron/services/autofill/portal/course/connectors/portal-addresses'
 import { buildMaterialPageExtractorScript, isDocumentLink } from '../../electron/services/autofill/portal/fallback/reactive-grounding'
-import { extractCourseLinks } from '../../electron/services/autofill/portal/mission/page-scripts'
+import { buildStepNavigationScript, buildUniversalActionMapScript, extractCourseLinks } from '../../electron/services/autofill/portal/mission/page-scripts'
 import type { PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
 import type { SuiteContext, TestSuite } from './suites'
 
@@ -199,12 +199,40 @@ async function stillOnItsWay(ctx: SuiteContext): Promise<void> {
   win.destroy()
 }
 
+// ── 5. A sign-in wall is a password field the student can see, in any language ───────────────────
+
+async function signInWall(ctx: SuiteContext): Promise<void> {
+  const win = ctx.newWindow()
+  const flags = async (html: string): Promise<{ map: string | null; step: string }> => {
+    await load(win, html)
+    const map = await run<{ safetyFlag?: string | null }>(win, buildUniversalActionMapScript())
+    await load(win, html)
+    const step = await run<{ kind: string; reason?: string }>(win, buildStepNavigationScript('launch'))
+    return { map: map.safetyFlag || null, step: step.kind === 'gate-flagged' ? String(step.reason) : step.kind }
+  }
+  const LOGIN = /^Login or multi-factor authentication screen detected/
+  const STEP_LOGIN = /^Login or MFA screen detected/
+  // A Spanish sign-in page (no English words): a wall
+  const es = await flags(`<!DOCTYPE html><html><body><h1>Acceso al campus</h1><form><label>Usuario <input name="u"></label><label>Contraseña <input type="password" name="c"></label><button>Entrar</button></form></body></html>`)
+  assert.ok(es.map && LOGIN.test(es.map), `action map: ${es.map}`)
+  assert.ok(STEP_LOGIN.test(es.step), `step navigation: ${es.step}`)
+  // An English sign-in page: a wall, as before
+  const en = await flags(`<!DOCTYPE html><html><body><h1>Sign in</h1><form><input name="u"><input type="password" name="p"><button>Log in</button></form></body></html>`)
+  assert.ok(en.map && LOGIN.test(en.map))
+  // A signed-in page whose sign-in form is folded away in a dialog (with the words "Log in" in it): not a wall
+  const folded = await flags(`<!DOCTYPE html><html><body><main><h1>Week 5 quiz</h1><button>Start Quiz</button></main><div style="display:none"><h2>Log in</h2><input type="password"></div></body></html>`)
+  assert.equal(folded.map, null)
+  assert.equal(folded.step, 'clicked', 'the launch button is still clicked')
+  win.destroy()
+}
+
 export const suite: TestSuite = {
-  name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors, a page on its way by structure',
+  name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors, a page on its way by structure, a sign-in wall by a shown password field',
   async run(ctx) {
     await materialContent(ctx)
     await sharedDocuments(ctx)
     portalAddresses()
     await stillOnItsWay(ctx)
+    await signInWall(ctx)
   }
 }

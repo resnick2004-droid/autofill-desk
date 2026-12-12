@@ -742,6 +742,11 @@ const EXPECTED_DIFFERENCES: ExpectedDifference[] = [
     script: 'navigation state',
     page: /^invented .*\/state\/es-handoff$/,
     why: 'a hand-off form is also read by its shape (a short page\'s POST form with only hidden fields), not only by standard protocol field names'
+  },
+  {
+    script: 'action map',
+    page: /^invented .*\/(?:signin\/password|controls)$/,
+    why: 'a password field the student can see is a sign-in wall in any language (safetyFlag set); the English sign-in words are no longer needed'
   }
 ]
 

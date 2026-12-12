@@ -4,6 +4,7 @@
  * surrounding row or card. Returns the PortalScoutSnapshot JSON (electron/.../portal/types.ts).
  */
 import { afScanEmbeddedFrames } from '../shared/embedded-frames'
+import { isRendered } from '../shared/shown'
 import { clean as cleanInline } from '../shared/text'
 import { collectOpenRoots } from './roots'
 
@@ -25,22 +26,6 @@ function isHidden(el: any): boolean {
   const win = (el.ownerDocument && el.ownerDocument.defaultView) || window
   const cs = win.getComputedStyle(el)
   return !cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0'
-}
-
-/**
- * A control the student can actually see: rendered, with everything that contains it rendered too.
- * `isHidden` reads the element's own style, and `display` is not inherited: a field inside a
- * folded-away dialog still computes as shown. A portal page can carry a password field in such a
- * dialog on every signed-in page; counted as shown, it made a real assignment page read as a
- * sign-in wall (measured on a real page, 2026-12-12).
- */
-function isRendered(el: any): boolean {
-  try {
-    if (typeof el.checkVisibility === 'function') return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
-    return el.getClientRects().length > 0
-  } catch (e) {
-    return true
-  }
 }
 
 interface ScoutLink {
