@@ -27,6 +27,22 @@ function isHidden(el: any): boolean {
   return !cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0'
 }
 
+/**
+ * A control the student can actually see: rendered, with everything that contains it rendered too.
+ * `isHidden` reads the element's own style, and `display` is not inherited: a field inside a
+ * folded-away dialog still computes as shown. A portal page can carry a password field in such a
+ * dialog on every signed-in page; counted as shown, it made a real assignment page read as a
+ * sign-in wall (measured on a real page, 2026-12-12).
+ */
+function isRendered(el: any): boolean {
+  try {
+    if (typeof el.checkVisibility === 'function') return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    return el.getClientRects().length > 0
+  } catch (e) {
+    return true
+  }
+}
+
 interface ScoutLink {
   text: string
   href: string
@@ -48,7 +64,7 @@ export function portalScout(): string {
     if (!root.querySelectorAll) continue
 
     root.querySelectorAll('input, textarea, select, [contenteditable="true"]').forEach(function (el: any) {
-      if (isHidden(el)) return
+      if (isHidden(el) || !isRendered(el)) return
       if (el.tagName === 'INPUT') {
         const t = (el.type || 'text').toLowerCase()
         if (t === 'password') {

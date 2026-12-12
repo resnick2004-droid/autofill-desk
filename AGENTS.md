@@ -133,7 +133,9 @@ synthetic regression case so no other platform with that pattern can hit it agai
 - Session/auth state (stale logout tabs, expired sessions, SSO/LTI launches; signed in or not is read
   from outcomes: the portal's home page is signed out when it settles on another site, carries a
   password field whether shown or folded away, or is the same page a visitor with no session gets —
-  `browser/app-browser-start.ts`)
+  `browser/app-browser-start.ts`; on any other page a password field means a sign-in wall only when
+  it is shown together with everything that contains it: portals keep one in a folded-away dialog
+  on signed-in pages)
 - Async navigation & SPA hydration (redirect chains, auto-POST forms, spinners, shadow DOM, iframes)
 - Self-tracking controls (to-do lists, "mark as done"/progress checkboxes — never fill; they can save
   on click, and a page made only of them is a to-do list, not a form)

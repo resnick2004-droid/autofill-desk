@@ -17,7 +17,7 @@
 import { buildExtractorScript } from '../browser/dom-extractor'
 import type { BrowserTabTarget } from '../browser/types'
 import { gatherCourseFirst } from '../portal/course/course-context'
-import { isLoginWallSnapshot } from '../portal/course/course-discovery'
+import { loginWallReason } from '../portal/course/course-discovery'
 import type { CourseSnapshotStore } from '../portal/course/course-snapshot-store'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 import { buildPortalScoutScript } from '../portal/mission/page-scripts'
@@ -36,6 +36,16 @@ export interface CourseFirstProbeCase {
   ms: number
   log: string[]
   error?: string
+}
+
+/** Host and path of an address, never its query string. */
+function pathOnly(url: string): string {
+  try {
+    const u = new URL(url)
+    return `${u.host}${u.pathname}`
+  } catch {
+    return ''
+  }
 }
 
 export async function runCourseFirstProbeCase(p: {
@@ -73,8 +83,9 @@ export async function runCourseFirstProbeCase(p: {
       } catch {
         scout = null
       }
-      if (scout && isLoginWallSnapshot({ ...scout, pageText: scout.pageText || pageText })) {
-        return { ...base, outcome: 'signed-out', ms: Date.now() - started }
+      const wall = scout ? loginWallReason({ ...scout, pageText: scout.pageText || pageText }) : null
+      if (wall) {
+        return { ...base, outcome: 'signed-out', log: [`read as a sign-in wall: ${wall}`, `page text ${(scout?.pageText || pageText).length} chars, ${scout?.formControlCount ?? 0} form control(s)`, `settled on ${pathOnly(scout?.url || '')} · same page as asked: ${pathOnly(scout?.url || '') === pathOnly(a.url)} · title ${(scout?.title || '').slice(0, 50)}`], ms: Date.now() - started }
       }
     }
     const cf = await gatherCourseFirst(

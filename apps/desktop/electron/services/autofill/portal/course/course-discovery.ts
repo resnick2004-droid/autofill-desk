@@ -329,32 +329,46 @@ const COURSE_WORKSPACE_SCHEMA: Schema = {
  * airlock page that mentions "single sign-on" in its explanatory text with a Launch button!).
  */
 export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
+  return loginWallReason(scout) !== null
+}
+
+/** Which rule calls a page a sign-in wall (for the log: a wrong call must be traceable), or null. */
+export type LoginWallReason = 'password-field' | 'signed-out-address' | 'signed-out-text' | 'sign-in-address' | 'sign-in-text'
+
+export function loginWallReason(scout: PortalScoutSnapshot): LoginWallReason | null {
   // 1. Check password input FIRST so SSO / Shibboleth / Okta forms containing a "Submit" button
   //    are always recognized as a genuine sign-in wall.
-  if (scout.hasPasswordInput) return true
+  if (scout.hasPasswordInput) return 'password-field'
 
   const hay = `${scout.title} ${scout.url} ${scout.pageText.slice(0, 1400)}`.toLowerCase()
 
   // 1b. Detect signed-out / logged-out / session-expired pages (e.g. /logout/success) so a stale
   //     logged-out browser tab NEVER hijacks an external platform LTI launch or saves as workUrl!
-  const isLoggedOutPage =
+  if (
     /\/(logout|logged[-_]?out|signout|sign[-_]?out|signed[-_]?out|session[-_]?expired|session[-_]?timeout|goodbye|sso\/error)\b/i.test(
       scout.url
-    ) ||
+    )
+  ) {
+    return 'signed-out-address'
+  }
+  if (
     /\b(you have been (logged|signed) out|logged out|signed out|logout successful|session has expired|your session (?:has )?expired|log back in|sign back in)\b/i.test(
       hay
     )
-  if (isLoggedOutPage) return true
+  ) {
+    return 'signed-out-text'
+  }
 
   // 2. Do not confuse an LTI airlock page ("launch external tool via single sign-on") with a login wall
   const hasLaunchCue = /\b(launch|open external|load in a new|go to courseware|access tool|proceed to)\b/.test(hay)
-  if (hasLaunchCue) return false
+  if (hasLaunchCue) return null
 
   // 3. Explicit SSO / Duo / Shibboleth / Okta / 2FA verification wall (even without a password field)
+  const authAddress = /\/(login|signin|sign-in|cas\/login|idp\/|shibboleth|okta|duo|sso\/login|auth\/login|login-wall)/i.test(
+    scout.url
+  )
   const isAuthPage =
-    /\/(login|signin|sign-in|cas\/login|idp\/|shibboleth|okta|duo|sso\/login|auth\/login|login-wall)/i.test(
-      scout.url
-    ) ||
+    authAddress ||
     /\b(enter your password|forgot password|verify your identity|two-factor|2fa|duo security|duo push|shibboleth|okta verify|single sign-on|university sso|sign in with your)\b/.test(
       hay
     )
@@ -365,11 +379,11 @@ export function isLoginWallSnapshot(scout: PortalScoutSnapshot): boolean {
       !hasRichCoursework &&
       (scout.formControlCount > 0 || /\b(duo|two-factor|2fa|okta|shibboleth|verify your identity)\b/.test(hay))
     ) {
-      return true
+      return authAddress ? 'sign-in-address' : 'sign-in-text'
     }
   }
 
-  return false
+  return null
 }
 
 export const COURSE_WORKSPACE_SYSTEM_INSTRUCTION =

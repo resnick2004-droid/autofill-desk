@@ -4,6 +4,24 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — A real assignment page was skipped as "signed out": a password field in a hidden dialog (A4 parity, fourth class)
+
+The live comparison for ANTH 335 stopped at once: the assignment's own page, signed in and settled
+on the address asked for, was called a sign-in wall. The rule that said so is now traceable
+(`loginWallReason`): a password field. The page carries one inside a folded-away dialog, and the
+page scout judged "hidden" from the field's own style; `display` is not inherited, so the field
+counted as shown. In the product the same rule makes a sweep or a task skip the page with "needs
+sign-in". **Bucket A; pattern: session state.** Fix in `page-scripts/src/portal/scout.ts`: a
+control counts only when it is rendered with everything that contains it. Regression pages: a
+password field in a `display:none` and in a `visibility:hidden` dialog (not a wall), a shown one
+(still a wall).
+
+After the fix, live and read-only through the app's own browser: both ANTH 335 assignments read
+in 4 s each, identical to the offline eval (3 of 3 and 9 of 9 sources, 24,587 and 216,693
+characters). **Course-first parity now holds on all four classes** (ECON 320 3/3, ECON 321 tree
+only, ECON/WGSS 361 8/8, ANTH 335 2/2). Whole eval unchanged: 22/24 context, 24/24 delivery plain
+and messy; synthetic 14/14; transport self-test 47/47 + 3/3; replays clean.
+
 ## 2026-12-12 — First sweep through the app's own browser: the checklist must come from course data (plan B1)
 
 Read-only on the real portal, expected result written down first. Nothing was clicked that saves,

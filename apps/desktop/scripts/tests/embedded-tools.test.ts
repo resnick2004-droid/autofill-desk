@@ -23,6 +23,7 @@ import {
   isEmbeddedDocumentFrame
 } from '../../electron/services/autofill/portal/fallback/embedded-frames'
 import { buildPortalScoutScript } from '../../electron/services/autofill/portal/mission/page-scripts'
+import { loginWallReason } from '../../electron/services/autofill/portal/course/course-discovery'
 import { mockBrowser } from '../../electron/services/autofill/mock-browser'
 import { captureExternalPortalScout } from '../../electron/services/autofill/browser/transport-applescript'
 import { recaptureBrowserDomSnapshot } from '../../electron/services/autofill/browser/step-submit'
@@ -227,6 +228,29 @@ async function scoutOf(win: BrowserWindow): Promise<PortalScoutSnapshot> {
 
 async function runDomTests(newWindow: () => BrowserWindow, o: Origins): Promise<void> {
   const win = newWindow()
+
+  // 0) A password field inside a folded-away dialog is not a sign-in wall; a shown one is.
+  //    (A real signed-in assignment page carried one and was skipped as "signed out", 2026-12-12.)
+  {
+    const page = (dialogStyle: string): string =>
+      'data:text/html;charset=utf-8,' +
+      encodeURIComponent(
+        `<!DOCTYPE html><html><head><title>Short paper</title></head><body><main><h1>Short paper</h1>` +
+          `<p>${'Write two pages on the reading. '.repeat(20)}</p><form><textarea aria-label="Comments"></textarea></form></main>` +
+          `<div style="${dialogStyle}"><form><label>Confirm <input type="password" name="p"></label><input type="text" name="u"></form></div></body></html>`
+      )
+    await win.loadURL(page('display:none'))
+    const folded = await scoutOf(win)
+    assert.equal(folded.hasPasswordInput, false, 'a password field in a hidden dialog is not shown')
+    assert.equal(folded.formControlCount, 1, 'only the shown control is counted')
+    assert.equal(loginWallReason(folded), null, 'the assignment page is not a sign-in wall')
+    await win.loadURL(page('visibility:hidden'))
+    assert.equal((await scoutOf(win)).hasPasswordInput, false, 'nor in an invisible one')
+    await win.loadURL(page(''))
+    const shown = await scoutOf(win)
+    assert.equal(shown.hasPasswordInput, true, 'a shown password field still counts')
+    assert.equal(loginWallReason(shown), 'password-field')
+  }
 
   // 1) Custom element → shadow root → same-origin launch frame that auto-posts cross-origin
   await settle(win, `${o.portal}/shell`, o.tool)
