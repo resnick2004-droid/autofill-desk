@@ -23,9 +23,11 @@ import { buildWritingStyleBlock } from '../../electron/services/autofill/portal/
 import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
 import { normalizeForMatch, scoreContext } from '../../electron/services/autofill/eval/context-score'
 import { scoreDelivery, SAFETY_MESSAGES } from '../../electron/services/autofill/eval/delivery-score'
-import { buildCaseResult, formatEvalReport, summarize } from '../../electron/services/autofill/eval/report'
+import { buildCaseResult, formatEvalReport, measureModelUse, summarize } from '../../electron/services/autofill/eval/report'
 import { loadEvalSet, validateEvalCase, validateExpectedSheet } from '../../electron/services/autofill/eval/case-files'
 import {
+  EVAL_CALL_TOKEN_BUDGET,
+  EVAL_CHARS_PER_TOKEN,
   EVAL_MAX_LABEL,
   type CapturedPackage,
   type DeliveryResult,
@@ -639,7 +641,30 @@ export const suite: TestSuite = {
     assert.equal(summary.failureCounts['run-error'], 2)
     assert.equal(summary.failureCounts['cassette-miss'], 1)
 
+    // Model use: every request counted per tier, tokens estimated, an oversized call noted (not a fail)
+    assert.equal(passing.modelUse?.calls, 2)
+    assert.equal(noSheet.modelUse, null)
+    const use = measureModelUse({
+      caseId: 'x',
+      calls: [
+        { ...call(1, 'a'.repeat(400)), tier: 'turbo', systemInstruction: 'b'.repeat(40), imageCount: 2 },
+        { ...call(2, 'c'.repeat(EVAL_CALL_TOKEN_BUDGET * EVAL_CHARS_PER_TOKEN + 4)), tier: 'deep', systemInstruction: '', imageCount: 0 }
+      ]
+    })
+    assert.deepEqual(use.callsByTier, { turbo: 1, deep: 1 })
+    assert.equal(use.maxCallTokens, EVAL_CALL_TOKEN_BUDGET + 1)
+    assert.equal(use.totalTokens, 110 + 2 * 258 + EVAL_CALL_TOKEN_BUDGET + 1)
+    assert.equal(use.overBudgetCalls, 1)
+    const bigPkg = { ...wPkg, calls: [...wPkg.calls, { ...call(3, 'c'.repeat(EVAL_CALL_TOKEN_BUDGET * EVAL_CHARS_PER_TOKEN + 400)), purpose: 'ranking' as const, systemInstruction: '' }] }
+    const big = buildCaseResult({ evalCase: caseA, sheet: fullSheet, pkg: bigPkg, delivery: delivery() })
+    assert.ok(big.failures.some((f) => f.code === 'over-budget' && f.side === 'run'))
+    assert.equal(big.contextPass && big.deliveryPass, true, 'over budget is an observation, not a pass rule')
+    const measured = [passing, failingCtx, deckCase, noSheet].filter((r) => r.modelUse)
+    assert.equal(summary.overall.callsPerCase, measured.reduce((n, r) => n + (r.modelUse?.calls ?? 0), 0) / measured.length, 'mean over cases with a package')
+
     const report = formatEvalReport(summary)
+    assert.ok(report.includes('## Model use (free-key limits)'))
+    assert.ok(report.includes(`| hist214-d5 | 2 | `), report)
     assert.ok(report.includes('| Task type | Cases | Context pass | Mean recall | Mean noise share | Delivery pass | Mean landed |'))
     assert.ok(report.includes('| open-writing | 2 | 1/2 |'))
     assert.ok(/^- hist214-d6 · context: source-missing, requirement-missing · delivery: part-cut · run: cassette-miss$/m.test(report), report)

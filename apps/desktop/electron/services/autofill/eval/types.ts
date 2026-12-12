@@ -379,6 +379,8 @@ export type FailureCode =
   // run
   | 'not-captured'
   | 'cassette-miss'
+  /** One model call was larger than EVAL_CALL_TOKEN_BUDGET (an observation; no pass rule uses it). */
+  | 'over-budget'
   | 'run-error'
 
 export interface FailureNote {
@@ -456,8 +458,41 @@ export interface CaseResult {
   /** Pages or documents the run asked for that the saved pages do not hold. */
   notCaptured: number
   ms: number
+  /** What the case cost in model use (null when no package was captured). */
+  modelUse: ModelUse | null
   error?: string
 }
+
+/**
+ * Model use of one case, measured from the recorded calls (owner condition 2026-12-11: measure the
+ * package against the free key's limits, never assume it fits). Tokens are estimates:
+ * characters / EVAL_CHARS_PER_TOKEN plus EVAL_IMAGE_TOKENS per image.
+ */
+export interface ModelUse {
+  /** Every model request the case made (each one counts against the key's requests-per-day limit). */
+  calls: number
+  /** Requests per engine tier ('turbo', 'deep', …). */
+  callsByTier: Record<string, number>
+  /** Estimated input tokens of the largest single call. */
+  maxCallTokens: number
+  /** Estimated input tokens of all calls together. */
+  totalTokens: number
+  /** Calls larger than EVAL_CALL_TOKEN_BUDGET. */
+  overBudgetCalls: number
+}
+
+/** About 4 characters a token (the model provider's own rule of thumb for English text). */
+export const EVAL_CHARS_PER_TOKEN = 4
+/** Tokens counted for one image part (the provider's count for a small image; large ones cost more). */
+export const EVAL_IMAGE_TOKENS = 258
+/**
+ * Working input budget for ONE model call on the free key. The free tier limits input tokens per
+ * minute and per day and requests per day, per model (seen in the app's own rate-limit errors); the
+ * per-minute figure is not published, so this is a fifth of the commonly reported 250,000 — a
+ * working figure until the key's real limit is read from the provider's console. A whole course
+ * (hundreds of thousands of tokens) is far over it; a package must be selected, not dumped.
+ */
+export const EVAL_CALL_TOKEN_BUDGET = 50_000
 
 export interface EvalGroupScore {
   cases: number
@@ -467,6 +502,9 @@ export interface EvalGroupScore {
   contextRecall: number
   noiseShare: number
   deliveryLanded: number
+  /** Mean model requests per case, and the largest single call (estimated tokens) in the group. */
+  callsPerCase: number
+  maxCallTokens: number
 }
 
 export interface EvalSummary {

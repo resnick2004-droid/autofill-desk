@@ -1,4 +1,85 @@
-# Baseline benchmark (roadmap M3) — is the app better than copy-paste?
+# Benchmark results
+
+Two parts. **Part 1** is the current measure: the two harness scores from `npm run eval`
+([process.md](process.md) §0). **Part 2** is the earlier copy-paste comparison (roadmap M3), kept for
+when the launch model is chosen.
+
+## Part 1 — Harness scores (`npm run eval`)
+
+Cases, expected sheets, saved pages and run folders are the student's data: they live in
+`~/Library/Application Support/@copilot/desktop/eval-set/` and `eval-runs/`, never in the repo.
+
+### Baseline 2026-12-11 — today's app, fallback-navigation regression set (8 cases)
+
+Code `9487ef7`. Seven ECON 320 assignments (5 discussions, the final project, a whole-course
+reflection) and the ECON/WGSS 361 final project, all captured through today's click-navigation
+lookup. Requirement lists recorded once with the app's free key; the run repeats exactly in replay
+(0 model calls). These 8 stay in the set as the regression guard for the navigation fallback.
+
+| Task type | Cases | Context pass | Mean recall | Mean noise | Delivery pass | Mean landed |
+|---|---|---|---|---|---|---|
+| open-writing | 6 | 0/6 | 61% | 7% | 0/6 | 0% |
+| presentation | 2 | 0/2 | 67% | 0% | 2/2 | 100% |
+| **All** | 8 | 0/8 | 63% | 5% | 2/8 | 25% |
+
+| What the scorer saw | Cases |
+|---|---|
+| wrong-landing (answer went to a draft file, not the post editor) | 6 |
+| source-partial (a source arrived cut short) | 5 |
+| source-missing | 4 |
+| requirement-missing | 4 |
+| noise over 25% | 1 |
+| not-captured (a page the run asked for is not saved) | 1 |
+
+How to read it:
+- **Context (bucket A) is the real loss.** No case received everything its sheet lists. Material is
+  found, then cut to a few thousand characters; documents an assignment names (specific weeks, the
+  dropbox instructions) are not pulled; on long discussion pages the instructor's prompt can be
+  absent from the package.
+- **wrong-landing is partly a measurement gap.** Saved pages are inert, so the "new thread" editor
+  never opened and the app fell back to a draft file. The runner can now replay a saved after-click
+  state; the 6 writing cases need that state captured once (read-only, nothing typed) before their
+  delivery number means anything.
+- 104 sheet items are drafted by an agent and not yet confirmed by the owner.
+
+### Model use against the free key's limits (owner condition 5)
+
+Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).
+
+| Fact | Value | Source |
+|---|---|---|
+| Model input limit per call | 1,048,576 tokens | provider's model page |
+| Free-tier quotas that exist, per model | requests/minute, requests/day, input tokens/minute, input tokens/day | the app's own rate-limit errors |
+| Requests per day seen on this key, deep model | 20 | the app's own rate-limit error |
+| Per-minute input-token limit | not published; read it in the provider console | – |
+| Requests per assignment today | 5–7 (mean 5.6); deep-tier 0–2 | eval run |
+| Largest single call today | about 5,400 tokens | eval run |
+| All calls of one assignment today | 6,000–12,600 tokens | eval run |
+
+| Course as saved | Readable text | Scanned pages (no text) | Whole course, rough tokens |
+|---|---|---|---|
+| ECON 320 (22 pages + 15 linked decks/docs) | 145k chars | 0 | 36k |
+| ECON/WGSS 361 (66 PDFs, 1,671 pages) | 1.67M chars | 822 | 420k text + 210k if pages go as images |
+| ANTH/SUST 335 (32 PDFs, 501 pages, 3 decks) | 1.23M chars | 14 | 310k |
+
+Conclusions for R2:
+1. **A whole course does not go in a call.** One small course would fit; the other two are 6–12
+   times a cautious per-call budget (50,000 tokens, `EVAL_CALL_TOKEN_BUDGET`) and would use most of a
+   minute's allowance in one request. The course is read once and saved **on the student's
+   computer**; each assignment's package is *selected* from it.
+2. **Today's packages are far too small, not too big.** About 5k tokens a call is a tenth of the
+   cautious budget. Sources are being cut (course-material cap 18,000 chars, per-document cap 35,000,
+   excerpt cap 14,000) with room to send every source an assignment needs in full.
+3. **Requests per day is the tight limit, not tokens.** At 5–7 requests an assignment and 20 a day
+   on the deep model, selection must cost zero model calls (course position and what the
+   instructions name, by rule), not one more model call per assignment.
+4. **Scanned readings are a context gap of their own.** 34 of 66 ECON/WGSS 361 PDFs are images
+   (book chapters, lecture slides); the text extractor returns nothing for them. Reading them needs
+   page images (about 258 tokens a page) or on-device text recognition.
+5. The eval report now prints requests and tokens per case and notes any call over the budget
+   (`over-budget`, an observation, not a pass rule).
+
+## Part 2 — Copy-paste baseline (roadmap M3) — is the app better than copy-paste?
 
 The product bar ([goals](../product/goals.md)): beat a student pasting the assignment into a chatbot
 — on quality *and* on total time including review. This file holds the method, the task set and the

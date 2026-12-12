@@ -6,6 +6,9 @@
 import { clipLabel, scoreContext } from './context-score'
 import { scoreDelivery } from './delivery-score'
 import {
+  EVAL_CALL_TOKEN_BUDGET,
+  EVAL_CHARS_PER_TOKEN,
+  EVAL_IMAGE_TOKENS,
   EVAL_NOISE_LIMIT,
   type CapturedPackage,
   type CaseResult,
@@ -16,8 +19,27 @@ import {
   type EvalSummary,
   type ExpectedSheet,
   type FailureCode,
-  type FailureNote
+  type FailureNote,
+  type ModelUse
 } from './types'
+
+/** Model use of one case from its recorded calls (types.ts `ModelUse`). */
+export function measureModelUse(pkg: CapturedPackage): ModelUse {
+  const callsByTier: Record<string, number> = {}
+  let maxCallTokens = 0
+  let totalTokens = 0
+  let overBudgetCalls = 0
+  for (const c of pkg.calls || []) {
+    const tier = c.tier || 'unknown'
+    callsByTier[tier] = (callsByTier[tier] || 0) + 1
+    const chars = (c.systemInstruction || '').length + (c.promptText || '').length
+    const tokens = Math.ceil(chars / EVAL_CHARS_PER_TOKEN) + Math.max(0, c.imageCount || 0) * EVAL_IMAGE_TOKENS
+    totalTokens += tokens
+    if (tokens > maxCallTokens) maxCallTokens = tokens
+    if (tokens > EVAL_CALL_TOKEN_BUDGET) overBudgetCalls += 1
+  }
+  return { calls: (pkg.calls || []).length, callsByTier, maxCallTokens, totalTokens, overBudgetCalls }
+}
 
 /** A run error as a note detail: URL query strings and fragments dropped, clipped. */
 export function errorDetail(message: string): string {
@@ -53,6 +75,10 @@ export function buildCaseResult(p: {
       failures.push(...d.failures)
     }
   }
+  const modelUse = p.pkg ? measureModelUse(p.pkg) : null
+  if (modelUse && modelUse.overBudgetCalls > 0) {
+    failures.push({ side: 'run', code: 'over-budget', detail: `${modelUse.overBudgetCalls} call(s) over ${EVAL_CALL_TOKEN_BUDGET} tokens (largest about ${modelUse.maxCallTokens})` })
+  }
   const cassetteMisses = Math.max(0, p.cassetteMisses || 0)
   const notCaptured = Math.max(0, p.notCaptured || 0)
   if (cassetteMisses > 0) failures.push({ side: 'run', code: 'cassette-miss', detail: `${cassetteMisses} helper call(s) not in the cassette` })
@@ -70,6 +96,7 @@ export function buildCaseResult(p: {
     cassetteMisses,
     notCaptured,
     ms: Math.max(0, p.ms || 0),
+    modelUse,
     ...(p.error ? { error: errorDetail(p.error) } : {})
   }
 }
@@ -87,7 +114,9 @@ export function groupScore(results: CaseResult[]): EvalGroupScore {
     deliveryPass: results.filter((r) => r.deliveryPass).length,
     contextRecall: mean(results.map((r) => r.context?.recall ?? 0)),
     noiseShare: mean(results.filter((r) => r.context).map((r) => (r.context as NonNullable<CaseResult['context']>).noiseShare)),
-    deliveryLanded: mean(results.map((r) => r.delivery?.landed ?? 0))
+    deliveryLanded: mean(results.map((r) => r.delivery?.landed ?? 0)),
+    callsPerCase: mean(results.filter((r) => r.modelUse).map((r) => (r.modelUse as ModelUse).calls)),
+    maxCallTokens: Math.max(0, ...results.map((r) => r.modelUse?.maxCallTokens ?? 0))
   }
 }
 
@@ -163,6 +192,25 @@ export function formatEvalReport(summary: EvalSummary): string {
     .sort((a, b) => (b[1] || 0) - (a[1] || 0) || a[0].localeCompare(b[0]))
   if (counts.length === 0) lines.push('None.')
   else lines.push('| Code | Cases |', '|---|---|', ...counts.map(([code, n]) => `| ${code} | ${n} |`))
+
+  lines.push(
+    '',
+    '## Model use (free-key limits)',
+    '',
+    `Mean ${o.callsPerCase.toFixed(1)} model requests per case · largest single call about ${o.maxCallTokens} tokens (working budget ${EVAL_CALL_TOKEN_BUDGET} per call; tokens estimated at ${EVAL_CHARS_PER_TOKEN} characters each).`,
+    '',
+    '| Case | Requests | By tier | Largest call (tokens) | All calls (tokens) |',
+    '|---|---|---|---|---|',
+    ...summary.results.map((r) => {
+      const u = r.modelUse
+      if (!u) return `| ${cell(r.caseId)} | – | – | – | – |`
+      const tiers = Object.entries(u.callsByTier)
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([t, n]) => `${cell(t)} ${n}`)
+        .join(', ')
+      return `| ${cell(r.caseId)} | ${u.calls} | ${tiers || '–'} | ${u.maxCallTokens}${u.overBudgetCalls ? ' (over budget)' : ''} | ${u.totalTokens} |`
+    })
+  )
 
   const unconfirmed = summary.results.reduce((n, r) => n + (r.context?.unconfirmedItems || 0), 0)
   if (unconfirmed > 0) lines.push('', `Sheet items not yet confirmed by the owner (scored anyway): ${unconfirmed}.`)
