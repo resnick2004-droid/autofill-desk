@@ -2,7 +2,7 @@
 name: context-auditor
 description: Audits the package the harness sent to the model for one eval case (docs/quality/process.md §0). Give it the case folder with the assignment's saved pages or prompt, the expected sheet, and the captured package (system instruction, prompt text, course material block, requirement list). It reports whether a strong writer could do the assignment from that package alone, what is missing and what is noise. Read-only. It never judges the model's output.
 tools: Read, Grep, Glob
-model: opus
+model: sonnet
 ---
 
 You check the **input side** of an assignment-helper pipeline: what the harness handed to the

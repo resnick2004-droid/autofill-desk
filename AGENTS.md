@@ -15,6 +15,11 @@ scripts) grounded in that course's own materials. A floating status bar shows pr
 Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` resolves to its `dist/`),
 `apps/api`, `apps/web`, `packages/db` (future hosted product; not the current focus).
 
+**Product vision (owner, 2026-12-11 — locked):** an all-in-one academic **autopilot**, not a passive
+copilot. The student never copies prompts or materials into a chatbot: the app scans the portals,
+finds what is due, when, and how to complete it, and carries it out end to end. How far it goes is
+the student's choice, set in the UI (principle 7).
+
 ## Goals, roadmap and how work is chosen
 
 - **Picking the project up in a new session:** [docs/handoff.md](docs/handoff.md).
@@ -53,6 +58,10 @@ Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` re
 5. **Zero setup for end users.** Friends should install and go: no extra tools, extensions or config.
 6. **Free while developing.** Testing uses the app's own free Gemini key. Rate limits must *pause and
    resume* a task, never cancel it. Don't recommend paid keys/credits unless asked.
+   *Amended 2026-12-11 (owner):* this stands for plumbing and routine development. Beating a student
+   who pastes the assignment into a chatbot is the whole value, so the router stays clean enough to
+   switch to a frontier writer model and paid search for milestone quality checks and for launch.
+   Switching them on is the owner's act; agents still never spend money (hard limit 2).
 7. **Student chooses the completion mode** per task: *Review First* (fill, student submits) or submit.
    Many students want work filled but not submitted. Agents testing on a real portal use Review First
    only, unless the owner explicitly authorizes submission for a named item.
@@ -61,6 +70,13 @@ Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` re
    to-do checklist checkboxes). Live runs are for judging output quality only. If a code path could
    auto-save on the portal, fix it before running live. This is a test-phase rule: auto-submit remains
    a core product feature for when quality is proven — don't remove or weaken it.
+   *Amended 2026-12-11 (owner):* execution is user-configurable through UI modes — **Auto-Fill &
+   Submit**, **Review First**, **Prepare Only** — plus toggles for which features are active. The
+   deterministic rules that detect submit buttons, controls that save on click and pages that save
+   while you type stay as the **safety floor**, but they are **policy gates driven by the selected
+   mode**, not hardcoded global locks (scheduled with the page-script milestone in the roadmap). The
+   test-phase rule above is unchanged: on the owner's real account agents run Review First or
+   Prepare Only and submit nothing unless the owner types an instruction naming the exact item.
 12. **Real portals are the test bed.** The mock portals don't come close to real portals (Lamaku/D2L,
    Cengage). Verify every fix on the real pages (read-only probes, Review First runs); synthetic
    fixtures are regression guards only, not proof that a fix works.
@@ -83,6 +99,24 @@ Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` re
 11. **Always-visible status.** The status bar always shows what's happening (scanning, working,
     answering, paused for rate limit, failed, needs review). Only the status bar is always-on-top; its
     X toggles it, never quits the app.
+
+## Engineering rules (owner, 2026-12-11, after an outside audit)
+
+1. **Structure first.** Use structure — ARIA roles and the accessibility tree, course data, a
+   connector — before any pattern rule. No new English-only keyword regexes to classify controls,
+   prompts or pages; fix perception, data ingestion or prompting generally.
+2. **No custom infrastructure where a free, zero-setup open-source library or API exists.** (The
+   PDF reader on pdf.js and text recognition on tesseract.js are kept as they are: measured 96–99.7%
+   word agreement with a second reader on real scans, no native binaries.)
+3. **Batch failures by root cause, never by single assignment.** Collect several failures, name the
+   shared gap, fix the capability once (same rule as "No single-assignment test/re-run loops").
+4. **Two measures, two cadences.** Every change: the harness scores on the whole eval set (fast,
+   free, offline), with messy-format stand-in answers for delivery. Major milestones and before
+   launch only: a ~10-case real-output set written by the production writer model and graded blind
+   against a student pasting the same assignment into Gemini by hand (docs/quality/process.md).
+5. **Eval rounds stay fast and cheap.** Rule checks run first; reviewer agents read failing cases
+   only, on a cheaper model; the strongest model is kept for failure patterns shared by two or more
+   cases (`.claude/workflows/eval-round.js`).
 
 ## Generalization rule
 

@@ -1,22 +1,29 @@
 export const meta = {
   name: 'eval-round',
-  description: 'One eval round: run the offline eval, audit each package, explain each failing case',
+  description: 'One eval round: run the offline eval, then explain the failing cases (cheap model; Opus only for patterns shared by 2+ cases)',
   whenToUse:
-    'After a product change, or to plan the next fix (docs/quality/process.md §0, docs/handoff.md §8). Offline only: saved pages, no portal, no model calls. args (optional): { runDir: "<absolute path of an existing eval run folder>", evalSet: "<absolute path of the eval set>", onlyCases: ["<caseId>", …] }',
+    'After a product change, or to plan the next fix (docs/quality/process.md §0, docs/handoff.md §8). Offline only: saved pages, no portal, no model calls. args (optional): { runDir: "<absolute path of an existing eval run folder>", evalSet: "<absolute path of the eval set>", onlyCases: ["<caseId>", …], reviewModel: "sonnet" | "haiku" | "opus" }',
   phases: [
-    { title: 'Run eval', detail: 'npm run eval on the whole set, or read an existing run' },
-    { title: 'Audit packages', detail: 'context-auditor, one per case' },
-    { title: 'Explain losses', detail: 'loss-analyst, one per failing case' }
+    { title: 'Run eval', detail: 'npm run eval on the whole set (rules, free), or read an existing run' },
+    { title: 'Audit packages', detail: 'context-auditor, failing cases only', model: 'sonnet' },
+    { title: 'Explain losses', detail: 'loss-analyst, one per failing case', model: 'sonnet' },
+    { title: 'Root causes', detail: 'one deep read per failure code shared by 2+ cases', model: 'opus' }
   ]
 }
 
-// The scores come from the eval command (rules). The agents add judgment and explanation only;
-// the orchestrator groups their notes into failure types and decides what to fix.
+// The scores come from the eval command (rules, fast and free) and are computed first. Agents add
+// judgment and explanation only, and only where a rule failed: a passing case is not read by any
+// agent. Per-case reading runs on a cheaper model; the strongest model is kept for failure codes
+// that repeat across two or more cases. The orchestrator groups the notes and decides what to fix.
 
 const APP_DATA = '~/Library/Application Support/@copilot/desktop'
 const given = args && typeof args === 'object' ? args : {}
 const evalSet = given.evalSet || `${APP_DATA}/eval-set`
 const only = Array.isArray(given.onlyCases) ? given.onlyCases : null
+const REVIEW_MODEL = ['sonnet', 'haiku', 'opus'].includes(given.reviewModel) ? given.reviewModel : 'sonnet'
+const PATTERN_MODEL = 'opus'
+// Cases read in one root-cause pass at most; any others are named in the log, not dropped silently.
+const PATTERN_CASES_MAX = 6
 
 const RUN_SCHEMA = {
   type: 'object',
@@ -55,36 +62,60 @@ if (!run || !run.runDir) return { ok: false, error: (run && run.overallLine) || 
 
 const cases = run.cases.filter((c) => !only || only.includes(c.id))
 const failing = cases.filter((c) => !c.contextPass || !c.deliveryPass)
-log(`${run.overallLine || ''} — auditing ${cases.length} package(s), explaining ${failing.length} failing case(s)`)
+log(`${run.overallLine || ''} — ${cases.length - failing.length} passing case(s) need no reading; auditing and explaining ${failing.length} failing case(s) on ${REVIEW_MODEL}`)
 
+const asText = (v) => (typeof v === 'string' ? v : JSON.stringify(v || null))
 const caseFiles = (id) =>
   `Case "${id}". Assignment and sheet: "${evalSet}/${id}/case.json", "${evalSet}/${id}/expected.json", "${evalSet}/${id}/_src/entry.txt" (the assignment page as text, when present). What the harness did in this run: "${run.runDir}/${id}/package.json" (every model request: purpose, system instruction, prompt text, the materials list), "${run.runDir}/${id}/delivery.json" (where each part of the stand-in answer landed), "${run.runDir}/${id}/result.json" (the rule scores and failure notes). The run log for all cases is "${run.runDir}/app.log" (search it for the case id). The answer in this run is a fixed stand-in with markers, not model writing: do not judge it.`
 
-// One auditor and (for failing cases) one analyst per case; no stage needs the other cases' results.
+// Failing cases only: one auditor, then one analyst, per case; no stage needs the other cases' results.
 const notes = await pipeline(
-  cases,
+  failing,
   (c) =>
-    agent(`${caseFiles(c.id)} Audit the package: the calls with purpose "answer" are what the writer received. ${PRIVACY}`, {
+    agent(`${caseFiles(c.id)} Rule result: context ${c.contextPass ? 'pass' : 'fail'}, delivery ${c.deliveryPass ? 'pass' : 'fail'}, codes: ${c.codes.join(', ') || 'none'}. Audit the package: the calls with purpose "answer" are what the writer received. ${PRIVACY}`, {
       label: `audit:${c.id}`,
       phase: 'Audit packages',
-      agentType: 'context-auditor'
+      agentType: 'context-auditor',
+      model: REVIEW_MODEL
     }).then((audit) => ({ id: c.id, audit })),
   (prev, c) =>
-    !c.contextPass || !c.deliveryPass
-      ? agent(
-          `${caseFiles(c.id)} Rule result: context ${c.contextPass ? 'pass' : 'fail'}, delivery ${c.deliveryPass ? 'pass' : 'fail'}, codes: ${c.codes.join(', ') || 'none'}. The auditor's notes on the package: ${typeof prev.audit === 'string' ? prev.audit.slice(0, 3000) : JSON.stringify(prev.audit || null).slice(0, 3000)} Explain the loss. ${PRIVACY}`,
-          { label: `loss:${c.id}`, phase: 'Explain losses', agentType: 'loss-analyst' }
-        ).then((loss) => ({ ...prev, loss }))
-      : prev
+    agent(
+      `${caseFiles(c.id)} Rule result: context ${c.contextPass ? 'pass' : 'fail'}, delivery ${c.deliveryPass ? 'pass' : 'fail'}, codes: ${c.codes.join(', ') || 'none'}. The auditor's notes on the package: ${asText(prev.audit).slice(0, 3000)} Explain the loss. ${PRIVACY}`,
+      { label: `loss:${c.id}`, phase: 'Explain losses', agentType: 'loss-analyst', model: REVIEW_MODEL }
+    ).then((loss) => ({ ...prev, loss }))
 )
 
 const done = notes.filter(Boolean)
-if (done.length < cases.length) log(`${cases.length - done.length} case(s) returned no notes (agent skipped or failed)`)
+if (done.length < failing.length) log(`${failing.length - done.length} failing case(s) returned no notes (agent skipped or failed)`)
+
+// Failure codes shared by two or more failing cases get one deep read each, across those cases.
+const byCode = {}
+for (const c of failing) for (const code of c.codes) (byCode[code] = byCode[code] || []).push(c.id)
+const repeated = Object.entries(byCode).filter(([, ids]) => ids.length >= 2)
+const noteOf = (id) => {
+  const n = done.find((x) => x.id === id)
+  return n ? asText(n.loss).slice(0, 1500) : '(no note)'
+}
+const patterns = (
+  await parallel(
+    repeated.map(([code, ids]) => () => {
+      const read = ids.slice(0, PATTERN_CASES_MAX)
+      if (ids.length > read.length) log(`root cause "${code}": reading ${read.length} of ${ids.length} cases; not read: ${ids.slice(read.length).join(', ')}`)
+      return agent(
+        `The failure code "${code}" occurs in ${ids.length} cases of one eval run: ${ids.join(', ')}. Read these ${read.length}: ${read.map((id) => caseFiles(id)).join(' ')} Per-case notes from a first read: ${read.map((id) => `[${id}] ${noteOf(id)}`).join(' ')} Decide from the files, not from the notes alone: is one shared gap in the harness behind these cases, or several? For each gap name the first stage where it goes wrong, the bucket (A context or D delivery; B is recorded only), the cases it explains, and the general capability that is missing. Do not propose a fix for one assignment or one site. ${PRIVACY}`,
+        { label: `pattern:${code}`, phase: 'Root causes', agentType: 'loss-analyst', model: PATTERN_MODEL }
+      ).then((rootCause) => ({ code, cases: ids, rootCause }))
+    })
+  )
+).filter(Boolean)
+
 return {
   ok: true,
   runDir: run.runDir,
   codeRev: run.codeRev || '',
   overall: run.overallLine || '',
+  reviewModel: REVIEW_MODEL,
   cases: cases.map((c) => ({ id: c.id, contextPass: c.contextPass, deliveryPass: c.deliveryPass, codes: c.codes })),
-  notes: done
+  notes: done,
+  patterns
 }

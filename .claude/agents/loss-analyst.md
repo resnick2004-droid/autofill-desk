@@ -2,7 +2,7 @@
 name: loss-analyst
 description: Explains why one eval case failed its context or delivery check (docs/quality/process.md §0). Give it the case folder (assignment, expected sheet, the package sent to the model, the fill/render result, the auditor's notes, and the run log or scorecard if saved). It returns a plain description of what went wrong and where. Read-only. Run one per failing case, then group the notes yourself.
 tools: Read, Grep, Glob
-model: opus
+model: sonnet
 ---
 
 You study one assignment where the harness failed: the model was not given what the task needs

@@ -4,9 +4,24 @@ Ordered by what most reduces risk to [the goals](product/goals.md). A milestone 
 exit criteria are met and [capabilities.md](product/capabilities.md) is updated. Work outside these
 milestones needs a failing scorecard line or an owner request.
 
-**Current work is R0 → R3** (workflow reset, owner decision 2026-12-11; background in
-[handoff.md](handoff.md)). M1–M3 below are done or absorbed; M4–M6 wait until R1 gives a number to
-prioritise them with.
+**Current work is the "Approved order" below** (owner directive 2026-12-11 after an outside audit;
+decisions.md). R0–R2 are done except R2's open items, which stay listed under R2; R3 (the eval
+round) runs when the owner asks. M1–M3 are done or absorbed; M4–M6 wait.
+
+## Approved order (owner, 2026-12-11)
+
+| # | Milestone | Exit |
+|---|---|---|
+| A1 | Finish and commit the scanned-readings work | Done 2026-12-11 (`fa8e83c`) |
+| A2 | Quick wins: eval round reads failing cases only on a cheaper model · messy-format stand-in answers (markdown, curly quotes, LaTeX, bullets) with delivery checks · two in-run scorecard checks (material the instructions name is missing from the package; a reference matches no sent source) | Eval round updated (done 2026-12-11); the messy mode runs on the whole set and its faults are listed by type; the two checks would have failed the 2026-12-11 live final-project run; gate passes |
+| A3 | Transport spike, 1–2 days: an **app-owned browser profile** (one download, no extension, the student signs in once inside the app) tried against Lamaku and Cengage sign-in. Extension only if their sign-in blocks it | Written result: sign-in works or not on each, what the transport can do (read a page, accessibility tree, pop-ups, downloads, frames of outside tools), and the choice |
+| A4 | Build the chosen transport behind `GroundingBrowser` / the browser seam | Whole-set eval at parity with AppleScript before AppleScript is removed; Windows build runs |
+| A5 | Canvas connector (read-only, free instructor account), same `CourseSource` contract | Synthetic course on a real Canvas instance read as a tree; course-first cases for it in the eval set |
+| A6 | One compiled page-script package + accessibility tree for perception; submit / save-on-click / autosave rules become **mode-aware policy gates** (Auto-Fill & Submit · Review First · Prepare Only + feature toggles) | The inline page walkers are replaced by one package; the gates read the mode; delivery score does not fall; Review First and Prepare Only never save anything (regression cases) |
+| A7 | Split `portal/` into subfolders; park or archive `apps/api` | No behaviour change; gate passes |
+| G | Real-output graded set (~10 cases: discussion post, deck, paper, math/outside-tool quiz, scanned reading), production writer model, graded blind against a student pasting the assignment into Gemini | Run at major milestones and before launch, not per commit; the owner switches on any paid model or search |
+
+Kept from the audit's pushback: pdf.js and tesseract.js stay; no paid service during development.
 
 ## R0 — Confirm course-as-data on the owner's portal
 

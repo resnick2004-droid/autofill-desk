@@ -144,6 +144,11 @@ Review First run of the final project by a side session: the app's own in-run sc
 reference as verified because the syllabus's reading list shares its words (roadmap R2 status,
 items f–g). An outside audit's proposals are in section 9, item 8.
 
+**From 2026-12-11 the order of work is roadmap "Approved order" (A1–A7, G).** A1 is done. A2: the
+eval round is updated; the messy-format stand-in and the two scorecard checks were handed to two
+builders in worktrees (review each diff, merge, run the whole set, list the faults the messy mode
+finds). A3 (transport spike) needs the owner to sign in once inside the app-owned browser.
+
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
 case ids using the script in section 7). Apply the owner's corrections to the `expected.json` files,
@@ -169,8 +174,9 @@ model request).
   offline; the 8 regression cases keep running through the navigation fallback.
 - Judge on the whole set: context must rise, delivery must not fall, no call over the budget.
 
-**Next 3 — R3, error-analysis loop.** `.claude/workflows/eval-round.js` is saved (run eval → one
-`context-auditor` per case → one `loss-analyst` per failing case). The owner starts it by asking to
+**Next 3 — R3, error-analysis loop.** `.claude/workflows/eval-round.js` is saved (run eval → for
+failing cases only, one `context-auditor` then one `loss-analyst` on a cheaper model → one deep read
+per failure code shared by two or more cases). The owner starts it by asking to
 "run the eval round workflow". Group the notes into failure types, count, fix the most common, rerun.
 The open product items already seen are listed in decisions.md (same entry).
 
@@ -251,8 +257,8 @@ bounded work to subagents and keeps the judgment calls.
 | Orchestrator (main chat) | Fable | Plans; writes the contracts (eval case format, `CourseSource` interface) before any parallel work; talks to the owner; everything that touches the real portal; groups failure notes into types; decides keep/drop; commits locally at milestone ends | Grade outputs itself (it knows which arm is which) |
 | Builder (general-purpose agent, `isolation: "worktree"`) | Opus | One module against a written contract, with its tests, passing `npm run test:autofill && npm run typecheck` | Touch the real portal or the owner's data folder; change the contract |
 | Reviewer (`/code-review high`, or a fresh agent given only the diff) | Fable or Opus | Independent read of each builder's diff before it is merged | See the builder's reasoning first |
-| `context-auditor` | Opus (pinned) | Reads the package sent to the model for one case and says whether a strong writer could do the assignment from it alone: what is missing, what is noise | Judge the model's output |
-| `loss-analyst` | Opus | One note per failing case: what went wrong, first bad stage, bucket (A or D is ours; B is recorded only) | Propose a one-assignment fix |
+| `context-auditor` | Sonnet (pinned; failing cases only) | Reads the package sent to the model for one case and says whether a strong writer could do the assignment from it alone: what is missing, what is noise | Judge the model's output |
+| `loss-analyst` | Sonnet per case; Opus for a failure code shared by 2+ cases | One note per failing case: what went wrong, first bad stage, bucket (A or D is ours; B is recorded only) | Propose a one-assignment fix |
 | `eval-grader` | Opus (pinned) | Occasional only: blind rubric grade of outputs written by a **strong** model from the app's package, to confirm the package is good | Grade the cheap model's prose as the measure |
 | Explore agent | default | Find code across the repo | Edit |
 
@@ -260,8 +266,9 @@ Rules that keep the numbers trustworthy:
 - **Rules first, agents second.** Both scores are computed by code from the expected sheets. Agents
   add judgment (auditor) and explanation (analyst); they do not produce the score.
 - **Pin the auditor.** Same agent definition and model every round, or re-audit the earlier round.
-- **Batch to control cost.** A full round on 25 cases is about 5 auditor runs at 5 cases each, plus
-  one loss-analyst per failing case. Re-audit only cases whose package changed.
+- **Batch to control cost (owner, 2026-12-11).** Rule checks run first. Agents read failing cases
+  only (one auditor and one analyst each, on Sonnet); one Opus read per failure code shared by two
+  or more cases. A passing case is never read by an agent.
 - **Parallel only on disjoint files.** Builders get separate worktrees; the orchestrator merges.
 - **Live portal work is never delegated.** It needs the owner's OK and stays in the main chat.
 
@@ -301,8 +308,11 @@ Per milestone:
    `econ361-mod7-video-reflection`); the module 4 titles are the instructor's slip. The group, board
    and question are now worked out by the app (`portal/student-share.ts`) and checked by the eval
    (`studentOwn`). The readings without text stay a harness gap (scanned files, unsaved outside pages).
-8. **Outside audit, 2026-12-11 — three decisions are the owner's** (the assessment was given in
-   chat; nothing is decided or built). (a) Replacing the AppleScript browser control: attaching to
+8. ~~Outside audit, 2026-12-11 — three decisions.~~ **Decided the same day** (decisions.md "Outside
+   audit"; roadmap "Approved order"): transport = app-owned browser profile first, extension only if
+   sign-in blocks it; money = free for plumbing, router kept ready for a frontier writer and paid
+   search at milestone checks and launch (the owner switches them on); quality = a 10-case
+   real-output graded set at major milestones and before launch. The questions as asked: (a) Replacing the AppleScript browser control: attaching to
    the student's own Chrome over its debugging port is believed blocked for the default profile
    (check first), so the choice is an extension (an install step) or an app-owned browser the
    student signs in to once. (b) Whether any paid service is allowed (search, text recognition, a

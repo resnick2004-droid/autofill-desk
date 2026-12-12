@@ -4,6 +4,34 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — Outside audit: product vision locked, engineering rules, approved order (owner)
+
+An outside auditor reviewed the repository and proposed a structural overhaul. The orchestrator's
+assessment agreed with part of it and pushed back on part; the owner then issued a directive.
+
+- **Vision, locked.** An all-in-one academic autopilot, not a passive copilot: the app scans the
+  portals, finds what is due, when and how, and carries it out end to end. No copy-pasting.
+- **Execution is the student's choice, in the UI.** Modes Auto-Fill & Submit, Review First, Prepare
+  Only, plus feature toggles. The deterministic submit / save-on-click / autosave rules stay as the
+  safety floor but become policy gates driven by the mode, not global locks. (The test-phase rule
+  for the owner's real account is unchanged.)
+- **Pushbacks accepted.** Keep pdf.js and tesseract.js as they are. Two rules kept with the
+  refinements: structure first before any pattern rule; no custom infrastructure where free,
+  zero-setup OSS or APIs exist. Keep the eval round fast and cheap (failing cases only, cheaper
+  model, Opus for repeated patterns) — done the same day.
+- **Three decisions.** *Transport:* spike an app-owned browser profile first (one download, no
+  extension, normal SSO inside the app); an extension only if Lamaku or Cengage sign-in blocks it.
+  *Money:* free while developing stands for plumbing; keep the router clean so a frontier writer
+  model and paid search can be switched on for milestone quality checks and launch. *Quality
+  check:* a 10-case real-output graded set at major milestones and before launch, not on every
+  commit, graded against a student pasting the assignment into Gemini by hand.
+- **Approved order** (roadmap "Approved order"): finish and commit current work → quick wins (eval
+  round; messy-format stand-in; two scorecard checks) → transport spike → Canvas connector →
+  one page-script package + accessibility tree + mode-aware gates → split `portal/`, park `apps/api`.
+- **Not adopted from the audit:** replacing the PDF reader or the recogniser; a cheap model deciding
+  alone which controls are safe to click; paid search / OCR services during development; a graded
+  real-output run on every change.
+
 ## 2026-12-11 — Scanned readings: read, measured, and what they exposed
 
 Closing the last "not a question" gap of the entry below (readings with no text).
