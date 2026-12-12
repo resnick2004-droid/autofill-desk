@@ -9,6 +9,8 @@ const DOC_EXT = /\.(pdf|docx?|pptx?|txt|rtf)(?:$|[?#])/i
 const DOC_LABEL =
   /\b(instructions?|guidelines?|rubric|prompt|assignment\s+(?:sheet|details|description)|requirements|grading\s+criteria|project\s+(?:description|details|overview))\b/i
 const SHARE_HOST = /^https:\/\/(?:docs\.google\.com\/(?:document|presentation)|drive\.google\.com\/(?:file|open)|(?:www\.)?dropbox\.com\/(?:s|scl\/fi)\/)/i
+/** Landmarks first; `#content` / `.content-body` are generic container names, not a product's. */
+const MAIN_CONTENT_SELECTOR = 'main, [role="main"], article, #content, .content-body'
 
 interface DocLink {
   text: string
@@ -69,7 +71,10 @@ export function materialPage(): string {
     if (txt.length > transcriptText.length) transcriptText = txt
   }
 
-  const mainEl: any = document.querySelector('main, [role="main"], article, .user_content, .d2l-htmlblock, #content, .content-body') || document.body
+  // The page's own content: its main landmark (or an article), else the conventional content
+  // container names, else the whole body. No product's class names (the portals that had them put
+  // them inside their main landmark, which comes first in document order).
+  const mainEl: any = document.querySelector(MAIN_CONTENT_SELECTOR) || document.body
   const bodyText = cleanMultiline(mainEl ? mainEl.innerText || mainEl.textContent || '' : '')
 
   let downloadHref = ''
