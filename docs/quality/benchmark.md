@@ -516,12 +516,22 @@ Whole set, offline, same sheets. Each row is the set after that change.
 | Question blocks without per-question submits (the fields' common container) | 16/24 | 212/221 | 2% | 24/24 / 24/24 |
 | A description named by the `figure` itself (`5fcfedd`) | 17/24 | 214/221 | 2% | 24/24 / 24/24 |
 | Step-by-Step scope, a "next" that saves, the ask for the question | 17/24 | 214/221 | 2% | 24/24 / 24/24 |
+| Course-so-far room goes first to documents that share the assignment's topic words (see below) | 18/24 | 214/221 | 2% | 24/24 / 24/24 |
 
 The second row moved nothing on its own: the two pages it was meant for have no per-question
 submit control left, so the instructions were never collected there; the third row's rule is what
 reads them once they are. Largest single call unchanged (about 80,500 tokens of the 100,000
-budget). Still failing context: the six click-navigation regression cases and paper 2. The seven
-requirement lines still missing are all in those cases.
+budget). The seven requirement lines still missing are all in the click-navigation cases.
+
+**Readings pointed at by topic (same day).** Paper 2 asks for "the ethics-focused readings of this
+course": no title is named, and the room left for the course so far was filled shortest first, so
+the two long readings on the topic that have text stayed out. The course-so-far documents are now
+scored by the words their own title or their unit's title shares with the assignment's
+instructions in the course (not the page's text), each word counting by how few of the course's
+documents carry it (`course-select.ts` `topicShareOf`); the room goes to the highest score first,
+then the shortest. Sources arrived 95/113 → 96/113, context pass 17/24 → 18/24, no case lost,
+largest call about 81,800 tokens. **Still failing context: the six click-navigation regression
+cases only** (ECON 320 ×5, the final project) — every course-first case passes.
 
 ### Model use against the free key's limits (owner condition 5)
 

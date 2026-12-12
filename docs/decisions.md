@@ -7,8 +7,8 @@ add an entry here whenever a durable requirement is stated.
 ## 2026-12-12 — Night round: sign-in step, field descriptions, Step-by-Step gate, a "next" that saves, the ask for the question (design record)
 
 No owner decision in this entry; five pieces were built by builders in worktrees or by the
-orchestrator, each judged on the whole set. State after it: **24 cases · context pass 17/24 ·
-sources 95/113 · requirement lines 214/221 · noise 2% · delivery 24/24 plain and messy ·
+orchestrator, each judged on the whole set. State after it: **24 cases · context pass 18/24 ·
+sources 96/113 · requirement lines 214/221 · noise 2% · delivery 24/24 plain and messy ·
 synthetic 13/13 · transport self-test 42/42 + 3/3.**
 
 - **Sign-in and wiring for the app's own browser (A4 part 2, `4f5706f`).** Settings → Your School:
@@ -72,6 +72,13 @@ synthetic 13/13 · transport self-test 42/42 + 3/3.**
   course-first results only (the fallback lookup never reports a missing question); a click that
   reveals an answer box can happen before the stop (it saves nothing); the box and the status-bar
   state were typechecked and built, not seen rendered.
+- **Readings pointed at by topic (orchestrator; bucket A).** "The ethics-focused readings of this
+  course" names no title. The course-so-far documents are scored by the words their own or their
+  unit's title shares with the assignment's instructions in the course, a word counting by how few
+  of the course's documents carry it; the room left goes to the highest score first, then the
+  shortest (`course-select.ts` `topicShareOf`). Statistics over the course's own titles: no word
+  list, no phrase pattern, and the page's own text is not asked (its menu names other topics).
+  Context pass 17/24 → 18/24; what still fails is the click-navigation regression set only.
 - **Process notes.** Builders' shells refused some command forms (the word "eval" in a path, inline
   heredocs, chained commands); they re-ran the same steps as plain commands or scratchpad scripts
   and said so. Two builders could not re-run the synthetic eval after their last edit; the

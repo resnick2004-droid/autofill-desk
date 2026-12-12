@@ -790,8 +790,9 @@ async function gather(
 
   // ── 6b. The course so far. An assignment with no teaching unit of its own (a paper, a final
   //       project, a whole-course discussion), or one whose package holds almost no material,
-  //       draws on what the course has taught up to its place: whole documents only, the shortest
-  //       first, so the room that is left carries as many complete works as it can.
+  //       draws on what the course has taught up to its place: whole documents only; the ones that
+  //       share the assignment's topic first, then the shortest first, so the room that is left
+  //       carries as many complete works as it can.
   // Material teaches; an assignment's, discussion's or quiz's own text tells what to hand in
   // … and so does a document named after one of the course's activities (its handout)
   const isMaterial = (s: CoursePackageSource): boolean =>
@@ -869,7 +870,10 @@ async function gather(
     }
     let added = 0
     let tooLarge = 0
-    for (const c of [...read].sort((a, b) => a.text.length - b.text.length || a.order - b.order)) {
+    // The documents that share the assignment's topic first (course-select.ts `topicShareOf`),
+    // then the shortest first
+    const topic = (c: Candidate): number => (c.nodeId && soFar.topicShare?.[c.nodeId]) || 0
+    for (const c of [...read].sort((a, b) => topic(b) - topic(a) || a.text.length - b.text.length || a.order - b.order)) {
       const cost = (chunks.length > 0 ? 2 : 0) + headOf(c).length + c.text.length
       if (cost > remaining) {
         tooLarge++

@@ -147,8 +147,10 @@ synthetic regression case so no other platform with that pattern can hit it agai
   that stand on one listed work — one such phrase in running prose names nothing)
 - Assignments about the whole course (a final project, a paper with no teaching unit of its own, "the
   readings so far", or a unit that holds almost no material): the documents of the counted units up
-  to the assignment's place are added whole in the room left after everything else, nearest unit
-  first, never cut and never in place of a pick. The count is read from the modules' own titles
+  to the assignment's place are added whole in the room left after everything else, never cut and
+  never in place of a pick; the ones whose own or unit's title shares the words of the assignment's
+  instructions go first ("the ethics-focused readings": a word counts by how few of the course's
+  titles carry it), then the shortest. The count is read from the modules' own titles
   (`portal/course-select.ts` `courseSoFarFor`)
 - Package room (rules documents are bounded, readings are not: instructions, rubric, boards and the
   syllabus go in before readings, and readings of one rank share what is left)

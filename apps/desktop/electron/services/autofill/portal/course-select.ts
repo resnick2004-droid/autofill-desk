@@ -804,6 +804,36 @@ function courseSoFarFor(
   return { nodeIds: docs.map((d) => d.id), upTo }
 }
 
+/**
+ * How much each course-so-far document shares the assignment's topic: instructions that point at
+ * material by topic and not by name ("the ethics-focused readings of this course") are met by the
+ * documents whose own title, or whose unit's title, carries the instructions' words. Each shared
+ * word counts by how few of the course's documents carry it (ln(N / carriers)): a word every title
+ * has counts nothing, a word of one unit counts most. Statistics over the course's own titles — no
+ * word list, no phrase pattern. Only scores above zero are returned.
+ */
+function topicShareOf(t: TreeIndex, nodeIds: string[], instructions: string): Record<string, number> {
+  const stem = (w: string): string => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)
+  const asked = new Set(significantWords(instructions).map(stem))
+  if (asked.size === 0 || nodeIds.length < 2) return {}
+  const bags = new Map<string, Set<string>>()
+  for (const id of nodeIds) {
+    const n = t.byId.get(id)
+    if (!n) continue
+    const unitTitles = t.ancestors(n).filter((x) => x.kind === 'module').map((x) => x.title)
+    bags.set(id, new Set(significantWords([n.title, ...unitTitles].join(' ')).map(stem)))
+  }
+  const carriers = new Map<string, number>()
+  for (const bag of bags.values()) for (const w of bag) if (asked.has(w)) carriers.set(w, (carriers.get(w) || 0) + 1)
+  const out: Record<string, number> = {}
+  for (const [id, bag] of bags) {
+    let score = 0
+    for (const w of bag) if (asked.has(w)) score += Math.log(bags.size / carriers.get(w)!)
+    if (score > 0) out[id] = Math.round(score * 1000) / 1000
+  }
+  return out
+}
+
 export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseSelection {
   const t = new TreeIndex(tree)
   const placement = placeAssignment(t, a)
@@ -1165,7 +1195,9 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
 
   // What became a pick after the course so far was listed (the syllabus) is not offered twice
   const soFarIds = courseSoFar.nodeIds.filter((id) => !taken.has(`${id}\u0000content`))
-  return { placement, picks, outsideLinks, named, courseSoFar: { nodeIds: soFarIds, upTo: courseSoFar.upTo, courseLevel } }
+  // Trusted text only (the assignment's title and its instructions in the course): a page's menu names other topics
+  const topicShare = topicShareOf(t, soFarIds, `${a.title}\n${trustedText}`)
+  return { placement, picks, outsideLinks, named, courseSoFar: { nodeIds: soFarIds, upTo: courseSoFar.upTo, courseLevel, topicShare } }
 }
 
 /** `fromNodeId` of an outside link found on the assignment's own page. */

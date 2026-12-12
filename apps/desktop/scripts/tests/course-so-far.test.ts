@@ -150,6 +150,18 @@ function soFarCases(): void {
   assert.equal(paper.upTo, 2)
   assert.deepEqual(paper.nodeIds, ['file:m2-r1', 'file:m2-r2', 'file:slides-2', 'file:m1-r1', 'file:slides-1'])
 
+  // Instructions that point at material by topic, not by name: the documents whose own or unit's
+  // title carries their words are scored, a rarer word counting more; a word no title carries, or
+  // one every title carries, counts nothing. The page's own text (its menu) is not asked.
+  const TOPIC = 'Drawing on the harm-focused readings of this course, write a code of conduct for harbour pilots.'
+  const topical = sel(ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: 'Reflect.', instructionsText: TOPIC })).topicShare ?? {}
+  assert.ok(topical['file:m1-r1'] > topical['file:m2-r1'], `two rare words beat one common one: ${JSON.stringify(topical)}`)
+  assert.equal(topical['file:m2-r1'], topical['file:m2-r2'], 'the unit\'s title counts for every document of the unit')
+  assert.ok(topical['file:m2-r1'] > topical['file:slides-2'] && topical['file:slides-2'] > 0, JSON.stringify(topical))
+  assert.equal(topical['file:slides-1'], undefined, 'no shared word: no score')
+  assert.deepEqual(paper.topicShare ?? {}, {}, 'no instructions in the course: nothing is scored from the page text')
+  assert.deepEqual(sel(ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: TOPIC })).topicShare ?? {}, {}, 'page text alone is not trusted for the topic')
+
   // A project outside the sequence (above the newest module): every counted unit, latest first.
   // "Getting Started" and the syllabus belong to no unit and are never offered.
   const project = sel(ref({ title: 'Final Project Presentation', url: `${ORIGIN}/dropbox/view?db=90&ou=777`, pageText: 'Present your project.' }))
@@ -245,6 +257,22 @@ async function packCases(dir: string): Promise<void> {
   assert.deepEqual(tight.material, ['Module 2 Lecture Slides - Pilots', 'Module 1 Lecture Slides - Introduction', 'Brightwater - Saltmarsh Commons'])
   assert.ok(tight.r.packed.every((s) => s.whole))
   assert.ok(tight.logs.some((l) => /2 too large for the room left/.test(l)))
+
+  // Instructions that point at readings by topic: the room goes to the documents that share the
+  // topic first, then the shortest — the long reading on the topic is in, shorter ones off it wait
+  const byTopic = await run(
+    'topic',
+    ref({
+      title: 'Reflection Paper #1',
+      url: `${ORIGIN}/dropbox/view?db=21&ou=777`,
+      pageText: 'Reflect.',
+      instructionsText: 'Drawing on the harm-focused readings of this course, write a code of conduct for harbour pilots.'
+    }),
+    30_000
+  )
+  assert.equal(byTopic.material[0], 'Harbour Harm - Quillfeather & Marlowe', `the reading on the topic goes in first: ${byTopic.material.join(' | ')}`)
+  assert.ok(byTopic.r.packed.every((s) => s.whole), 'still whole documents only')
+  assert.ok(!byTopic.material.includes('Module 1 Lecture Slides - Introduction') || byTopic.material.indexOf('Module 1 Lecture Slides - Introduction') > 0)
 
   // A weekly item in a teaching unit: its unit's reading is there, the rest of the course is not
   const weekly = await run('weekly', ref({ title: 'Module 3 Reflection', url: `${ORIGIN}/dropbox/view?db=30&ou=777`, pageText: 'Reflect on this module.' }))
@@ -392,7 +420,7 @@ export const suite: TestSuite = {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-    console.log('  ✓ course so far: counted units, newest-first listing, place between units, duplicates once, whole documents shortest first, thin unit, names in listed titles')
+    console.log('  ✓ course so far: counted units, newest-first listing, place between units, duplicates once, whole documents by topic then shortest first, thin unit, names in listed titles')
     console.log('  ✓ linked documents: a page brings the document it points at, decks as documents only, saved once read, an activity’s handout is not teaching material')
   }
 }

@@ -342,9 +342,11 @@ export interface CourseSelection {
    * place cannot be told (`upTo` null). None of them is a pick. `courseLevel` is true when the
    * assignment has no unit of its own with documents and its instructions name no unit: a paper, a
    * final project, a whole-course discussion. The packer gives these the room that is left
-   * (course-first-grounding.ts), whole documents only.
+   * (course-first-grounding.ts), whole documents only. `topicShare` scores the documents whose own
+   * or unit's title carries words of the assignment's instructions (rarer in the course's titles
+   * counts more; absent = none): the room goes to them first.
    */
-  courseSoFar: { nodeIds: string[]; upTo: number | null; courseLevel: boolean }
+  courseSoFar: { nodeIds: string[]; upTo: number | null; courseLevel: boolean; topicShare?: Record<string, number> }
 }
 
 /**
