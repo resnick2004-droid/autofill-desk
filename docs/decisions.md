@@ -61,6 +61,12 @@ near it, would pass too. In the eval, saved item pages get the standard ARIA beh
 widgets is measured against how the roles are specified to behave, not against a real site's
 own script. The first real page built this way that the app meets is the real test.
 
+**Should the lone-toggle rule cover native checkboxes too? Counted, not changed.** On the same
+78 pages the reader offers 51 native checkboxes as fields, on 6 pages; all 51 sit inside a form
+with other answer controls beside them, and none stands alone outside a form. Nothing on real
+pages asks for the rule there, so native checkboxes are read as before; if a real page shows a
+lone native toggle read as an answer, the same structure rule is the fix.
+
 Gate, synthetic 14/14 (was 13; the new case), whole set 22/24 and 24/24 plain and messy,
 real-page replays and the transport self-test (47/47 + 3/3): unchanged apart from the new
 synthetic case.
