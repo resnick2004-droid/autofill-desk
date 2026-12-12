@@ -15,121 +15,16 @@
  */
 import type { DomPageSnapshot, EmbeddedFrameInfo, EmbeddedFrameScan } from '../browser/types'
 import type { PortalScoutSnapshot } from './types'
+import { PAGE_EMBEDDED_FRAME_SCAN } from '../browser/page-bundle.generated'
 
 /**
- * In-page ES5 source defining `afScanEmbeddedFrames()` → EmbeddedFrameScan. Walks the document,
- * every open shadow root (nested) and readable same-origin frames. Embedded by the DOM extractor,
- * the portal scout script and `buildEmbeddedFrameScanScript()`.
+ * In-page source defining `afScanEmbeddedFrames()` → EmbeddedFrameScan (a function declaration).
+ * Walks the document, every open shadow root (nested) and readable same-origin frames. The logic is
+ * TypeScript in the page-script package (apps/desktop/page-scripts/src/shared/embedded-frames.ts),
+ * compiled to `PAGE_EMBEDDED_FRAME_SCAN`; the field extractor imports it there directly, the
+ * portal scout script and `buildEmbeddedFrameScanScript()` embed this declaration.
  */
-export const EMBEDDED_FRAME_SCAN_FN = `function afScanEmbeddedFrames(){
-  var TEXT_CAP = 6000;
-  var vw = Math.max(1, window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 1);
-  var vh = Math.max(1, window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 1);
-  var pageOrigin = '';
-  try { pageOrigin = window.location.origin || ''; } catch (e) {}
-  var SKIP = { SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, OBJECT:1, EMBED:1, svg:1, SVG:1, CANVAS:1, VIDEO:1, AUDIO:1 };
-  var frames = [];
-  var ownText = 0;
-  function isChrome(el) {
-    var tag = el.tagName;
-    if (tag === 'NAV' || tag === 'FOOTER') return true;
-    var role = (el.getAttribute && el.getAttribute('role') || '').toLowerCase();
-    return role === 'navigation' || role === 'banner' || role === 'search' || role === 'contentinfo';
-  }
-  // Subtree pruning: only what can never render (display:none / hidden). display:contents hosts are kept.
-  function prunedEl(el) {
-    try {
-      if (el.hidden) return true;
-      var w = el.ownerDocument && el.ownerDocument.defaultView;
-      var cs = w && w.getComputedStyle(el);
-      return !!cs && cs.display === 'none';
-    } catch (e) { return false; }
-  }
-  // A frame itself: rendered, not invisible, not hidden from assistive tech.
-  function hiddenFrame(el) {
-    try {
-      if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
-      if (typeof el.checkVisibility === 'function') return !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-      var w = el.ownerDocument && el.ownerDocument.defaultView;
-      var cs = w && w.getComputedStyle(el);
-      return !!cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0');
-    } catch (e) { return false; }
-  }
-  function originOf(u) {
-    try { return new URL(u).origin; } catch (e) { return ''; }
-  }
-  function handleFrame(el, ctx) {
-    var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
-    var w = Math.round(r.width || 0);
-    var h = Math.round(r.height || 0);
-    var rawSrc = el.getAttribute('src') || '';
-    var resolved = '';
-    try { resolved = el.src || ''; } catch (e) {}
-    if (!resolved && rawSrc) { try { resolved = new URL(rawSrc, el.ownerDocument.baseURI).href; } catch (e) {} }
-    var doc = null;
-    var readable = false;
-    var current = '';
-    try {
-      doc = el.contentDocument;
-      if (doc && doc.documentElement) {
-        readable = true;
-        try { current = el.contentWindow.location.href; } catch (e) {}
-      }
-    } catch (e) { doc = null; readable = false; }
-    if (current && !/^https?:/i.test(current)) current = '';
-    var textLen = 0;
-    var ctype = '';
-    try { ctype = readable ? String(doc.contentType || '') : ''; } catch (e) {}
-    if (readable) {
-      try {
-        var b = doc.body;
-        textLen = String(b ? (b.innerText || b.textContent || '') : '').replace(/\\s+/g, ' ').trim().length;
-      } catch (e) {}
-    }
-    var addr = current || resolved;
-    var fo = originOf(addr);
-    frames.push({
-      src: rawSrc.slice(0, 2000),
-      resolvedSrc: addr.slice(0, 2000),
-      title: String(el.getAttribute('title') || el.getAttribute('aria-label') || el.getAttribute('name') || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
-      shadowDepth: ctx.shadow,
-      frameDepth: ctx.frame,
-      width: w,
-      height: h,
-      areaShare: Math.min(1, Math.round((w * h) / (vw * vh) * 1000) / 1000),
-      visible: w >= 2 && h >= 2 && !hiddenFrame(el),
-      readable: readable,
-      crossOrigin: Boolean(fo && pageOrigin && fo !== pageOrigin),
-      textLength: textLen,
-      contentType: ctype
-    });
-    if (readable && ctx.frame < 3 && frames.length < 40) {
-      walk(doc.body || doc.documentElement, { shadow: 0, frame: ctx.frame + 1, chrome: true });
-    }
-  }
-  function walk(node, ctx) {
-    if (!node || frames.length >= 40) return;
-    if (node.nodeType === 3) {
-      if (ctx.frame === 0 && !ctx.chrome && ownText < TEXT_CAP) {
-        ownText += String(node.nodeValue || '').replace(/\\s+/g, ' ').trim().length;
-      }
-      return;
-    }
-    if (node.nodeType !== 1 && node.nodeType !== 11 && node.nodeType !== 9) return;
-    if (node.nodeType === 1) {
-      var tag = node.tagName;
-      if (tag === 'IFRAME' || tag === 'FRAME') { handleFrame(node, ctx); return; }
-      if (SKIP[tag]) return;
-      if (prunedEl(node)) return;
-      if (!ctx.chrome && isChrome(node)) ctx = { shadow: ctx.shadow, frame: ctx.frame, chrome: true };
-      if (node.shadowRoot) walk(node.shadowRoot, { shadow: ctx.shadow + 1, frame: ctx.frame, chrome: ctx.chrome });
-    }
-    var kids = node.childNodes || [];
-    for (var i = 0; i < kids.length; i++) walk(kids[i], ctx);
-  }
-  try { walk(document.body || document.documentElement, { shadow: 0, frame: 0, chrome: false }); } catch (e) {}
-  return { ownTextLength: Math.min(ownText, TEXT_CAP), viewportWidth: vw, viewportHeight: vh, frames: frames };
-}`
+export const EMBEDDED_FRAME_SCAN_FN = `function afScanEmbeddedFrames(){ return ${PAGE_EMBEDDED_FRAME_SCAN}.afScanEmbeddedFrames(); }`
 
 /** Standalone in-page script (single expression → JSON string) for a frame scan on any tab. */
 export function buildEmbeddedFrameScanScript(): string {

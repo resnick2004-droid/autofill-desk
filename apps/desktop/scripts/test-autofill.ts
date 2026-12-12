@@ -78,6 +78,7 @@ import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 import { SUITES } from './tests/suites'
+import { installExtractorPageRecorder } from './tests/extractor-parity.test'
 
 async function runUnitTests(): Promise<void> {
   // 1) Exact chi-square 9-cell calculator precision
@@ -1507,6 +1508,9 @@ async function runCourseNavigatorTests(): Promise<void> {
 // otherwise leave zero windows and trigger Electron's default quit-on-last-window mid-run, which
 // destroys the next suite's window ("Object has been destroyed" / ERR_FAILED). We exit explicitly.
 app.on('window-all-closed', () => {})
+
+// Before any window: records the pages the tests run the extractor on, for the parity suites (last in SUITES)
+installExtractorPageRecorder()
 
 const SUITE_TIMEOUT_MS = 180_000
 

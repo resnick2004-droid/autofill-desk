@@ -1,0 +1,105 @@
+/** Labels of controls, read with math (TeX annotations) and pictures (figure / image markers) kept. */
+import { clean } from '../shared/text'
+import type { ExtractorContext } from './context'
+import { descAttr, imageDescription, imageName, imageTextMarker, withoutDescriptions } from './descriptions'
+import { byIdInRoot } from './dom'
+import { captureFigureElement } from './figures'
+
+/**
+ * Text of a subtree in document order: an image gives a figure marker (or its name and
+ * description), an svg / role="img" picture its name and description, KaTeX / MathML its TeX.
+ * `skipEl` (the control being labelled) is left out; a nested element already placed at a marker
+ * as a description is too.
+ */
+export function extractMathAwareText(ctx: ExtractorContext, root: Node | null, skipEl?: Element, nested?: boolean): string {
+  if (!root) return ''
+  if (root === skipEl) return ''
+  if (root.nodeType === 3) return root.nodeValue || ''
+  if (root.nodeType !== 1) return ''
+  const el = root as Element
+  const tag = el.tagName
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return ''
+  if (nested && ctx.consumedDesc.has(el)) return ''
+  if (tag === 'IMG' || tag === 'CANVAS') {
+    const optFigId = captureFigureElement(ctx, el)
+    const altTxt = (el.getAttribute && (el.getAttribute('alt') || el.getAttribute('title'))) || ''
+    const optDesc = imageDescription(ctx, el)
+    if (optFigId) {
+      return (
+        ' [[FIGURE id="' + optFigId + '"' + (altTxt ? ' alt="' + clean(altTxt).replace(/"/g, "'").slice(0, 80) + '"' : '') + descAttr(optDesc) + ']] '
+      )
+    }
+    if (optDesc) return imageTextMarker(clean(altTxt || imageName(el)), optDesc)
+    return altTxt
+  }
+  // An svg / role="img" picture inside a label: its name and description stand for it
+  if (String(tag).toLowerCase() === 'svg' || (el.getAttribute && (el.getAttribute('role') || '').toLowerCase() === 'img')) {
+    const pName = imageName(el)
+    const pDesc = imageDescription(ctx, el)
+    if (pName || pDesc) return imageTextMarker(pName, pDesc)
+  }
+  // Prefer TeX annotation inside KaTeX / MathML when present
+  const tex = el.querySelector && el.querySelector('annotation[encoding="application/x-tex"]')
+  if (tex && el.classList && (el.classList.contains('katex') || el.tagName === 'MATH')) {
+    return ' ' + clean(tex.textContent) + ' '
+  }
+  let buf = ''
+  for (let i = 0; i < el.childNodes.length; i++) {
+    buf += extractMathAwareText(ctx, el.childNodes[i], skipEl, true)
+  }
+  return buf
+}
+
+/**
+ * The label of a control: aria-label, aria-labelledby, a `label[for]` (own root first), an
+ * enclosing label, a radio / checkbox's short sibling text, then placeholder / title / name.
+ */
+export function getLabelText(ctx: ExtractorContext, el: Element): string {
+  const doc = el.ownerDocument
+  const aria = el.getAttribute('aria-label')
+  if (aria && clean(aria)) return clean(aria)
+
+  const labelledBy = el.getAttribute('aria-labelledby')
+  if (labelledBy && doc) {
+    const parts = labelledBy
+      .split(/\s+/)
+      .map(function (id) {
+        const ref = byIdInRoot(el, id) || doc.getElementById(id)
+        return ref ? extractMathAwareText(ctx, ref) : ''
+      })
+      .filter(Boolean)
+    if (parts.length) return clean(parts.join(' '))
+  }
+
+  if (el.id && doc) {
+    try {
+      const ownRoot = (el.getRootNode ? el.getRootNode() : doc) as Document | ShadowRoot
+      const lbl =
+        (ownRoot && ownRoot !== doc && ownRoot.querySelector ? ownRoot.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null) ||
+        doc.querySelector('label[for="' + CSS.escape(el.id) + '"]')
+      if (lbl) {
+        const t = clean(extractMathAwareText(ctx, lbl))
+        if (t) return t
+      }
+    } catch (e) {}
+  }
+
+  const parentLabel = el.closest && el.closest('label')
+  if (parentLabel) {
+    const cloneText = clean(extractMathAwareText(ctx, parentLabel, el))
+    if (cloneText) return cloneText
+  }
+
+  // For radio/checkbox inputs sitting next to sibling text/span in a table cell or list item
+  const input = el as HTMLInputElement
+  if (el.tagName === 'INPUT' && (input.type === 'radio' || input.type === 'checkbox')) {
+    const p = el.parentElement
+    if (p) {
+      const sibText = clean(extractMathAwareText(ctx, p, el))
+      // A picture's description does not count toward the 'short sibling text' limit
+      if (sibText && withoutDescriptions(sibText).length <= 260) return sibText
+    }
+  }
+
+  return clean(el.getAttribute('placeholder') || el.getAttribute('title') || input.name || '')
+}
