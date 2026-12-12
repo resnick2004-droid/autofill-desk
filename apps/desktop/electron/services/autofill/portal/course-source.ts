@@ -363,10 +363,13 @@ export const COURSE_SO_FAR_MAX_NEW_READS = 40
 
 /**
  * Room for course material in one model request, in characters. Measured, not assumed
- * (docs/quality/benchmark.md "Model use"): the eval's working budget is 50,000 tokens a call at 4
- * characters a token; this leaves a fifth of it for the prompt, the page and the requirement list.
+ * (docs/quality/benchmark.md "Model use"): the free key allows 250,000 input tokens a minute on
+ * each model (read 2026-12-12 from the provider's own refusal of an oversized request). The working
+ * budget is 100,000 tokens a call at 4 characters a token, so that the two calls of one assignment
+ * that carry the package fit in one minute; this leaves a fifth of a call for the prompt, the page
+ * and the requirement list.
  */
-export const COURSE_PACKAGE_CHAR_BUDGET = 160_000
+export const COURSE_PACKAGE_CHAR_BUDGET = 320_000
 
 /**
  * A source that does not fit whole in what is left of the budget is not cut blindly: sources of a

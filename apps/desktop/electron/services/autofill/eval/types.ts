@@ -608,12 +608,14 @@ export const EVAL_CHARS_PER_TOKEN = 4
 export const EVAL_IMAGE_TOKENS = 258
 /**
  * Working input budget for ONE model call on the free key. The free tier limits input tokens per
- * minute and per day and requests per day, per model (seen in the app's own rate-limit errors); the
- * per-minute figure is not published, so this is a fifth of the commonly reported 250,000 — a
- * working figure until the key's real limit is read from the provider's console. A whole course
- * (hundreds of thousands of tokens) is far over it; a package must be selected, not dumped.
+ * minute and per day and requests per day, per model. The per-minute figure was read on 2026-12-12
+ * from the provider's own refusal of an oversized request: 250,000 input tokens a minute on both
+ * models the router uses. The working budget is 100,000 a call, so two package-carrying calls of
+ * one assignment fit in a minute. A whole course (hundreds of thousands of tokens) is still over
+ * it; a package must be selected, not dumped. The per-day token figure has never been reached and
+ * is not known; the writer model's requests-per-day figure seen in the app's logs is 20.
  */
-export const EVAL_CALL_TOKEN_BUDGET = 50_000
+export const EVAL_CALL_TOKEN_BUDGET = 100_000
 
 export interface EvalGroupScore {
   cases: number

@@ -506,6 +506,19 @@ Delivery unchanged (23/24 plain and messy); synthetic 7/7.
 
 ### Model use against the free key's limits (owner condition 5)
 
+**Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one
+request of filler text far over any plausible allowance (about 400,000 tokens, no course or student
+text) was refused with the limit stated — **250,000 input tokens a minute, on each of the two
+models the router uses**. The cautious working budget (50,000 tokens a call, 160,000 characters of
+course material) was a fifth of that. It is now **100,000 tokens a call and 320,000 characters of
+material**, so the two package-carrying calls of one assignment still fit in a minute.
+Whole set, before → after: context pass **11/24 → 14/24**, sources 92/113 → 95/113, noise share 2%
+→ 2%, delivery 23/24 → 23/24, largest call about 42,200 → 80,500 tokens. The three cases that
+passed are the ones whose readings were being cut (two ECON/WGSS 361 module reflections, the ANTH
+writing exercise). Not known: the per-day input-token allowance (never reached). Seen in the app's
+own logs on 2026-12-10: the writer model allows **20 requests a day** on the free tier, which
+bounds real use to roughly ten to twenty assignments a day whatever the package size.
+
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).
 
 | Fact | Value | Source |

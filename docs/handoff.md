@@ -170,7 +170,10 @@ room left (`course-select.ts` `courseSoFarFor`, `titleNameParts`; `course-first-
 6b); a read page brings the documents it points at (`documentLinksOf`, `isDocumentAddress`; decks
 of earlier weeks are fetched as documents only and saved with the course); a document named after
 an activity is that activity's handout, not teaching material (`activityHandoutOf`). Tests:
-`scripts/tests/course-so-far.test.ts`. **What still fails context (13 cases), by root cause:** the
+`scripts/tests/course-so-far.test.ts`. **Update 2026-12-12: context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
+package budget was set from the measured limit (the three cut-readings cases pass). Ten still
+fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier
+state. **What still fails context (13 cases), by root cause:** the
 click-navigation regression cases (6, the fallback path); requirement lines inside the homework
 tool (ECON 321 ×3); units larger than one call (modules 7 and 8); topical pointers ("the three
 pieces on …", "the ethics readings"). The older lookup's ranker, navigator and judge are
@@ -335,8 +338,9 @@ Per milestone:
 5. ~~Video reflections whose question is on an outside board.~~ Decided 2026-12-11: read the board
    (page text → visible tab → screenshot read), and ask the student for the question when nothing can
    be read (AGENTS.md principle 8 and Generalization rule). R2 builds this ladder.
-6. The free key's real per-minute token limits (visible only in the provider's console) — the eval
-   uses a cautious working budget until they are known.
+6. ~~The free key's real per-minute token limits.~~ Measured 2026-12-12 from the provider's own
+   refusal of an oversized request: 250,000 input tokens a minute on each model. The budget is now
+   100,000 tokens a call (benchmark.md "Model use"). Still unknown: the per-day token allowance.
 7. ~~From the sheet drafts (ECON/WGSS 361): which group's board, one or five questions, written or
    video, readings without text, module 3's topic on module 4's boards.~~ Answered 2026-12-11, with a
    rule: **these are not questions for the owner** (AGENTS.md "Course facts are found, not asked").
