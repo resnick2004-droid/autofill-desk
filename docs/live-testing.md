@@ -116,6 +116,27 @@ npm run corpus:replay [-- <name filter>]
 - The serializer records what the live layout hid (`data-af-h`: display:none, visibility:hidden,
   screen-reader-only, text with no box); replays restyle those so extraction sees what the student saw.
 
+### Course-first live check (read-only, through the app's own browser)
+
+What the real build gathers for an assignment today, on the live portal, with no model call and
+nothing written: the item's page is read in a tab that is never shown, then `gatherCourseFirst`
+runs with live fetch on and a throwaway snapshot store.
+
+```bash
+curl -s -X POST http://127.0.0.1:17923/bench/course-first -H 'Content-Type: application/json' \
+  -d '{"course":"ECON-320-351","courseUrl":"https://…","assignments":[{"id":"d_1","title":"…","url":"https://…","itemType":"Discussion","isDeliverable":false}]}'
+```
+
+- Needs the app's own browser chosen and signed in (Settings → Your School). `courseUrl` is used
+  when the course map is empty (no sweep yet).
+- **An item page on another site than the course is never opened** (a homework tool can start an
+  attempt on open); the case then reports the course tree only.
+- Result per case: outcome, placement, what was packed (title, role, characters, whole or cut) and
+  what was left out and why — the same shape as an eval run's `course-first.json`, so the two can
+  be compared line by line. Written to `<app data>/benchmark/course-first-live/<course>.json`
+  (private, never committed). A first whole-course task on a scan-heavy course can take many
+  minutes: text recognition runs once per document.
+
 ### Course grounding benchmark (whole course, offline)
 
 Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:

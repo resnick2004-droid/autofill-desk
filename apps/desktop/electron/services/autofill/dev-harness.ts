@@ -289,6 +289,21 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }
 
+      // Course-first lookup, live and read-only, for a list of assignments (bench/course-first-probe.ts)
+      if (req.method === 'POST' && urlPath === '/bench/course-first') {
+        const payload = await readJsonBody<{
+          course?: string
+          courseUrl?: string
+          assignments?: Array<{ id: string; title: string; url: string; itemType?: string; isDeliverable?: boolean }>
+        }>(req)
+        if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
+        const assignments = (payload.assignments || [])
+          .filter((a) => a && a.id && a.title && /^https:\/\//i.test(a.url || ''))
+          .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable) }))
+        const res = autofill.startCourseFirstProbe({ course: payload.course, courseUrl: payload.courseUrl, assignments })
+        return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
+      }
+
       // Offline eval run (docs/quality/process.md §0): only in an app started with AUTOFILL_EVAL=1
       if (req.method === 'POST' && urlPath === '/eval/run') {
         const access = autofill.evalAccess()

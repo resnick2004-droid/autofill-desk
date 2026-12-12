@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
-import { homedir } from 'os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { homedir, tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
@@ -38,6 +38,7 @@ import { createGroundingJudge, type GroundingJudge } from './portal/fallback/gro
 import { liveGroundingBrowser, type GroundingBrowser } from './portal/fallback/grounding-browser'
 import { evalIsolationProblem, isEvalMode } from './eval/eval-mode'
 import type { EvalControllerAccess, EvalOverrides } from './eval/controller-access'
+import { runCourseFirstProbeCase, type CourseFirstProbeCase } from './bench/course-first-probe'
 import { buildDescribeNavControlScript, CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ItemActControl, type ReplayMiss } from './bench/course-capture'
 import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
@@ -1803,6 +1804,57 @@ export class AutoFillController {
         this.courseBenchRunning = false
       })
     return { ok: true, dir }
+  }
+
+  /**
+   * Dev only (dev-harness POST /bench/course-first; bench/course-first-probe.ts): the course-first
+   * lookup run live and read-only for a list of assignments through the chosen browser, into a
+   * throwaway course store, with the result saved under benchmark/course-first-live/ (private).
+   * Tabs are never shown; nothing is clicked or typed; no model is asked.
+   */
+  startCourseFirstProbe(input: { course: string; courseUrl?: string; assignments?: CapturedAssignment[] }): { ok: boolean; error?: string; out?: string } {
+    if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
+    // The course's home address: the one given (an eval case carries it), else the saved course map's
+    const given = /^https:\/\//i.test(input.courseUrl || '') ? { name: input.course, courseUrl: input.courseUrl as string } : null
+    const courseEntry = given ?? this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
+    if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
+    const assignments = input.assignments || []
+    if (!assignments.length) return { ok: false, error: 'assignments are required' }
+    const slug = courseEntry.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    const outDir = join(app.getPath('userData'), 'benchmark', 'course-first-live')
+    const out = join(outDir, `${slug}.json`)
+    this.courseBenchRunning = true
+    const run = async (): Promise<void> => {
+      const ctl = new AbortController()
+      const appStart = await this.appBrowserStart(ctl.signal, 'Bench')
+      if (appStart && 'error' in appStart) throw new Error(appStart.error)
+      const fromTab = appStart ? appStart.tab : await detectActiveBrowserTab()
+      if (!fromTab) throw new Error('no browser tab to open background tabs from')
+      const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-probe-'))
+      const cases: CourseFirstProbeCase[] = []
+      try {
+        const store = new CourseSnapshotStore(storeDir)
+        this.log('info', `[Bench] Course-first probe: ${assignments.length} assignment(s) of ${courseEntry.name} (read-only, tabs never shown, ${appStart ? "the app's own browser" : "the student's browser"})`)
+        for (const [i, a] of assignments.entries()) {
+          const res = await runCourseFirstProbeCase({ browser: liveGroundingBrowser, fromTab, assignment: a, course: courseEntry.name, courseUrl: courseEntry.courseUrl as string, store, signal: ctl.signal })
+          cases.push(res)
+          const size = (res.packed || []).reduce((n, s) => n + s.chars, 0)
+          this.log('info', `[Bench]   ${i + 1}/${assignments.length} ${res.outcome}: ${(res.packed || []).length} source(s), ${size} chars, ${(res.left || []).length} left (${Math.round(res.ms / 1000)}s)`)
+          if (res.outcome === 'signed-out') break
+        }
+      } finally {
+        rmSync(storeDir, { recursive: true, force: true })
+        mkdirSync(outDir, { recursive: true, mode: 0o700 })
+        writeFileSync(out, JSON.stringify({ course: courseEntry.name, transport: appStart ? 'app-browser' : 'student-browser', at: new Date().toISOString(), cases }), { mode: 0o600 })
+      }
+      this.log('success', `[Bench] Course-first probe saved: ${cases.filter((c) => c.outcome === 'ok').length}/${assignments.length} read`)
+    }
+    run()
+      .catch((err: unknown) => this.log('warn', `[Bench] course-first probe failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
+      .finally(() => {
+        this.courseBenchRunning = false
+      })
+    return { ok: true, out }
   }
 
   private benchAi(
