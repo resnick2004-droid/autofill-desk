@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AutoFillOverlayState, PagePopupChoice, PagePopupPrompt } from '@copilot/shared'
+import { describeWhere, formatElapsed } from '../autofill/progress-words'
 
 const INITIAL: AutoFillOverlayState = {
   visible: false,
@@ -14,16 +15,16 @@ const INITIAL: AutoFillOverlayState = {
 }
 
 const STAGE_BADGE: Record<AutoFillOverlayState['stage'], string> = {
-  idle: 'READY',
-  reading: 'SCANNING',
-  solving: 'WORKING',
-  filling: 'ANSWERING',
-  scrolling: 'SCROLLING',
-  retrying: 'RETRYING',
-  done: 'DONE',
-  stopped: 'STOPPED',
-  error: 'FAILED',
-  'needs-input': 'NEEDS YOU'
+  idle: 'Ready',
+  reading: 'Reading',
+  solving: 'Working',
+  filling: 'Filling',
+  scrolling: 'Reading',
+  retrying: 'Paused',
+  done: 'Done',
+  stopped: 'Stopped',
+  error: 'Didn’t finish',
+  'needs-input': 'Needs you'
 }
 
 export default function OverlayApp(): React.JSX.Element {
@@ -66,8 +67,23 @@ export default function OverlayApp(): React.JSX.Element {
     )
   }
 
-  const hasProgress = state.total > 0
-  const pct = hasProgress ? Math.min(100, Math.round((state.completed / state.total) * 100)) : 0
+  // Where the run is (course, task, step, document N of M, page N of M), when the app reports it
+  const w = state.where && !(state.stage === 'idle' && !state.running) ? describeWhere(state.where) : null
+  const title = w?.heading || state.title || 'AutoFill Desk'
+  // The bar is narrow: the counts come first, the reason it is slow is in the tooltip and the desk
+  const whereLine = w ? (w.counts.length ? w.counts.join(', ') : w.step) : ''
+  const detail = w ? whereLine.charAt(0).toUpperCase() + whereLine.slice(1) : state.detail
+  const taskCountShort =
+    state.where?.taskIndex && state.where?.taskTotal ? `${state.where.taskIndex}/${state.where.taskTotal}` : ''
+  const fraction = w?.fraction ?? null
+  const hasProgress = fraction !== null || state.total > 0
+  const pct =
+    fraction !== null
+      ? Math.max(2, Math.round(fraction * 100))
+      : state.total > 0
+        ? Math.min(100, Math.round((state.completed / state.total) * 100))
+        : 0
+  const elapsed = w?.since ? formatElapsed(Date.now() - w.since) : stageElapsedSec >= 1 ? formatElapsed(stageElapsedSec * 1000) : ''
   const isIdle = state.stage === 'idle' && !state.running
   const isWorking =
     state.stage === 'reading' ||
@@ -77,6 +93,7 @@ export default function OverlayApp(): React.JSX.Element {
     state.stage === 'retrying'
   const isIndeterminate =
     isWorking &&
+    fraction === null &&
     (!hasProgress ||
       state.stage === 'solving' ||
       state.stage === 'reading' ||
@@ -93,20 +110,24 @@ export default function OverlayApp(): React.JSX.Element {
             <span className={`ov-dot ${isWorking ? 'ov-dot--pulse' : ''}`} />
             <div className="ov-text">
               <div className="ov-title-row">
-                <span className="ov-stage-tag">{STAGE_BADGE[state.stage]}</span>
-                <span className="ov-title">{state.title || 'AutoFill Desk'}</span>
-                {isWorking && stageElapsedSec >= 1 && (
-                  <span className="ov-elapsed">{stageElapsedSec}s</span>
-                )}
+                {!isIdle && <span className="ov-stage-tag">{STAGE_BADGE[state.stage]}</span>}
+                <span className="ov-title" title={title}>
+                  {title}
+                </span>
+                {isWorking && elapsed && <span className="ov-elapsed">{elapsed}</span>}
               </div>
-              {state.detail && <div className="ov-detail">{state.detail}</div>}
+              {detail && (
+                <div className="ov-detail" title={w ? [w.step, ...w.counts, w.slow].filter(Boolean).join(' · ') : detail}>
+                  {detail}
+                </div>
+              )}
             </div>
           </div>
 
           <div className="ov-right">
-            {hasProgress && !isIdle && (
-              <span className="ov-count">
-                {state.completed}/{state.total}
+            {!isIdle && ((w && taskCountShort) || (!w && state.total > 0)) && (
+              <span className="ov-count" title={w?.taskCount || undefined}>
+                {w && taskCountShort ? taskCountShort : `${state.completed}/${state.total}`}
               </span>
             )}
             {state.running ? (
@@ -116,17 +137,13 @@ export default function OverlayApp(): React.JSX.Element {
             ) : isIdle ? (
               <>
                 <button className="ov-btn ov-btn--primary" onClick={() => void api?.start()}>
-                  Fill Page
+                  Fill this page
                 </button>
-                <button
-                  className="ov-btn"
-                  title="Run Daily Sweep across your mapped classes"
-                  onClick={() => void api?.scanPortal()}
-                >
-                  Sweep
+                <button className="ov-btn" onClick={() => void api?.scanPortal()}>
+                  Check for new work
                 </button>
-                <button className="ov-btn" onClick={() => void api?.openDashboard()}>
-                  Desk
+                <button className="ov-btn" title="Open AutoFill Desk" onClick={() => void api?.openDashboard()}>
+                  Open
                 </button>
               </>
             ) : (
@@ -144,8 +161,8 @@ export default function OverlayApp(): React.JSX.Element {
                     {state.actionLabel}
                   </button>
                 )}
-                <button className="ov-btn" onClick={() => void api?.openDashboard()}>
-                  Desk
+                <button className="ov-btn" title="Open AutoFill Desk" onClick={() => void api?.openDashboard()}>
+                  Open
                 </button>
               </>
             )}

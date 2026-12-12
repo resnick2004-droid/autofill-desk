@@ -14,6 +14,7 @@ import {
 } from '@copilot/shared'
 import { QuestionAskBox } from '../QuestionAskBox'
 import { sortByDueDateAsc, type SettingsSection, type TodayView } from '../constants'
+import { describeWhere, formatElapsed } from '../progress-words'
 import {
   DUE_GROUP_LABELS,
   DUE_GROUP_ORDER,
@@ -670,12 +671,17 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   // ---------------------------------------------------------------- progress
 
   const renderProgress = (): React.JSX.Element => {
+    const where = progress.active ? progress.where : undefined
+    const w = where ? describeWhere(where) : null
     const runningItem = mission?.items.find((i) => i.id === mission.currentItemId)
-    const heading = runningItem ? `${runningItem.course} · ${runningItem.title}` : ''
-    const step = progress.title || (checking ? 'Checking for new work' : 'Working')
-    const detail = progress.detail
-    const fraction = progress.total > 0 ? Math.min(1, progress.completed / progress.total) : null
-    const runPos = progress.total > 0 ? `${progress.completed} of ${progress.total}` : ''
+    const heading = w?.heading || (runningItem ? `${runningItem.course} · ${runningItem.title}` : '')
+    const step = w?.step || progress.title || (checking ? 'Checking for new work' : 'Working')
+    const detail = w
+      ? [w.item ? `“${w.item}”` : '', ...w.counts].filter(Boolean).join(' · ')
+      : progress.detail
+    const fraction = w?.fraction ?? (progress.total > 0 ? Math.min(1, progress.completed / progress.total) : null)
+    const since = w?.since ?? null
+    const runPos = w?.taskCount || (progress.total > 0 && !w ? `${progress.completed} of ${progress.total}` : '')
     return (
       <section className="progress-panel" role="status" aria-live="polite">
         <div className="progress-top">
@@ -685,6 +691,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
               {mission?.status === 'paused' ? 'Paused' : step}
               {detail ? <span className="progress-detail"> — {detail}</span> : null}
             </span>
+            {w?.slow && <span className="progress-slow">{w.slow}</span>}
           </div>
           <div className="page-actions">
             {isMissionRunning && (
@@ -716,6 +723,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             />
           </div>
           {runPos && <span className="progress-time">{runPos}</span>}
+          {since && <span className="progress-time">{formatElapsed(now - since)} so far</span>}
         </div>
       </section>
     )
