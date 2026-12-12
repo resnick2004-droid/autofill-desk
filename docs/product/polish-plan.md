@@ -7,6 +7,20 @@ Status: **approved by the owner 2026-12-12**, with one change: the Stealth tab s
 Order asked for by the owner: D2L Brightspace fully working first, then Canvas, then Blackboard
 (Moodle and outside tools after). The interface and workflow redesign is new in this plan.
 
+## Where it stands (updated 2026-12-12)
+
+| Task | State |
+|---|---|
+| A1, A2 | Done. Script move merged; saved clicks now keyed by what they do (the merge had dropped the eval to 17/24; back at 22/24). Live check tools committed. |
+| A3 | Waiting for the owner (four sample sheets). |
+| B1 | Run live. Finding and mapping the four classes works. The checklist missed most of what is due and listed a to-do list as a task: being rebuilt on course data (builder at work). |
+| B2 | Course-first: done, all four classes match the offline eval; it exposed and fixed a real page skipped as "signed out". Fallback lookup through the app's browser: still to do. |
+| B3, C5 (harness side) | Builder at work. |
+| B4 | Waits for B1 and B3. |
+| B6 | Proposed as an accepted gap: both failing cases are the click-navigation fallback on a whole-course task; their course-first twins pass, and course-first is the path on D2L and Canvas. Revisit with the first portal that has no connector. |
+| C1, C2, C4, C8 | Builder at work. |
+| Everything else | Not started. |
+
 Sizes: **S** about a day, **M** a few days, **L** a week or more of agent work. They are estimates.
 
 ---
