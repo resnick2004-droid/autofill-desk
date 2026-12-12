@@ -142,7 +142,7 @@ function resultRecordCases(): void {
   discussion.result = rd
   assert.equal(writtenTextsOf(discussion).length, 2)
   assert.ok(copyAllText(discussion).startsWith('Subject\n\nBiggest takeaway\n\nYour reply\n\n'))
-  assert.ok(/copy the text below/.test(leftForYou(discussion)))
+  assert.ok(/copy your text from here/.test(leftForYou(discussion)))
   // Bounded: 40 000 characters a task, the last text cut at a word and marked
   const long = boundWrittenTexts([{ label: 'Body', value: 'word '.repeat(10_000) }, { label: 'More', value: 'never kept' }])
   assert.ok(long.cut && long.written.length === 1 && long.written[0].text.length <= WRITTEN_TEXT_MAX_CHARS + 1 && long.written[0].text.endsWith('…'))

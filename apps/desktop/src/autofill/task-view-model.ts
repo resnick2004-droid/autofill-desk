@@ -159,7 +159,7 @@ export function leftForYou(item: PortalMissionItem): string {
   }
   if (r && r.filled > 0 && r.draftStart && !r.submitted) {
     return r.written?.length
-      ? 'Read your post in the page’s editor, then post it yourself. If the editor was closed, copy the text below and paste it in.'
+      ? 'Read your post in the page’s editor, then post it yourself. If the editor was closed, copy your text from here and paste it in.'
       : 'Read your post in the page’s editor, then post it yourself.'
   }
   if (r && r.filled > 0) {

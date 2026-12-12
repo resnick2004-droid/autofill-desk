@@ -1083,6 +1083,8 @@ textarea {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   overflow: hidden;
+  /* rows lay themselves out by the list's own width (below) */
+  container-type: inline-size;
 }
 
 .task-list > * + * {
@@ -1279,6 +1281,26 @@ textarea {
   display: flex;
   align-items: center;
   gap: 0;
+}
+
+/*
+ * A list too narrow for title, status, due date and controls on one line: the controls move under
+ * the title, so the title keeps the row's width instead of being squeezed beside them.
+ */
+@container (max-width: 820px) {
+  .task-row {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .task-side {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    row-gap: var(--sp-1);
+  }
+  .task-due {
+    min-width: 0;
+    text-align: left;
+  }
 }
 
 /* Whatever sits under a row (status note, question box, files) starts at the title column */
