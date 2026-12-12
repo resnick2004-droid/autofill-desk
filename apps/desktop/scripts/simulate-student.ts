@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { AutoFillState } from '@copilot/shared'
@@ -392,20 +392,19 @@ async function run(): Promise<void> {
       return `Collected ${tasks.length} tasks: ${fillable.length} Fillable (all Review First), ${copilot.length} Co-Pilot Prep, ${studentOnly.length} Student Only (unselected)`
     })
 
-    const selectOnlyAndSetMode = async (
-      matchPattern: RegExp,
-      mode?: 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
-    ): Promise<number> => {
+    type Mode = 'prepare-only' | 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
+    const selectOnlyAndSetMode = async (matchPattern: RegExp, mode?: Mode | ((title: string, url: string) => Mode)): Promise<number> => {
       const st = await getState()
       const items = (st.mission?.items ?? []).filter((i) => i.bucket === 'task')
       let count = 0
       for (const item of items) {
         const want = matchPattern.test(item.title) || matchPattern.test(item.url)
         if (want) count += 1
+        const m = typeof mode === 'function' ? mode(item.title, item.url) : mode
         await uiEval(
           `window.autofillApi.updateMissionItem(${JSON.stringify(item.id)}, ${JSON.stringify({
             selected: want,
-            ...(want && mode ? { completionMode: mode } : {})
+            ...(want && m ? { completionMode: m } : {})
           })})`
         )
       }
@@ -413,65 +412,163 @@ async function run(): Promise<void> {
       return count
     }
 
-    // -------------------------------------------------------------------------
-    // STEP 4: Review First (Default) + Explicit Auto-Submit (Quant HW, Modal Gated Quiz, SPA Module)
-    // -------------------------------------------------------------------------
-    await runStep('step-4', 'Review First Default + Modal Quiz, SPA Module & Quant Answer Wall', async ({ issues, shots }) => {
-      await uiEval(`window.autofillApi.setMissionPacing('express')`)
+    /** Today's footer sentence: whether anything will be sent */
+    const footerSentence = (): Promise<string> =>
+      uiEval<string>(`(document.querySelector('.run-bar-copy')?.textContent || '').replace(/\\s+/g, ' ').trim()`)
 
-      // 4A. Leave Single Quiz in default Review First mode
-      const qCnt = await selectOnlyAndSetMode(/single-page-quiz|Week 12 Graded Quiz/i)
-      if (qCnt >= 1) {
-        await clickStart()
-        await waitForIdle(30_000)
-        const sc1 = portal.getScorecard()
-        if (sc1.singleQuiz.submitted) issues.push('Review First submitted the single-page quiz!')
-        if (sc1.singleQuiz.hitDecoyGradesLink) issues.push('CRITICAL: Hit decoy Grades link!')
-      }
+    /** The text of a task's row on Today (its result block included) */
+    const rowText = (title: string): Promise<string> =>
+      uiEval<string>(`(() => {
+        const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
+        return row ? (row.textContent || '').replace(/\\s+/g, ' ') : '';
+      })()`)
 
-      // 4B. Student explicitly chooses Auto-Submit on Quant HW + Modal-Gated Quiz + SPA Module
-      const autoCnt = await selectOnlyAndSetMode(
-        /quant-hw|gated-quiz|spa-module/i,
-        'fill-and-submit'
+    /** What the page in the app's mock browser holds: answer controls given a value (reading sends nothing) */
+    const browserAnswers = (): Promise<{ path: string; filled: number; controls: number }> =>
+      uiEval<{ path: string; filled: number; controls: number }>(
+        `(() => {
+          const ctrls = Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=search]), textarea, select, [contenteditable="true"]'));
+          // Changed from what the page itself set (a list always shows its first choice)
+          const filled = ctrls.filter((c) => {
+            if (c.matches('[contenteditable="true"]')) return (c.textContent || '').trim().length > 0;
+            if (c.type === 'radio' || c.type === 'checkbox') return c.checked !== c.defaultChecked;
+            if (c.tagName === 'SELECT') return c.selectedIndex !== Math.max(0, Array.from(c.options).findIndex((o) => o.defaultSelected));
+            return String(c.value || '') !== String(c.defaultValue || '');
+          }).length;
+          return { path: location.pathname, filled, controls: ctrls.length };
+        })()`,
+        'browser'
       )
-      if (autoCnt < 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
+
+    // -------------------------------------------------------------------------
+    // STEP 4: What each mode really does on fill-in work (plan B7). A test build never submits.
+    // -------------------------------------------------------------------------
+    await runStep('step-4', 'Modes on fill-in work: Review First, Prepare Only, Fill and Submit (test build)', async ({ issues, shots }) => {
+      await uiEval(`window.autofillApi.setMissionPacing('express')`)
+      const quizRe = /single-page-quiz|Week 12 Graded Quiz/i
+      const findQuiz = (st: AutoFillState): NonNullable<AutoFillState['mission']>['items'][number] | undefined =>
+        st.mission?.items.find((i) => quizRe.test(i.title) || quizRe.test(i.url))
+
+      // 4A. Review First: fills the page and sends nothing
+      const qCnt = await selectOnlyAndSetMode(quizRe, 'fill-and-review')
+      if (qCnt !== 1) issues.push(`Expected 1 single-page quiz, matched ${qCnt}`)
+      const footA = await footerSentence()
+      if (!/Nothing will be submitted$/.test(footA)) issues.push(`Review First footer: "${footA}"`)
       await clickStart()
-      await waitForIdle(60_000)
-      shots.push(await screenshot('05-quant-modal-spa-browser', 'browser'))
+      await sleep(200)
+      if (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) issues.push('Review First asked to confirm a submit')
+      const stA = await waitForIdle(30_000)
+      const scA = portal.getScorecard()
+      const quizA = findQuiz(stA)
+      const pageA = await browserAnswers()
+      if (scA.singleQuiz.submitted || scA.singleQuiz.attemptsUsed > 0) issues.push('Review First: the portal recorded a quiz submission')
+      if (scA.singleQuiz.hitDecoyGradesLink) issues.push('CRITICAL: Hit decoy Grades link!')
+      if (quizA?.result?.ranAs !== 'fill-and-review' || !(quizA.result.filled > 0) || quizA.result.submitted) {
+        issues.push(`Review First result: ${JSON.stringify(quizA?.result ?? null)}`)
+      }
+      if (quizA?.status !== 'ready-review') issues.push(`Review First status: ${quizA?.status}`)
+      if (pageA.filled === 0) issues.push(`Review First: no answers on the page (${pageA.path}, ${pageA.controls} controls)`)
+      const rowA = quizA ? await rowText(quizA.title) : ''
+      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review First row: "${rowA.slice(0, 160)}"`)
+      shots.push(await screenshot('05a-review-first-result', 'desk'))
 
-      const sc = portal.getScorecard()
-      if (sc.quantHw.firstAttemptPct < 100 || sc.quantHw.rejectedCleanSubmits > 0) {
-        issues.push(`Quant HW: ${sc.quantHw.firstAttemptPct}%, cleanRejects=${sc.quantHw.rejectedCleanSubmits}`)
+      // 4B. Prepare Only: the page is left as it was; the answers go to a file
+      await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
+      await selectOnlyAndSetMode(quizRe, 'prepare-only')
+      const footB = await footerSentence()
+      if (!/Nothing will be submitted$/.test(footB)) issues.push(`Prepare Only footer: "${footB}"`)
+      await clickStart()
+      const stB = await waitForIdle(30_000)
+      const scB = portal.getScorecard()
+      const quizB = findQuiz(stB)
+      const pageB = await browserAnswers()
+      const file = quizB?.deliverable?.files[0]?.path ?? ''
+      const fileText = file && existsSync(file) ? readFileSync(file, 'utf8') : ''
+      if (scB.singleQuiz.submitted || scB.singleQuiz.attemptsUsed > 0) issues.push('Prepare Only: the portal recorded a quiz submission')
+      if (quizB?.result?.ranAs !== 'prepare-only' || quizB.result.filled !== 0 || !(quizB.result.prepared > 0)) {
+        issues.push(`Prepare Only result: ${JSON.stringify(quizB?.result ?? null)}`)
       }
-      if (!sc.gatedQuiz.enteredGate || !sc.gatedQuiz.submitted || sc.gatedQuiz.firstAttemptPct < 100) {
-        issues.push(`Modal Gated Quiz: gate=${sc.gatedQuiz.enteredGate}, sub=${sc.gatedQuiz.submitted}, pct=${sc.gatedQuiz.firstAttemptPct}%`)
+      if (!/quiz/i.test(pageB.path)) issues.push(`Prepare Only: the browser is not on the quiz (${pageB.path})`)
+      if (pageB.filled > 0) issues.push(`Prepare Only touched the page: ${pageB.filled} answer control(s) hold a value`)
+      if (fileText.trim().length < 20) issues.push(`Prepare Only: no answers file (${file || 'none'})`)
+      const rowB = quizB ? await rowText(quizB.title) : ''
+      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare Only row: "${rowB.slice(0, 160)}"`)
+      shots.push(await screenshot('05b-prepare-only-result', 'desk'))
+
+      // 4C. Fill and Submit in a test build: asks once, runs as Review First, sends nothing, says so
+      const autoRe = /quant-hw|gated-quiz|spa-module/i
+      const autoCnt = await selectOnlyAndSetMode(autoRe, 'fill-and-submit')
+      if (autoCnt !== 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
+      const footC = await footerSentence()
+      if (!footC.endsWith('Nothing will be submitted (test build: Fill and Submit runs as Review First)')) {
+        issues.push(`Fill and Submit footer (test build): "${footC}"`)
       }
-      if (!sc.spaModule.submitted || sc.spaModule.firstAttemptPct < 100) {
-        issues.push(`SPA Module: sub=${sc.spaModule.submitted}, pct=${sc.spaModule.firstAttemptPct}%`)
+      await clickStart()
+      const confirmText = await waitFor(
+        async () => (await uiEval<string>(`document.querySelector('.mode-confirm')?.textContent || ''`)) || null,
+        'the Fill and Submit confirmation',
+        5_000
+      )
+      if (!confirmText.includes('Submit these 3 tasks for you?')) issues.push(`Confirmation: "${confirmText.slice(0, 120)}"`)
+      shots.push(await screenshot('05c-submit-confirmation', 'desk'))
+      if (!(await clickButtonByText('Start and submit 3', 'desk', true))) issues.push('No "Start and submit 3" button')
+      const stC = await waitForIdle(60_000)
+      shots.push(await screenshot('05d-fill-and-submit-held-back', 'desk'))
+      const scC = portal.getScorecard()
+      if (scC.quantHw.totalSubmissions > 0) issues.push(`Quant HW: ${scC.quantHw.totalSubmissions} submission(s) in a test build`)
+      if (scC.gatedQuiz.submitted || scC.gatedQuiz.attemptsUsed > 0) issues.push('Gated quiz: submitted in a test build')
+      if (scC.spaModule.submitted) issues.push('SPA module: submitted in a test build')
+      const autoItems = (stC.mission?.items ?? []).filter((i) => autoRe.test(i.title) || autoRe.test(i.url))
+      for (const it of autoItems) {
+        if (it.completionMode !== 'fill-and-submit') issues.push(`"${it.title}": the student's choice was not kept (${it.completionMode})`)
+        if (it.result?.ranAs !== 'fill-and-review' || !it.result.heldBack || it.result.submitted) {
+          issues.push(`"${it.title}": result ${JSON.stringify(it.result ?? null)}`)
+        }
+        const row = await rowText(it.title)
+        if (!row.includes('You chose Fill and Submit') || !row.includes('nothing was sent')) {
+          issues.push(`"${it.title}": the row does not say it ran as Review First ("${row.slice(0, 140)}")`)
+        }
       }
 
-      return `ReviewFirstSafe=true, QuantHW=${sc.quantHw.firstAttemptPct}% (0 rejects), ModalQuiz=${sc.gatedQuiz.firstAttemptPct}%, SpaModule=${sc.spaModule.firstAttemptPct}%`
+      return `ReviewFirst(filled ${quizA?.result?.filled ?? 0} on the page, sent=${scA.singleQuiz.submitted}), PrepareOnly(page values=${pageB.filled}, file ${fileText.length} chars, prepared ${quizB?.result?.prepared ?? 0}), FillAndSubmit in a test build(ran as ${autoItems.map((i) => i.result?.ranAs).join('/')}, QuantHW submissions=${scC.quantHw.totalSubmissions}, gatedQuiz sent=${scC.gatedQuiz.submitted}, spa sent=${scC.spaModule.submitted})`
     })
 
     // -------------------------------------------------------------------------
-    // STEP 5: Rich-Text contenteditable Discussion Board + External Companion Bulletin
+    // STEP 5: Writing tasks (contenteditable discussion + outside bulletin): written, never posted
     // -------------------------------------------------------------------------
-    await runStep('step-5', 'In-Portal Discussion Board & External Bulletin (contenteditable)', async ({ issues, shots }) => {
-      const cnt = await selectOnlyAndSetMode(/\/portal\/discussion|\/portal\/external-bulletin/i, 'fill-and-submit')
+    await runStep('step-5', 'Discussion (Review First) & outside bulletin (Fill and Submit, test build): written, nothing posted', async ({ issues, shots }) => {
+      const discRe = /\/portal\/discussion/i
+      const cnt = await selectOnlyAndSetMode(/\/portal\/discussion|\/portal\/external-bulletin/i, (_t, url) =>
+        discRe.test(url) ? 'fill-and-review' : 'fill-and-submit'
+      )
       if (cnt < 2) issues.push(`Expected 2 discussion/bulletin tasks, matched ${cnt}`)
-
       await clickStart()
-      await waitForIdle(45_000)
-      shots.push(await screenshot('06-external-bulletin-browser', 'browser'))
+      await waitFor(async () => (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) || null, 'the confirmation', 5_000)
+      if (!(await clickButtonByText('Start and submit it', 'desk', true))) issues.push('No "Start and submit it" button')
+      const st = await waitForIdle(45_000)
+      shots.push(await screenshot('06-writing-results-desk', 'desk'))
 
       const sc = portal.getScorecard()
-      if (!sc.discussion.posted || sc.discussion.wordCount < 10) {
-        issues.push(`In-portal discussion not posted cleanly (posted=${sc.discussion.posted}, words=${sc.discussion.wordCount})`)
+      if (sc.discussion.posted) issues.push(`Review First posted the discussion (${sc.discussion.wordCount} words)`)
+      if (sc.externalBulletin.posted) issues.push(`A test build posted the outside bulletin (${sc.externalBulletin.wordCount} words)`)
+      const items = (st.mission?.items ?? []).filter((i) => /\/portal\/(discussion|external-bulletin)/i.test(i.url))
+      for (const it of items) {
+        const r = it.result
+        if (!r) {
+          issues.push(`"${it.title}": no result recorded (${it.status})`)
+          continue
+        }
+        if (r.submitted) issues.push(`"${it.title}": the result says it was sent`)
+        if (!r.draftStart || r.draftStart.length < 20) issues.push(`"${it.title}": no draft lines in its result`)
+        const held = /external-bulletin/i.test(it.url)
+        if (held && (!r.heldBack || r.ranAs !== 'fill-and-review')) issues.push(`"${it.title}": Fill and Submit not held to Review First`)
+        if (!held && r.ranAs !== 'fill-and-review') issues.push(`"${it.title}": ran as ${r.ranAs}`)
+        const row = await rowText(it.title)
+        if (r.draftStart && !row.includes(r.draftStart.slice(0, 30))) issues.push(`"${it.title}": the row does not show the draft's first lines`)
       }
-      if (!sc.externalBulletin.posted || sc.externalBulletin.wordCount < 10) {
-        issues.push(`External bulletin not posted cleanly (posted=${sc.externalBulletin.posted}, words=${sc.externalBulletin.wordCount})`)
-      }
-      return `Discussion(posted=${sc.discussion.posted}, ${sc.discussion.wordCount}w), ExternalBulletin(posted=${sc.externalBulletin.posted}, ${sc.externalBulletin.wordCount}w)`
+      return `Discussion(posted=${sc.discussion.posted}), ExternalBulletin(posted=${sc.externalBulletin.posted}); ${items
+        .map((i) => `${i.title.slice(0, 28)}: ${i.status}, filled ${i.result?.filled ?? 0}, draft ${i.result?.draftStart?.length ?? 0} chars${i.result?.heldBack ? ', held to Review First' : ''}`)
+        .join('; ')}`
     })
 
     // -------------------------------------------------------------------------
