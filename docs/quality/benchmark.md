@@ -135,8 +135,34 @@ Context still passes only 2/20 (a pass needs recall 100%). What is still missing
 - **source-partial 5** — all on the fallback path (ECON 320), which still sends excerpts.
 - Delivery, 1 case: one homework set (43 parts) where checkbox answers do not land (known, bucket D).
 
-Not shown by this run: nothing here was confirmed on the live portal (the connector has only read
-saved copies of what the portal returned), and the owner has not confirmed the sheets.
+**Live confirmation, read-only (same day).** The connector read the real portal through the signed-in
+tab for four of the cases in three courses (GET requests only, nothing opened, typed or saved). Tree
+sizes and packages were identical to the offline replay:
+
+| Case | Course tree, live = saved | Package, live = replay | Time (tree + documents) |
+|---|---|---|---|
+| ECON/WGSS 361, module 12 reflection | 183 items | 3 sources, 23,016 chars | 2.7 s + 9.6 s |
+| ECON/WGSS 361, paper 1 | 183 items | 2 sources, 18,881 chars | 3.9 s + 3.9 s |
+| ANTH/SUST 335, short paper | 65 items | 2 sources, 15,881 chars | 2.3 s + 4.3 s |
+| ECON 321, chapter 3 homework | 45 items | 1 source, 1,374 chars | 3.7 s + 4.3 s |
+
+Every request answered 200; the largest file read was 3 MB. Outside pages (boards, articles) were not
+part of this probe.
+
+**One run in the app itself (Review First, same day):** ECON/WGSS 361 final project presentation, a
+file-upload page. The app read the course tree through the tab (183 items), placed the item by its
+address, sent a 2-source package (19,689 chars: the item's instructions and the syllabus), and built
+a deck, a script and a paper. Scorecard: find, classify, ground, write (12/12 requirements), render
+(148/148 items intact), status and safety all PASS; nothing was typed, submitted or saved; the tab
+the run opened was closed. Two things this run does not show: the outside-page steps (this item
+links none), and the model's writing (not judged).
+
+**A gap in what the eval measures.** In the eval the 8 regression cases run through the fallback
+lookup on purpose (owner condition 2). In the product the same courses now go course-first, because
+their portal has a connector. The ECON 320 course snapshot is saved; course-first copies of those
+cases are the next addition to the set, so the eval measures what the product actually runs.
+
+The owner has not confirmed the sheets.
 
 ### Model use against the free key's limits (owner condition 5)
 

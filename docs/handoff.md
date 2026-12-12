@@ -114,11 +114,14 @@ whole-set baseline is taken ([quality/benchmark.md](quality/benchmark.md) Part 1
 2/20, delivery 13/20). The owner switched the plan to **course-first** with five conditions
 (decisions.md, entry "Course-first plan"). **R2 is built and wired in**: mean recall 53% → 78%,
 delivery 13/20 → 19/20, no call over the budget (benchmark.md "R2 result"; decisions.md "R2 built").
-It has only run offline against saved copies of the portal's answers; nothing was confirmed live.
+Confirmed live the same day, read-only (benchmark.md "Live confirmation").
 
-**Next 0 — finish R2's exit** (roadmap R2 "Status"): one read-only live confirmation of the
-course-first path (open one assignment in Review First, watch `[Course] [course-first]` lines in the
-log: tree read, placement, package); save the outside pages the cases link so `not-captured` goes to
+**Next 0 — finish R2's exit** (roadmap R2 "Status"). Live confirmation is done (benchmark.md "Live
+confirmation": a read-only probe on 4 cases in 3 courses matched the replay exactly, and one Review
+First run in the app passed every scorecard stage). Open: add course-first copies of the 7 ECON 320
+regression cases (give a copy of each `case.json` a `courseSnapshot` pointing at the saved ECON 320
+snapshot; keep the originals as the fallback set) because the product now runs those courses
+course-first and the eval does not measure that yet; save the outside pages the cases link so `not-captured` goes to
 0; local text recognition for scanned readings; mark the ranker, navigator and judge fallback-only;
 a visible "the question could not be read, type it here" step.
 

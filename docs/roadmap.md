@@ -75,7 +75,10 @@ fallback-only or removed; capabilities.md updated.
 
 **Status 2026-12-11:** built and wired into the assignment run. Whole set: recall 53% → 78%, delivery
 13/20 → 19/20, no call over the budget ([quality/benchmark.md](quality/benchmark.md) "R2 result").
-Still open before the exit: (a) one read-only confirmation on the live portal; (b) the ranker,
+Confirmed live the same day (read-only probe on 4 cases in 3 courses, and one Review First run in
+the app; benchmark.md). Still open before the exit: (a) course-first copies of the ECON 320
+regression cases in the eval set (the product now runs those courses course-first; the eval still
+measures them on the fallback); (b) the ranker,
 navigator and judge are still used on the fallback path and are not yet marked fallback-only in the
 code; (c) scanned readings (local text recognition); (d) outside pages saved for the eval so
 `not-captured` goes to 0; (e) the app has no visible "ask the student for the question" step yet (it
