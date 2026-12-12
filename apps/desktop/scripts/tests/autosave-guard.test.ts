@@ -18,7 +18,8 @@ import {
   parseAutosaveVerdict,
   prepareOnlyNote,
   preparedHoldNote,
-  savePreparedAnswers
+  savePreparedAnswers,
+  preparedAnswerText
 } from '../../electron/services/autofill/browser/autosave-guard'
 import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
 import type { TestSuite } from './suites'
@@ -70,6 +71,16 @@ function pureCases(): void {
   assert.match(prepareOnlyNote(0, true), /prepared the draft in a file/)
   assert.equal(preparedHoldNote('autosave', 4, false), autosaveHoldNote(4, false))
   assert.equal(preparedHoldNote('prepare-only', 4, false), prepareOnlyNote(4, false))
+  // A choice goes into the file as the option's text, never as the app's own option id
+  const opts = [
+    { id: 'af_3_0', label: 'Demand shifts  left' },
+    { id: 'af_3_1', label: 'Supply shifts right' }
+  ]
+  assert.equal(preparedAnswerText('af_3_0', opts), 'Demand shifts left')
+  assert.equal(preparedAnswerText('af_3_0, af_3_1', opts), 'Demand shifts left; Supply shifts right')
+  assert.equal(preparedAnswerText('42.5', opts), '42.5')
+  assert.equal(preparedAnswerText('af_3_0, something else', opts), 'af_3_0, something else')
+  assert.equal(preparedAnswerText('typed answer', undefined), 'typed answer')
 }
 
 function fileCase(): void {

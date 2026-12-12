@@ -148,6 +148,7 @@ import {
   preparedHoldNote,
   savePreparedAnswers,
   type AutosaveVerdict,
+  preparedAnswerText,
   type PreparedAnswer,
   type PreparedCause
 } from './browser/autosave-guard'
@@ -6037,7 +6038,7 @@ export class AutoFillController {
                   answerHold = verdict ? { cause: 'autosave', signals: verdict.signals } : null
                 }
                 if (answerHold) {
-                  preparedAnswers.push({ label: ans.label, value: ans.value })
+                  preparedAnswers.push({ label: ans.label, value: preparedAnswerText(ans.value, origField?.options) })
                   taskItems.push({
                     label: ans.label,
                     value: ans.value,
@@ -7246,7 +7247,7 @@ export class AutoFillController {
             }
             if (autosaveHold) {
               totalSkipped += 1
-              preparedAnswers.push({ label: lbl, value: item.value })
+              preparedAnswers.push({ label: lbl, value: preparedAnswerText(item.value, activeSnapshot.fields.find((f) => f.id === item.id)?.options) })
               runItems.push({ label: lbl, value: item.value, outcome: 'skipped', reason: 'Not entered — this page saves answers as they are typed' })
               continue
             }

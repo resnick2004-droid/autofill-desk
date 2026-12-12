@@ -453,8 +453,12 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     }
     // Files (deliverables, drafts, prepared answers)
     let bestFile: { state: TextState; name: string; format: DeliveryFileFormat } | null = null
+    // A choice is written to a file as the option's text (the option id is the app's own handle)
+    const choiceText = part.optionLabel ? normalizeForIntegrity(part.optionLabel) : ''
     for (const f of fileTexts) {
-      const s = locateValue(part.value || part.marker, part.marker, f.norm)
+      const s =
+        locateValue(part.value || part.marker, part.marker, f.norm) ??
+        (choiceText.trim() ? locateValue(choiceText, choiceText, f.norm) : null)
       if (s && (!bestFile || RANK[s] > RANK[bestFile.state])) bestFile = { state: s, name: f.name, format: f.format }
     }
     if (bestFile) {

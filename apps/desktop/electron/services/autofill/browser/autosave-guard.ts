@@ -129,6 +129,23 @@ export interface PreparedAnswer {
   value: string
 }
 
+/**
+ * What a prepared answer says to the student. A choice is answered inside the app by the option's
+ * own id (an internal handle that means nothing on the page): the file carries the option's text
+ * instead. Several chosen options (ids separated by commas, semicolons or bars) each get theirs.
+ * A value that is not an option id is written as it is.
+ */
+export function preparedAnswerText(value: string, options?: ReadonlyArray<{ id: string; label: string }> | null): string {
+  const v = String(value ?? '').trim()
+  if (!v || !options || options.length === 0) return v
+  const byId = new Map(options.map((o) => [String(o.id), String(o.label || '').replace(/\s+/g, ' ').trim()]))
+  const one = byId.get(v)
+  if (one) return one
+  const tokens = v.split(/\s*[,;|]\s*/).filter(Boolean)
+  if (tokens.length > 1 && tokens.every((t) => byId.get(t))) return tokens.map((t) => byId.get(t)).join('; ')
+  return v
+}
+
 /** Saves the answers the app worked out but didn't type, as a plain file the student can work from. */
 export function savePreparedAnswers(params: {
   course: string
