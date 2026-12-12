@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import type { PortalMissionItem, PortalMissionPlan } from '@copilot/shared'
-import { d2lCourseSource, applyD2lScheduledItems } from '../../electron/services/autofill/portal/course/connectors/d2l'
+import { d2lCourseSource, applyD2lScheduledItems, d2lHandedIn } from '../../electron/services/autofill/portal/course/connectors/d2l'
 import { courseDueState, dueItemsFromTree, listCourseDue } from '../../electron/services/autofill/portal/course/course-due-list'
 import type {
   CourseDueItem,
@@ -281,6 +281,34 @@ async function d2lRefinementCases(): Promise<void> {
   const f2 = fakeFetch(routes(fullMyItems()))
   await d2lCourseSource.listDue!(COURSE, ctxFor(f2), tree!)
   assert.ok(!f2.requested.some((u) => u.endsWith('/content/toc')), 'tree not read again')
+
+  // An upload folder the per-student list is silent on: its own record of the student's hand-ins settles it
+  const OWN_502 = `${API}/dropbox/folders/502/submissions/mysubmissions/`
+  const dueWith = async (extra: Record<string, Answer>): Promise<{ items: CourseDueItem[]; requested: string[] }> => {
+    const f = fakeFetch({ ...routes(fullMyItems()), ...extra })
+    const r = await d2lCourseSource.listDue!(COURSE, ctxFor(f))
+    assert.ok(r)
+    return { items: r, requested: f.requested }
+  }
+  const handedIn = await dueWith({ [OWN_502]: { status: 200, body: [{ Entity: {}, Status: 1, Submissions: [{ Id: 1 }], CompletionDate: null }] } })
+  assert.equal(courseDueState(byId(handedIn.items, 'assignment:502')), 'done', 'a hand-in of the student in the folder: done')
+  assert.ok(!handedIn.requested.some((u) => u.includes('/folders/501/submissions/')), 'a folder the per-student list speaks for is not asked')
+  assert.ok(!handedIn.requested.some((u) => /\/folders\/\d+\/submissions\/(?!mysubmissions\/)/.test(u)), "only the student's own hand-ins are ever asked for")
+  const closed = await dueWith({
+    [OWN_502]: { status: 200, body: [{ Entity: {}, Status: 0, Submissions: [], CompletionDate: null }] },
+    [`${API}/dropbox/folders/502`]: { status: 200, body: { Id: 502, Availability: { EndDate: iso(-DAY) } } }
+  })
+  assert.equal(courseDueState(byId(closed.items, 'assignment:502')), 'open', 'nothing handed in: open')
+  assert.equal(byId(closed.items, 'assignment:502').canSubmit, false, "the folder's end date has passed: no longer taken")
+  const stillTaken = await dueWith({ [OWN_502]: { status: 200, body: [] }, [`${API}/dropbox/folders/502`]: { status: 200, body: { Id: 502, Availability: null } } })
+  assert.equal(courseDueState(byId(stillTaken.items, 'assignment:502')), 'open')
+  assert.equal(byId(stillTaken.items, 'assignment:502').canSubmit, true, 'no end date: still taken')
+  const noFolder = await dueWith({ [OWN_502]: { status: 200, body: [] } })
+  assert.equal(byId(noFolder.items, 'assignment:502').canSubmit, undefined, 'folder not readable: whether it is still taken stays unknown')
+  const wall = await dueWith({ [OWN_502]: { status: 200, body: '<html><form><input type="password"></form></html>' } })
+  assert.equal(courseDueState(byId(wall.items, 'assignment:502')), 'unknown', 'a page instead of data is no information')
+  assert.equal(d2lHandedIn([{ Submissions: [], CompletionDate: '2026-12-01T10:00:00.000Z' }]), true, 'a completion date counts')
+  assert.equal(d2lHandedIn({ Objects: [] }), null)
 
   // The pure join: an entry whose address names a non-activity item of the tree is not joined by id
   const joined = applyD2lScheduledItems(dueItemsFromTree(tree!, { includeUndated: true }), [{ ItemId: 115, ItemUrl: `/d2l/le/content/${OU}/viewContent/113/View`, DateCompleted: iso(-DAY) }], tree!)

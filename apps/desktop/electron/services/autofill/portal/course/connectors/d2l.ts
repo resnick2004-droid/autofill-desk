@@ -14,6 +14,9 @@
  *   GET {file address}                                       → one file's bytes (readItem)
  *   GET /d2l/api/le/{v}/{ou}/content/myItems/ (+ `Next` pages) → the student's own state of each
  *                                                              scheduled item (listDue)
+ *   GET /d2l/api/le/{v}/{ou}/dropbox/folders/{id}/submissions/mysubmissions/ and …/folders/{id}
+ *                                                            → an upload folder the list above is
+ *                                                              silent on: handed in or not, still taken
  *
  * Nothing else is ever requested. No school's host, org unit or course appears here.
  */
@@ -1167,6 +1170,59 @@ async function dueEvidence(
   }
 }
 
+/** How far back an upload folder of unknown state is still asked about (older ones stay unknown). */
+export const D2L_OWN_HAND_IN_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000
+/** Most upload folders asked about in one due list. */
+const D2L_OWN_HAND_IN_MAX = 12
+
+/** The student's own hand-ins in one upload folder: true / false, or null when the answer is not readable. */
+export function d2lHandedIn(json: unknown): boolean | null {
+  if (!Array.isArray(json)) return null
+  return json.some((e) => {
+    if (!e || typeof e !== 'object') return false
+    const o = e as { Submissions?: unknown; CompletionDate?: unknown }
+    return (Array.isArray(o.Submissions) && o.Submissions.length > 0) || Boolean(isoDate(o.CompletionDate))
+  })
+}
+
+/**
+ * Upload folders the per-student list said nothing about, due from 30 days ago onward: the folder's
+ * own record of the student's hand-ins settles them (handed in → done; nothing handed in → open,
+ * and the folder's end date says whether it is still taken). Changes `items` in place.
+ *   GET …/dropbox/folders/{id}/submissions/mysubmissions/ , …/dropbox/folders/{id}
+ */
+async function settleUploadFolders(items: CourseDueItem[], base: string, r: Reader, ctx: CourseSourceContext, nowMs = Date.now()): Promise<void> {
+  const asked = items
+    .filter((i) => i.kind === 'assignment' && i.done === undefined && !i.exempt && /^assignment:\d+$/.test(i.id))
+    .filter((i) => i.dueAt && Date.parse(i.dueAt) >= nowMs - D2L_OWN_HAND_IN_LOOKBACK_MS)
+    .slice(0, D2L_OWN_HAND_IN_MAX)
+  let handedIn = 0
+  let open = 0
+  let unread = 0
+  for (const item of asked) {
+    if (ctx.signal.aborted) return
+    const folder = `${base}/dropbox/folders/${item.id.slice('assignment:'.length)}`
+    const own = d2lHandedIn((await r.get(`${folder}/submissions/mysubmissions/`)).json)
+    if (own === null) {
+      unread++
+      continue
+    }
+    item.stateFrom = D2L_SOURCE_ID
+    item.done = own
+    if (own) {
+      handedIn++
+      continue
+    }
+    open++
+    const f = (await r.get(folder)).json as { Availability?: { EndDate?: unknown } | null } | undefined
+    if (!f || typeof f !== 'object' || Array.isArray(f)) continue // still taken or not: not known
+    const closes = isoDate(f.Availability?.EndDate)
+    if (closes) item.closesAt = closes
+    item.canSubmit = closes ? Date.parse(closes) > nowMs : true
+  }
+  if (asked.length > 0) r.log('info', `own hand-ins asked for ${asked.length} upload folder(s): ${handedIn} handed in, ${open} not, ${unread} not readable`)
+}
+
 async function listDue(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, given?: CourseTree): Promise<CourseDueItem[] | null> {
   const where = d2lCourseFromUrl(given?.courseUrl || course.courseUrl)
   if (!where || ctx.signal.aborted) return null
@@ -1181,6 +1237,7 @@ async function listDue(course: { name: string; courseUrl: string }, ctx: CourseS
     if (!entries) return activities.filter((i) => i.dueAt) // no information: dates only
     const { items, joined, unmatched } = applyD2lScheduledItems(activities, entries, tree)
     r.log('info', `due list "${course.name}": ${items.filter((i) => i.dueAt).length} dated activities, state for ${joined} (${unmatched} per-student entries matched none)`)
+    await settleUploadFolders(items, apiBase(where.origin, version, where.ou), r, ctx)
     return items.filter((i) => i.dueAt)
   } catch (e) {
     if (!ctx.signal.aborted) r.log('warn', `due list failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 60)}`)
