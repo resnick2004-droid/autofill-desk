@@ -18,10 +18,12 @@
   "dependencies": {
     "@copilot/shared": "*",
     "@google/genai": "^1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "dotenv": "^16.4.7",
     "pdfjs-dist": "6.5.438",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tesseract.js": "7.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

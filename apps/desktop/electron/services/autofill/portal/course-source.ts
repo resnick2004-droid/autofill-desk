@@ -133,6 +133,11 @@ export interface DocumentText {
   pages?: number
   /** Pages that had no text layer (candidates for text recognition). */
   imagePages?: number
+  /**
+   * Image pages that went through local text recognition, when it ran and its text was kept
+   * (`quality: 'text'`). Fewer than `imagePages` when a page or time limit stopped it early.
+   */
+  recognizedPages?: number
   byteLength: number
   /** Addresses found in an HTML document's markup. */
   links?: CourseLink[]
@@ -145,7 +150,8 @@ export interface DocumentText {
 export type DocumentReader = (
   bytes: Buffer,
   nameOrMime: string,
-  opts?: { signal?: AbortSignal; baseUrl?: string }
+  /** `recognizeText: false` skips local text recognition of scanned pages (default: on). */
+  opts?: { signal?: AbortSignal; baseUrl?: string; recognizeText?: boolean }
 ) => Promise<DocumentText>
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────

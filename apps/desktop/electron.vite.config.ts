@@ -1,4 +1,4 @@
-import { cpSync } from 'fs'
+import { cpSync, mkdirSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -10,7 +10,9 @@ import type { Plugin } from 'vite'
  *  - its `import.meta.url` is left undefined, as in the esbuild test/script bundles, so it never
  *    loads its optional native canvas package (rendering only; text extraction does not use it);
  *  - its packed CMaps (needed for CJK fonts) are copied next to the bundle, `out/main/pdfjs-cmaps/`,
- *    and read from disk at run time — never fetched.
+ *    and read from disk at run time — never fetched;
+ *  - its JBIG2 / JPEG 2000 picture decoders (text recognition of scans, portal/text-recognition.ts)
+ *    are copied to `out/main/pdfjs-wasm/`, likewise read from disk.
  */
 function pdfjsInMain(): Plugin {
   const pdfjsDir = dirname(require.resolve('pdfjs-dist/package.json'))
@@ -22,7 +24,10 @@ function pdfjsInMain(): Plugin {
       return { code: code.replaceAll('import.meta.url', 'undefined'), map: null }
     },
     writeBundle(options) {
-      if (options.dir) cpSync(join(pdfjsDir, 'cmaps'), join(options.dir, 'pdfjs-cmaps'), { recursive: true })
+      if (!options.dir) return
+      cpSync(join(pdfjsDir, 'cmaps'), join(options.dir, 'pdfjs-cmaps'), { recursive: true })
+      mkdirSync(join(options.dir, 'pdfjs-wasm'), { recursive: true })
+      for (const f of ['jbig2.wasm', 'openjpeg.wasm']) cpSync(join(pdfjsDir, 'wasm', f), join(options.dir, 'pdfjs-wasm', f))
     }
   }
 }
