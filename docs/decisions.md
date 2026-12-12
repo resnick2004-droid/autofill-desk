@@ -27,8 +27,8 @@ structure says; counts only). 6,028 controls:
   (`postsAnswers`, `paymentForm`, question scope) and only ever to block.
 - **Finding 2: the open side is the "unknown" class.** A control whose effect cannot be told is
   clicked when a step asks for it, in Review First too. 804 of those are script buttons whose only
-  evidence is a label outside the lists (507 of them titles of three to six words — the buttons
-  the click-navigation lookup opens course items with). Refusing them would end navigation on
+  evidence is a label outside the lists (507 of them carry three to six words, the length of an
+  item's title; which of them the click-navigation lookup actually opens was not counted). Refusing them would end navigation on
   script-driven portals, which is the universal fallback; so they stay clickable, and the risk is
   named here: a script button that saves, with a label outside the English lists, is not stopped
   by this gate (the autosave rule, the self-tracking rule and the POST-form rule are the other
