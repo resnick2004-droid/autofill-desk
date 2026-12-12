@@ -26,6 +26,7 @@ import { suite as evalScoreSuite } from './eval-score.test'
 import { suite as evalTapSuite } from './eval-tap.test'
 import { suite as evalRunnerSuite } from './eval-runner.test'
 import { suite as portalFetchTabSuite } from './portal-fetch-tab.test'
+import { suite as outsidePageReaderSuite } from './outside-page-reader.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -61,4 +62,5 @@ export const SUITES: TestSuite[] = [
   evalTapSuite,
   evalRunnerSuite,
   portalFetchTabSuite,
+  outsidePageReaderSuite,
 ]
