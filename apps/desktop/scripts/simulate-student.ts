@@ -81,6 +81,21 @@ async function clickButtonByText(
   )
 }
 
+/** The Today list's one main action: "Start N task(s)" runs the checked tasks. */
+async function clickStart(): Promise<boolean> {
+  return uiEval<boolean>(
+    `(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find(
+        (b) => !b.disabled && /^start \\d+ tasks?$/i.test((b.textContent || '').replace(/\\s+/g, ' ').trim())
+      );
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`,
+    'desk'
+  )
+}
+
 async function waitFor<T>(
   fn: () => Promise<T | null | undefined | false>,
   label: string,
@@ -204,12 +219,13 @@ async function run(): Promise<void> {
     // STEP 1: Fresh Start & Onboarding
     // -------------------------------------------------------------------------
     await runStep('step-1', 'Fresh Start & Onboarding', async ({ issues, shots }) => {
+      // A fresh start with no engine key offers exactly one thing to do: set up the engine
       const hasBanner = await uiEval<boolean>(
-        `document.body.innerText.includes('Connect your API key to get started')`
+        `document.body.innerText.includes('Set up the app’s engine first')`
       )
-      if (!hasBanner) issues.push('Missing API key setup banner on fresh start.')
+      if (!hasBanner) issues.push('Missing engine setup prompt on fresh start.')
 
-      await clickButtonByText('Connect Key')
+      await clickButtonByText('Set up engine', 'desk', true)
       await sleep(250)
       await uiEval<boolean>(`(() => {
         const input = document.querySelector('input[placeholder*="API key"]');
@@ -227,7 +243,7 @@ async function run(): Promise<void> {
       if (st.apiKey.source === 'none') issues.push('API key did not save.')
       if (!st.listening) issues.push('Quick-Fill shortcut did not auto-enable.')
 
-      await clickButtonByText('Workspace')
+      await clickButtonByText('Today')
       await sleep(250)
       shots.push(await screenshot('01-desk-ready', 'desk'))
       return `Key connected (${st.apiKey.provider}), Quick-Fill auto-enabled=${st.listening}`
@@ -241,16 +257,17 @@ async function run(): Promise<void> {
       await sleep(400)
       shots.push(await screenshot('02-lms-home-browser', 'browser'))
 
-      await clickButtonByText('Map My Classes')
+      // With no classes known yet, "Check for new work" finds the classes first and asks to confirm them
+      await clickButtonByText('Check for new work')
       await waitFor(
-        () => uiEval<boolean>(`document.body.innerText.includes('Confirm Your Active Classes')`),
-        'Confirm Your Active Classes picker',
+        () => uiEval<boolean>(`document.body.innerText.includes('Confirm your classes')`),
+        'Confirm your classes picker',
         15_000
       )
       shots.push(await screenshot('03-map-classes-picker', 'desk'))
 
       const picker = await uiEval<Array<{ name: string; checked: boolean }>>(`(() => {
-        return Array.from(document.querySelectorAll('.cm-picker-row')).map((row) => ({
+        return Array.from(document.querySelectorAll('.class-pick-row')).map((row) => ({
           name: (row.querySelector('.cm-picker-name')?.textContent || '').trim(),
           checked: Boolean(row.querySelector('input[type="checkbox"]')?.checked)
         }));
@@ -265,7 +282,7 @@ async function run(): Promise<void> {
         issues.push(`Expected >=7 active Fall 2026 courses (including Shadow DOM cards), got ${activeChecked.length}`)
       }
 
-      await clickButtonByText('Map Selected')
+      await clickButtonByText('Use these')
       const stAfter = await waitForIdle(60_000)
 
       const sc = portal.getScorecard()
@@ -285,7 +302,12 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     await runStep('step-3', 'Daily Sweep + 3-Lane Classification & Review-First Default', async ({ issues, shots }) => {
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
-      await clickButtonByText('Daily Sweep')
+      // With classes known, "Check for new work" checks each of them for work
+      await clickButtonByText('Today')
+      await sleep(150)
+      await clickButtonByText('To do')
+      await sleep(150)
+      await clickButtonByText('Check for new work')
       const st = await waitForIdle(60_000)
       await sleep(300)
       shots.push(await screenshot('04-3lane-workload-desk', 'desk'))
@@ -312,10 +334,10 @@ async function run(): Promise<void> {
 
       // Check UI renders lane chips & work split
       const uiChips = await uiEval<{ fillable: number; copilot: number; student: number; splits: number }>(`({
-        fillable: document.querySelectorAll('.ap-lane-chip--fillable').length,
-        copilot: document.querySelectorAll('.ap-lane-chip--copilot').length,
-        student: document.querySelectorAll('.ap-lane-chip--student').length,
-        splits: document.querySelectorAll('.ap-work-split').length
+        fillable: document.querySelectorAll('.task-does.lane--fillable').length,
+        copilot: document.querySelectorAll('.task-does.lane--copilot-prep').length,
+        student: document.querySelectorAll('.task-does.lane--student-only').length,
+        splits: document.querySelectorAll('.task-split').length
       })`)
       if (uiChips.fillable === 0 || uiChips.copilot === 0 || uiChips.student === 0) {
         issues.push(`Missing 3-lane UI chips: ${JSON.stringify(uiChips)}`)
@@ -354,7 +376,7 @@ async function run(): Promise<void> {
       // 4A. Leave Single Quiz in default Review First mode
       const qCnt = await selectOnlyAndSetMode(/single-page-quiz|Week 12 Graded Quiz/i)
       if (qCnt >= 1) {
-        await clickButtonByText('Run Selected')
+        await clickStart()
         await waitForIdle(30_000)
         const sc1 = portal.getScorecard()
         if (sc1.singleQuiz.submitted) issues.push('Review First submitted the single-page quiz!')
@@ -367,7 +389,7 @@ async function run(): Promise<void> {
         'fill-and-submit'
       )
       if (autoCnt < 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
-      await clickButtonByText('Run Selected')
+      await clickStart()
       await waitForIdle(60_000)
       shots.push(await screenshot('05-quant-modal-spa-browser', 'browser'))
 
@@ -392,7 +414,7 @@ async function run(): Promise<void> {
       const cnt = await selectOnlyAndSetMode(/\/portal\/discussion|\/portal\/external-bulletin/i, 'fill-and-submit')
       if (cnt < 2) issues.push(`Expected 2 discussion/bulletin tasks, matched ${cnt}`)
 
-      await clickButtonByText('Run Selected')
+      await clickStart()
       await waitForIdle(45_000)
       shots.push(await screenshot('06-external-bulletin-browser', 'browser'))
 
@@ -413,7 +435,7 @@ async function run(): Promise<void> {
       const cnt = await selectOnlyAndSetMode(/\/portal\/video-assignment|\/portal\/project-dropbox/i)
       if (cnt < 2) issues.push(`Expected 2 Co-Pilot Prep tasks (video + project), matched ${cnt}`)
 
-      await clickButtonByText('Run Selected')
+      await clickStart()
       const stAfter = await waitForIdle(45_000)
       const sc = portal.getScorecard()
       if (sc.videoAssignment.commentTrapTriggered || sc.videoAssignment.commentsBoxLength > 0) {
@@ -457,7 +479,7 @@ async function run(): Promise<void> {
       const cnt = await selectOnlyAndSetMode(/\/portal\/proctored-exam/i)
       if (cnt !== 1) issues.push(`Expected 1 proctored exam task, matched ${cnt}`)
 
-      await clickButtonByText('Run Selected')
+      await clickStart()
       const stAfter = await waitForIdle(35_000)
       shots.push(await screenshot('09-proctored-exam-browser', 'browser'))
 

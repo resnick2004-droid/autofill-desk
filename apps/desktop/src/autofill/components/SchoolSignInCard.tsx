@@ -24,7 +24,7 @@ function cleanAddress(raw: string): string | null {
 }
 
 /**
- * Settings → General: which browser AutoFill works in, the school portal's address, and the one-time
+ * Settings → School and sign-in: which browser the app works in, the school portal's address, and the one-time
  * sign-in in AutoFill Desk's own window. The student signs in themselves; the app never asks for,
  * sees or saves a password.
  */
@@ -73,36 +73,36 @@ export function SchoolSignInCard({
   const line = SIGN_IN_LINE[signIn.state]
 
   return (
-    <section className="af-card">
-      <div className="af-card-head">
-        <h2>Your School</h2>
-        {appBrowser && (
-          <span className={`af-tag ${line.tone ? `af-tag--${line.tone}` : ''}`}>
-            {signIn.checking ? 'Checking…' : line.tag}
-          </span>
-        )}
-      </div>
-
-      <div className="tier-grid">
+    <>
+      <div className="tier-grid" role="radiogroup" aria-label="Which browser the app uses">
         <button
           type="button"
+          role="radio"
+          aria-checked={!appBrowser}
           className={`tier-card ${!appBrowser ? 'is-active' : ''}`}
           onClick={() => void patchOptions({ browserTransport: 'student-browser' })}
         >
           <div className="tier-head">
             <strong>Use my own browser</strong>
           </div>
-          <p>AutoFill works in the browser you already use. Keep your school portal open in a tab when you start.</p>
+          <p>The app works in the browser you already use. Keep your school portal open in a tab, then check for new work.</p>
         </button>
         <button
           type="button"
+          role="radio"
+          aria-checked={appBrowser}
           className={`tier-card ${appBrowser ? 'is-active' : ''}`}
           onClick={() => void patchOptions({ browserTransport: 'app-browser' })}
         >
           <div className="tier-head">
             <strong>Use AutoFill Desk’s browser</strong>
+            {appBrowser && (
+              <span className={`chip ${line.tone === 'ok' ? 'chip--ok' : line.tone === 'warn' ? 'chip--warn' : ''}`}>
+                {signIn.checking ? 'Checking…' : line.tag}
+              </span>
+            )}
           </div>
-          <p>Sign in to your school once here. After that, Daily Sweep and Run work without any tab of yours open.</p>
+          <p>Sign in to your school once here. After that the app checks for work and starts tasks without any tab of yours open.</p>
         </button>
       </div>
 
@@ -110,7 +110,6 @@ export function SchoolSignInCard({
         <>
           <form
             className="af-inline"
-            style={{ marginTop: 12 }}
             onSubmit={(e) => {
               e.preventDefault()
               void saveAddress()
@@ -134,14 +133,14 @@ export function SchoolSignInCard({
           {error && <p className="af-error">{error}</p>}
           <p className="af-hint">
             {signIn.state === 'signed-in'
-              ? 'You’re signed in. Daily Sweep and Run open your school portal in the background.'
+              ? 'You’re signed in. The app opens your school portal in the background when it checks for work.'
               : signIn.state === 'signed-out'
                 ? 'Sign in to your school to continue — a window opens and you sign in there yourself.'
                 : 'Add your school portal’s address, then sign in once.'}{' '}
-            AutoFill never asks for, sees or saves your password.
+            The app never asks for, sees or saves your password.
           </p>
         </>
       )}
-    </section>
+    </>
   )
 }

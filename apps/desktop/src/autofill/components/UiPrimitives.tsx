@@ -13,7 +13,7 @@ export function NavIcon({ name }: { name: NavTab }): React.JSX.Element {
     strokeLinejoin: 'round' as const
   }
   switch (name) {
-    case 'workspace':
+    case 'today':
       return (
         <svg {...common}>
           <path d="M9 11l3 3L22 4" />

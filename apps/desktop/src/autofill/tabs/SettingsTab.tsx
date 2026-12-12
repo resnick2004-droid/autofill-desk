@@ -1,36 +1,44 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type React from 'react'
-import type {
-  AppOperatingMode,
-  AutoFillAnswerStyle,
-  AutoFillLogEntry,
-  AutoFillOptionsPatch,
-  AutoFillOverlayPosition,
-  AutoFillPermissions,
-  AutoFillRunRecord,
-  AutoFillSpeed,
-  AutoFillState,
-  AutoFillTheme
+import {
+  PORTAL_COMPLETION_MODES,
+  type AppOperatingMode,
+  type AutoFillAnswerStyle,
+  type AutoFillLogEntry,
+  type AutoFillOptionsPatch,
+  type AutoFillOverlayPosition,
+  type AutoFillPermissions,
+  type AutoFillRunRecord,
+  type AutoFillSpeed,
+  type AutoFillState,
+  type AutoFillTheme,
+  type PortalCompletionMode,
+  type PortalMissionPlan,
+  type PortalPacingMode
 } from '@copilot/shared'
 import {
   ACCENT_OPTIONS,
+  PACING_META,
   formatTime,
   type KeybindMeta,
-  type SettingsSubTab
+  type SettingsSection
 } from '../constants'
 import { SchoolSignInCard } from '../components/SchoolSignInCard'
-import { ToggleSwitch } from '../components/UiPrimitives'
+import { Chip, Segmented, ToggleSwitch } from '../components/UiPrimitives'
+import { isItemDone, laneOf } from '../today-model'
 
 export interface SettingsTabProps {
   state: AutoFillState
+  mission: PortalMissionPlan | null
+  setMission: (m: PortalMissionPlan | null) => void
   busy: boolean
   isMac: boolean
   history: AutoFillRunRecord[]
   logs: AutoFillLogEntry[]
   setLogs: React.Dispatch<React.SetStateAction<AutoFillLogEntry[]>>
   permissions: AutoFillPermissions | null
-  settingsTab: SettingsSubTab
-  setSettingsTab: (t: SettingsSubTab) => void
+  /** A request to show one group (from a button elsewhere); `n` makes each request new */
+  focus: { section: SettingsSection; n: number } | null
   showKey: boolean
   setShowKey: React.Dispatch<React.SetStateAction<boolean>>
   apiKeyDraft: string
@@ -42,6 +50,8 @@ export interface SettingsTabProps {
   applyState: (next: AutoFillState) => void
   deepCourses: boolean
   setDeepCourses: (v: boolean) => void
+  listenerBusy: boolean
+  toggleListener: () => Promise<void>
   keybindQuery: string
   setKeybindQuery: (v: string) => void
   hasAnyCustomKeybind: boolean
@@ -56,18 +66,31 @@ export interface SettingsTabProps {
   setExpandedRunId: (id: number | null) => void
   logRef: React.RefObject<HTMLDivElement | null>
   stickToBottom: React.MutableRefObject<boolean>
+  openVoice: () => void
+  actionError: string
 }
+
+/** The three ways the app can go, as the student chooses them (Step-by-Step stays a per-task choice on Today) */
+const MODE_CHOICES: PortalCompletionMode[] = ['prepare-only', 'fill-and-review', 'fill-and-submit']
+const MODE_LABEL: Partial<Record<PortalCompletionMode, string>> = { 'fill-and-submit': 'Fill and Submit' }
+
+const THEMES: Array<{ id: AutoFillTheme; label: string; desc: string; bg: string; card: string; side: string }> = [
+  { id: 'dark', label: 'Dark', desc: 'Soft dark', bg: '#101217', card: '#1f232c', side: '#171a21' },
+  { id: 'midnight', label: 'Midnight', desc: 'Darkest', bg: '#07080c', card: '#161922', side: '#0e1016' },
+  { id: 'light', label: 'Light', desc: 'Daytime', bg: '#f7f8fa', card: '#ffffff', side: '#f0f2f5' }
+]
 
 export function SettingsTab({
   state,
+  mission,
+  setMission,
   busy,
   isMac,
   history,
   logs,
   setLogs,
   permissions,
-  settingsTab,
-  setSettingsTab,
+  focus,
   showKey,
   setShowKey,
   apiKeyDraft,
@@ -79,6 +102,8 @@ export function SettingsTab({
   applyState,
   deepCourses,
   setDeepCourses,
+  listenerBusy,
+  toggleListener,
   keybindQuery,
   setKeybindQuery,
   hasAnyCustomKeybind,
@@ -92,19 +117,37 @@ export function SettingsTab({
   expandedRunId,
   setExpandedRunId,
   logRef,
-  stickToBottom
+  stickToBottom,
+  openVoice,
+  actionError
 }: SettingsTabProps): React.JSX.Element {
   const api = window.autofillApi!
   const [backupDraft, setBackupDraft] = useState('')
   const [backupBusy, setBackupBusy] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [confirmSubmit, setConfirmSubmit] = useState(false)
+
+  useEffect(() => {
+    if (!focus) return
+    if (focus.section === 'advanced') setAdvancedOpen(true)
+    // The school section is the top of the page: show the page from its heading
+    const id =
+      focus.section === 'advanced' ? 'settings-engine' : focus.section === 'school' ? 'settings-top' : `settings-${focus.section}`
+    const t = setTimeout(() => {
+      const el = document.getElementById(id)
+      // The top of the page scrolls the whole pane back, padding included
+      if (id === 'settings-top') el?.closest('.dash-content')?.scrollTo({ top: 0, behavior: 'smooth' })
+      else el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    }, 60)
+    return () => clearTimeout(t)
+  }, [focus])
 
   const saveBackupKey = async (): Promise<void> => {
     const trimmed = backupDraft.trim()
     if (!trimmed) return
     setBackupBusy(true)
     try {
-      const next = await api.saveBackupApiKey(trimmed)
-      applyState(next)
+      applyState(await api.saveBackupApiKey(trimmed))
       setBackupDraft('')
     } finally {
       setBackupBusy(false)
@@ -114,708 +157,731 @@ export function SettingsTab({
   const removeBackupKey = async (): Promise<void> => {
     setBackupBusy(true)
     try {
-      const next = await api.clearBackupApiKey()
-      applyState(next)
+      applyState(await api.clearBackupApiKey())
     } finally {
       setBackupBusy(false)
     }
   }
 
+  // How far the app goes: the mode every fill-in task on the list shares
+  const fillTasks = (mission?.items ?? []).filter(
+    (i) => i.bucket === 'task' && !isItemDone(i) && Boolean(i.url) && laneOf(i) === 'fillable'
+  )
+  const modesInUse = new Set(fillTasks.map((i) => i.completionMode))
+  const currentMode: PortalCompletionMode | null =
+    fillTasks.length === 0 ? 'fill-and-review' : modesInUse.size === 1 ? [...modesInUse][0] : null
+  const runActive = mission?.status === 'running' || mission?.status === 'paused'
+  const applyMode = async (mode: PortalCompletionMode): Promise<void> => {
+    setConfirmSubmit(false)
+    if (fillTasks.length === 0) return
+    setMission(await api.bulkUpdateMissionItems(fillTasks.map((i) => i.id), { completionMode: mode }))
+  }
+
+  const voice = state.writingVoice
+  const voiceLine =
+    voice.strength === 'off'
+      ? 'Off — drafts use a plain student voice'
+      : `${voice.strength === 'match' ? 'Matches your voice' : 'A light touch of your voice'} · ${
+          voice.samples.length + (voice.learning?.samples.length ?? 0)
+        } writing sample${voice.samples.length + (voice.learning?.samples.length ?? 0) === 1 ? '' : 's'}`
+
+  const statusBarPos: AutoFillOverlayPosition =
+    !state.overlayVisible || state.overlayPosition === 'off' ? 'off' : state.overlayPosition
+
   return (
-    <div className="dash-page">
+    <div className="dash-page" id="settings-top">
       <header className="dash-page-head">
         <div>
           <h1>Settings</h1>
-          <p>Solver behavior, shortcuts, appearance, and recent assignment history.</p>
-        </div>
-        <div className="seg-control">
-          {(
-            [
-              ['general', 'General'],
-              ['keybinds', 'Keybinds'],
-              ['appearance', 'Appearance'],
-              ['history', history.length > 0 ? `History (${history.length})` : 'History']
-            ] as Array<[SettingsSubTab, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`seg-btn ${settingsTab === id ? 'is-active' : ''}`}
-              onClick={() => setSettingsTab(id)}
-            >
-              {label}
-            </button>
-          ))}
+          <p>Your school, how far the app goes, and how it writes. Everything else is under Advanced.</p>
         </div>
       </header>
 
-      {settingsTab === 'general' && (
-        <>
-          {permissions && (permissions.screen !== 'granted' || !permissions.accessibility) && (
-            <section
-              className="af-card"
-              style={{
-                borderColor: 'color-mix(in srgb, var(--warn) 42%, var(--border))',
-                background: 'color-mix(in srgb, var(--warn) 8%, var(--panel))'
-              }}
-            >
-              <div className="af-card-head">
-                <h2>Permissions Needed</h2>
-                <span className="af-tag af-tag--warn">Action required</span>
-              </div>
-              {permissions.screen !== 'granted' && (
-                <div className="af-row">
-                  <div className="af-row-label">
-                    <span>Screen Recording</span>
-                    <small>Needed for reading visual charts, images, and non-text pages</small>
-                  </div>
-                  <button
-                    type="button"
-                    className="af-btn af-btn--secondary"
-                    onClick={() => void api.openPermissionSettings('screen')}
-                  >
-                    Open Settings
-                  </button>
+      {/* 1 · School and sign-in ------------------------------------------------ */}
+      <section className="section" id="settings-school">
+        <div className="section-head">
+          <h2>School and sign-in</h2>
+        </div>
+        <SchoolSignInCard state={state} patchOptions={patchOptions} />
+        {permissions && (permissions.screen !== 'granted' || !permissions.accessibility) && (
+          <div className="row-list">
+            {permissions.screen !== 'granted' && (
+              <div className="af-row">
+                <div className="af-row-label">
+                  <span>Allow Screen Recording</span>
+                  <small>Lets the app read charts, pictures and pages that aren’t text</small>
                 </div>
-              )}
-              {!permissions.accessibility && (
-                <div className="af-row">
-                  <div className="af-row-label">
-                    <span>Accessibility</span>
-                    <small>Needed for typing fallback on pages without direct DOM access</small>
-                  </div>
-                  <button
-                    type="button"
-                    className="af-btn af-btn--secondary"
-                    onClick={() => void api.openPermissionSettings('accessibility')}
-                  >
-                    Open Settings
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-
-          <section className="af-card">
-            <div className="af-card-head">
-              <h2>Solving Engine</h2>
-              {state.apiKey.source !== 'none' && (
-                <span className="af-tag af-tag--ok">
-                  Connected · {state.apiKey.provider ? `${state.apiKey.provider} · ` : ''}
-                  {state.apiKey.hint}
-                </span>
-              )}
-            </div>
-
-            <div className="tier-grid">
-              <button
-                type="button"
-                className={`tier-card ${state.model.toLowerCase().includes('lite') ? 'is-active' : ''}`}
-                onClick={() => void patchOptions({ model: 'gemini-3.5-flash-lite' })}
-              >
-                <div className="tier-head">
-                  <strong>Turbo</strong>
-                  <span className="af-tag">Recommended</span>
-                </div>
-                <p>Fastest turnaround for everyday homework, quizzes, and timed tests.</p>
-              </button>
-              <button
-                type="button"
-                className={`tier-card ${!state.model.toLowerCase().includes('lite') ? 'is-active' : ''}`}
-                onClick={() => void patchOptions({ model: 'gemini-3.5-flash' })}
-              >
-                <div className="tier-head">
-                  <strong>Deep</strong>
-                  <span className="af-tag">Extra thorough</span>
-                </div>
-                <p>Extra multi-step reasoning for advanced accounting, STEM, and complex problems.</p>
-              </button>
-            </div>
-
-            <form
-              className="af-inline"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void saveApiKey()
-              }}
-            >
-              <input
-                className="af-input"
-                type={showKey ? 'text' : 'password'}
-                placeholder={
-                  state.apiKey.source === 'none'
-                    ? 'Paste your engine API key'
-                    : 'Paste a new key to replace current key'
-                }
-                value={apiKeyDraft}
-                onChange={(e) => setApiKeyDraft(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <button
-                type="button"
-                className="af-btn af-btn--ghost"
-                onClick={() => setShowKey((v) => !v)}
-              >
-                {showKey ? 'Hide' : 'Show'}
-              </button>
-              <button
-                type="submit"
-                className="af-btn af-btn--primary"
-                disabled={apiKeyBusy || !apiKeyDraft.trim()}
-              >
-                Save
-              </button>
-            </form>
-            {state.apiKey.source === 'config' && (
-              <p className="af-hint">
-                Supports Gemini, OpenRouter, OpenAI, or Claude keys (auto-detected) — stored in
-                your system keychain.{' '}
-                <button
-                  className="af-link"
-                  onClick={() => void removeApiKey()}
-                  disabled={apiKeyBusy}
-                >
-                  Remove saved key
+                <button type="button" className="af-btn af-btn--sm" onClick={() => void api.openPermissionSettings('screen')}>
+                  Open {isMac ? 'System Settings' : 'Settings'}
                 </button>
-              </p>
+              </div>
             )}
-
-            <details className="af-details" style={{ marginTop: 12 }}>
-              <summary className="af-summary">
-                <span>Backup Failover Key (Optional — prevents rate-limit pauses)</span>
-                <span className="af-muted">
-                  {state.backupApiKey && state.backupApiKey.source !== 'none'
-                    ? `${state.backupApiKey.provider || 'Active'} · ${state.backupApiKey.hint}`
-                    : 'Not set'}
-                </span>
-              </summary>
-              <form
-                className="af-inline"
-                style={{ marginTop: 8 }}
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void saveBackupKey()
-                }}
-              >
-                <input
-                  className="af-input"
-                  type={showKey ? 'text' : 'password'}
-                  placeholder="Optional backup key (OpenRouter, OpenAI, Claude, or 2nd Gemini)"
-                  value={backupDraft}
-                  onChange={(e) => setBackupDraft(e.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
+            {!permissions.accessibility && (
+              <div className="af-row">
+                <div className="af-row-label">
+                  <span>Allow Accessibility</span>
+                  <small>Lets the app type on pages that block it otherwise</small>
+                </div>
                 <button
-                  type="submit"
-                  className="af-btn af-btn--secondary"
-                  disabled={backupBusy || !backupDraft.trim()}
+                  type="button"
+                  className="af-btn af-btn--sm"
+                  onClick={() => void api.openPermissionSettings('accessibility')}
                 >
-                  Save Backup
+                  Open {isMac ? 'System Settings' : 'Settings'}
                 </button>
-              </form>
-              {state.backupApiKey?.source === 'config' && (
-                <p className="af-hint">
-                  If your primary key hits a rate limit, tasks fail over here automatically.{' '}
-                  <button
-                    type="button"
-                    className="af-link"
-                    onClick={() => void removeBackupKey()}
-                    disabled={backupBusy}
-                  >
-                    Remove backup key
-                  </button>
-                </p>
-              )}
-            </details>
-          </section>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
-          <SchoolSignInCard state={state} patchOptions={patchOptions} />
-
-          <section className="af-card">
-            <div className="af-card-head">
-              <h2>Filling &amp; On-Screen Behavior</h2>
-            </div>
-
-            <div className="af-row">
-              <div className="af-row-label">
-                <span>Operating mode</span>
-                <small>Show Workspace Status Bar, Stealth Bookmark, or both together</small>
-              </div>
-              <div className="seg-control">
-                {(['assignment', 'stealth', 'both'] as AppOperatingMode[]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`seg-btn ${state.operatingMode === m ? 'is-active' : ''}`}
-                    onClick={() => void patchOptions({ operatingMode: m })}
-                  >
-                    {m === 'assignment' ? 'Workspace' : m === 'stealth' ? 'Stealth' : 'Both'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="af-row">
-              <div className="af-row-label">
-                <span>Quick-fill speed</span>
-                <small>Choose whether single-page answers type smoothly or fill right away</small>
-              </div>
-              <div className="seg-control">
-                {(['smooth', 'fast', 'instant'] as AutoFillSpeed[]).map((spd) => (
-                  <button
-                    key={spd}
-                    className={`seg-btn ${state.fillSpeed === spd ? 'is-active' : ''}`}
-                    disabled={busy}
-                    onClick={() => void patchOptions({ fillSpeed: spd })}
-                  >
-                    {spd === 'smooth' ? 'Smooth' : spd === 'fast' ? 'Fast' : 'Instant'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="af-row">
-              <div className="af-row-label">
-                <span>Floating status bar</span>
-                <small>Compact live progress bar and Stop button over your browser</small>
-              </div>
-              <div className="seg-control">
-                {(
-                  [
-                    ['bottom-center', 'Bottom'],
-                    ['top-right', 'Top Right'],
-                    ['off', 'Hidden']
-                  ] as Array<[AutoFillOverlayPosition, string]>
-                ).map(([pos, lbl]) => {
-                  const isActive =
-                    pos === 'off'
-                      ? !state.overlayVisible || state.overlayPosition === 'off'
-                      : state.overlayVisible && state.overlayPosition === pos
-                  return (
-                    <button
-                      key={pos}
-                      className={`seg-btn ${isActive ? 'is-active' : ''}`}
-                      onClick={() => void patchOptions({ overlayPosition: pos })}
-                    >
-                      {lbl}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="af-row">
-              <div className="af-row-label">
-                <span>Written answer style</span>
-                <small>Controls tone and length for short-answer and essay questions</small>
-              </div>
-              <select
-                className="af-select"
-                value={state.answerStyle}
-                disabled={busy}
-                onChange={(e) =>
-                  void patchOptions({ answerStyle: e.target.value as AutoFillAnswerStyle })
-                }
+      {/* 2 · How far the app goes ------------------------------------------------ */}
+      <section className="section" id="settings-modes">
+        <div className="section-head">
+          <div>
+            <h2>How far the app goes</h2>
+            <p>
+              {fillTasks.length > 0
+                ? `Applies to the ${fillTasks.length} fill-in task${fillTasks.length === 1 ? '' : 's'} on your list. You can still change one task at a time on Today.`
+                : 'Your choice applies to the tasks on your list once the app has found them. New work starts as Review First.'}
+            </p>
+          </div>
+        </div>
+        <div className="mode-choice" role="radiogroup" aria-label="How far the app goes">
+          {MODE_CHOICES.map((mode) => {
+            const meta = PORTAL_COMPLETION_MODES.find((m) => m.value === mode)!
+            const active = currentMode === mode
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={fillTasks.length === 0 || runActive}
+                className={`mode-option ${active ? 'is-active' : ''}`}
+                onClick={() => (mode === 'fill-and-submit' && !active ? setConfirmSubmit(true) : void applyMode(mode))}
               >
-                <option value="concise">Concise &amp; direct</option>
-                <option value="match-page">Match question prompt</option>
-                <option value="detailed">Detailed explanation</option>
-              </select>
+                <strong>
+                  {MODE_LABEL[mode] ?? meta.label}
+                  {mode === 'fill-and-review' && <Chip>Default</Chip>}
+                </strong>
+                <span>{meta.description}</span>
+              </button>
+            )
+          })}
+        </div>
+        {currentMode === null && <p className="af-hint">Your tasks use different settings right now.</p>}
+        {confirmSubmit && (
+          <div className="notice notice--warn" role="alert">
+            <span>
+              Fill and Submit sends {fillTasks.length} assignment{fillTasks.length === 1 ? '' : 's'} for you without asking
+              first.
+            </span>
+            <div className="af-inline-compact">
+              <button type="button" className="af-btn af-btn--sm" onClick={() => void applyMode('fill-and-submit')}>
+                Yes, submit for me
+              </button>
+              <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => setConfirmSubmit(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="row-list">
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Answers</span>
+              <small>Turbo is fastest for everyday homework. Deep thinks longer on hard, multi-step problems.</small>
+            </div>
+            <Segmented<'turbo' | 'deep'>
+              label="Answers"
+              value={state.model.toLowerCase().includes('lite') ? 'turbo' : 'deep'}
+              onChange={(v) => void patchOptions({ model: v === 'turbo' ? 'gemini-3.5-flash-lite' : 'gemini-3.5-flash' })}
+              options={[
+                { value: 'turbo', label: 'Turbo' },
+                { value: 'deep', label: 'Deep' }
+              ]}
+            />
+          </div>
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Pace</span>
+              <small>
+                {mission
+                  ? PACING_META[mission.pacingMode].hint
+                  : 'How quickly the app moves through your tasks. You can choose once it has found your work.'}
+              </small>
+            </div>
+            <Segmented<PortalPacingMode>
+              label="Pace"
+              value={mission?.pacingMode ?? 'balanced'}
+              disabled={!mission || runActive}
+              onChange={(v) => void api.setMissionPacing(v).then(setMission)}
+              options={(['human', 'balanced', 'express'] as PortalPacingMode[]).map((p) => ({
+                value: p,
+                label: PACING_META[p].label,
+                title: PACING_META[p].hint
+              }))}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* 3 · Writing ------------------------------------------------------------- */}
+      <section className="section" id="settings-writing">
+        <div className="section-head">
+          <h2>Writing</h2>
+        </div>
+        <div className="row-list">
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Written answers</span>
+              <small>Length and tone for short answers and essays</small>
+            </div>
+            <select
+              className="af-select"
+              aria-label="Written answers"
+              value={state.answerStyle}
+              disabled={busy}
+              onChange={(e) => void patchOptions({ answerStyle: e.target.value as AutoFillAnswerStyle })}
+            >
+              <option value="concise">Short and direct</option>
+              <option value="match-page">Match what the question asks</option>
+              <option value="detailed">Detailed, with explanation</option>
+            </select>
+          </div>
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>My Voice</span>
+              <small>{voiceLine}</small>
+            </div>
+            <button type="button" className="af-btn af-btn--sm" onClick={openVoice}>
+              Open My Voice
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 4 · Advanced (closed by default) ------------------------------------- */}
+      <section className="section" id="settings-advanced">
+        <button
+          type="button"
+          className="advanced-toggle"
+          aria-expanded={advancedOpen}
+          aria-controls="settings-advanced-body"
+          onClick={() => setAdvancedOpen((v) => !v)}
+        >
+          <span className="chev" aria-hidden="true">
+            {advancedOpen ? '▾' : '▸'}
+          </span>
+          Advanced
+        </button>
+        {!advancedOpen && (
+          <p className="section-intro">Engine key, shortcuts, appearance, on-screen behaviour, saved memory and history.</p>
+        )}
+
+        {advancedOpen && (
+          <div id="settings-advanced-body" className="section" style={{ gap: 'var(--sp-5)' }}>
+            {/* Engine */}
+            <div className="section" id="settings-engine">
+              <div className="section-head">
+                <h3 className="section-sub">Engine</h3>
+                {state.apiKey.source !== 'none' && (
+                  <Chip tone="ok">
+                    Connected · {state.apiKey.provider ? `${state.apiKey.provider} · ` : ''}
+                    {state.apiKey.hint}
+                  </Chip>
+                )}
+              </div>
+              <div className="row-list">
+                <div className="row-block">
+                  <div className="af-row-label">
+                    <span>Engine key</span>
+                    <small>The AI service that reads and writes for the app. Gemini, OpenRouter, OpenAI and Claude keys are recognised.</small>
+                  </div>
+                  <form
+                    className="af-inline"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void saveApiKey()
+                    }}
+                  >
+                    <input
+                      className="af-input"
+                      type={showKey ? 'text' : 'password'}
+                      aria-label="Engine API key"
+                      placeholder={state.apiKey.source === 'none' ? 'Paste an engine API key' : 'Paste a new API key to replace it'}
+                      value={apiKeyDraft}
+                      onChange={(e) => setApiKeyDraft(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <button type="button" className="af-btn af-btn--quiet" onClick={() => setShowKey((v) => !v)}>
+                      {showKey ? 'Hide' : 'Show'}
+                    </button>
+                    <button type="submit" className="af-btn" disabled={apiKeyBusy || !apiKeyDraft.trim()}>
+                      Save
+                    </button>
+                  </form>
+                  {state.apiKey.source === 'config' && (
+                    <p className="af-hint">
+                      Kept in your system keychain.{' '}
+                      <button type="button" className="af-link" onClick={() => void removeApiKey()} disabled={apiKeyBusy}>
+                        Remove saved key
+                      </button>
+                    </p>
+                  )}
+                </div>
+                <div className="row-block">
+                  <div className="af-row">
+                    <div className="af-row-label">
+                      <span>Backup key</span>
+                      <small>Optional. If the main key is busy, work carries on with this one instead of pausing.</small>
+                    </div>
+                    <span className="af-muted">
+                      {state.backupApiKey && state.backupApiKey.source !== 'none'
+                        ? `${state.backupApiKey.provider || 'Set'} · ${state.backupApiKey.hint}`
+                        : 'Not set'}
+                    </span>
+                  </div>
+                  <form
+                    className="af-inline"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void saveBackupKey()
+                    }}
+                  >
+                    <input
+                      className="af-input"
+                      type={showKey ? 'text' : 'password'}
+                      aria-label="Backup key"
+                      placeholder="Optional backup key"
+                      value={backupDraft}
+                      onChange={(e) => setBackupDraft(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <button type="submit" className="af-btn" disabled={backupBusy || !backupDraft.trim()}>
+                      Save backup
+                    </button>
+                  </form>
+                  {state.backupApiKey?.source === 'config' && (
+                    <p className="af-hint">
+                      <button type="button" className="af-link" onClick={() => void removeBackupKey()} disabled={backupBusy}>
+                        Remove backup key
+                      </button>
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="switch-list">
-              <div className="af-row">
-                <div className="af-row-label">
-                  <span>Highlight active question</span>
-                  <small>Subtle accent outline while typing, turning green once saved</small>
-                </div>
-                <ToggleSwitch
-                  checked={state.showFieldGlow}
-                  onChange={(v) => void patchOptions({ showFieldGlow: v })}
-                />
-              </div>
-              <div className="af-row">
-                <div className="af-row-label">
-                  <span>Follow along automatically</span>
-                  <small>Smoothly scrolls to each question as it gets completed</small>
-                </div>
-                <ToggleSwitch
-                  checked={state.autoScrollToField}
-                  onChange={(v) => void patchOptions({ autoScrollToField: v })}
-                />
-              </div>
-              <div className="af-row">
-                <div className="af-row-label">
-                  <span>Auto-scroll long visual pages</span>
-                  <small>Automatically moves down long pages when working visually</small>
-                </div>
-                <ToggleSwitch
-                  checked={state.autoScrollFullPage}
-                  onChange={(v) => void patchOptions({ autoScrollFullPage: v })}
-                />
-              </div>
-              <div className="af-row">
-                <div className="af-row-label">
-                  <span>Step window aside while capturing</span>
-                  <small>Temporarily hides AutoFill Desk during visual page scans</small>
-                </div>
-                <ToggleSwitch
-                  checked={state.hideWindowWhileFilling}
-                  onChange={(v) => void patchOptions({ hideWindowWhileFilling: v })}
-                />
-              </div>
-              <div className="af-row">
-                <div className="af-row-label">
-                  <span>Deep portal exploration</span>
-                  <small>
-                    Explore hidden tabs during single-tab Quick Scans
-                    {state.campusMemory.routes > 0
-                      ? ` (${state.campusMemory.routes} learned routes)`
-                      : ''}
-                  </small>
-                </div>
-                <div className="af-inline-compact">
-                  {state.campusMemory.routes > 0 && (
-                    <button
-                      className="af-btn af-btn--ghost af-btn--xs"
-                      onClick={() => void api.clearCampusMemory().then(applyState)}
-                    >
-                      Reset Memory
+            {/* Shortcuts */}
+            <div className="section" id="settings-shortcuts">
+              <div className="section-head">
+                <h3 className="section-sub">Shortcuts</h3>
+                <div className="kb-head-actions">
+                  <input
+                    className="af-input af-select--sm kb-search"
+                    aria-label="Filter shortcuts"
+                    placeholder="Filter shortcuts"
+                    value={keybindQuery}
+                    onChange={(e) => setKeybindQuery(e.target.value)}
+                  />
+                  {hasAnyCustomKeybind && (
+                    <button className="af-btn af-btn--quiet af-btn--sm" onClick={() => void handleResetAllKeybinds()} disabled={busy}>
+                      Reset all
                     </button>
                   )}
-                  <ToggleSwitch checked={deepCourses} onChange={setDeepCourses} />
                 </div>
               </div>
+              <div className="row-list">
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Fill-this-page shortcut ({fillShortcutText})</span>
+                    <small>Press it on any homework page to fill that page, or to stop the app</small>
+                  </div>
+                  <ToggleSwitch
+                    label="Fill-this-page shortcut"
+                    checked={state.listening}
+                    disabled={listenerBusy || (!state.listening && state.apiKey.source === 'none')}
+                    onChange={() => void toggleListener()}
+                  />
+                </div>
+                {actionError && (
+                  <div className="row-block">
+                    <p className="af-error">{actionError}</p>
+                  </div>
+                )}
+                {filteredKeybinds.some((r) => r.group === 'assignment') && (
+                  <div className="row-block">
+                    <span className="section-sub">AutoFill Desk</span>
+                    <div className="kb-list">{filteredKeybinds.filter((r) => r.group === 'assignment').map(renderKeybindRow)}</div>
+                  </div>
+                )}
+                {filteredKeybinds.some((r) => r.group === 'stealth') && (
+                  <div className="row-block">
+                    <span className="section-sub">Stealth Assistant &amp; App</span>
+                    <div className="kb-list">{filteredKeybinds.filter((r) => r.group === 'stealth').map(renderKeybindRow)}</div>
+                  </div>
+                )}
+              </div>
+              <p className="af-hint">
+                Use any combination with <code>{isMac ? '⌘ / ⌃ / ⌥' : 'Ctrl / Alt'}</code> or a function key (<code>F2</code>–
+                <code>F10</code>, <code>F12</code>). System keys such as Copy, Paste, Close Tab and Quit stay protected.
+              </p>
             </div>
-          </section>
-        </>
-      )}
 
-      {settingsTab === 'keybinds' && (
-        <>
-          <div className="kb-head-actions">
-            <input
-              className="af-input kb-search"
-              placeholder="Filter shortcuts…"
-              value={keybindQuery}
-              onChange={(e) => setKeybindQuery(e.target.value)}
-            />
-            {hasAnyCustomKeybind && (
-              <button
-                className="af-btn af-btn--ghost"
-                onClick={() => void handleResetAllKeybinds()}
-                disabled={busy}
-              >
-                Reset All
-              </button>
-            )}
-          </div>
-
-          {filteredKeybinds.some((r) => r.group === 'assignment') && (
-            <section className="af-card">
-              <div className="af-card-head">
-                <h2>AutoFill Desk &amp; Workspace</h2>
+            {/* Appearance */}
+            <div className="section" id="settings-appearance">
+              <div className="section-head">
+                <h3 className="section-sub">Appearance</h3>
               </div>
-              <div className="kb-list">
-                {filteredKeybinds.filter((r) => r.group === 'assignment').map(renderKeybindRow)}
+              <div className="theme-grid" role="radiogroup" aria-label="Theme">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={state.theme === t.id}
+                    className={`theme-card ${state.theme === t.id ? 'is-active' : ''}`}
+                    onClick={() => void patchOptions({ theme: t.id })}
+                  >
+                    <div className="theme-mockup" style={{ background: t.bg }}>
+                      <div className="theme-mockup-side" style={{ background: t.side }} />
+                      <div className="theme-mockup-body">
+                        <span style={{ background: t.card }} />
+                        <span style={{ background: t.card }} />
+                      </div>
+                    </div>
+                    <div className="theme-card-meta">
+                      <strong>{t.label}</strong>
+                      <small>{t.desc}</small>
+                    </div>
+                  </button>
+                ))}
               </div>
-            </section>
-          )}
-
-          {filteredKeybinds.some((r) => r.group === 'stealth') && (
-            <section className="af-card">
-              <div className="af-card-head">
-                <h2>Stealth Assistant &amp; App</h2>
-              </div>
-              <div className="kb-list">
-                {filteredKeybinds.filter((r) => r.group === 'stealth').map(renderKeybindRow)}
-              </div>
-            </section>
-          )}
-
-          <p className="af-hint">
-            Tip: Use any combo with <code>{isMac ? '⌘ / ⌃ / ⌥' : 'Ctrl / Alt'}</code> or a function
-            key (<code>F2</code>–<code>F10</code>, <code>F12</code>). System keys like Copy/Paste,
-            Close Tab, Quit, and OS screenshots stay protected automatically.
-          </p>
-        </>
-      )}
-
-      {settingsTab === 'appearance' && (
-        <section className="af-card">
-          <div className="af-card-head">
-            <h2>Theme, Accent &amp; Profile</h2>
-          </div>
-
-          <div className="theme-grid">
-            {(
-              [
-                {
-                  id: 'dark',
-                  label: 'Dark',
-                  desc: 'Balanced studio dark',
-                  bg: '#0e1117',
-                  card: '#171d29',
-                  side: '#12161f'
-                },
-                {
-                  id: 'midnight',
-                  label: 'Midnight',
-                  desc: 'Deep OLED contrast',
-                  bg: '#07090f',
-                  card: '#101422',
-                  side: '#0b0e17'
-                },
-                {
-                  id: 'light',
-                  label: 'Light',
-                  desc: 'Crisp daytime paper',
-                  bg: '#f4f6fa',
-                  card: '#ffffff',
-                  side: '#e9eef6'
-                }
-              ] as Array<{
-                id: AutoFillTheme
-                label: string
-                desc: string
-                bg: string
-                card: string
-                side: string
-              }>
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`theme-card ${state.theme === t.id ? 'is-active' : ''}`}
-                onClick={() => void patchOptions({ theme: t.id })}
-              >
-                <div className="theme-mockup" style={{ background: t.bg }}>
-                  <div className="theme-mockup-side" style={{ background: t.side }} />
-                  <div className="theme-mockup-body">
-                    <span style={{ background: t.card }} />
-                    <span style={{ background: t.card }} />
+              <div className="row-list">
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Accent colour</span>
+                    <small>Used for the main button and for what is selected</small>
+                  </div>
+                  <div className="swatch-row" role="radiogroup" aria-label="Accent colour">
+                    {ACCENT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={state.accent === opt.id}
+                        aria-label={opt.label}
+                        title={opt.label}
+                        className={`swatch ${state.accent === opt.id ? 'is-active' : ''}`}
+                        style={{ '--swatch': opt.swatch } as React.CSSProperties}
+                        onClick={() => void patchOptions({ accent: opt.id })}
+                      />
+                    ))}
                   </div>
                 </div>
-                <div className="theme-card-meta">
-                  <strong>{t.label}</strong>
-                  <small>{t.desc}</small>
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Your name</span>
+                    <small>Shown at the top of the sidebar</small>
+                  </div>
+                  <input
+                    className="af-input af-input--narrow"
+                    aria-label="Your name"
+                    value={profileNameDraft}
+                    maxLength={40}
+                    onChange={(e) => setProfileNameDraft(e.target.value)}
+                    onBlur={() => void saveProfileName()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                    }}
+                  />
                 </div>
-              </button>
-            ))}
-          </div>
-
-          <div className="af-row">
-            <div className="af-row-label">
-              <span>Accent color</span>
-              <small>Used for active buttons, highlights, and progress indicators</small>
-            </div>
-            <div className="swatch-row">
-              {ACCENT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  title={opt.label}
-                  className={`swatch ${state.accent === opt.id ? 'is-active' : ''}`}
-                  style={{ '--swatch': opt.swatch } as React.CSSProperties}
-                  onClick={() => void patchOptions({ accent: opt.id })}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="af-row">
-            <div className="af-row-label">
-              <span>Profile name</span>
-              <small>Displayed in the workspace sidebar</small>
-            </div>
-            <input
-              className="af-input af-input--narrow"
-              value={profileNameDraft}
-              maxLength={40}
-              onChange={(e) => setProfileNameDraft(e.target.value)}
-              onBlur={() => void saveProfileName()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-              }}
-            />
-          </div>
-        </section>
-      )}
-
-      {settingsTab === 'history' && (
-        <>
-          <section className="af-card">
-            <div className="af-card-head">
-              <h2>Completed Sessions</h2>
-              {history.length > 0 && (
-                <button
-                  className="af-btn af-btn--ghost af-btn--xs"
-                  onClick={() => void api.clearHistory()}
-                >
-                  Clear History
-                </button>
-              )}
-            </div>
-            {history.length === 0 ? (
-              <div className="empty-state">
-                <strong>No completed assignments yet</strong>
-                <p>
-                  Open a quiz or homework page in Chrome or Safari and press{' '}
-                  <kbd>{fillShortcutText}</kbd> to see your history here.
-                </p>
               </div>
-            ) : (
-              <div className="run-list">
-                {history.map((run) => {
-                  const open = expandedRunId === run.id
-                  return (
-                    <div key={run.id} className="run-item">
-                      <button
-                        className="run-item-head"
-                        onClick={() => setExpandedRunId(open ? null : run.id)}
-                      >
-                        <div className="run-item-left">
-                          <span
-                            className={`af-tag ${
-                              run.status === 'completed'
-                                ? 'af-tag--ok'
-                                : run.status === 'error'
-                                  ? 'af-tag--err'
-                                  : 'af-tag--warn'
-                            }`}
-                          >
-                            {run.status === 'completed'
-                              ? `${run.filledCount}/${run.totalFields} done`
-                              : run.status}
-                          </span>
-                          <strong className="run-title">{run.title}</strong>
-                        </div>
-                        <div className="run-item-meta">
-                          <span>{(run.durationMs / 1000).toFixed(1)}s</span>
-                          <span>{formatTime(run.timestamp)}</span>
-                          <span>{open ? '▾' : '▸'}</span>
-                        </div>
-                      </button>
+            </div>
 
-                      {open && (
-                        <div className="run-item-body">
-                          {run.error && <p className="af-error">{run.error}</p>}
-                          {run.items.length === 0 ? (
-                            <p className="af-hint">No individual answers recorded.</p>
-                          ) : (
-                            <ul className="run-answers">
-                              {run.items.map((item, idx) => (
-                                <li key={idx} className={`run-ans run-ans--${item.outcome}`}>
-                                  <span className="run-ans-mark">
-                                    {item.outcome === 'verified'
-                                      ? '✓'
-                                      : item.outcome === 'skipped'
-                                        ? '–'
-                                        : '!'}
-                                  </span>
-                                  <span className="run-ans-label">{item.label}</span>
-                                  <code className="run-ans-val">
-                                    {item.value || item.reason || item.outcome}
-                                  </code>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
+            {/* On-screen behaviour */}
+            <div className="section" id="settings-screen">
+              <div className="section-head">
+                <h3 className="section-sub">On-screen behaviour</h3>
+              </div>
+              <div className="row-list">
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Operating mode</span>
+                    <small>Show Workspace Status Bar, Stealth Bookmark, or both together</small>
+                  </div>
+                  <div className="seg-control">
+                    {(['assignment', 'stealth', 'both'] as AppOperatingMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`seg-btn ${state.operatingMode === m ? 'is-active' : ''}`}
+                        onClick={() => void patchOptions({ operatingMode: m })}
+                      >
+                        {m === 'assignment' ? 'Workspace' : m === 'stealth' ? 'Stealth' : 'Both'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Status bar</span>
+                    <small>The small bar over your browser that shows what the app is doing, with a Stop button</small>
+                  </div>
+                  <Segmented<AutoFillOverlayPosition>
+                    label="Status bar"
+                    value={statusBarPos}
+                    onChange={(pos) => void patchOptions({ overlayPosition: pos })}
+                    options={[
+                      { value: 'bottom-center', label: 'Bottom' },
+                      { value: 'top-right', label: 'Top right' },
+                      { value: 'off', label: 'Hidden' }
+                    ]}
+                  />
+                </div>
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Typing on the page</span>
+                    <small>Whether answers appear letter by letter or all at once</small>
+                  </div>
+                  <Segmented<AutoFillSpeed>
+                    label="Typing on the page"
+                    value={state.fillSpeed}
+                    disabled={busy}
+                    onChange={(spd) => void patchOptions({ fillSpeed: spd })}
+                    options={[
+                      { value: 'smooth', label: 'Smooth' },
+                      { value: 'fast', label: 'Fast' },
+                      { value: 'instant', label: 'Instant' }
+                    ]}
+                  />
+                </div>
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Highlight the question being answered</span>
+                    <small>An outline while typing, green once saved</small>
+                  </div>
+                  <ToggleSwitch
+                    label="Highlight the question being answered"
+                    checked={state.showFieldGlow}
+                    onChange={(v) => void patchOptions({ showFieldGlow: v })}
+                  />
+                </div>
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Follow along</span>
+                    <small>Scrolls to each question as it is answered</small>
+                  </div>
+                  <ToggleSwitch
+                    label="Follow along"
+                    checked={state.autoScrollToField}
+                    onChange={(v) => void patchOptions({ autoScrollToField: v })}
+                  />
+                </div>
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Scroll long pages while reading them</span>
+                    <small>Moves down a long page when it has to be read as a picture</small>
+                  </div>
+                  <ToggleSwitch
+                    label="Scroll long pages while reading them"
+                    checked={state.autoScrollFullPage}
+                    onChange={(v) => void patchOptions({ autoScrollFullPage: v })}
+                  />
+                </div>
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Step aside while reading the screen</span>
+                    <small>Hides this window for a moment when the app reads a page as a picture</small>
+                  </div>
+                  <ToggleSwitch
+                    label="Step aside while reading the screen"
+                    checked={state.hideWindowWhileFilling}
+                    onChange={(v) => void patchOptions({ hideWindowWhileFilling: v })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Memory */}
+            <div className="section" id="settings-memory">
+              <div className="section-head">
+                <h3 className="section-sub">Memory</h3>
+              </div>
+              <div className="row-list">
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Look behind tabs when reading the open tab</span>
+                    <small>Opens a page’s hidden tabs too, so less is missed.</small>
+                  </div>
+                  <ToggleSwitch label="Look behind tabs" checked={deepCourses} onChange={setDeepCourses} />
+                </div>
+                {state.campusMemory.routes > 0 && (
+                  <div className="af-row">
+                    <div className="af-row-label">
+                      <span>Ways around your portal</span>
+                      <small>
+                        The app remembers {state.campusMemory.routes} way{state.campusMemory.routes === 1 ? '' : 's'} to reach your
+                        classes’ pages, so it finds them faster next time.
+                      </small>
+                    </div>
+                    <button className="af-btn af-btn--sm" onClick={() => void api.clearCampusMemory().then(applyState)}>
+                      Forget them
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* History and diagnostics */}
+            <div className="section" id="settings-history">
+              <div className="section-head">
+                <h3 className="section-sub">History</h3>
+                {history.length > 0 && (
+                  <button className="af-btn af-btn--quiet af-btn--sm" onClick={() => void api.clearHistory()}>
+                    Clear history
+                  </button>
+                )}
+              </div>
+              <div className="row-list">
+                <div className="row-block">
+                  {history.length === 0 ? (
+                    <p className="af-hint">
+                      Pages the app filled appear here. Open a quiz or homework page and press <kbd>{fillShortcutText}</kbd>.
+                    </p>
+                  ) : (
+                    <div className="run-list">
+                      {history.map((run) => {
+                        const open = expandedRunId === run.id
+                        return (
+                          <div key={run.id} className="run-item">
+                            <button className="run-item-head" aria-expanded={open} onClick={() => setExpandedRunId(open ? null : run.id)}>
+                              <div className="run-item-left">
+                                <Chip tone={run.status === 'completed' ? 'ok' : run.status === 'error' ? 'danger' : 'warn'}>
+                                  {run.status === 'completed'
+                                    ? run.totalFields > 0
+                                      ? `${run.filledCount} of ${run.totalFields} filled`
+                                      : 'Finished'
+                                    : run.status === 'error'
+                                      ? 'Didn’t finish'
+                                      : 'Stopped'}
+                                </Chip>
+                                <span className="run-title">{run.title}</span>
+                              </div>
+                              <div className="run-item-meta">
+                                <span>{(run.durationMs / 1000).toFixed(1)} s</span>
+                                <span>{formatTime(run.timestamp)}</span>
+                                <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+                              </div>
+                            </button>
+                            {open && (
+                              <div className="run-item-body">
+                                {run.error && <p className="af-error">{run.error}</p>}
+                                {run.items.length === 0 ? (
+                                  <p className="af-hint">No single answers were recorded.</p>
+                                ) : (
+                                  <ul className="run-answers">
+                                    {run.items.map((item, idx) => (
+                                      <li key={idx} className={`run-ans run-ans--${item.outcome}`}>
+                                        <span className="run-ans-mark">
+                                          {item.outcome === 'verified' ? '✓' : item.outcome === 'skipped' ? '–' : '!'}
+                                        </span>
+                                        <span className="run-ans-label">{item.label}</span>
+                                        <code className="run-ans-val">{item.value || item.reason || item.outcome}</code>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+                {permissions && (
+                  <details className="row-block af-details">
+                    <summary className="af-summary">
+                      <span>Permissions on this computer</span>
+                      <span className="af-muted">
+                        {permissions.screen === 'granted' && permissions.accessibility ? 'All allowed' : 'Something is missing'}
+                      </span>
+                    </summary>
+                    <div className="af-row">
+                      <div className="af-row-label">
+                        <span>Screen Recording</span>
+                        <small>Reading charts, pictures and pages that aren’t text</small>
+                      </div>
+                      {permissions.screen === 'granted' ? (
+                        <Chip tone="ok">Allowed</Chip>
+                      ) : (
+                        <button className="af-btn af-btn--sm" onClick={() => void api.openPermissionSettings('screen')}>
+                          Open Settings
+                        </button>
                       )}
                     </div>
-                  )
-                })}
-              </div>
-            )}
-          </section>
-
-          {permissions && (
-            <details className="af-card af-details">
-              <summary className="af-summary">
-                <span>System Permissions</span>
-                <span className="af-muted">
-                  {permissions.screen === 'granted' && permissions.accessibility
-                    ? 'All granted'
-                    : 'Expand'}
-                </span>
-              </summary>
-              <div className="diag-body">
-                <div className="af-row">
-                  <div className="af-row-label">
-                    <span>Screen Recording</span>
-                    <small>Needed for reading visual charts, images, and non-text pages</small>
-                  </div>
-                  {permissions.screen === 'granted' ? (
-                    <span className="af-tag af-tag--ok">Granted</span>
-                  ) : (
+                    <div className="af-row">
+                      <div className="af-row-label">
+                        <span>Accessibility</span>
+                        <small>Typing on pages that block it otherwise</small>
+                      </div>
+                      {permissions.accessibility ? (
+                        <Chip tone="ok">Allowed</Chip>
+                      ) : (
+                        <button className="af-btn af-btn--sm" onClick={() => void api.openPermissionSettings('accessibility')}>
+                          Open Settings
+                        </button>
+                      )}
+                    </div>
+                  </details>
+                )}
+                <details className="row-block af-details">
+                  <summary className="af-summary">
+                    <span>Activity log</span>
+                    <span className="af-muted">{logs.length} events</span>
+                  </summary>
+                  <div className="af-log-tools">
                     <button
-                      className="af-btn af-btn--ghost"
-                      onClick={() => void api.openPermissionSettings('screen')}
+                      className="af-btn af-btn--quiet af-btn--sm"
+                      onClick={() => {
+                        setLogs([])
+                        void api.clearLog()
+                      }}
                     >
-                      Open Settings
+                      Clear log
                     </button>
-                  )}
-                </div>
-                <div className="af-row">
-                  <div className="af-row-label">
-                    <span>Accessibility</span>
-                    <small>Needed for typing fallback on pages without direct DOM access</small>
                   </div>
-                  {permissions.accessibility ? (
-                    <span className="af-tag af-tag--ok">Granted</span>
-                  ) : (
-                    <button
-                      className="af-btn af-btn--ghost"
-                      onClick={() => void api.openPermissionSettings('accessibility')}
-                    >
-                      Open Settings
-                    </button>
-                  )}
-                </div>
+                  <div
+                    className="af-log"
+                    ref={logRef}
+                    onScroll={(e) => {
+                      const el = e.currentTarget
+                      stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+                    }}
+                  >
+                    {logs.length === 0 ? (
+                      <div className="af-log-empty">Nothing recorded yet.</div>
+                    ) : (
+                      logs.map((entry) => (
+                        <div key={entry.id} className={`af-log-line af-log-line--${entry.level}`}>
+                          <span className="af-log-time">{formatTime(entry.timestamp)}</span>
+                          <span className="af-log-msg">{entry.message}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </details>
               </div>
-            </details>
-          )}
-
-          <details className="af-card af-details">
-            <summary className="af-summary">
-              <span>Diagnostics Log</span>
-              <span className="af-muted">{logs.length} events</span>
-            </summary>
-            <div className="af-log-tools">
-              <button
-                className="af-btn af-btn--ghost af-btn--xs"
-                onClick={() => {
-                  setLogs([])
-                  void api.clearLog()
-                }}
-              >
-                Clear log
-              </button>
             </div>
-            <div
-              className="af-log"
-              ref={logRef}
-              onScroll={(e) => {
-                const el = e.currentTarget
-                stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-              }}
-            >
-              {logs.length === 0 ? (
-                <div className="af-log-empty">No events recorded yet.</div>
-              ) : (
-                logs.map((entry) => (
-                  <div key={entry.id} className={`af-log-line af-log-line--${entry.level}`}>
-                    <span className="af-log-time">{formatTime(entry.timestamp)}</span>
-                    <span className="af-log-msg">{entry.message}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </details>
-        </>
-      )}
+          </div>
+        )}
+      </section>
     </div>
   )
 }

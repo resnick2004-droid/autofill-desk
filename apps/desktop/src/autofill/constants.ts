@@ -7,22 +7,25 @@ import type {
   WritingVoiceRegister
 } from '@copilot/shared'
 
-export type NavTab = 'workspace' | 'stealth' | 'voice' | 'settings'
-export type SettingsSubTab = 'general' | 'keybinds' | 'appearance' | 'history'
+export type NavTab = 'today' | 'stealth' | 'voice' | 'settings'
+/** The four groups of Settings (polish plan C8) */
+export type SettingsSection = 'school' | 'modes' | 'writing' | 'advanced'
+/** The views inside Today */
+export type TodayView = 'list' | 'alerts' | 'done' | 'classes'
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
 
 export const PACING_META: Record<PortalPacingMode, { label: string; hint: string }> = {
   human: {
-    label: 'Human-Paced',
-    hint: 'Natural typing speed & reading pauses between questions'
+    label: 'Steady',
+    hint: 'Moves at a person’s pace and pauses between questions'
   },
   balanced: {
-    label: 'Balanced',
-    hint: 'Smooth visual typing with brisk transitions'
+    label: 'Normal',
+    hint: 'Types smoothly and moves on briskly'
   },
   express: {
-    label: 'Express',
-    hint: 'Maximum speed instant fill across every task'
+    label: 'Fast',
+    hint: 'Fills everything at once, as fast as it can'
   }
 }
 
@@ -200,8 +203,8 @@ export const KEYBIND_ROWS: KeybindMeta[] = [
   {
     id: 'fillPage',
     group: 'assignment',
-    label: 'Fill Page (Start / Stop)',
-    description: 'Start filling the current page or stop an active run'
+    label: 'Fill this page (start / stop)',
+    description: 'Fill the assignment open in your browser, or stop the app'
   },
   {
     id: 'openDashboard',
