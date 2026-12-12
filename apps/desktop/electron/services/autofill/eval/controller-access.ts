@@ -6,6 +6,7 @@ import type { PortalMissionPlan } from '@copilot/shared'
 import type { BrowserTabTarget } from '../browser/types'
 import type { FlightEvent } from '../flight-recorder'
 import type { CourseContextSnippet } from '../portal/course-context-store'
+import type { PortalFetch } from '../portal/course-source'
 import type { GroundingBrowser } from '../portal/grounding-browser'
 
 /** Per-case overrides of the item path. Each one is read at a seam marked "eval seam". */
@@ -16,6 +17,24 @@ export interface EvalOverrides {
   outDir?: string
   /** Told what each course lookup handed the writer. */
   onGrounding?: (sources: Array<{ title: string; sourceKind: string }>) => void
+  /**
+   * Answers every course-connector request of the item path from the case's saved course snapshot
+   * (eval/course-snapshot-fetch.ts), in place of the signed-in tab. Absent when the case has no
+   * snapshot (`EvalCase.courseSnapshot`): the item path then runs as it does without one.
+   */
+  portalFetch?: PortalFetch
+  /**
+   * Told what the course-first path decided for the assignment: where it placed it (a short label,
+   * e.g. "address: module 3"), the sources it packed in order, and the picks it left out and why.
+   */
+  onCourseFirst?: (r: CourseFirstReport) => void
+}
+
+/** What `EvalOverrides.onCourseFirst` receives (titles, roles, counts; no body text). */
+export interface CourseFirstReport {
+  placement: string
+  packed: Array<{ title: string; role: string; chars: number; whole: boolean }>
+  left: Array<{ title: string; why: string }>
 }
 
 export interface EvalControllerAccess {

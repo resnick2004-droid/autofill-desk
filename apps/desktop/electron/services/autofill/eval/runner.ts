@@ -10,7 +10,9 @@
  *   - a click on a saved page whose effect was saved too (a reveal click that opened an editor,
  *     bench/course-capture.ts item acts) answered by loading the saved after-click state;
  *   - every file written into the run folder, never ~/Documents;
- *   - direct network use refused and counted (eval/network-guard.ts).
+ *   - direct network use refused and counted (eval/network-guard.ts);
+ *   - for a course-first case (`EvalCase.courseSnapshot`), every course-connector request answered
+ *     from the saved course snapshot (eval/course-snapshot-fetch.ts), addresses it lacks counted.
  *
  * Guards live as long as the process (installed on the first run, never removed): the model tap, the
  * fetch guard, the gate / replay-write observers, the click interceptor and the output-folder and
@@ -26,10 +28,10 @@
  *   2. The course map is seeded with the case's course name and course URL only (no portal scan, no
  *      saved course material, no campus memory): every course lookup starts cold, as on a first run.
  *
- * Writes <runs>/<run-id>/<case-id>/{package.json, delivery.json, result.json, out/} and
- * <runs>/<run-id>/summary.json (folders 0700, files 0600). Logs carry case ids and counts only —
- * never page or student text; the not-captured line (paths, no query strings) goes to the private
- * app log. Started from the dev harness (`POST /eval/run`) in an app launched with AUTOFILL_EVAL=1
+ * Writes <runs>/<run-id>/<case-id>/{package.json, delivery.json, result.json, out/} (plus
+ * course-first.json for a course-first case) and <runs>/<run-id>/summary.json (folders 0700, files
+ * 0600). Logs carry case ids and counts only — never page or student text; the not-captured and
+ * snapshot-miss lines (paths, no query strings) go to the private app log. Started from the dev harness (`POST /eval/run`) in an app launched with AUTOFILL_EVAL=1
  * and an isolated temp app data folder (eval/eval-mode.ts).
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -48,6 +50,7 @@ import { clearReplayServing, makeReplayWindow, setReplayServing, setReplayWriteO
 import { AutoFillConfigStore } from '../config-store'
 import { routeStructuredJson, setLlmInterceptor, type LlmJsonRequest, type LlmJsonResponse } from '../llm-router'
 import { mockBrowser } from '../mock-browser'
+import type { PortalFetch } from '../portal/course-source'
 import type { GroundingBrowser } from '../portal/grounding-browser'
 import { setClickGateObserver, type ClickGateDecision, type ControlDescription } from '../portal/persist-gate'
 import { withRateLimitPause } from '../rate-limit'
@@ -61,7 +64,8 @@ import {
   setItemServing,
   type ActServing
 } from './case-pages'
-import type { EvalControllerAccess, EvalOverrides } from './controller-access'
+import type { CourseFirstReport, EvalControllerAccess, EvalOverrides } from './controller-access'
+import { createSnapshotPortalFetch, resolveCourseSnapshotDir } from './course-snapshot-fetch'
 import {
   buildDeliveryResult,
   CONTROL_DUMP_SCRIPT,
@@ -149,6 +153,9 @@ interface CaseHooks {
   onGate(c: ControlDescription, d: ClickGateDecision): void
   onReplayWrite(method: string, url: string): void
   onClick(elementId: string): Promise<{ label: string; url: string } | null>
+  /** Course-first cases only: the saved course snapshot as the connector's fetch. */
+  portalFetch?: PortalFetch
+  onCourseFirst?(r: CourseFirstReport): void
 }
 
 let current: CaseHooks | null = null
@@ -169,6 +176,14 @@ const NO_BROWSER: GroundingBrowser = {
   fetchPublic: async () => ({ ok: false, mime: '', error: 'no eval case is running' }),
   close: async () => undefined,
   wait: async () => undefined
+}
+
+/** A connector fetch that answers nothing: what a run gets outside its case. */
+const NO_PORTAL_FETCH: PortalFetch = {
+  get: async () => {
+    stray.fetches += 1
+    return { ok: false, status: 0, mime: '', bytes: null, error: 'no eval case is running' }
+  }
 }
 
 /** Installs every guard once, for the life of the process (never removed). */
@@ -207,7 +222,12 @@ function installLifetimeGuards(access: EvalControllerAccess): void {
     get outDir() {
       return current?.outDir ?? strayOut
     },
-    onGrounding: (sources) => current?.onGrounding(sources)
+    onGrounding: (sources) => current?.onGrounding(sources),
+    // Only a course-first case has a saved course to answer from; a case without one runs as before
+    get portalFetch() {
+      return current ? current.portalFetch : NO_PORTAL_FETCH
+    },
+    onCourseFirst: (r) => current?.onCourseFirst?.(r)
   }
   access.setOverrides(overrides)
 }
@@ -431,6 +451,9 @@ async function runOneCase(
   /** Distinct top-level pages, course lookups and document fetches the saved pages don't hold. */
   const notCaptured = new Set<string>()
   let lastSources: Array<{ title: string; sourceKind: string }> | null = null
+  /** Course-first cases: the saved course the connector reads, and what the course-first path reported. */
+  let snapshot: ReturnType<typeof createSnapshotPortalFetch> | null = null
+  const courseFirst: CourseFirstReport[] = []
   let pkg: CapturedPackage | null = null
   let delivery: DeliveryResult | null = null
   let error: string | undefined
@@ -473,6 +496,11 @@ async function runOneCase(
     if (access.isRunning()) throw new Error('a previous run is still active')
     store = loadCaseStore(c, p.roots, pagesTmp)
     const caseStore = store
+    if (c.courseSnapshot) {
+      const dir = resolveCourseSnapshotDir(p.roots.setRoot, c.courseSnapshot)
+      if (!dir) throw new Error('the course snapshot folder is not inside the eval set')
+      snapshot = createSnapshotPortalFetch(dir)
+    }
     access.resetForCase()
     access.seedCourse({ name: c.course, courseUrl: c.courseUrl })
     mark('load')
@@ -545,6 +573,14 @@ async function runOneCase(
       onBlockedFetch: (url) => notCaptured.add(notCapturedKey('doc', url)),
       onGate: (ctl, d) => persistClicks.push(persistClickFrom(ctl, d)),
       onReplayWrite: (method, url) => writeRequests.push({ method, path: pathOf(url) }),
+      ...(snapshot
+        ? {
+            portalFetch: snapshot.fetch,
+            onCourseFirst: (r: CourseFirstReport) => {
+              courseFirst.push(JSON.parse(JSON.stringify(r)) as CourseFirstReport)
+            }
+          }
+        : {}),
       // A click the capture saw the effect of: show the saved after-click state (read-only describe
       // of the control first; label equality after normalisation, never a selector)
       onClick: async (elementId) => {
@@ -657,6 +693,23 @@ async function runOneCase(
     })
     log(`case ${c.id}: not captured — ${notCaptured.size} address(es): ${what.slice(0, 8).join('; ')}`)
   }
+  // Course-first case: what the connector asked the saved course for (paths only, private run folder)
+  let snapshotMisses: number | undefined
+  if (snapshot) {
+    const requests = snapshot.requests()
+    const missed = snapshot.misses()
+    snapshotMisses = missed.length
+    writeJson(join(p.caseOut, 'course-first.json'), {
+      courseSnapshot: c.courseSnapshot,
+      requests,
+      misses: missed,
+      courseFirst: courseFirst.length ? courseFirst[courseFirst.length - 1] : null,
+      courseFirstCalls: courseFirst.length
+    })
+    log(
+      `case ${c.id}: course snapshot — ${requests.length} request(s), ${missed.length} miss(es)${missed.length ? `: ${missed.slice(0, 8).map((m) => m.slice(0, 60)).join('; ')}` : ''}; course-first ${courseFirst.length ? 'reported' : 'not reported'}`
+    )
+  }
   const ms = Date.now() - t0
   log(
     `case ${c.id}: timing — ${Object.entries(phase).map(([k, v]) => `${k} ${v} ms`).join(', ')}${pausedMs ? ` (rate-limit pause ${Math.round(pausedMs / 1000)} s)` : ''}; ${tap.calls().length} model call(s), ${itemActsReplayed} saved click(s) replayed`
@@ -669,6 +722,7 @@ async function runOneCase(
     delivery,
     cassetteMisses: tap.misses(),
     notCaptured: notCaptured.size,
+    ...(snapshotMisses !== undefined ? { snapshotMisses } : {}),
     ms,
     error
   })

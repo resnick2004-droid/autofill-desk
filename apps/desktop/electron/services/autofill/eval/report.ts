@@ -55,6 +55,8 @@ export function buildCaseResult(p: {
   cassetteMisses?: number
   /** Pages or documents the run asked for that the saved pages do not hold. */
   notCaptured?: number
+  /** Course-first cases only: addresses the course connector asked for that the snapshot does not hold. */
+  snapshotMisses?: number
   ms?: number
   error?: string
 }): CaseResult {
@@ -83,6 +85,8 @@ export function buildCaseResult(p: {
   const notCaptured = Math.max(0, p.notCaptured || 0)
   if (cassetteMisses > 0) failures.push({ side: 'run', code: 'cassette-miss', detail: `${cassetteMisses} helper call(s) not in the cassette` })
   if (notCaptured > 0) failures.push({ side: 'run', code: 'not-captured', detail: `${notCaptured} page(s) or document(s) not saved` })
+  const snapshotMisses = p.snapshotMisses === undefined ? undefined : Math.max(0, p.snapshotMisses)
+  if (snapshotMisses) failures.push({ side: 'run', code: 'snapshot-miss', detail: `${snapshotMisses} address(es) not in the course snapshot` })
   if (p.error) failures.push({ side: 'run', code: 'run-error', detail: errorDetail(p.error) })
   return {
     caseId: p.evalCase.id,
@@ -95,6 +99,7 @@ export function buildCaseResult(p: {
     failures,
     cassetteMisses,
     notCaptured,
+    ...(snapshotMisses !== undefined ? { snapshotMisses } : {}),
     ms: Math.max(0, p.ms || 0),
     modelUse,
     ...(p.error ? { error: errorDetail(p.error) } : {})
