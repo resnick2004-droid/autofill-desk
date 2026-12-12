@@ -56,19 +56,74 @@ export function DefaultBookmarkSvg({ className }: { className?: string }): React
   )
 }
 
+/** The one chip style: a short state or label, coloured only when the colour means something */
+export function Chip({
+  tone = 'neutral',
+  children,
+  title
+}: {
+  tone?: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger'
+  children: React.ReactNode
+  title?: string
+}): React.JSX.Element {
+  return (
+    <span className={`chip ${tone === 'neutral' ? '' : `chip--${tone}`}`} title={title}>
+      {children}
+    </span>
+  )
+}
+
+/** The one segmented control (views and small exclusive choices) */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  disabled
+}: {
+  value: T
+  options: Array<{ value: T; label: string; count?: number; title?: string }>
+  onChange: (v: T) => void
+  label: string
+  disabled?: boolean
+}): React.JSX.Element {
+  return (
+    <div className="seg-control" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          title={o.title}
+          disabled={disabled}
+          className={`seg-btn ${value === o.value ? 'is-active' : ''}`}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+          {typeof o.count === 'number' && <span className="seg-count">{o.count}</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function ToggleSwitch({
   checked,
   disabled,
-  onChange
+  onChange,
+  label
 }: {
   checked: boolean
   disabled?: boolean
   onChange: (next: boolean) => void
+  label?: string
 }): React.JSX.Element {
   return (
     <button
       type="button"
       role="switch"
+      aria-label={label}
       aria-checked={checked}
       disabled={disabled}
       className={`ui-switch ${checked ? 'is-on' : ''}`}
