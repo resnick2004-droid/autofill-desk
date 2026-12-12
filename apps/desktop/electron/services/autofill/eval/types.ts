@@ -76,9 +76,18 @@ export interface EvalCase {
    * does not hold is a `snapshot-miss`. Absent: the case runs as a regression case (saved pages only).
    */
   courseSnapshot?: string
+  /**
+   * The completion mode the case runs in (policy/execution-policy.ts). Absent: Review First. Only
+   * modes that never submit: the eval never runs a submit mode.
+   */
+  completionMode?: EvalCompletionMode
   /** Why the case is in the set, or what is known to be unmeasurable offline. */
   notes?: string
 }
+
+/** The modes an eval case may run in: the ones that never submit. */
+export const EVAL_COMPLETION_MODES = ['fill-and-review', 'prepare-only'] as const
+export type EvalCompletionMode = (typeof EVAL_COMPLETION_MODES)[number]
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Expected sheet (drafted by an agent from the saved pages; the owner confirms a sample)

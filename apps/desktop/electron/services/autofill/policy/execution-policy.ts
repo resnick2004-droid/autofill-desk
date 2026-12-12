@@ -1,0 +1,162 @@
+/**
+ * Execution policy — what the app may do on a portal page in each completion mode.
+ *
+ * AGENTS.md principle 7 (amended 2026-12-11): the student picks how far the app goes —
+ * Auto-Fill & Submit, Review First, Prepare Only (and Step-by-Step). The deterministic rules that
+ * detect submit buttons, controls that save on click, pages that save while you type and payment
+ * controls stay as the safety floor, but each is a gate that reads this table instead of a mode
+ * string or a hardcoded constant. Every mode decision in the app reads `executionPolicy(mode)`.
+ *
+ * Pure: no I/O, no Electron. The table is the contract (roadmap A6, gates half):
+ *
+ * | field                    | prepare-only | fill-and-review | submit-steps | fill-and-submit |
+ * |--------------------------|--------------|-----------------|--------------|-----------------|
+ * | typeAnswers              | no           | yes             | yes          | yes             |
+ * | typeIntoAutosavingPage   | no           | no (file+flag)  | no (today)*  | no (today)*     |
+ * | clickEditorReveal        | no           | yes             | yes          | yes             |
+ * | clickPersist             | no           | no              | yes (today)  | yes (today)     |
+ * | submitSteps              | no           | no              | yes          | yes             |
+ * | finalSubmit              | no           | no              | no           | yes             |
+ * | fillSelfTracking         | never        | never           | never        | never           |
+ * | answerPagePopups         | never        | never           | never        | never           |
+ * | makePayments             | never        | never           | never        | never           |
+ * | navigateAndRead          | yes          | yes             | yes          | yes             |
+ *
+ * * The A6 contract table says "yes" for the submit modes; the code before this module held every
+ *   mode on such pages (a global constant), and the submit modes keep today's behaviour. Turning it
+ *   on is one cell here, and the owner's call.
+ */
+import type { PortalCompletionMode } from '@copilot/shared'
+
+export interface ExecutionPolicy {
+  readonly mode: PortalCompletionMode
+  /** What the student sees for this mode (no internal names). */
+  readonly label: string
+  /** Type or select answers on the page. Off: answers are saved to a file and the task flagged. */
+  readonly typeAnswers: boolean
+  /** Type into a page that saves answers while you type (browser/autosave-guard.ts). */
+  readonly typeIntoAutosavingPage: boolean
+  /** Click a control classed `reveal` that opens a writing editor (compose / reply / new thread). */
+  readonly clickEditorReveal: boolean
+  /** Click a control classed `persist` (submit, post, save, start an attempt…; portal/persist-gate.ts). */
+  readonly clickPersist: boolean
+  /** Click per-question check / submit-step buttons (answer walls). */
+  readonly submitSteps: boolean
+  /** Submit the whole assignment at the end. */
+  readonly finalSubmit: boolean
+  /** Fill a self-tracking control (to-do / mark-as-done checkbox; portal/self-tracking.ts). Never. */
+  readonly fillSelfTracking: false
+  /** Answer a page pop-up ("Leave site?", "Start the quiz?") for the student (browser/page-dialog.ts). Never. */
+  readonly answerPagePopups: false
+  /** Pay for anything: click a payment control or type into a payment field. Never. */
+  readonly makePayments: false
+  /** Navigate and read: links, tabs, opening the task's page. */
+  readonly navigateAndRead: true
+  /**
+   * Leave the task in its own tab for the student afterwards (today: every mode but Auto-Fill &
+   * Submit). Not a table row; derived from `finalSubmit` so the tab choice follows the same policy.
+   */
+  readonly keepTabOpen: boolean
+  /** Page-loop budget: modes that never step through answer walls need only a few passes (today 3 vs 70). */
+  readonly maxSteps: number
+}
+
+type ModeRow = Omit<ExecutionPolicy, 'mode' | 'label' | 'fillSelfTracking' | 'answerPagePopups' | 'makePayments' | 'navigateAndRead' | 'keepTabOpen' | 'maxSteps'>
+
+const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
+  'prepare-only': {
+    label: 'Prepare Only',
+    typeAnswers: false,
+    typeIntoAutosavingPage: false,
+    clickEditorReveal: false,
+    clickPersist: false,
+    submitSteps: false,
+    finalSubmit: false
+  },
+  'fill-and-review': {
+    label: 'Review First',
+    typeAnswers: true,
+    typeIntoAutosavingPage: false,
+    clickEditorReveal: true,
+    clickPersist: false,
+    submitSteps: false,
+    finalSubmit: false
+  },
+  'submit-steps': {
+    label: 'Step-by-Step',
+    typeAnswers: true,
+    // Table says yes; today's code held every mode on such pages (the old AUTOSAVE_PAGE_POLICY
+    // constant), and the submit modes keep today's behaviour until the owner decides otherwise.
+    typeIntoAutosavingPage: false,
+    clickEditorReveal: true,
+    clickPersist: true,
+    submitSteps: true,
+    finalSubmit: false
+  },
+  'fill-and-submit': {
+    label: 'Auto-Fill & Submit',
+    typeAnswers: true,
+    typeIntoAutosavingPage: false, // as submit-steps: today's behaviour kept
+
+    clickEditorReveal: true,
+    clickPersist: true,
+    submitSteps: true,
+    finalSubmit: true
+  }
+}
+
+function build(mode: PortalCompletionMode): ExecutionPolicy {
+  const row = ROWS[mode]
+  return Object.freeze({
+    mode,
+    ...row,
+    fillSelfTracking: false as const,
+    answerPagePopups: false as const,
+    makePayments: false as const,
+    navigateAndRead: true as const,
+    keepTabOpen: !row.finalSubmit,
+    maxSteps: row.submitSteps ? 70 : 3
+  })
+}
+
+const POLICIES: Readonly<Record<PortalCompletionMode, ExecutionPolicy>> = Object.freeze({
+  'prepare-only': build('prepare-only'),
+  'fill-and-review': build('fill-and-review'),
+  'submit-steps': build('submit-steps'),
+  'fill-and-submit': build('fill-and-submit')
+})
+
+export const COMPLETION_MODES: readonly PortalCompletionMode[] = Object.freeze(['prepare-only', 'fill-and-review', 'submit-steps', 'fill-and-submit'])
+
+/** The mode a new task starts in: the student chooses anything further (principle 7). */
+export const DEFAULT_COMPLETION_MODE: PortalCompletionMode = 'fill-and-review'
+
+export function isPortalCompletionMode(v: unknown): v is PortalCompletionMode {
+  return typeof v === 'string' && (COMPLETION_MODES as readonly string[]).includes(v)
+}
+
+/** The frozen policy for a mode. An unknown value gets the default mode's policy (Review First). */
+export function executionPolicy(mode: PortalCompletionMode | string | null | undefined): ExecutionPolicy {
+  return isPortalCompletionMode(mode) ? POLICIES[mode] : POLICIES[DEFAULT_COMPLETION_MODE]
+}
+
+/** For records that may carry no mode (replays, old flight logs): null when the value is not a mode. */
+export function executionPolicyOrNull(mode: string | null | undefined): ExecutionPolicy | null {
+  return isPortalCompletionMode(mode) ? POLICIES[mode] : null
+}
+
+/**
+ * A test build: unpacked and started for development or by a harness. The same condition enables
+ * the dev harness (dev-harness.ts). In a test build a run is held to the test-phase floor
+ * (portal/persist-gate.ts `testBuildRunMode`); a packaged build never is.
+ */
+export function isTestBuild(build: { isPackaged: boolean; env: Record<string, string | undefined> }): boolean {
+  return !build.isPackaged && (Boolean(build.env.ELECTRON_RENDERER_URL) || build.env.DEV_HARNESS === '1')
+}
+
+/** What a task on a page that takes payment details says (every mode). */
+export const PAYMENT_LEFT_TO_STUDENT_NOTE =
+  "This page asks for payment details — the app never pays for anything, so nothing was entered or clicked. Paying is left to you."
+
+/** What a downgraded task says (plain words, principle 10). */
+export const TEST_BUILD_DOWNGRADE_NOTE = 'Submitting is off in test builds — filled for you to review.'

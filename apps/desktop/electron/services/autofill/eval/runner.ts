@@ -565,7 +565,8 @@ async function runOneCase(
       summary: '',
       url: c.url,
       selected: true,
-      completionMode: 'fill-and-review',
+      // Never a submit mode (eval/types.ts EVAL_COMPLETION_MODES)
+      completionMode: c.completionMode === 'prepare-only' ? 'prepare-only' : 'fill-and-review',
       status: 'pending',
       filledCount: 0,
       totalFields: 0

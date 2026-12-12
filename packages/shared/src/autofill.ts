@@ -219,7 +219,21 @@ export interface WritingVoiceTestResult {
 
 export type PortalItemImportance = 'critical' | 'high' | 'standard' | 'fyi'
 export type PortalItemBucket = 'task' | 'upcoming' | 'action_needed' | 'note'
-export type PortalCompletionMode = 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
+/**
+ * How far the app goes on a task (AGENTS.md principle 7): `prepare-only` works the answers out and
+ * saves them to a file without touching the page; `fill-and-review` fills and leaves submitting to
+ * the student; `submit-steps` also checks each question; `fill-and-submit` fills and submits.
+ * What each mode may do is decided in one place (electron/services/autofill/policy/execution-policy.ts).
+ */
+export type PortalCompletionMode = 'prepare-only' | 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
+
+/** The modes as the student sees them, in menu order: label and one line on what each does for them. */
+export const PORTAL_COMPLETION_MODES: ReadonlyArray<{ value: PortalCompletionMode; label: string; description: string }> = [
+  { value: 'fill-and-review', label: 'Review First', description: 'Fills in your answers on the page and leaves submitting to you' },
+  { value: 'prepare-only', label: 'Prepare Only', description: 'Works out your answers and saves them in a file — nothing on the page is touched' },
+  { value: 'submit-steps', label: 'Step-by-Step', description: 'Fills and checks each question as it goes, then stops before the final submit' },
+  { value: 'fill-and-submit', label: 'Auto-Fill & Submit', description: 'Fills in your answers and submits the assignment for you' }
+]
 export type PortalPacingMode = 'human' | 'balanced' | 'express'
 export type PortalItemStatus =
   | 'pending'

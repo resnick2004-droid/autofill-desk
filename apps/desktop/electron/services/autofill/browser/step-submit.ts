@@ -76,6 +76,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
       stepSubmitGroups?: DomStepSubmitGroup[]
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
+      paymentFieldCount?: number
     }
 
     return {
@@ -93,7 +94,8 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
         embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
         stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
         hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
-        hasFileUpload: Boolean(parsed.hasFileUpload)
+        hasFileUpload: Boolean(parsed.hasFileUpload),
+        paymentFieldCount: Number(parsed.paymentFieldCount) || 0
       }))
     }
   } catch (error) {
@@ -120,6 +122,7 @@ export async function recaptureBrowserDomSnapshot(
       stepSubmitGroups?: DomStepSubmitGroup[]
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
+      paymentFieldCount?: number
     }
     return stripSelfTrackingControls(stripNonAnswerControls({
       target,
@@ -134,7 +137,8 @@ export async function recaptureBrowserDomSnapshot(
       embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
       stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
       hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
-      hasFileUpload: Boolean(parsed.hasFileUpload)
+      hasFileUpload: Boolean(parsed.hasFileUpload),
+      paymentFieldCount: Number(parsed.paymentFieldCount) || 0
     }))
   } catch {
     return null

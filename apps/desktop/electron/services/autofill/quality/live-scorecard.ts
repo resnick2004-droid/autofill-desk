@@ -18,6 +18,8 @@ export function reportTaskScorecard(params: {
   events: FlightEventLike[]
   log: (level: AutoFillLogLevel, message: string) => void
   record: (event: string, data: Record<string, unknown>) => void
+  /** The mode the task actually ran in (the test-build floor may hold it below the item's choice). */
+  completionMode?: PortalMissionItem['completionMode']
 }): TaskScorecard | null {
   const { item, startedAt, events, log, record } = params
   // An aborted / skipped task has no outcome to score.
@@ -30,7 +32,7 @@ export function reportTaskScorecard(params: {
       title: item.title,
       course: item.course,
       dueLabel: item.dueLabel,
-      completionMode: item.completionMode,
+      completionMode: params.completionMode ?? item.completionMode,
       workLane: item.workLane,
       events: taskEvents,
       integrity: folder ? readDeliverableIntegrityReport(folder) : null,

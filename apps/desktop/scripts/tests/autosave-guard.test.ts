@@ -12,17 +12,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import {
-  AUTOSAVE_PAGE_POLICY,
   autosaveHoldNote,
   buildAutosaveProbeScript,
   classifyAutosaveSignals,
   parseAutosaveVerdict,
+  prepareOnlyNote,
+  preparedHoldNote,
   savePreparedAnswers
 } from '../../electron/services/autofill/browser/autosave-guard'
+import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
 import type { TestSuite } from './suites'
 
 function pureCases(): void {
-  assert.equal(AUTOSAVE_PAGE_POLICY, 'prepare-only', 'test phase: autosaving pages are never typed into')
+  // The autosave rule is a gate of the execution policy now (no hardcoded constant). Review First and
+  // Prepare Only never type into a page that saves as you type; the submit modes keep today's
+  // behaviour, which held every mode (the old constant applied to all of them).
+  for (const m of ['prepare-only', 'fill-and-review', 'submit-steps', 'fill-and-submit'] as const) {
+    assert.equal(executionPolicy(m).typeIntoAutosavingPage, false, `${m}: autosaving pages are not typed into`)
+  }
 
   const positives: Array<[string, Parameters<typeof classifyAutosaveSignals>[0]]> = [
     ['homework platform autosave manager', { scripts: ['if (window.HW) { var m = new HW.Assignment.AutosaveManager(assignment, { delay: 10000 }); }'], text: '' }],
@@ -58,6 +65,11 @@ function pureCases(): void {
   assert.match(autosaveHoldNote(5, false), /saves answers as soon as they're typed.*didn't enter anything.*5 answers/)
   assert.match(autosaveHoldNote(1, false), /1 answer in a file/)
   assert.match(autosaveHoldNote(2, true), /the draft/)
+  // Prepare Only takes the same path on every fillable page, with its own plain note
+  assert.match(prepareOnlyNote(3, false), /^Prepare Only: nothing was entered on the page\. The app prepared 3 answers in a file/)
+  assert.match(prepareOnlyNote(0, true), /prepared the draft in a file/)
+  assert.equal(preparedHoldNote('autosave', 4, false), autosaveHoldNote(4, false))
+  assert.equal(preparedHoldNote('prepare-only', 4, false), prepareOnlyNote(4, false))
 }
 
 function fileCase(): void {

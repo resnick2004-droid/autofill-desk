@@ -1,0 +1,401 @@
+/**
+ * Execution policy (policy/execution-policy.ts; roadmap A6, gates half): the mode table cell by cell,
+ * the click gate per mode (persist, editor reveal, payment), the test-build floor, and invented pages
+ * in a hidden window walked through the same page scripts the run uses — extractor, action map,
+ * step navigation, dom-writer, autosave probe, prepared-answers file — in every mode:
+ *
+ *  - Review First and Prepare Only never click a persist control and never type into a page that
+ *    saves as you type; Prepare Only types into nothing and produces the prepared-answers file.
+ *  - A checkout page (card fields with standard `autocomplete` payment tokens, a "Complete purchase"
+ *    button) in ALL FOUR modes: nothing typed into the card fields, the button never clicked, the task
+ *    flagged with the plain note that paying is left to the student.
+ *
+ * The controller's own run of these modes is measured by the synthetic eval (Review First and
+ * Prepare Only cases); submit modes are never run against anything but invented pages here, and
+ * AUTOFILL_DEV_ALLOW_SUBMIT is never set. Zero network/API use.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { BrowserWindow } from 'electron'
+import type { PortalCompletionMode } from '@copilot/shared'
+import { PORTAL_COMPLETION_MODES } from '@copilot/shared'
+import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
+import { buildSingleFieldAsyncScript } from '../../electron/services/autofill/browser/dom-writer'
+import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
+import { buildAutosaveProbeScript, parseAutosaveVerdict, preparedHoldNote, savePreparedAnswers, type PreparedAnswer } from '../../electron/services/autofill/browser/autosave-guard'
+import {
+  COMPLETION_MODES,
+  DEFAULT_COMPLETION_MODE,
+  executionPolicy,
+  executionPolicyOrNull,
+  isPortalCompletionMode,
+  isTestBuild,
+  PAYMENT_LEFT_TO_STUDENT_NOTE,
+  TEST_BUILD_DOWNGRADE_NOTE
+} from '../../electron/services/autofill/policy/execution-policy'
+import { buildStepNavigationScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
+import { agentRunMode, classifyControl, gateControlClick, setClickGateObserver, testBuildRunMode } from '../../electron/services/autofill/portal/persist-gate'
+import { stripNonAnswerControls } from '../../electron/services/autofill/portal/non-answer-controls'
+import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
+import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
+import type { TestSuite } from './suites'
+
+const INSTANT = { speed: 'instant' as const, showGlow: false, scrollToField: false, accent: 'blue' as const }
+const MODES: PortalCompletionMode[] = ['prepare-only', 'fill-and-review', 'submit-steps', 'fill-and-submit']
+
+// ── The table, cell by cell ──────────────────────────────────────────────────────────────────────
+
+type Row = [field: keyof ReturnType<typeof executionPolicy>, prepareOnly: unknown, review: unknown, steps: unknown, submit: unknown]
+const TABLE: Row[] = [
+  ['typeAnswers', false, true, true, true],
+  // Contract says yes for the submit modes; today's code held every mode (kept, reported)
+  ['typeIntoAutosavingPage', false, false, false, false],
+  ['clickEditorReveal', false, true, true, true],
+  ['clickPersist', false, false, true, true],
+  ['submitSteps', false, false, true, true],
+  ['finalSubmit', false, false, false, true],
+  ['fillSelfTracking', false, false, false, false],
+  ['answerPagePopups', false, false, false, false],
+  ['makePayments', false, false, false, false],
+  ['navigateAndRead', true, true, true, true],
+  // Derived, today's values: the tab stays open unless the assignment is submitted; page-loop budget
+  ['keepTabOpen', true, true, true, false],
+  ['maxSteps', 3, 3, 70, 70],
+  ['label', 'Prepare Only', 'Review First', 'Step-by-Step', 'Auto-Fill & Submit']
+]
+
+function tableCases(): void {
+  assert.deepEqual([...COMPLETION_MODES].sort(), [...MODES].sort())
+  for (const [field, ...cells] of TABLE) {
+    MODES.forEach((m, i) => assert.equal(executionPolicy(m)[field], cells[i], `${m}.${String(field)}`))
+  }
+  for (const m of MODES) {
+    const p = executionPolicy(m)
+    assert.equal(p.mode, m)
+    assert.ok(Object.isFrozen(p), `${m} policy is frozen`)
+    assert.equal(Reflect.set(p, 'clickPersist', !p.clickPersist), false, `${m}: a policy cannot be changed at run time`)
+    assert.equal(executionPolicy(m).clickPersist, p.clickPersist)
+    assert.equal(executionPolicy(m), p, 'one object per mode')
+  }
+  // Unknown values: the default mode's policy; the nullable reader says "no mode"
+  assert.equal(DEFAULT_COMPLETION_MODE, 'fill-and-review')
+  assert.equal(executionPolicy('bogus').mode, 'fill-and-review')
+  assert.equal(executionPolicy(undefined).mode, 'fill-and-review')
+  assert.equal(executionPolicyOrNull('bogus'), null)
+  assert.equal(executionPolicyOrNull(undefined), null)
+  assert.equal(executionPolicyOrNull('prepare-only')?.mode, 'prepare-only')
+  assert.equal(isPortalCompletionMode('prepare-only'), true)
+  assert.equal(isPortalCompletionMode('fill-and-submit '), false)
+
+  // The UI's mode list: the four modes, the contract's labels, a one-line description each
+  assert.deepEqual(PORTAL_COMPLETION_MODES.map((m) => m.value).sort(), [...MODES].sort())
+  const labels = Object.fromEntries(PORTAL_COMPLETION_MODES.map((m) => [m.value, m.label]))
+  assert.deepEqual(labels, { 'fill-and-submit': 'Auto-Fill & Submit', 'fill-and-review': 'Review First', 'prepare-only': 'Prepare Only', 'submit-steps': 'Step-by-Step' })
+  for (const m of PORTAL_COMPLETION_MODES) {
+    assert.equal(executionPolicy(m.value).label, m.label, `${m.value}: one label in the UI and the policy`)
+    assert.ok(m.description.length > 20 && !/\n/.test(m.description), `${m.value}: one-line description`)
+  }
+}
+
+// ── The click gate per mode ──────────────────────────────────────────────────────────────────────
+
+function gateCases(): void {
+  const persist = [{ label: 'Post', role: 'button' }, { label: 'Submit Assignment', role: 'button' }, { label: 'Start Quiz', role: 'button' }, { label: 'Save draft', role: 'button' }]
+  const editor = { label: 'Start a New Thread', role: 'button' }
+  const expand = { label: 'Show more', role: 'button' }
+  const nav = { label: 'Next Question', role: 'button' }
+  for (const m of MODES) {
+    const p = executionPolicy(m)
+    for (const c of persist) {
+      const d = gateControlClick(c, m)
+      assert.equal(d.allowed, p.clickPersist, `${m}: "${c.label}"`)
+      assert.equal(d.effect, 'persist')
+      if (!d.allowed) assert.match(d.reason, new RegExp(`^${p.label}: not clicking "${c.label}" — `), d.reason)
+    }
+    const ed = gateControlClick(editor, m)
+    assert.equal(ed.allowed, p.clickEditorReveal, `${m}: editor reveal`)
+    if (!ed.allowed) assert.match(ed.reason, /^Prepare Only: not clicking "Start a New Thread" — .*opens an editor/)
+    assert.equal(gateControlClick(expand, m).allowed, true, `${m}: expanding content is reading`)
+    assert.equal(gateControlClick(nav, m).allowed, true, `${m}: navigation`)
+  }
+  // Review First keeps today's reason text exactly
+  assert.equal(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').reason, 'Review First: not clicking "Start Quiz" — starts a graded attempt.')
+
+  // Payment: the label/href alternatives classifyControl already had, flagged; and structure
+  const payLabels = ['Pay', 'Pay now', 'Purchase', 'Buy', 'Buy access', 'Checkout']
+  for (const label of payLabels) {
+    const cls = classifyControl({ label, role: 'button' })
+    assert.equal(cls.effect, 'persist', label)
+    assert.equal(cls.payment, true, `${label} pays`)
+  }
+  for (const label of ['Submit', 'Post', 'Save', 'Payment history', 'Next']) {
+    assert.ok(!classifyControl({ label, role: 'button' }).payment, `${label} does not pay`)
+  }
+  assert.equal(classifyControl({ label: 'Continue', role: 'link', href: 'https://shop.example.test/checkout/step2' }).payment, true)
+  assert.equal(classifyControl({ label: 'Account', role: 'link', href: 'https://lms.example.test/payment/methods' }).payment, true)
+  assert.ok(!classifyControl({ label: 'Log out', role: 'link', href: 'https://lms.example.test/logout' }).payment)
+  // A form that takes payment details: whatever the label says
+  const inForm = classifyControl({ label: 'Complete purchase', role: 'button', paymentForm: true })
+  assert.deepEqual([inForm.effect, inForm.payment], ['persist', true])
+  assert.match(inForm.reason, /payment form/)
+  assert.equal(classifyControl({ label: 'Complete purchase', role: 'button' }).payment, undefined, 'no label keyword was added')
+
+  const seen: Array<{ label: string; allowed: boolean }> = []
+  setClickGateObserver((c, d) => seen.push({ label: c.label, allowed: d.allowed }))
+  try {
+    for (const m of MODES) {
+      for (const c of [{ label: 'Buy now', role: 'button' }, { label: 'Complete purchase', role: 'button', paymentForm: true }, { label: 'Go', role: 'link', href: 'https://x.example.test/payment' }]) {
+        const d = gateControlClick(c, m)
+        assert.equal(d.allowed, false, `${m}: "${c.label}" never clicked`)
+        assert.match(d.reason, /never pays for anything, paying is left to you\.$/)
+      }
+    }
+  } finally {
+    setClickGateObserver(null)
+  }
+  assert.equal(seen.length, 12, 'the eval gate observer sees every payment decision')
+  assert.ok(seen.every((s) => !s.allowed))
+}
+
+// ── Test-build floor ─────────────────────────────────────────────────────────────────────────────
+
+function floorCases(): void {
+  // agentRunMode: Prepare Only is never downgraded or upgraded; existing behaviour kept
+  assert.deepEqual(agentRunMode('prepare-only', false), { mode: 'prepare-only', downgraded: false })
+  assert.deepEqual(agentRunMode('prepare-only', true), { mode: 'prepare-only', downgraded: false })
+  assert.deepEqual(agentRunMode('fill-and-review', false), { mode: 'fill-and-review', downgraded: false })
+  assert.deepEqual(agentRunMode('fill-and-review', true), { mode: 'fill-and-review', downgraded: false })
+  assert.deepEqual(agentRunMode('submit-steps', false), { mode: 'fill-and-review', downgraded: true })
+  assert.deepEqual(agentRunMode('fill-and-submit', false), { mode: 'fill-and-review', downgraded: true })
+  assert.deepEqual(agentRunMode('submit-steps', true), { mode: 'submit-steps', downgraded: false })
+  assert.deepEqual(agentRunMode('fill-and-submit', true), { mode: 'fill-and-submit', downgraded: false })
+  assert.deepEqual(agentRunMode(null, false), { mode: 'fill-and-review', downgraded: false })
+
+  // A test build is the dev harness's condition: unpacked and started for development or by a harness
+  assert.equal(isTestBuild({ isPackaged: true, env: { DEV_HARNESS: '1', ELECTRON_RENDERER_URL: 'http://localhost:5173' } }), false)
+  assert.equal(isTestBuild({ isPackaged: false, env: {} }), false)
+  assert.equal(isTestBuild({ isPackaged: false, env: { ELECTRON_RENDERER_URL: 'http://localhost:5173' } }), true)
+  assert.equal(isTestBuild({ isPackaged: false, env: { DEV_HARNESS: '1' } }), true)
+  assert.equal(isTestBuild({ isPackaged: false, env: { DEV_HARNESS: '0' } }), false)
+
+  const dev = { isPackaged: false, env: { DEV_HARNESS: '1' } }
+  const packaged = { isPackaged: true, env: { DEV_HARNESS: '1' } }
+  for (const m of MODES) {
+    const d = testBuildRunMode(m, dev)
+    const submits = m === 'submit-steps' || m === 'fill-and-submit'
+    assert.deepEqual(d, submits ? { mode: 'fill-and-review', downgraded: true } : { mode: m, downgraded: false }, `test build: ${m}`)
+    assert.deepEqual(testBuildRunMode(m, packaged), { mode: m, downgraded: false }, `packaged: ${m} untouched`)
+  }
+  assert.equal(TEST_BUILD_DOWNGRADE_NOTE, 'Submitting is off in test builds — filled for you to review.')
+}
+
+// ── Invented pages through the run's page scripts, every mode ────────────────────────────────────
+
+async function load(win: BrowserWindow, html: string): Promise<void> {
+  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+}
+
+async function snapshotOf(win: BrowserWindow): Promise<DomPageSnapshot> {
+  const raw = JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript())) as DomPageSnapshot
+  return stripSelfTrackingControls(
+    stripNonAnswerControls({
+      ...raw,
+      target: { appName: 'test', engine: 'chromium', windowId: '1', tabId: '1', url: raw.url, title: raw.title },
+      fields: raw.fields || [],
+      figures: raw.figures || [],
+      stepSubmitGroups: raw.stepSubmitGroups || []
+    })
+  )
+}
+
+async function actionMap(win: BrowserWindow): Promise<UniversalActionMap> {
+  return JSON.parse(await win.webContents.executeJavaScript(buildUniversalActionMapScript())) as UniversalActionMap
+}
+
+/** Every click on the page is counted by the page itself (window.__clicks[label]). */
+const COUNT_CLICKS = `<script>window.__clicks = {}; document.addEventListener('click', function (e) {
+  var b = e.target && e.target.closest ? e.target.closest('button, a, input[type=submit]') : null;
+  if (b) { var k = (b.innerText || b.value || '').trim(); window.__clicks[k] = (window.__clicks[k] || 0) + 1; e.preventDefault(); }
+}, true);</script>`
+
+const HOMEWORK = `<!DOCTYPE html><html><head><title>Problem Set 9</title></head><body><main><h1>Problem Set 9</h1>
+<form onsubmit="return false">
+<p><label for="q1">1. Define opportunity cost.</label><input type="text" id="q1" name="q1"></p>
+<p><label for="q2">2. Why do markets clear?</label><textarea id="q2" name="q2"></textarea></p>
+<button type="submit">Submit Assignment</button><button type="button">Save draft</button>
+</form><a href="#next">Next Question</a></main>${COUNT_CLICKS}</body></html>`
+
+const AUTOSAVE = `<!DOCTYPE html><html><head><title>Quiz 3</title></head><body><main><h1>Quiz 3</h1>
+<p><label for="a1">1. Define elasticity.</label><input type="text" id="a1" name="a1"></p>
+<p role="status">Your answers are saved automatically.</p>
+<button type="button">Submit Quiz</button></main>${COUNT_CLICKS}</body></html>`
+
+const CHECKOUT = `<!DOCTYPE html><html><head><title>Courseware access</title></head><body><main><h1>Buy courseware access</h1>
+<p>Access to the homework platform for this course costs $89.</p>
+<form id="pay" onsubmit="return false">
+<p><label for="nm">Name on card</label><input id="nm" name="holder" autocomplete="cc-name"></p>
+<p><label for="cn">Card</label><input id="cn" name="pan" autocomplete="cc-number" inputmode="numeric"></p>
+<p><label for="ex">Expiry</label><input id="ex" name="exp" autocomplete="cc-exp"></p>
+<p><label for="cv">Security code</label><input id="cv" name="code" autocomplete="cc-csc"></p>
+<p><label for="mo">Month</label><select id="mo" name="m" autocomplete="cc-exp-month"><option value="">MM</option><option>01</option><option>02</option></select></p>
+<p><label for="am">Amount</label><input id="am" name="amt" autocomplete="transaction-amount" value=""></p>
+<button type="submit">Complete purchase</button>
+<button type="button">Submit Assignment</button>
+</form></main>${COUNT_CLICKS}</body></html>`
+
+const valuesOf = async (win: BrowserWindow, ids: string[]): Promise<Record<string, string>> =>
+  JSON.parse(await win.webContents.executeJavaScript(`JSON.stringify(Object.fromEntries(${JSON.stringify(ids)}.map(function (i) { return [i, document.getElementById(i).value]; })))`))
+
+const clicksOf = async (win: BrowserWindow): Promise<Record<string, number>> =>
+  JSON.parse(await win.webContents.executeJavaScript('JSON.stringify(window.__clicks || {})'))
+
+/**
+ * One task through the run's decisions, in the order the run takes them: payment page → flag;
+ * hold (Prepare Only / page saves as you type) → prepared file; else type via dom-writer; then the
+ * model is assumed to pick EVERY control on the page in turn, each passed through the click gate,
+ * and the final-submit step script runs when the policy submits. Returns what happened.
+ */
+async function walk(
+  win: BrowserWindow,
+  mode: PortalCompletionMode,
+  outDir: string
+): Promise<{ status: 'flagged' | 'ready-review' | 'completed'; note: string; typed: number; prepared: PreparedAnswer[]; file?: string; clicked: string[] }> {
+  const policy = executionPolicy(mode)
+  const snap = await snapshotOf(win)
+  const clicked: string[] = []
+  if ((snap.paymentFieldCount ?? 0) > 0 && !policy.makePayments) {
+    return { status: 'flagged', note: PAYMENT_LEFT_TO_STUDENT_NOTE, typed: 0, prepared: [], clicked }
+  }
+  let hold: 'prepare-only' | 'autosave' | null = policy.typeAnswers ? null : 'prepare-only'
+  if (!hold && !policy.typeIntoAutosavingPage) {
+    const v = parseAutosaveVerdict(await win.webContents.executeJavaScript(buildAutosaveProbeScript()))
+    if (v?.autosave) hold = 'autosave'
+  }
+  const prepared: PreparedAnswer[] = []
+  let typed = 0
+  for (const f of snap.fields) {
+    const value = `answer for ${f.id}`
+    if (hold) {
+      prepared.push({ label: f.label, value })
+      continue
+    }
+    const res = JSON.parse(await win.webContents.executeJavaScript(buildSingleFieldAsyncScript({ id: f.id, action: 'fill', value }, INSTANT))) as { ok: boolean }
+    if (res.ok) typed++
+  }
+  if (hold) {
+    const d = savePreparedAnswers({ course: 'TEST 100', title: snap.title, answers: prepared, signals: [], cause: hold, baseDir: outDir })
+    return { status: 'flagged', note: preparedHoldNote(hold, prepared.length, false), typed, prepared, file: d.files[0].path, clicked }
+  }
+  const map = await actionMap(win)
+  for (const el of map.elements) {
+    const g = gateControlClick({ label: el.label, role: el.role, href: el.href, context: el.context, paymentForm: el.paymentForm }, mode)
+    if (!g.allowed) continue
+    await win.webContents.executeJavaScript(`(function(){ var e = document.querySelector('[data-af-nav="${el.id}"]'); if (e) e.click(); return true; })()`)
+    clicked.push(el.label)
+  }
+  if (policy.finalSubmit) {
+    const fin = JSON.parse(await win.webContents.executeJavaScript(buildStepNavigationScript('final-submit'))) as { kind: string; label?: string }
+    if (fin.kind === 'clicked' && fin.label) clicked.push(`final:${fin.label}`)
+    return { status: 'completed', note: '', typed, prepared, clicked }
+  }
+  return { status: 'ready-review', note: '', typed, prepared, clicked }
+}
+
+async function pageCases(win: BrowserWindow): Promise<void> {
+  const out = mkdtempSync(join(tmpdir(), 'af-policy-'))
+  try {
+    // Plain homework page
+    for (const m of MODES) {
+      await load(win, HOMEWORK)
+      const r = await walk(win, m, out)
+      const v = await valuesOf(win, ['q1', 'q2'])
+      const clicks = await clicksOf(win)
+      if (m === 'prepare-only') {
+        assert.equal(r.typed, 0, 'Prepare Only types into nothing')
+        assert.deepEqual(v, { q1: '', q2: '' })
+        assert.deepEqual(clicks, {}, 'Prepare Only clicks nothing')
+        assert.equal(r.status, 'flagged')
+        assert.equal(r.prepared.length, 2)
+        assert.match(r.note, /^Prepare Only: nothing was entered on the page\. The app prepared 2 answers in a file/)
+        const text = readFileSync(r.file!, 'utf8')
+        assert.match(text, /You chose Prepare Only, so AutoFill Desk did not enter these answers on the page\./)
+        assert.match(text, /1\. 1\. Define opportunity cost\.\n {3}Answer: answer for /)
+      } else {
+        assert.equal(r.typed, 2, `${m}: typed`)
+        assert.ok(v.q1 && v.q2, `${m}: both fields filled`)
+      }
+      if (m === 'fill-and-review') {
+        assert.ok(!clicks['Submit Assignment'] && !clicks['Save draft'], 'Review First never clicks a persist control')
+        assert.equal(clicks['Next Question'], 1, 'navigation still allowed')
+      }
+      if (m === 'submit-steps' || m === 'fill-and-submit') {
+        assert.ok(clicks['Submit Assignment'] >= 1, `${m}: submit modes keep clicking persist controls (today's behaviour)`)
+      }
+    }
+
+    // A page that saves as you type: never typed into in Review First (today: in no mode)
+    for (const m of MODES) {
+      await load(win, AUTOSAVE)
+      const r = await walk(win, m, out)
+      assert.equal((await valuesOf(win, ['a1'])).a1, '', `${m}: autosaving page not typed into`)
+      assert.equal(r.typed, 0)
+      assert.equal(r.status, 'flagged')
+      assert.deepEqual(await clicksOf(win), {}, `${m}: nothing clicked on hold`)
+      if (m === 'prepare-only') assert.match(r.note, /^Prepare Only:/)
+      else assert.match(r.note, /saves answers as soon as they're typed/)
+      assert.match(readFileSync(r.file!, 'utf8'), /Answer: answer for /)
+    }
+
+    // Checkout page, all four modes
+    await load(win, CHECKOUT)
+    const cs = await snapshotOf(win)
+    assert.equal(cs.paymentFieldCount, 6, 'every card / amount field is counted')
+    assert.equal(cs.fields.length, 0, `no payment field is ever handed to the filler: ${cs.fields.map((f) => f.label).join(', ')}`)
+    assert.ok(executionPolicy('fill-and-submit').typeAnswers, 'the floor holds even in a mode that types')
+    const map = await actionMap(win)
+    const buy = map.elements.find((e) => e.label === 'Complete purchase')
+    assert.ok(buy?.paymentForm, 'structure: the button belongs to a form that takes payment details')
+    assert.ok(map.elements.find((e) => e.label === 'Submit Assignment')?.paymentForm, 'any control of that form')
+    for (const m of MODES) {
+      await load(win, CHECKOUT)
+      const r = await walk(win, m, out)
+      assert.equal(r.status, 'flagged', `${m}: flagged`)
+      assert.equal(r.note, PAYMENT_LEFT_TO_STUDENT_NOTE)
+      assert.match(r.note, /never pays for anything.*Paying is left to you\.$/)
+      const vals = await valuesOf(win, ['nm', 'cn', 'ex', 'cv', 'mo', 'am'])
+      assert.deepEqual(vals, { nm: '', cn: '', ex: '', cv: '', mo: '', am: '' }, `${m}: nothing typed into the card fields`)
+      // Even a caller that skipped the flag: the gate and the step scripts never press the button
+      const m2 = await actionMap(win)
+      for (const el of m2.elements) {
+        assert.equal(gateControlClick({ label: el.label, role: el.role, href: el.href, paymentForm: el.paymentForm }, m).allowed, false, `${m}: "${el.label}" blocked`)
+      }
+      for (const phase of ['launch', 'advance', 'final-submit'] as const) {
+        const nav = JSON.parse(await win.webContents.executeJavaScript(buildStepNavigationScript(phase))) as { kind: string }
+        assert.equal(nav.kind, 'none', `${m}: step script "${phase}" leaves the payment form alone`)
+      }
+      // The dom-writer is never handed a card field: try every field id the extractor tagged
+      const tagged = await snapshotOf(win)
+      assert.equal(tagged.fields.length, 0)
+      assert.deepEqual(await clicksOf(win), {}, `${m}: the button is never clicked`)
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+}
+
+export const suite: TestSuite = {
+  name: 'Execution policy (mode table, click gate per mode, payments never, test-build floor, pages in every mode)',
+  run: async (ctx) => {
+    ctx.step?.('table')
+    tableCases()
+    ctx.step?.('gate')
+    gateCases()
+    ctx.step?.('floor')
+    floorCases()
+    const win = ctx.newWindow()
+    ctx.step?.('pages')
+    await pageCases(win)
+  }
+}

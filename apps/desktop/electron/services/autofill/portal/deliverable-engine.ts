@@ -193,7 +193,7 @@ export function classifyWorkLaneFromMetadata(item: {
   return {
     workLane: 'fillable',
     appPartHint: 'Solves & fills answers (Review First)',
-    studentPartHint: 'Review filled answers & submit (or switch to Auto-Submit)'
+    studentPartHint: 'Review filled answers & submit (or switch to Auto-Fill & Submit)'
   }
 }
 

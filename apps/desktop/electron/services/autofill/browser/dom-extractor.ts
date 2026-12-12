@@ -1,9 +1,13 @@
 import { EMBEDDED_FRAME_SCAN_FN } from '../portal/embedded-frames'
+import { PAYMENT_PAGE_FNS } from '../policy/payment-signals'
 
 export function buildExtractorScript(idPrefix = 'af'): string {
   const safePrefix = idPrefix.replace(/[^a-zA-Z0-9_]/g, '') || 'af'
   return `(function(){
   ${EMBEDDED_FRAME_SCAN_FN}
+  ${PAYMENT_PAGE_FNS}
+  // Payment fields are never filled in any mode (policy makePayments); counted so the task is flagged.
+  var paymentFieldCount = 0;
   var ATTR = 'data-af-id';
   var ID_PREFIX = '${safePrefix}';
   var IGNORE_TAGS = { SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, META:1, LINK:1, HEAD:1, IFRAME:0 };
@@ -137,6 +141,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       var t = (el.type || 'text').toLowerCase();
       if (t === 'password' || t === 'hidden' || t === 'file' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image') return true;
     }
+    if (afPayIsField(el)) { paymentFieldCount++; return true; }
     var sig = [el.name, el.id, el.getAttribute('autocomplete'), el.getAttribute('aria-label'), label].join(' ');
     return SENSITIVE_RE.test(sig);
   }
@@ -852,6 +857,7 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     stepSubmitGroups: stepSubmitGroups,
     hasFinalSubmit: hasFinalSubmit,
     hasFileUpload: Boolean(document.querySelector('input[type="file"]')),
+    paymentFieldCount: paymentFieldCount,
     embeddedFrames: (function(){ try { return afScanEmbeddedFrames(); } catch (e) { return undefined; } })()
   });
 })()`

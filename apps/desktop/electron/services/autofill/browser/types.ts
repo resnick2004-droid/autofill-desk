@@ -183,6 +183,11 @@ export interface DomPageSnapshot {
   /** Whether the page contains an <input type="file"> upload control (presentation/paper dropbox) */
   hasFileUpload?: boolean
   /**
+   * Payment fields on the page (standard `autocomplete` payment tokens or card fields;
+   * policy/payment-signals.ts). Never in `fields`, never typed into in any mode; the task is flagged.
+   */
+  paymentFieldCount?: number
+  /**
    * Set when self-tracking controls (to-do / "mark as done" / progress checkboxes) were removed from
    * `fields` so nothing ever ticks them (see portal/self-tracking.ts). `todoChecklist` means the
    * whole page is a to-do list — the work is what its entries describe, not a form.

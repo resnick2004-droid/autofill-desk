@@ -14,19 +14,12 @@ import { safeName } from '../portal/open-writing'
  * nothing and change nothing that persists").
  *
  * This module recognises the pattern from universal signals — autosave code in the page's own
- * scripts, "saved automatically" / "saved at 12:03" status text, autosave-labelled elements — and
- * decides what the app does there. While the policy is 'prepare-only', the app still works out the
- * answers but doesn't type them: it saves them to a file for the student and flags the task.
+ * scripts, "saved automatically" / "saved at 12:03" status text, autosave-labelled elements. What the
+ * app does there is a gate of the execution policy (policy/execution-policy.ts
+ * `typeIntoAutosavingPage`): in Review First and Prepare Only the app still works out the answers
+ * but doesn't type them — it saves them to a file for the student and flags the task. Prepare Only
+ * takes that same path on every fillable page (`typeAnswers` off).
  */
-
-export type AutosavePagePolicy = 'prepare-only' | 'fill'
-
-/**
- * Test phase (owner rule, 2026-12-10): nothing that persists on the real account, so autosaving pages
- * are never typed into. When quality is proven, Review First may fill them (answers saved, not
- * submitted) — that's the owner's call, not a default to flip silently.
- */
-export const AUTOSAVE_PAGE_POLICY: AutosavePagePolicy = 'prepare-only'
 
 export interface AutosaveVerdict {
   autosave: boolean
@@ -143,6 +136,8 @@ export function savePreparedAnswers(params: {
   answers: PreparedAnswer[]
   signals: string[]
   baseDir?: string
+  /** Why nothing was typed: the page saves as you type (default), or the student chose Prepare Only. */
+  cause?: PreparedCause
 }): PortalDeliverableSummary {
   const folderPath = join(
     params.baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables'),
@@ -153,7 +148,9 @@ export function savePreparedAnswers(params: {
   const lines = [
     `${params.title}`,
     '',
-    'This page saves answers as soon as they are typed, so AutoFill Desk did not enter them.',
+    params.cause === 'prepare-only'
+      ? 'You chose Prepare Only, so AutoFill Desk did not enter these answers on the page.'
+      : 'This page saves answers as soon as they are typed, so AutoFill Desk did not enter them.',
     'Check each answer, then enter it on the page yourself.',
     '',
     ...params.answers.flatMap((a, i) => [
@@ -171,8 +168,22 @@ export function savePreparedAnswers(params: {
   }
 }
 
+/** Why the answers went to a file instead of the page. */
+export type PreparedCause = 'autosave' | 'prepare-only'
+
 /** The status line the student sees. */
 export function autosaveHoldNote(count: number, isWriting: boolean): string {
   const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
   return `This page saves answers as soon as they're typed, so the app didn't enter anything. It prepared ${what} in a file for you to check and enter yourself.`
+}
+
+/** The status line for a Prepare Only task (same style as the autosave hold). */
+export function prepareOnlyNote(count: number, isWriting: boolean): string {
+  const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
+  return `Prepare Only: nothing was entered on the page. The app prepared ${what} in a file for you to check and enter yourself.`
+}
+
+/** The note for whichever reason held the answers back. */
+export function preparedHoldNote(cause: PreparedCause, count: number, isWriting: boolean): string {
+  return cause === 'prepare-only' ? prepareOnlyNote(count, isWriting) : autosaveHoldNote(count, isWriting)
 }

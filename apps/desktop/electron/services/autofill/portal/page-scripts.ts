@@ -1,5 +1,6 @@
 import { EMBEDDED_FRAME_SCAN_FN } from './embedded-frames'
 import type { PortalScoutLink, PortalScoutSnapshot } from './types'
+import { PAYMENT_PAGE_FNS } from '../policy/payment-signals'
 
 /**
  * Async in-page scroll sweep for Study Browser: smoothly scrolls main window AND
@@ -252,6 +253,7 @@ export function buildStepNavigationScript(
 ): string {
   const safePhase = JSON.stringify(phase)
   return `(function(){
+  ${PAYMENT_PAGE_FNS}
   var phase = ${safePhase};
   function clean(s){ return String(s || '').replace(/\\s+/g, ' ').trim(); }
   function isVisible(el){
@@ -291,6 +293,8 @@ export function buildStepNavigationScript(
       var el = candidates[i];
       if(!isVisible(el)) continue;
       if(el.closest && el.closest('nav, header, [role="navigation"], [role="banner"]')) continue;
+      // Never a control of a form that takes payment details, in any mode (policy makePayments)
+      if(afPayInForm(el)) continue;
       var txt = clean(el.innerText || el.value || el.getAttribute('aria-label') || '');
       if(!txt || txt.length > 60) continue;
       if(/reset|clear|cancel|delete|drop|withdraw/i.test(txt)) continue;
@@ -312,6 +316,7 @@ export function buildStepNavigationScript(
  */
 export function buildUniversalActionMapScript(): string {
   return `(function(){
+  ${PAYMENT_PAGE_FNS}
   function clean(s){ return String(s || '').replace(/\\u00a0/g, ' ').replace(/[ \\t\\r\\n]+/g, ' ').trim(); }
   function isVisible(el){
     if(!el || el.nodeType !== 1) return false;
@@ -381,7 +386,10 @@ export function buildUniversalActionMapScript(): string {
         var role = roleAttr === 'tab' ? 'tab' : (el.tagName === 'A' ? 'link' : 'button');
         var id = 'E' + (++seq);
         el.setAttribute('data-af-nav', id);
-        elements.push({ id: id, role: role, label: label, href: href, context: ctx });
+        var navEl = { id: id, role: role, label: label, href: href, context: ctx };
+        // Structure: the control belongs to a form that takes payment details (persist-gate paymentForm)
+        if(afPayInForm(el)) navEl.paymentForm = true;
+        elements.push(navEl);
       }
     }
   }

@@ -29,6 +29,8 @@ export interface UniversalNavElement {
   label: string
   href: string
   context: string
+  /** The control belongs to a form that takes payment details (policy/payment-signals.ts): never clicked. */
+  paymentForm?: boolean
 }
 
 export interface UniversalActionMap {

@@ -11,6 +11,7 @@ import type {
   SyllabusToolRadarResult
 } from './portal/course-discovery'
 import { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
+import { executionPolicy } from './policy/execution-policy'
 import type {
   DiscoveryTarget,
   PortalScoutSnapshot,
@@ -1348,8 +1349,9 @@ export async function mockDecideUniversalTaskStep(params: {
     return { action: 'done', reason: 'No pre-solve gate button detected.' }
   }
 
+  const policy = executionPolicy(completionMode)
   // after-solve: handle confirmation modal first when Auto-Submit is active
-  if (completionMode === 'fill-and-submit') {
+  if (policy.finalSubmit) {
     const confirmSubBtn = safeElements.find((e) =>
       /\b(confirm\s+submission|confirm\s*&\s*submit|yes,?\s*submit)\b/i.test(e.label)
     )
@@ -1373,11 +1375,11 @@ export async function mockDecideUniversalTaskStep(params: {
     }
   }
 
-  if (completionMode === 'fill-and-review') {
-    return { action: 'done', reason: 'Review First mode — leaving filled answers ready for student review.' }
+  if (!policy.submitSteps) {
+    return { action: 'done', reason: `${policy.label} mode — leaving filled answers ready for student review.` }
   }
 
-  if (completionMode === 'submit-steps') {
+  if (!policy.finalSubmit) {
     const stepSubmitBtn = safeElements.find((e) =>
       /\b(check\s+answer|save\s*&\s*continue|submit\s+answer)\b/i.test(e.label)
     )

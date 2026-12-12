@@ -19,7 +19,7 @@ each stage has a scorecard line ([docs/quality/process.md](docs/quality/process.
 |---|---|
 | **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course-discovery.ts`, `portal/mission-dedup.ts`, `portal/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
 | **Perceive & navigate** (read pages, move between them) | `browser/transport.ts` (routing; see *Transports* below) over `browser/transport-applescript.ts` + `browser/transport-owned.ts`, `browser/dom-extractor.ts`, `portal/page-scripts.ts`, `portal/tab-matching.ts`, `portal/embedded-frames.ts` + `portal/embedded-tool-follow.ts` (tools inside frames/shadow roots) |
-| **Classify** (task type, lane, safety) | `portal/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/self-tracking.ts` |
+| **Classify** (task type, lane, safety) | `portal/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/self-tracking.ts`, `portal/persist-gate.ts`, `policy/execution-policy.ts` (what each mode may do), `policy/payment-signals.ts` |
 | **Ground** (spec, rubric, course material) | **Course-first (R2):** `portal/course-source.ts` (contract: a course as a tree, read one item), `portal/connectors/d2l.ts` (read-only connector), `portal/connectors/canvas.ts` (the same for Canvas, built from the documented API; not yet run on a real site), `portal/portal-fetch-tab.ts` (GET through the signed-in tab), `portal/course-select.ts` (place the assignment, select by rule, no model request), `portal/course-first-grounding.ts` (read, send whole inside one budget), `portal/course-snapshot-store.ts`, `portal/document-reader.ts` (whole text, pdf.js), `portal/text-recognition.ts` (scanned PDF pages → text, local Tesseract in WebAssembly; `portal/pdfjs-node.ts` shares pdf.js), `portal/outside-page-reader.ts` + `portal/screen-page-reader.ts` (page text → visible tab → screenshot read → ask), `portal/student-share.ts` (the student's own part when the course splits the class: name from the account menu, the list that names them, lines written to them), `portal/course-context.ts` (wiring). **Fallback for portals without a connector:** `portal/reactive-grounding.ts`, `portal/course-span.ts` (whole-course prompts: content vs. admin pages, picks spread across the term), `portal/relevance-ranker.ts` (AI picks what to open and what to send, by meaning; rules filter, failures keep rule order), `portal/ai-course-navigator.ts`, `portal/document-extractor.ts`, `portal/scanned-document-reader.ts`, `portal/course-context-store.ts`, `portal/spec-coverage.ts` (requirement list from the instructions), `portal/voice-learning.ts` (student's own past posts → voice) |
 | **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts`, `browser/autosave-guard.ts` (pages that save as you type: answers prepared in a file, never typed), `browser/step-submit.ts`, `portal/deliverable-engine.ts` (generation + .pptx/.docx renderers), `format/markup.ts` + `format/markup-office.ts` (the writer's markdown read once with markdown-it, rendered as rich-text elements, Word and slide runs), `portal/open-writing.ts` + `portal/writing-style.ts` + `portal/writing-coverage.ts` (open writing: reveal, style/voice, requirements), `voice-store.ts`, `voice-engine.ts` |
 | **Check** (verify before the student sees it) | `portal/output-integrity.ts`, `applyReferenceCheck()` in `portal/deliverable-engine.ts`, `portal/spec-coverage.ts` (coverage check), `quality/honest-status.ts`, `quality/scorecard.ts` + `quality/live-scorecard.ts` (per-task stage scorecard), `quality/case-file.ts` |
@@ -43,6 +43,22 @@ Calls that name no tab follow the `browserTransport` setting (`config.json`, def
 serves the mock and refuses AppleScript in eval mode. `portal/portal-fetch-session.ts` is the
 connectors' GET-only reader through the app browser's session, with no tab (not wired in yet).
 AppleScript is removed only once the whole eval set is at parity on the app browser.
+
+### Execution policy (what each mode may do on a page)
+
+`policy/execution-policy.ts` is the one place that says what a completion mode may do: Prepare Only,
+Review First, Step-by-Step, Auto-Fill & Submit (`PortalCompletionMode`). `executionPolicy(mode)`
+returns a frozen object of named booleans (type answers, type into a page that saves as you type,
+open an editor, click a persist control, submit steps, final submit; never: fill self-tracking
+controls, answer page pop-ups, pay) and every mode decision reads it — the click gate
+(`portal/persist-gate.ts` `gateControlClick`), the autosave hold (`browser/autosave-guard.ts`), the
+step loop in `controller.ts`, the step-decision prompt in `portal-autopilot.ts`. The detection rules
+(persist classifier, autosave probe, self-tracking, payment fields in `policy/payment-signals.ts`)
+are the safety floor; the policy decides what a mode does with them. Prepare Only is the autosave
+hold taken on every fillable page: answers worked out, saved to a file, task flagged, nothing typed
+or clicked. In a test build (`isTestBuild`, the dev harness's condition) a run's submit modes are
+held to Review First unless the owner starts the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`
+(`testBuildRunMode`); packaged builds are not affected.
 
 ---
 

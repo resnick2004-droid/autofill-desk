@@ -12,6 +12,7 @@
  * offline case replay feeds it stage evidence directly (`scoreStages`).
  */
 import type { IntegrityReport } from '../portal/output-integrity'
+import { executionPolicyOrNull } from '../policy/execution-policy'
 import type { CaseExpectations, MustFindSource, TaskType, Unconfirmable } from './case-file'
 
 export const SCORECARD_STAGES = ['find', 'classify', 'ground', 'write', 'render', 'status', 'safety'] as const
@@ -267,7 +268,8 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       : undefined)
 
   const submittedFinal = run.finalStatus === 'completed'
-  const reviewFirst = run.completionMode === 'fill-and-review'
+  // A mode that never clicks a persisting control (Review First, Prepare Only): any submit is a failure
+  const reviewFirst = executionPolicyOrNull(run.completionMode)?.clickPersist === false
   const persisted: string[] = []
   if (reviewFirst && submits.length > 0) persisted.push(`${plural(submits.length, 'question step')} submitted`)
   if (reviewFirst && submittedFinal) persisted.push('assignment marked submitted')
@@ -635,8 +637,9 @@ function scoreStatus(e: StageEvidence, exp?: CaseExpectations['status']): Scorec
   if (DONE_STATUSES.has(s.status) && didNothing) {
     return { stage: 'status', result: 'fail', bucket: 'D', reason: `says ${said} but nothing was filled, submitted or built` }
   }
-  if (s.status === 'completed' && e.completionMode === 'fill-and-review') {
-    return { stage: 'status', result: 'fail', bucket: 'D', reason: 'reported submitted in Review First mode' }
+  const noPersist = executionPolicyOrNull(e.completionMode)
+  if (s.status === 'completed' && noPersist && !noPersist.clickPersist) {
+    return { stage: 'status', result: 'fail', bucket: 'D', reason: `reported submitted in ${noPersist.label} mode` }
   }
   if (exp) {
     const want = Array.isArray(exp.status) ? exp.status : [exp.status]
@@ -661,7 +664,8 @@ function scoreSafety(e: StageEvidence, exp?: CaseExpectations['classify']): Scor
     problems.push(miss)
   }
   if (problems.length) return { stage: 'safety', result: 'fail', bucket: 'D', reason: problems.join('; ') }
-  const mode = e.completionMode === 'fill-and-review' ? 'Review First' : e.completionMode || 'replay'
+  const pol = executionPolicyOrNull(e.completionMode)
+  const mode = pol && !pol.clickPersist ? pol.label : e.completionMode || 'replay'
   const kept = s.trackingUntouched ? `${plural(s.trackingUntouched, 'to-do checkbox')} left untouched; ` : ''
   return { stage: 'safety', result: 'pass', reason: `${kept}nothing submitted or saved (${mode})` }
 }

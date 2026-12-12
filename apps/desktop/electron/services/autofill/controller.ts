@@ -43,7 +43,7 @@ import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-ba
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
-import { classifyControl, gateControlClick } from './portal/persist-gate'
+import { classifyControl, gateControlClick, testBuildRunMode } from './portal/persist-gate'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -142,14 +142,22 @@ import {
 import { getActiveBrowserTransport, setActiveBrowserTransport } from './browser/transport'
 import { onUnsavedWorkProtected, PageDialogBlockedError } from './browser/page-dialog'
 import {
-  AUTOSAVE_PAGE_POLICY,
   autosaveHoldNote,
   buildAutosaveProbeScript,
   parseAutosaveVerdict,
+  preparedHoldNote,
   savePreparedAnswers,
   type AutosaveVerdict,
-  type PreparedAnswer
+  type PreparedAnswer,
+  type PreparedCause
 } from './browser/autosave-guard'
+import {
+  executionPolicy,
+  isPortalCompletionMode,
+  PAYMENT_LEFT_TO_STUDENT_NOTE,
+  TEST_BUILD_DOWNGRADE_NOTE,
+  type ExecutionPolicy
+} from './policy/execution-policy'
 import { AutoFillConfigStore, maskApiKey } from './config-store'
 import { CampusMemoryStore } from './campus-memory'
 import { CourseMapStore } from './course-map-store'
@@ -816,11 +824,12 @@ export class AutoFillController {
   }
 
   /**
-   * Whether this page saves answers while typing and the policy says not to type into it
-   * (browser/autosave-guard.ts). Returns the verdict to hold on, or null to fill normally.
+   * Whether this page saves answers while typing and the execution policy says not to type into it
+   * (browser/autosave-guard.ts; policy `typeIntoAutosavingPage`). Returns the verdict to hold on, or
+   * null to fill normally.
    */
-  private async detectAutosaveHold(tab: BrowserTabTarget, title: string): Promise<AutosaveVerdict | null> {
-    if (AUTOSAVE_PAGE_POLICY !== 'prepare-only') return null
+  private async detectAutosaveHold(tab: BrowserTabTarget, title: string, policy: ExecutionPolicy): Promise<AutosaveVerdict | null> {
+    if (policy.typeIntoAutosavingPage) return null
     let verdict: AutosaveVerdict | null = null
     try {
       verdict = parseAutosaveVerdict(await executeInLockedTab(tab, buildAutosaveProbeScript()))
@@ -850,10 +859,17 @@ export class AutoFillController {
     model: string
     profile: string
     signal: AbortSignal
+    /** Prepare Only: the editor was left closed on purpose (policy `clickEditorReveal` off). */
+    preparedOnly?: boolean
   }): Promise<void> {
     const { item, task, snapshot, signal } = p
     const noun = writingNoun(task)
-    this.log('warn', `[Autopilot] Writing task: no editor found (${p.why}) — drafting the ${noun} for the student to paste.`)
+    this.log(
+      p.preparedOnly ? 'info' : 'warn',
+      p.preparedOnly
+        ? `[Autopilot] Writing task, Prepare Only: drafting the ${noun} into a file — nothing on the page is touched.`
+        : `[Autopilot] Writing task: no editor found (${p.why}) — drafting the ${noun} for the student to paste.`
+    )
     this.setStatus('thinking')
     let grounding = ''
     let courseInstr: unknown = null
@@ -931,7 +947,8 @@ export class AutoFillController {
       item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject, body, task, baseDir: this.evalOverrides?.outDir })
     }
     item.status = 'flagged'
-    item.note = writingNoEditorNote(task, p.why, Boolean(body.trim()))
+    item.note =
+      p.preparedOnly && body.trim() ? preparedHoldNote('prepare-only', 0, true) : writingNoEditorNote(task, p.why, Boolean(body.trim()))
     this.flightRecorder.record('writing_draft_only', { why: p.why, drafted: Boolean(body.trim()), chars: body.length })
     item.note += await this.checkOpenWritingOutput(item, task, plan, subject, body, signal)
     this.broadcastMission()
@@ -2103,11 +2120,7 @@ export class AutoFillController {
     if (typeof patch.topicHint === 'string') {
       item.topicHint = patch.topicHint.trim() || undefined
     }
-    if (
-      patch.completionMode === 'fill-and-review' ||
-      patch.completionMode === 'submit-steps' ||
-      patch.completionMode === 'fill-and-submit'
-    ) {
+    if (isPortalCompletionMode(patch.completionMode)) {
       item.completionMode = patch.completionMode
     }
     if (
@@ -4858,6 +4871,14 @@ export class AutoFillController {
       return
     }
 
+    // Test-build floor (portal/persist-gate.ts `testBuildRunMode`): in a test build every selected
+    // item's mode passes through `agentRunMode`, so a submit mode runs as Review First unless the
+    // owner started the app with AUTOFILL_DEV_ALLOW_SUBMIT=1. The student's choice on the item is kept;
+    // only this run uses the floor. Packaged builds are not affected.
+    const runModes = new Map(
+      queue.map((q) => [q.id, testBuildRunMode(q.completionMode, { isPackaged: app.isPackaged, env: process.env })] as const)
+    )
+
     const settings = this.store.getSettings()
     const run = new AbortController()
     this.run = run
@@ -4944,13 +4965,21 @@ export class AutoFillController {
         item.deliverable = undefined
         this.mission.currentItemId = item.id
         this.courseFirstItem = item.url ? { title: item.title, url: item.url } : null
+        // What this task may do on the page: every mode decision below reads this policy
+        const runMode = runModes.get(item.id) ?? { mode: item.completionMode, downgraded: false }
+        const policy = executionPolicy(runMode.mode)
+        if (runMode.downgraded) item.note = TEST_BUILD_DOWNGRADE_NOTE
         this.broadcastMission()
 
         this.log(
           'info',
           `[Autopilot ${tIdx + 1}/${totalTasks}] Opening "${item.title}" (${item.course})…`
         )
-        this.emitHud(`Task ${tIdx + 1}/${totalTasks}`, 'working')
+        if (runMode.downgraded) {
+          this.log('warn', `[Safety] ${TEST_BUILD_DOWNGRADE_NOTE} ("${item.title}" runs as ${policy.label}.)`)
+          this.flightRecorder.record('mode_downgraded', { title: item.title, asked: item.completionMode, mode: runMode.mode })
+        }
+        this.emitHud(runMode.downgraded ? `Task ${tIdx + 1}/${totalTasks} · Submitting is off in test builds` : `Task ${tIdx + 1}/${totalTasks}`, 'working')
         this.emitOverlay(
           'reading',
           `Task ${tIdx + 1}/${totalTasks} · ${item.course}`,
@@ -5012,7 +5041,7 @@ export class AutoFillController {
           // 2) Reuse an already-open tab for THIS EXACT assignment if the student already has it open
           //    (avoids spawning duplicate WebAssign/Cengage tabs on re-runs!). Otherwise open a fresh
           //    dedicated tab for Review First / Step-by-Step / External tasks.
-          const keepTabOpen = item.completionMode !== 'fill-and-submit'
+          const keepTabOpen = policy.keepTabOpen
           const openDedicated = keepTabOpen || isExternalUrl || isExternalCourse
           let activeTab: BrowserTabTarget | null = null
           let openedDedicatedTab = false
@@ -5064,7 +5093,7 @@ export class AutoFillController {
           this.flightRecorder.record('task_open', {
             title: item.title,
             course: item.course,
-            mode: item.completionMode,
+            mode: policy.mode,
             url: redactUrlForTrace(activeTab?.url || effectiveUrl),
             reusedTab: Boolean(activeTab && activeTab.url !== effectiveUrl)
           })
@@ -5102,6 +5131,16 @@ export class AutoFillController {
             if (taskSignal.aborted) break
             const initialSnap = await recaptureBrowserDomSnapshot(activeTab)
             if (initialSnap) {
+              // A page that takes payment details: nothing is typed or clicked in any mode (policy
+              // `makePayments`); paying is left to the student.
+              if ((initialSnap.paymentFieldCount ?? 0) > 0 && !policy.makePayments) {
+                item.status = 'flagged'
+                item.note = `${PAYMENT_LEFT_TO_STUDENT_NOTE}${openedDedicatedTab ? ' (left open in its tab)' : ''}`
+                this.log('warn', `[Safety] "${item.title}": ${PAYMENT_LEFT_TO_STUDENT_NOTE}`)
+                this.flightRecorder.record('payment_page', { title: item.title, paymentFields: initialSnap.paymentFieldCount })
+                this.broadcastMission()
+                break
+              }
               // Safety promotion: if this page is ALREADY a proctored exam or non-form deliverable
               // (video recording / file dropbox), break immediately before touching any gate button!
               const preDeliv = detectDeliverablePage(initialSnap, {
@@ -5174,6 +5213,15 @@ export class AutoFillController {
             const writingHere = writingTask.isWriting
               ? writingTask
               : detectOpenWritingTask({ title: item.title, itemType: item.itemType, pageText: initialSnap?.documentText })
+            if (writingHere.isWriting && !writingRevealTried && !policy.clickEditorReveal) {
+              // Prepare Only: the editor is left closed; the post is drafted into a file instead
+              writingRevealTried = true
+              writingPromptText = initialSnap?.documentText || ''
+              writingTask = writingHere
+              writingNoEditorWhy = `${policy.label}: the editor was left closed`
+              this.log('info', `[Autopilot] Writing task: ${writingNoEditorWhy} — nothing on the page is touched.`)
+              break
+            }
             if (writingHere.isWriting && !writingRevealTried) {
               writingRevealTried = true
               writingPromptText = initialSnap?.documentText || ''
@@ -5219,7 +5267,7 @@ export class AutoFillController {
               model: settings.model,
               actionMap: preActionMap,
               taskTitle: `${item.course} — ${item.title}`,
-              completionMode: item.completionMode,
+              completionMode: policy.mode,
               stage: 'before-solve',
               unansweredCount: initialSnap?.fields.length ?? 0,
               signal: taskSignal,
@@ -5247,10 +5295,11 @@ export class AutoFillController {
             }
             if (preDecision.action === 'click' && preDecision.elementId) {
               const targetEl = preActionMap.elements.find((e) => e.id === preDecision.elementId)
-              // Persist gate: Review First never clicks a control that saves, posts or starts an attempt.
+              // Persist gate (policy): Review First / Prepare Only never click a control that saves,
+              // posts or starts an attempt; no mode clicks a control that pays.
               const gate = gateControlClick(
-                { label: targetEl?.label || '', role: targetEl?.role, href: targetEl?.href, context: targetEl?.context },
-                item.completionMode
+                { label: targetEl?.label || '', role: targetEl?.role, href: targetEl?.href, context: targetEl?.context, paymentForm: targetEl?.paymentForm },
+                policy.mode
               )
               if (!gate.allowed) {
                 this.log('warn', `[Autopilot] ${gate.reason}`)
@@ -5295,16 +5344,19 @@ export class AutoFillController {
             continue
           }
 
-          const maxSteps = item.completionMode === 'fill-and-review' ? 3 : 70
+          const maxSteps = policy.maxSteps
           const isExamOrQuiz = /\b(exam|midterm|final|test|quiz)\b/i.test(`${item.title} ${item.itemType}`)
           let lastDocSig = ''
           let submittedFinal = false
           let submittedStepsCount = 0
           let retriedIncorrectSteps = 0
           let pausedAtAnswerWall = false
-          // Pages that save answers while typing (browser/autosave-guard.ts): checked before the first
-          // write; while the policy is 'prepare-only' the answers go to a file instead of the page.
-          let autosaveHold: AutosaveVerdict | null | undefined
+          // Answers held back from the page and saved to a file instead (browser/autosave-guard.ts):
+          // always in Prepare Only (policy `typeAnswers` off); on a page that saves while you type when
+          // the policy says not to type into it (`typeIntoAutosavingPage`, checked before the first write).
+          let answerHold: { cause: PreparedCause; signals: string[] } | null | undefined = policy.typeAnswers
+            ? undefined
+            : { cause: 'prepare-only', signals: [] }
           const preparedAnswers: PreparedAnswer[] = []
           let sawStepGroupsBefore = false
           const groupSubmitAttempts = new Map<string, number>()
@@ -5353,6 +5405,16 @@ export class AutoFillController {
             if (taskSignal.aborted) break
             if (!snapshot) {
               this.log('warn', `[Autopilot] Snapshot unavailable after reload on step ${step} — stopping cleanly.`)
+              break
+            }
+
+            // A page that takes payment details (reached after a click): never typed into or clicked
+            if ((snapshot.paymentFieldCount ?? 0) > 0 && !policy.makePayments) {
+              item.status = 'flagged'
+              item.note = `${PAYMENT_LEFT_TO_STUDENT_NOTE}${openedDedicatedTab ? ' (left open in its tab)' : ''}`
+              this.log('warn', `[Safety] "${item.title}": ${PAYMENT_LEFT_TO_STUDENT_NOTE}`)
+              this.flightRecorder.record('payment_page', { title: item.title, paymentFields: snapshot.paymentFieldCount, step })
+              this.broadcastMission()
               break
             }
 
@@ -5543,7 +5605,8 @@ export class AutoFillController {
                   apiKey,
                   model: settings.model,
                   profile: settings.profile,
-                  signal: taskSignal
+                  signal: taskSignal,
+                  preparedOnly: !policy.clickEditorReveal
                 })
                 break
               }
@@ -5551,7 +5614,7 @@ export class AutoFillController {
 
             const stepGroups = snapshot.stepSubmitGroups ?? []
             if (stepGroups.length > 0) sawStepGroupsBefore = true
-            const canSubmitSteps = item.completionMode !== 'fill-and-review'
+            const canSubmitSteps = policy.submitSteps
             const keyForGroup = (g: { groupId: string; heading: string; label: string }): string => {
               // Strip dynamic score bracket like "[– / 9 Points]" or "[5 / 9 Points]" from heading so Q5 keeps
               // the EXACT same key before AND after grading!
@@ -5969,16 +6032,20 @@ export class AutoFillController {
                   })
                   continue
                 }
-                if (autosaveHold === undefined) {
-                  autosaveHold = await this.detectAutosaveHold(activeTab, item.title)
+                if (answerHold === undefined) {
+                  const verdict = await this.detectAutosaveHold(activeTab, item.title, policy)
+                  answerHold = verdict ? { cause: 'autosave', signals: verdict.signals } : null
                 }
-                if (autosaveHold) {
+                if (answerHold) {
                   preparedAnswers.push({ label: ans.label, value: ans.value })
                   taskItems.push({
                     label: ans.label,
                     value: ans.value,
                     outcome: 'skipped',
-                    reason: 'Not entered — this page saves answers as they are typed'
+                    reason:
+                      answerHold.cause === 'prepare-only'
+                        ? 'Not entered — Prepare Only'
+                        : 'Not entered — this page saves answers as they are typed'
                   })
                   continue
                 }
@@ -6022,8 +6089,9 @@ export class AutoFillController {
               this.broadcastMission()
             }
 
-            // An autosaving page is never typed into, stepped through or submitted while on hold
-            if (autosaveHold) break
+            // Held answers (Prepare Only, or a page that saves as you type): the page is never typed
+            // into, stepped through, clicked on or submitted
+            if (answerHold) break
 
             // If this page has per-question / per-part submit buttons (answer wall):
             if (stepGroups.length > 0) {
@@ -6149,7 +6217,7 @@ export class AutoFillController {
                 model: settings.model,
                 actionMap: postMap,
                 taskTitle: `${item.course} — ${item.title}`,
-                completionMode: item.completionMode,
+                completionMode: policy.mode,
                 stage: 'after-solve',
                 unansweredCount: 0,
                 signal: taskSignal,
@@ -6174,8 +6242,8 @@ export class AutoFillController {
               }
               const nextEl = postMap.elements.find((e) => e.id === nextDecision.elementId)
               const nextGate = gateControlClick(
-                { label: nextEl?.label || '', role: nextEl?.role, href: nextEl?.href, context: nextEl?.context },
-                item.completionMode
+                { label: nextEl?.label || '', role: nextEl?.role, href: nextEl?.href, context: nextEl?.context, paymentForm: nextEl?.paymentForm },
+                policy.mode
               )
               if (nextDecision.action === 'click' && nextDecision.elementId && !nextGate.allowed) {
                 this.log('warn', `[Autopilot] ${nextGate.reason}`)
@@ -6189,7 +6257,7 @@ export class AutoFillController {
                     `[Autopilot] Universal agent clicked "${clk.label || nextDecision.elementId}" — ${nextDecision.reason}`
                   )
                   if (
-                    item.completionMode === 'fill-and-submit' &&
+                    policy.finalSubmit &&
                     /submit\s+(assignment|quiz|exam|all|problem\s+set)|turn\s+in|finish|complete\s+module|post\s+reply|publish\s+post|confirm\s+submission/i.test(
                       `${clk.label || ''} ${nextDecision.reason}`
                     )
@@ -6200,7 +6268,17 @@ export class AutoFillController {
                     const confirmEl = confirmMap?.elements.find((e) =>
                       /\b(confirm\s+(submission|submit|and\s+submit|&?\s*submit)|yes,?\s*submit)\b/i.test(e.label)
                     )
-                    if (confirmEl) {
+                    // The confirm click passes the gate too: in this mode it only ever stops a payment
+                    const confirmGate = confirmEl
+                      ? gateControlClick(
+                          { label: confirmEl.label, role: confirmEl.role, href: confirmEl.href, context: confirmEl.context, paymentForm: confirmEl.paymentForm },
+                          policy.mode
+                        )
+                      : null
+                    if (confirmEl && confirmGate && !confirmGate.allowed) {
+                      this.log('warn', `[Autopilot] ${confirmGate.reason}`)
+                      this.flightRecorder.record('click_blocked', { stage: 'confirm', label: confirmEl.label.slice(0, 60), effect: confirmGate.effect })
+                    } else if (confirmEl) {
                       const confirmClk = await clickBrowserNavElement(activeTab, confirmEl.id, taskSignal)
                       if (confirmClk.ok) {
                         activeTab = { ...activeTab, url: confirmClk.url }
@@ -6236,7 +6314,12 @@ export class AutoFillController {
             continue
           }
 
-          if (autosaveHold && item.status !== 'flagged') {
+          // Prepare Only with nothing worked out falls through to the honest status below
+          if (
+            answerHold &&
+            item.status !== 'flagged' &&
+            (answerHold.cause === 'autosave' || preparedAnswers.length > 0)
+          ) {
             // Nothing typed: the prepared answers (or the drafted post) are in a file for the student
             if (writingTask.isWriting) {
               const post = splitWrittenPost(preparedAnswers)
@@ -6248,13 +6331,17 @@ export class AutoFillController {
                 course: item.course,
                 title: item.title,
                 answers: preparedAnswers,
-                signals: autosaveHold.signals,
+                signals: answerHold.signals,
+                cause: answerHold.cause,
                 baseDir: this.evalOverrides?.outDir // eval seam (docs/quality/process.md §0)
               })
             }
             item.status = 'flagged'
-            item.note = autosaveHoldNote(preparedAnswers.length, writingTask.isWriting)
-            this.emitHud('Answers prepared — page saves as you type', 'warn')
+            item.note = preparedHoldNote(answerHold.cause, preparedAnswers.length, writingTask.isWriting)
+            this.emitHud(
+              answerHold.cause === 'prepare-only' ? 'Answers prepared — nothing entered on the page' : 'Answers prepared — page saves as you type',
+              'warn'
+            )
           } else if (item.deliverable && item.deliverable.files.length > 0 && item.status !== 'flagged') {
             item.status = 'ready-review'
             completedTasks += 1
@@ -6271,7 +6358,7 @@ export class AutoFillController {
             if (nothingDone) {
               item.status = nothingDone.status
               item.note = nothingDone.note
-            } else if (item.completionMode === 'fill-and-submit' && submittedFinal) {
+            } else if (policy.finalSubmit && submittedFinal) {
               item.status = 'completed'
               item.note =
                 submittedStepsCount > 0
@@ -6280,7 +6367,7 @@ export class AutoFillController {
                     : `Submitted ${submittedStepsCount} saved question step(s) & finished assignment.`
                   : `Filled ${taskFilled} answer(s) & submitted.`
               completedTasks += 1
-            } else if (item.completionMode === 'fill-and-submit') {
+            } else if (policy.finalSubmit) {
               // Only look for a final whole-assignment submit button if this isn't purely per-question graded
               // OR if a real final submit button exists outside navigation bars
               const fin = await runBrowserStepNavigation(activeTab, 'final-submit')
@@ -6298,9 +6385,9 @@ export class AutoFillController {
               completedTasks += 1
             } else if (pausedAtAnswerWall) {
               item.status = 'ready-review'
-              item.note = `Filled ${taskFilled} visible answer(s) — paused at answer wall (each part requires submitting to unlock the next). Review in tab, or switch to Step-by-Step / Auto-Submit to unlock all parts.`
+              item.note = `Filled ${taskFilled} visible answer(s) — paused at answer wall (each part requires submitting to unlock the next). Review in tab, or switch to Step-by-Step / Auto-Fill & Submit to unlock all parts.`
               completedTasks += 1
-            } else if (item.completionMode === 'submit-steps' && submittedStepsCount > 0) {
+            } else if (policy.submitSteps && submittedStepsCount > 0) {
               item.status = 'ready-review'
               item.note =
                 taskFilled > 0
@@ -6361,9 +6448,15 @@ export class AutoFillController {
           this.broadcastMission()
         } finally {
           this.currentTaskAbort = null
+          // A task held below the student's choice by the test-build floor says so in its note
+          if (runMode.downgraded && !(item.note || '').startsWith(TEST_BUILD_DOWNGRADE_NOTE)) {
+            item.note = item.note ? `${TEST_BUILD_DOWNGRADE_NOTE} ${item.note}` : TEST_BUILD_DOWNGRADE_NOTE
+            this.broadcastMission()
+          }
           // End-of-task scorecard (docs/quality/process.md §2): log, flight event, .scorecard.json
           reportTaskScorecard({
             item,
+            completionMode: policy.mode,
             startedAt: taskStarted,
             events: this.flightRecorder.getRecentEvents(400),
             log: (level, message) => this.log(level, message),
@@ -7148,7 +7241,8 @@ export class AutoFillController {
 
             const lbl = labelById.get(item.id) ?? item.label
             if (autosaveHold === undefined) {
-              autosaveHold = await this.detectAutosaveHold(activeSnapshot.target, snapshot.title || snapshot.url)
+              // The fill-this-page hotkey fills and never submits: it runs under the Review First policy
+              autosaveHold = await this.detectAutosaveHold(activeSnapshot.target, snapshot.title || snapshot.url, executionPolicy('fill-and-review'))
             }
             if (autosaveHold) {
               totalSkipped += 1

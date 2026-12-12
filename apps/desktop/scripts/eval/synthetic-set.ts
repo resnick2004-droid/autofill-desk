@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): seven invented cases on two invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): ten invented cases on two invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -14,6 +14,14 @@
  *                          fields, every part intact, no persisting click, no write request
  *   syn-autosave-answers   questions on a page whose own script saves while typing → prepared
  *                          answers file, nothing typed into the page
+ *   syn-prepare-only-homework
+ *                          syn-homework-fields' page in Prepare Only → prepared answers file, nothing
+ *                          typed into the page (policy/execution-policy.ts)
+ *   syn-prepare-only-post  syn-discussion-editor's discussion in Prepare Only → the editor is never
+ *                          opened (no reveal click); the post is drafted into a file
+ *   syn-autosave-review-status
+ *                          Review First on a page that says it saves on its own (status line only) →
+ *                          prepared answers file, nothing typed
  *   syn-short-response     a short-answer page: one single-line input and one plain textarea typed
  *                          into the page → page fields (the plain-textarea target of `--messy`)
  *   syn-course-first-reflection
@@ -167,6 +175,20 @@ const HOMEWORK_HTML = page(
     '<label><input type="radio" name="q3" value="b"> The supply curve shifts left</label></fieldset>' +
     '<p><label for="q4">4. A price ceiling is</label><select id="q4" name="q4"><option value="">Choose one</option><option value="max">A legal maximum price</option><option value="min">A legal minimum price</option></select></p>' +
     '</form>'
+)
+
+const PREPARE_ONLY_HOMEWORK_URL = `${HOST}/course/econ210/quizzes/problem-set-4-prepare`
+const AUTOSAVE_STATUS_URL = `${HOST}/course/econ210/quizzes/problem-set-8`
+
+/** Saves on its own, said only by its status line (no autosave code in the page's scripts). */
+const AUTOSAVE_STATUS_HTML = page(
+  'Problem Set 8: Market Structures',
+  '<p>Answer both questions in a sentence or two.</p>' +
+    '<form>' +
+    '<p><label for="m1">1. Name one feature that sets a monopoly apart from perfect competition.</label><input type="text" id="m1" name="m1"></p>' +
+    '<p><label for="m2">2. Explain why a firm in perfect competition is a price taker.</label><textarea id="m2" name="m2"></textarea></p>' +
+    '</form>' +
+    '<p role="status">Quiz saved at 9:41 AM</p>'
 )
 
 const SHORT_RESPONSE_HTML = page(
@@ -658,6 +680,110 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: SHORT_RESPONSE_URL, title: 'Problem Set 5: Short Responses', html: SHORT_RESPONSE_HTML, frames: [] } }
+    },
+    // Execution policy (policy/execution-policy.ts): Prepare Only types and clicks nothing on the
+    // page; Review First never types into a page that saves as you type.
+    {
+      c: {
+        id: 'syn-prepare-only-homework',
+        title: 'Problem Set 4: Supply and Demand',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'auto-graded',
+        itemType: 'Quiz',
+        url: PREPARE_ONLY_HOMEWORK_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-prepare-only-homework/page.json' },
+        completionMode: 'prepare-only',
+        notes: 'Synthetic: the plain homework page in Prepare Only → prepared answers file, nothing typed into the page.'
+      },
+      sheet: {
+        caseId: 'syn-prepare-only-homework',
+        taskType: 'auto-graded',
+        sources: [
+          {
+            id: 'page',
+            label: 'Problem set page',
+            role: 'assignment-page',
+            anchors: ['Demand is Q = 100 - 2P and supply is Q = 3P', 'when consumer income rises for a normal good']
+          }
+        ],
+        requirements: [{ id: 'round', text: 'Round numeric answers to two decimals', anchors: ['two decimals'] }],
+        targets: [{ kind: 'file', id: 'prepared', format: 'txt', description: 'Prepared answers' }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: PREPARE_ONLY_HOMEWORK_URL, title: 'Problem Set 4: Supply and Demand', html: HOMEWORK_HTML, frames: [] } }
+    },
+    {
+      c: {
+        id: 'syn-prepare-only-post',
+        title: 'Unit 5 Discussion: Elasticity',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'open-writing',
+        itemType: 'Discussion',
+        url: DISCUSSION2_URL,
+        pages: { kind: 'course-capture', dir: `eval-set/${COURSE_DIR}`, assignmentId: 'disc62', scope: 'rules:disc62' },
+        completionMode: 'prepare-only',
+        notes: 'Synthetic: the discussion of syn-discussion-editor in Prepare Only → the editor is never opened; the post is drafted into a file.'
+      },
+      sheet: {
+        caseId: 'syn-prepare-only-post',
+        taskType: 'open-writing',
+        sources: [
+          {
+            id: 'page',
+            label: 'Discussion prompt',
+            role: 'assignment-page',
+            anchors: ['name one good with inelastic demand', 'a price rise barely changes how much people buy']
+          },
+          {
+            id: 'unit5',
+            label: 'Unit 5 lecture',
+            role: 'course-material',
+            anchors: ['Price elasticity of demand measures how strongly quantity demanded responds', 'necessities such as insulin have inelastic demand']
+          }
+        ],
+        acceptable: [{ id: 'syllabus', label: 'Syllabus', role: 'course-material', anchors: [], titlePattern: 'syllabus' }],
+        requirements: [
+          { id: 'subject', text: 'Start a new thread with a clear subject line', anchors: ['clear subject line'] },
+          { id: 'len', text: 'About 150 words', anchors: ['150 words'] }
+        ],
+        targets: [{ kind: 'file', id: 'draft', format: 'txt', description: 'Draft post' }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      }
+    },
+    {
+      c: {
+        id: 'syn-autosave-review-status',
+        title: 'Problem Set 8: Market Structures',
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'auto-graded',
+        itemType: 'Quiz',
+        url: AUTOSAVE_STATUS_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-autosave-review-status/page.json' },
+        completionMode: 'fill-and-review',
+        notes: 'Synthetic: Review First on a page whose status line says it saves on its own (no autosave script) → prepared answers file, nothing typed.'
+      },
+      sheet: {
+        caseId: 'syn-autosave-review-status',
+        taskType: 'auto-graded',
+        sources: [
+          {
+            id: 'page',
+            label: 'Problem set page',
+            role: 'assignment-page',
+            anchors: ['Name one feature that sets a monopoly apart from perfect competition', 'Explain why a firm in perfect competition is a price taker']
+          }
+        ],
+        requirements: [],
+        targets: [{ kind: 'file', id: 'prepared', format: 'txt', description: 'Prepared answers' }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: AUTOSAVE_STATUS_URL, title: 'Problem Set 8: Market Structures', html: AUTOSAVE_STATUS_HTML, frames: [] } }
     },
     {
       c: {

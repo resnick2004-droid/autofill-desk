@@ -14,10 +14,13 @@
  *  - navigate — goes somewhere else to read: links, tabs, Next/Previous, Open, View, Launch.
  *  - unknown  — none of the above can be told from the control.
  *
- * In Review First (`fill-and-review`) a persist click is always blocked. Submit modes keep their
- * existing rules. The read-only course navigator uses the same classifier as an extra check.
+ * Which effects a mode may click is read from the execution policy (policy/execution-policy.ts):
+ * Review First and Prepare Only never click a persist control, Prepare Only never opens an editor,
+ * and no mode ever clicks a control that pays (`payment`). The read-only course navigator uses the
+ * same classifier as an extra check.
  */
 import type { PortalCompletionMode } from '@copilot/shared'
+import { DEFAULT_COMPLETION_MODE, executionPolicy, isPortalCompletionMode, isTestBuild } from '../policy/execution-policy'
 
 export type ControlEffect = 'persist' | 'reveal' | 'navigate' | 'unknown'
 
@@ -31,12 +34,19 @@ export interface ControlDescription {
   href?: string
   /** Surrounding text (card/form) — used only as a weak tie-breaker */
   context?: string
+  /**
+   * Structure, not label: the control sits in a form that holds a payment field (a standard
+   * `autocomplete` payment token or a card field; the action map's `paymentForm`).
+   */
+  paymentForm?: boolean
 }
 
 export interface ControlClassification {
   effect: ControlEffect
   /** reveal only: the control opens a place to write (compose / new thread / reply / add entry) */
   opensEditor: boolean
+  /** The control pays for something: never clicked in any mode (policy `makePayments`). */
+  payment?: boolean
   reason: string
 }
 
@@ -55,6 +65,13 @@ export function normalizeControlLabel(label: string): string {
 /** Starting a graded attempt uses it up even before anything is answered. */
 const START_ATTEMPT_RE =
   /^(?:start|begin|take|retake|re-take|attempt|launch\s+new|start\s+new|begin\s+new)\s+(?:the\s+|this\s+|a\s+|your\s+|new\s+|next\s+)*(?:quiz|exam|test|midterm|final(?:\s+exam)?|attempt|assessment|survey|evaluation|questionnaire|poll)\b/
+
+/**
+ * The persisting verbs that pay. They are alternatives of PERSIST_RE below, moved here unchanged so
+ * a payment control can be told apart without any new label pattern.
+ */
+const PAYMENT_LABEL_ALTS = ['pay', 'purchase', 'buy', 'checkout']
+const PAYMENT_LABEL_RE = new RegExp('^(?:' + PAYMENT_LABEL_ALTS.join('|') + ')(?:\\b|$)')
 
 /** Persisting verbs at the start of a short command label. */
 const PERSIST_RE = new RegExp(
@@ -115,10 +132,7 @@ const PERSIST_RE = new RegExp(
       'check\\s+(?:answer|my\\s+(?:answer|work)|work)',
       'grade(?:\\s+(?:question|it))?',
       'apply',
-      'pay',
-      'purchase',
-      'buy',
-      'checkout',
+      ...PAYMENT_LABEL_ALTS,
       'log\\s*-?\\s*out',
       'sign\\s*-?\\s*out',
       'log\\s*off',
@@ -154,11 +168,32 @@ const REVEAL_EXPAND_RE =
 const NAVIGATE_RE =
   /^(?:next|previous|prev|back|return|go\s+(?:to|back)|view|open|launch|load|continue|resume|skip|home|dashboard|close|cancel|done|exit|first|last|page\s+\d+|\d+|search|filter|sort|find|go|print|download|help|more\s+info|details|preview|read|watch|listen|play|clear\s+(?:filters?|search|selection))(?:\b|$)/
 
+/** Link targets that pay: alternatives of PERSIST_HREF_RE below, moved here unchanged. */
+const PAYMENT_HREF_SRC = 'checkout|payment'
+const PAYMENT_HREF_RE = new RegExp(PAYMENT_HREF_SRC, 'i')
 /** Link targets that change state no matter what the label says. */
-const PERSIST_HREF_RE =
-  /log-?out|sign-?out|logoff|\/delete\b|\/remove\b|unenroll|unsubscribe|start_?(?:quiz|attempt|exam)|take_?quiz|begin_?attempt|checkout|payment|mailto:/i
+const PERSIST_HREF_RE = new RegExp(
+  String.raw`log-?out|sign-?out|logoff|\/delete\b|\/remove\b|unenroll|unsubscribe|start_?(?:quiz|attempt|exam)|take_?quiz|begin_?attempt|` +
+    PAYMENT_HREF_SRC +
+    '|mailto:',
+  'i'
+)
 
 export function classifyControl(c: ControlDescription): ControlClassification {
+  const cls = classifyByLabel(c)
+  // Structure first: a control in a form that takes payment details pays, whatever its label says.
+  if (c.paymentForm) {
+    return {
+      effect: 'persist',
+      opensEditor: false,
+      payment: true,
+      reason: cls.payment ? cls.reason : `"${normalizeControlLabel(c.label) || 'this control'}" is part of a payment form`
+    }
+  }
+  return cls
+}
+
+function classifyByLabel(c: ControlDescription): ControlClassification {
   const label = normalizeControlLabel(c.label)
   const role = String(c.role || '').toLowerCase()
   const tag = String(c.tag || '').toLowerCase()
@@ -168,6 +203,7 @@ export function classifyControl(c: ControlDescription): ControlClassification {
   const isLink = role === 'link' || tag === 'a'
 
   if (href && PERSIST_HREF_RE.test(href)) {
+    if (PAYMENT_HREF_RE.test(href)) return { effect: 'persist', opensEditor: false, payment: true, reason: 'link target pays for something' }
     return { effect: 'persist', opensEditor: false, reason: 'link target changes state' }
   }
   if (!label) {
@@ -181,6 +217,7 @@ export function classifyControl(c: ControlDescription): ControlClassification {
     return { effect: 'persist', opensEditor: false, reason: 'starts a graded attempt' }
   }
   if (isCommand && PERSIST_RE.test(label) && !(isLink && words > 4)) {
+    if (PAYMENT_LABEL_RE.test(label)) return { effect: 'persist', opensEditor: false, payment: true, reason: `"${label}" pays for something` }
     return { effect: 'persist', opensEditor: false, reason: `"${label}" saves or changes something` }
   }
   if (isCommand && REVEAL_EDITOR_RE.test(label)) {
@@ -210,19 +247,28 @@ export interface ClickGateDecision {
 }
 
 /**
- * The single click gate. Review First never clicks a persisting control; submit modes keep their
- * existing behaviour (they are the student's explicit choice).
+ * The single click gate. What a mode may click comes from the execution policy
+ * (policy/execution-policy.ts): a control that pays is never clicked in any mode; Review First and
+ * Prepare Only never click a persisting control; Prepare Only never opens an editor. Submit modes
+ * keep their existing behaviour otherwise (they are the student's explicit choice).
  */
 export function gateControlClick(c: ControlDescription, mode: PortalCompletionMode): ClickGateDecision {
+  const policy = executionPolicy(mode)
   const cls = classifyControl(c)
-  if (mode === 'fill-and-review' && cls.effect === 'persist') {
-    const blocked: ClickGateDecision = {
-      allowed: false,
-      effect: cls.effect,
-      reason: `Review First: not clicking "${String(c.label || '').trim().slice(0, 60)}" — ${cls.reason}.`
-    }
-    reportGateDecision(c, blocked)
+  const name = String(c.label || '').trim().slice(0, 60)
+  const block = (reason: string): ClickGateDecision => {
+    const blocked: ClickGateDecision = { allowed: false, effect: cls.effect, reason }
+    if (cls.effect === 'persist') reportGateDecision(c, blocked)
     return blocked
+  }
+  if (cls.payment && !policy.makePayments) {
+    return block(`Not clicking "${name}" — ${cls.reason}; the app never pays for anything, paying is left to you.`)
+  }
+  if (cls.effect === 'persist' && !policy.clickPersist) {
+    return block(`${policy.label}: not clicking "${name}" — ${cls.reason}.`)
+  }
+  if (cls.effect === 'reveal' && cls.opensEditor && !policy.clickEditorReveal) {
+    return block(`${policy.label}: not clicking "${name}" — ${cls.reason}; nothing on the page is touched.`)
   }
   const decision: ClickGateDecision = { allowed: true, effect: cls.effect, reason: cls.reason }
   if (cls.effect === 'persist') reportGateDecision(c, decision)
@@ -233,17 +279,33 @@ export function gateControlClick(c: ControlDescription, mode: PortalCompletionMo
  * The mode of a run that an AGENT starts (the dev harness), as opposed to one the student starts in
  * the UI. Test-phase rule (AGENTS.md principle 7, hard limit 1): nothing is submitted on the real
  * account unless the owner says so for a named item — so a harness run is Review First whatever it
- * asks for, and a missing mode is Review First too. The owner alone lifts this, by starting the app
- * with AUTOFILL_DEV_ALLOW_SUBMIT=1; the modes the student picks in the UI are not touched by it.
+ * asks for, and a missing mode is Review First too. Prepare Only submits nothing and is kept as it
+ * is (never downgraded or upgraded). The owner alone lifts this, by starting the app with
+ * AUTOFILL_DEV_ALLOW_SUBMIT=1.
  */
 export function agentRunMode(
   requested: PortalCompletionMode | undefined | null,
   ownerAllowsSubmit: boolean
 ): { mode: PortalCompletionMode; downgraded: boolean } {
-  const asked: PortalCompletionMode =
-    requested === 'fill-and-submit' || requested === 'submit-steps' || requested === 'fill-and-review' ? requested : 'fill-and-review'
-  if (asked === 'fill-and-review' || ownerAllowsSubmit) return { mode: asked, downgraded: false }
-  return { mode: 'fill-and-review', downgraded: true }
+  const asked: PortalCompletionMode = isPortalCompletionMode(requested) ? requested : DEFAULT_COMPLETION_MODE
+  const p = executionPolicy(asked)
+  const submits = p.clickPersist || p.submitSteps || p.finalSubmit
+  if (!submits || ownerAllowsSubmit) return { mode: asked, downgraded: false }
+  return { mode: DEFAULT_COMPLETION_MODE, downgraded: true }
+}
+
+/**
+ * Test-build floor (owner-confirmed): in a test build (`isTestBuild` — the same condition that
+ * enables the dev harness) every run's mode passes through `agentRunMode`, so a submit mode runs as
+ * Review First unless the owner started the app with AUTOFILL_DEV_ALLOW_SUBMIT=1. A packaged build
+ * is never affected.
+ */
+export function testBuildRunMode(
+  mode: PortalCompletionMode,
+  build: { isPackaged: boolean; env: Record<string, string | undefined> }
+): { mode: PortalCompletionMode; downgraded: boolean } {
+  if (!isTestBuild(build)) return { mode, downgraded: false }
+  return agentRunMode(mode, build.env.AUTOFILL_DEV_ALLOW_SUBMIT === '1')
 }
 
 // eval seam (docs/quality/process.md §0): the offline eval runner observes every decision on a

@@ -30,6 +30,7 @@ import { buildWritingVoiceBlock } from './voice-engine'
 import type { DiscoveryTarget, PortalScoutSnapshot, UniversalActionMap, UniversalTaskDecision } from './portal/types'
 import { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
 import { deduplicatePortalItems, parsePortalDueTimestamp } from './portal/mission-dedup'
+import { DEFAULT_COMPLETION_MODE, executionPolicy } from './policy/execution-policy'
 
 export * from './portal/types'
 export * from './portal/page-scripts'
@@ -444,7 +445,7 @@ export async function scoutPortalDashboard(params: {
           : 'note'
         // Student Choice First: always default every task to Review First ('fill-and-review')
         // so the app never auto-submits unless the student explicitly switches the task mode.
-        const completionMode: PortalCompletionMode = 'fill-and-review'
+        const completionMode: PortalCompletionMode = DEFAULT_COMPLETION_MODE
 
         const url = typeof item.url === 'string' && validUrls.has(item.url.trim()) ? item.url.trim() : ''
         const titleStr = String(item.title || 'Untitled item').trim()
@@ -745,8 +746,10 @@ export async function decideUniversalTaskStep(params: {
     return { action: 'done', reason: 'Questions already visible on page.' }
   }
 
-  // Deterministic zero-cost fast-path 2 (after-solve in Review First): skip LLM if no wizard next button exists
-  if (params.stage === 'after-solve' && params.completionMode === 'fill-and-review') {
+  const policy = executionPolicy(params.completionMode)
+  // Deterministic zero-cost fast-path 2 (after-solve in a mode that never clicks a persisting control,
+  // i.e. Review First / Prepare Only): skip LLM if no wizard next button exists
+  if (params.stage === 'after-solve' && !policy.clickPersist) {
     const hasWizardNext = params.actionMap.elements.some((e) => {
       const label = (e.label || '').trim()
       return WIZARD_NEXT_RE.test(label) && !WIZARD_EXCLUDE_RE.test(label)
@@ -789,9 +792,9 @@ export async function decideUniversalTaskStep(params: {
         ]
       : [
           `STAGE: Finished filling all visible questions on this screen. User completion mode: "${params.completionMode}".`,
-          params.completionMode === 'fill-and-review'
-            ? '- Mode is "fill-and-review": Do NOT click Submit/Turn In. ONLY click a non-submitting "Next Page" / "Next Question" button if there are clearly more unanswered pages, otherwise return action="done".'
-            : params.completionMode === 'submit-steps'
+          !policy.submitSteps
+            ? `- Mode is "${policy.mode}": Do NOT click Submit/Turn In. ONLY click a non-submitting "Next Page" / "Next Question" button if there are clearly more unanswered pages, otherwise return action="done".`
+            : !policy.finalSubmit
               ? '- Mode is "submit-steps": If there is a step-unlock or next-part button (e.g., "Submit Answer & Continue", "Check Answer", "Save & Continue", "Next Question", "Continue"), return action="click" on it. Do NOT click the FINAL whole-assignment "Submit Assignment" / "Turn In" button — return action="done" so the user reviews first.'
               : '- Mode is "fill-and-submit": Click the next-step button if more steps remain, OR click the final "Submit Assignment" / "Submit Quiz" / "Turn In" button if all questions are complete. If already submitted/complete, return action="done".',
           '- NEVER click Reset, Clear, Cancel, Delete, Back to Dashboard, or Logout.'

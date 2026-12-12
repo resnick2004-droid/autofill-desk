@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AUTOFILL_DEFAULT_STEALTH_LABEL,
+  PORTAL_COMPLETION_MODES,
   type AutoFillLogEntry,
   type AutoFillOptionsPatch,
   type AutoFillPermissions,
@@ -1256,6 +1257,7 @@ export default function AutoFillApp(): React.JSX.Element {
                         value={item.completionMode}
                         disabled={isMissionRunning}
                         aria-label={`Completion mode for ${item.title}`}
+                        title={PORTAL_COMPLETION_MODES.find((m) => m.value === item.completionMode)?.description}
                         onChange={(e) =>
                           void api
                             .updateMissionItem(item.id, {
@@ -1264,9 +1266,11 @@ export default function AutoFillApp(): React.JSX.Element {
                             .then(setMission)
                         }
                       >
-                        <option value="fill-and-review">Review First</option>
-                        <option value="submit-steps">Step-by-Step</option>
-                        <option value="fill-and-submit">Auto-Submit</option>
+                        {PORTAL_COMPLETION_MODES.map((m) => (
+                          <option key={m.value} value={m.value} title={m.description}>
+                            {m.label}
+                          </option>
+                        ))}
                       </select>
                     )}
                     {lane === 'copilot-prep' && canAutomate && (

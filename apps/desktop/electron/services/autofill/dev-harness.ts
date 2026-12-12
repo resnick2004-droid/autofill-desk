@@ -11,6 +11,7 @@ import { getEvalStatus, startEvalRun, type EvalRunRequest } from './eval/runner'
 import { evalIsolationProblem } from './eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from './mock-browser'
 import { agentRunMode } from './portal/persist-gate'
+import { isTestBuild } from './policy/execution-policy'
 import type { AssignmentOverlayManager } from './overlay-window'
 import type { AutoFillWindowManager } from './window'
 
@@ -48,9 +49,8 @@ function readJsonBody<T>(req: IncomingMessage): Promise<T> {
  * screenshots, drive the embedded mock browser, and inspect Flight Recorder traces.
  */
 export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
-  const allowDevHarness =
-    !app.isPackaged &&
-    (Boolean(process.env.ELECTRON_RENDERER_URL) || process.env.DEV_HARNESS === '1')
+  // The same condition holds every run of this build to the test-build floor (persist-gate.ts)
+  const allowDevHarness = isTestBuild({ isPackaged: app.isPackaged, env: process.env })
   if (!allowDevHarness) return null
 
   const { autofill, autofillWindow, assignmentOverlay, hudWindow, triggerStealthCapture } = deps
