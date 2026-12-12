@@ -8,6 +8,8 @@ import { generateStructuredJson, type LlmJsonRequest } from '../../llm-router'
 import { isMockSolverEnabled } from '../../mock-solver'
 import { withRateLimitPause } from '../../rate-limit'
 import { loadStoredBlueprint, type DeliverableBlueprint } from './deliverable-engine'
+import { checkDeliverableFormat, type FieldCheck, type FormatFileCheck } from './file-format-check'
+import { extractStatedFormat, type StatedFormat } from './stated-format'
 
 /**
  * Spec coverage (roadmap M2, scorecard stage "Write"): does the deliverable address every
@@ -66,6 +68,11 @@ export interface SpecPlan {
   /** `<assignment_requirements>` prompt block for the deliverable writer ('' if none). */
   checklistBlock: string
   fromCache: boolean
+  /**
+   * The typed format the list's format lines state (stated-format.ts), read only when the caller
+   * asks (`readStatedFormat`) and the list has format lines. Absent/null = nothing stated.
+   */
+  statedFormat?: StatedFormat | null
 }
 
 export type CoverageStatus = 'covered' | 'partial' | 'missing'
@@ -77,8 +84,11 @@ export interface CoverageItem {
   status: CoverageStatus
   /** Where in the deliverable it is addressed (e.g. `Slide 4 "Policy options"`). */
   where?: string
-  /** 'rule' = deterministic decision, 'judge' = model judge decision. */
-  decidedBy: 'rule' | 'judge'
+  /**
+   * 'rule' = deterministic decision, 'judge' = model judge decision, 'file' = a stated-format
+   * requirement checked on the built file itself (file-format-check.ts).
+   */
+  decidedBy: 'rule' | 'judge' | 'file'
 }
 
 /** Shape consumed by the scorecard (`specCoverage`). */
@@ -98,6 +108,10 @@ export interface CoverageReport {
   studentSteps: string[]
   judgeUsed: boolean
   summary: CoverageSummary
+  /** Every stated-format field checked on the built files (absent when nothing was stated). */
+  formatChecks?: FieldCheck[]
+  /** Steps a stated format leaves to the student (a file type the app does not build). */
+  fileSteps?: PortalDeliverableSummary['studentSteps']
 }
 
 type EndpointOverride = LlmJsonRequest['endpointOverride']
@@ -393,9 +407,19 @@ export async function prepareSpecPlan(
     /** Directory for the requirement cache (the app's userData folder). */
     cacheDir: string
     minPageChars?: number
+    /**
+     * Also read the typed format the list's format lines state (one more small call, only when the
+     * list has format lines): a file the app builds is laid out and checked by it. Off for posts.
+     */
+    readStatedFormat?: boolean
   }
 ): Promise<SpecPlan | null> {
   const { assignmentTitle, pageText, snippets, groundedTitles, cacheDir, signal, onLog, minPageChars } = params
+  const withFormat = async (plan: SpecPlan): Promise<SpecPlan> => {
+    if (!params.readStatedFormat || plan.requirements.length === 0) return plan
+    const statedFormat = await extractStatedFormat(params, plan.requirements)
+    return statedFormat ? { ...plan, statedFormat } : plan
+  }
   try {
     const selection = selectSpecSources({ assignmentTitle, pageText, snippets, groundedTitles, minPageChars })
     if (!selection) {
@@ -407,12 +431,12 @@ export async function prepareSpecPlan(
     const hit = cache.entries[selection.hash]
     if (hit) {
       onLog?.('info', `[Coverage] Using saved requirement list (${hit.requirements.length} items) from ${sourceTitles.join(' + ')}`)
-      return {
+      return withFormat({
         selection,
         requirements: hit.requirements,
         checklistBlock: buildRequirementsChecklistBlock(hit.requirements, sourceTitles),
         fromCache: true
-      }
+      })
     }
     if (isMockSolverEnabled()) {
       onLog?.('info', '[Coverage] Mock AI mode — requirement extraction skipped')
@@ -444,12 +468,12 @@ export async function prepareSpecPlan(
         `[Coverage] ${requirements.length} requirement(s): ${counts('content')} content, ${counts('format')} format, ${counts('logistics')} student step(s)`
       )
     }
-    return {
+    return withFormat({
       selection,
       requirements,
       checklistBlock: buildRequirementsChecklistBlock(requirements, sourceTitles),
       fromCache: false
-    }
+    })
   } catch (err) {
     if (!signal.aborted) {
       onLog?.('warn', `[Coverage] Requirement extraction failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing without the check`)
@@ -810,10 +834,24 @@ export async function checkSpecCoverage(
     requirements: SpecRequirement[]
     blueprint: DeliverableBlueprint
     specSources?: string[]
+    /**
+     * The built files checked against the stated format (file-format-check.ts): it decides the
+     * format requirements whose typed fields a file shows, and takes a requirement that asks only
+     * for a file type the app does not build out of the items (it becomes a student step).
+     */
+    fileCheck?: FormatFileCheck | null
   }
 ): Promise<CoverageReport> {
   const { requirements, blueprint, signal, onLog } = params
-  const decisions = checkCoverageDeterministic(requirements, blueprint)
+  const fileCheck = params.fileCheck ?? null
+  const stepOnly = new Set(fileCheck?.stepOnly ?? [])
+  const decisions = checkCoverageDeterministic(
+    requirements.filter((r) => !stepOnly.has(r.id)),
+    blueprint
+  ).map((d): RuleDecision & { byFile?: boolean } => {
+    const f = d.req.kind === 'format' ? fileCheck?.byRequirement[d.req.id] : undefined
+    return f ? { req: d.req, status: f.status, where: f.where, counted: true, byFile: true } : d
+  })
   // Items the rules could not confirm as covered go to the judge (a lexical miss may be a synonym)
   const toJudge = decisions.filter((d) => d.status !== 'covered' && !d.counted)
   const judged = new Map<string, { status: CoverageStatus; where?: string }>()
@@ -861,12 +899,13 @@ export async function checkSpecCoverage(
     if (j) return { id: d.req.id, text: d.req.text, kind, status: j.status, where: j.where || d.where, decidedBy: 'judge' }
     // Undecided without a judge: honest middle ground, never a silent "covered"
     const status: CoverageStatus = d.status === 'uncertain' ? 'partial' : d.status
-    return { id: d.req.id, text: d.req.text, kind, status, where: d.where, decidedBy: 'rule' }
+    return { id: d.req.id, text: d.req.text, kind, status, where: d.where, decidedBy: d.byFile ? 'file' : 'rule' }
   })
   const covered = items.filter((i) => i.status === 'covered').length
   const missing = items
     .filter((i) => i.status !== 'covered')
-    .map((i) => (i.status === 'partial' ? `${i.text} (partly)` : i.text))
+    // A file-checked item says what the file has, so a revision (and the student) knows what to change
+    .map((i) => (i.decidedBy === 'file' && i.where ? `${i.text} (the file: ${i.where})` : i.status === 'partial' ? `${i.text} (partly)` : i.text))
   const summary: CoverageSummary = { covered, total: items.length, missing }
   return {
     checkedAt: Date.now(),
@@ -876,7 +915,8 @@ export async function checkSpecCoverage(
     items,
     studentSteps: requirements.filter((r) => r.kind === 'logistics').map((r) => r.text),
     judgeUsed,
-    summary
+    summary,
+    ...(fileCheck ? { formatChecks: fileCheck.fields, fileSteps: fileCheck.studentSteps } : {})
   }
 }
 
@@ -929,12 +969,32 @@ export async function applySpecCoverage(
       onLog?.('warn', '[Coverage] Deliverable blueprint not found — skipping the requirement check')
       return null
     }
+    // A stated format is checked on the files themselves, not on the text
+    let fileCheck: FormatFileCheck | null = null
+    if (plan.statedFormat) {
+      try {
+        fileCheck = checkDeliverableFormat(plan.statedFormat, summary, Object.fromEntries(plan.requirements.map((r) => [r.id, r.text])))
+      } catch {
+        fileCheck = null
+      }
+    }
     const report = await checkSpecCoverage({
       ...params,
       requirements: plan.requirements,
       blueprint,
-      specSources: plan.selection.sources.map((s) => s.title)
+      specSources: plan.selection.sources.map((s) => s.title),
+      fileCheck
     })
+    if (fileCheck) {
+      const failed = fileCheck.fields.filter((c) => !c.ok)
+      onLog?.(
+        failed.length > 0 ? 'warn' : 'info',
+        `[Format] File check: ${fileCheck.fields.length - failed.length}/${fileCheck.fields.length} stated field(s) met${failed.length > 0 ? ` — not met: ${failed.map((c) => `${c.field} (${c.observed}; asked ${c.expected})`).join('; ').slice(0, 300)}` : ''}${fileCheck.studentSteps.length > 0 ? ` · left for the student: ${fileCheck.studentSteps.map((s) => `${s.from} → ${s.to}`).join(', ')}` : ''}`
+      )
+      // Structured, for the result block's "left for you" (the screens choose the words)
+      if (fileCheck.studentSteps.length > 0) summary.studentSteps = fileCheck.studentSteps
+      else delete summary.studentSteps
+    }
     try {
       writeFileSync(join(summary.folderPath, COVERAGE_FILE), JSON.stringify(report, null, 2), 'utf8')
     } catch {

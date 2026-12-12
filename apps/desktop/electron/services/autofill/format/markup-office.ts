@@ -88,6 +88,14 @@ export interface DocxBodyStyle {
   heading: DocxRunStyle
   /** Paragraph spacing XML (`<w:spacing …/>`) of a body paragraph. */
   spacing: string
+  /**
+   * A stated format's layout (portal/deliver/stated-format.ts); absent = today's values. Spacing XML
+   * of a list item and of a heading inside the text, and a first-line indent (twips) for prose
+   * paragraphs that have no indent of their own.
+   */
+  itemSpacing?: string
+  headingSpacing?: string
+  firstLineIndent?: number
 }
 
 const TABLE_BORDERS = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="94A3B8"/>`).join('')
@@ -100,12 +108,13 @@ export function docxBlocksXml(blocks: MarkupBlock[], ctx: DocxContext, style: Do
   for (const b of blocks) {
     switch (b.kind) {
       case 'heading':
-        out += `<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:keepNext/><w:spacing w:before="200" w:after="100" w:line="276" w:lineRule="auto"/></w:pPr>${docxRunsXml(b.runs, ctx, style.heading)}</w:p>`
+        out += `<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:keepNext/>${style.headingSpacing ?? '<w:spacing w:before="200" w:after="100" w:line="276" w:lineRule="auto"/>'}</w:pPr>${docxRunsXml(b.runs, ctx, style.heading)}</w:p>`
         break
       case 'paragraph': {
         const left = (b.indent ? 360 * b.indent + 360 : 0) + (b.quote ? 480 : 0)
         const border = b.quote ? '<w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="CBD5E1"/></w:pBdr>' : ''
-        out += para(`${border}${style.spacing}${left ? `<w:ind w:left="${left}"/>` : ''}`, docxRunsXml(b.runs, ctx, style.body))
+        const ind = left ? `<w:ind w:left="${left}"/>` : style.firstLineIndent ? `<w:ind w:firstLine="${style.firstLineIndent}"/>` : ''
+        out += para(`${border}${style.spacing}${ind}`, docxRunsXml(b.runs, ctx, style.body))
         break
       }
       case 'item': {
@@ -118,7 +127,7 @@ export function docxBlocksXml(blocks: MarkupBlock[], ctx: DocxContext, style: Do
           if (at < 0) at = ctx.orderedLists.push({ key, start: b.number, depth }) - 1
           numId = at + 2
         }
-        out += para(`<w:numPr><w:ilvl w:val="${depth}"/><w:numId w:val="${numId}"/></w:numPr><w:spacing w:before="0" w:after="80" w:line="320" w:lineRule="auto"/>`, docxRunsXml(b.runs, ctx, style.body))
+        out += para(`<w:numPr><w:ilvl w:val="${depth}"/><w:numId w:val="${numId}"/></w:numPr>${style.itemSpacing ?? '<w:spacing w:before="0" w:after="80" w:line="320" w:lineRule="auto"/>'}`, docxRunsXml(b.runs, ctx, style.body))
         break
       }
       case 'code': {

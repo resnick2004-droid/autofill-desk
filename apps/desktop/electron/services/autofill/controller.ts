@@ -6328,7 +6328,8 @@ export class AutoFillController {
                   assignmentTitle: item.title,
                   pageText: this.withCourseInstructions(snapshot.documentText, grounding),
                   snippets: this.specSnippets(item.course || matchedCourseEntry?.name || 'General'),
-                  groundedTitles: grounding.sources.map((s) => s.title)
+                  groundedTitles: grounding.sources.map((s) => s.title),
+                  readStatedFormat: true // the file is laid out and checked by the stated format
                 })
                 const writing = await this.withOutsideResearch({
                   grounding,
@@ -6364,6 +6365,7 @@ export class AutoFillController {
                   courseSources: writing.sources.length > 0 ? writing.sources : undefined,
                   topicHint: item.topicHint,
                   requirementsChecklist: specPlan?.checklistBlock,
+                  statedFormat: specPlan?.statedFormat,
                   signal: taskSignal,
                   baseDir: this.evalOverrides?.outDir, // eval seam (docs/quality/process.md §0)
                   onRateLimitWait: (sec) => {
@@ -7985,7 +7987,8 @@ export class AutoFillController {
         assignmentTitle: snapshot.title || 'Assignment Deliverable',
         pageText: snapshot.documentText,
         snippets: this.specSnippets(''),
-        groundedTitles: quickGrounding.sources.map((s) => s.title)
+        groundedTitles: quickGrounding.sources.map((s) => s.title),
+        readStatedFormat: true
       })
       const quickWriting = await this.withOutsideResearch({
         grounding: quickGrounding,
@@ -8009,6 +8012,7 @@ export class AutoFillController {
         courseContextBlock: quickWriting.block || undefined,
         courseSources: quickWriting.sources.length > 0 ? quickWriting.sources : undefined,
         requirementsChecklist: specPlan?.checklistBlock,
+        statedFormat: specPlan?.statedFormat,
         signal: run.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')

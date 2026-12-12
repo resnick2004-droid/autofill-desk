@@ -436,6 +436,12 @@ export interface PortalDeliverableSummary {
   folderPath: string
   files: Array<{ label: string; path: string; kind: 'pptx' | 'docx' | 'script' }>
   humanSteps: string[]
+  /**
+   * Steps a stated format leaves to the student because the app cannot meet it in the file it
+   * builds (portal/deliver/file-format-check.ts), as structure; the screens choose the words.
+   * Absent when there is none.
+   */
+  studentSteps?: DeliverableStudentStep[]
   /** Course materials/rubrics reactively pulled and cited while generating this deliverable */
   groundedSources?: Array<{ title: string; sourceKind: string }>
   /**
@@ -445,6 +451,24 @@ export interface PortalDeliverableSummary {
    * source. The last two are kept off the References and listed in the review steps.
    */
   references?: DeliverableReferenceCounts
+}
+
+/**
+ * A step left to the student by a stated format. `convert-file`: the instructions ask for the work
+ * in another file type than the one the app built ("submit as a PDF" and the app built a Word
+ * file): save or export `filePath` as `to` before handing it in.
+ */
+export interface DeliverableStudentStep {
+  kind: 'convert-file'
+  /** The file the app built, as listed in `files`. */
+  fileLabel: string
+  filePath: string
+  /** Its type. */
+  from: 'docx' | 'pptx'
+  /** The type the instructions ask for: 'pdf', 'doc', 'odt', 'rtf', 'txt', 'ppt', 'google-docs', 'google-slides'. */
+  to: string
+  /** The requirement line that asks for it, as the requirement list words it. */
+  requirement?: string
 }
 
 export interface DeliverableReferenceCounts {

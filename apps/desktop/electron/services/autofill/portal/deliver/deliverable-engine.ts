@@ -5,6 +5,7 @@ import { deliverablesRoot } from './deliverables-root'
 import { basename, join } from 'path'
 import { deflateRawSync } from 'zlib'
 import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
+import { buildStatedFormatBlock, docxLayoutFor, isNothingStated, type DocxLayout, type StatedFormat } from './stated-format'
 import { Type, type Schema } from '@google/genai'
 import type {
   DeliverableReferenceCounts,
@@ -105,6 +106,12 @@ export interface DeliverableBlueprint {
    * re-checks (Refine, coverage repair) so a reference flagged once stays counted and listed.
    */
   referenceCheck?: ReferenceCheckRecord
+  /**
+   * The format the instructions state (portal/deliver/stated-format.ts), applied when the Word file
+   * is built and kept with the blueprint so Refine and the coverage repair rebuild it the same way.
+   * Absent = today's layout.
+   */
+  statedFormat?: StatedFormat
 }
 
 export interface ReferenceCheckRecord {
@@ -1968,55 +1975,103 @@ export function buildPptxBuffer(bp: DeliverableBlueprint): Buffer {
 // Academic Typography: 1-in margins, Georgia/Calibri, 1.35x line spacing,
 // Navy Bottom-Bordered Title Header, Bold Heading 1, Hanging-Indent References
 // ---------------------------------------------------------------------------
-function buildDocxStylesXml(): string {
+/**
+ * What the Word builder writes for each kind of paragraph: today's typography, or a stated format's
+ * layout field by field (portal/deliver/stated-format.ts `docxLayoutFor`). With nothing stated every
+ * string below is exactly today's, so the file is too.
+ */
+interface DocxTheme {
+  layout: DocxLayout
+  /** Type face of a run whose face today is `todays`. */
+  face: (todays: string) => string
+  /** Size (half-points) of a run whose size today is `todays`. */
+  size: (todays: number) => number
+  /** `<w:spacing …/>` of a paragraph whose spacing today is before/after/line (`before` null = not written). */
+  spacing: (before: number | null, after: number, line: number) => string
+  fonts: (todays: string) => string
+}
+
+function docxTheme(bp: Pick<DeliverableBlueprint, 'statedFormat' | 'kind'>): DocxTheme {
+  // The layout of a stated format applies to the work the student hands in, not to a recording's
+  // talking points or a study guide
+  const applies = bp.kind === 'paper' || bp.kind === 'mixed' || bp.kind === 'project'
+  const layout = applies ? docxLayoutFor(bp.statedFormat) : docxLayoutFor(null)
+  const face = (todays: string): string => layout.font ?? todays
+  return {
+    layout,
+    face,
+    size: (todays) => layout.sz ?? todays,
+    spacing: (before, after, line) =>
+      layout.line !== null
+        ? `<w:spacing w:before="0" w:after="0" w:line="${layout.line}" w:lineRule="auto"/>`
+        : before === null
+          ? `<w:spacing w:after="${after}" w:line="${line}" w:lineRule="auto"/>`
+          : `<w:spacing w:before="${before}" w:after="${after}" w:line="${line}" w:lineRule="auto"/>`,
+    fonts: (todays) => {
+      const f = face(todays)
+      return `<w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:cs="${f}"/>`
+    }
+  }
+}
+
+function buildDocxStylesXml(t: DocxTheme = docxTheme({ kind: 'paper' })): string {
+  const sz = (todays: number): string => `<w:sz w:val="${t.size(todays)}"/><w:szCs w:val="${t.size(todays)}"/>`
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
     `<w:docDefaults>` +
     `<w:rPrDefault><w:rPr>` +
-    `<w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/>` +
+    t.fonts('Georgia') +
     `<w:color w:val="1E293B"/>` +
-    `<w:sz w:val="22"/><w:szCs w:val="22"/>` +
+    sz(22) +
     `</w:rPr></w:rPrDefault>` +
-    `<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="320" w:lineRule="auto"/></w:pPr></w:pPrDefault>` +
+    `<w:pPrDefault><w:pPr>${t.spacing(null, 160, 320)}</w:pPr></w:pPrDefault>` +
     `</w:docDefaults>` +
     `<w:style w:type="paragraph" w:default="1" w:styleId="Normal">` +
     `<w:name w:val="Normal"/>` +
-    `<w:pPr><w:spacing w:after="160" w:line="320" w:lineRule="auto"/></w:pPr>` +
-    `<w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/><w:color w:val="1E293B"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr>` +
+    `<w:pPr>${t.spacing(null, 160, 320)}</w:pPr>` +
+    `<w:rPr>${t.fonts('Georgia')}<w:color w:val="1E293B"/>${sz(22)}</w:rPr>` +
     `</w:style>` +
     `<w:style w:type="paragraph" w:styleId="Title">` +
     `<w:name w:val="Title"/>` +
-    `<w:pPr><w:spacing w:before="0" w:after="80" w:line="264" w:lineRule="auto"/></w:pPr>` +
-    `<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr>` +
+    `<w:pPr>${t.spacing(0, 80, 264)}</w:pPr>` +
+    `<w:rPr>${t.fonts('Calibri')}<w:b/><w:color w:val="0F172A"/>${sz(40)}</w:rPr>` +
     `</w:style>` +
     `<w:style w:type="paragraph" w:styleId="Subtitle">` +
     `<w:name w:val="Subtitle"/>` +
-    `<w:pPr><w:spacing w:before="0" w:after="240" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="8" w:color="1E293B"/></w:pBdr></w:pPr>` +
-    `<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:i/><w:color w:val="475569"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>` +
+    `<w:pPr>${t.spacing(0, 240, 276)}<w:pBdr><w:bottom w:val="single" w:sz="18" w:space="8" w:color="1E293B"/></w:pBdr></w:pPr>` +
+    `<w:rPr>${t.fonts('Calibri')}<w:i/><w:color w:val="475569"/>${sz(24)}</w:rPr>` +
     `</w:style>` +
     `<w:style w:type="paragraph" w:styleId="Heading1">` +
     `<w:name w:val="heading 1"/>` +
     `<w:basedOn w:val="Normal"/>` +
     `<w:next w:val="Normal"/>` +
-    `<w:pPr><w:keepNext/><w:spacing w:before="320" w:after="120" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
-    `<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>` +
+    `<w:pPr><w:keepNext/>${t.spacing(320, 120, 276)}<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
+    `<w:rPr>${t.fonts('Calibri')}<w:b/><w:color w:val="0F172A"/>${sz(28)}</w:rPr>` +
     `</w:style>` +
     `<w:style w:type="paragraph" w:styleId="Heading2">` +
     `<w:name w:val="heading 2"/>` +
     `<w:basedOn w:val="Normal"/>` +
     `<w:next w:val="Normal"/>` +
-    `<w:pPr><w:keepNext/><w:spacing w:before="200" w:after="100" w:line="276" w:lineRule="auto"/></w:pPr>` +
-    `<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>` +
+    `<w:pPr><w:keepNext/>${t.spacing(200, 100, 276)}</w:pPr>` +
+    `<w:rPr>${t.fonts('Calibri')}<w:b/><w:color w:val="0F172A"/>${sz(24)}</w:rPr>` +
     `</w:style>` +
     `<w:style w:type="paragraph" w:styleId="Reference">` +
     `<w:name w:val="Reference"/>` +
     `<w:basedOn w:val="Normal"/>` +
-    `<w:pPr><w:spacing w:before="0" w:after="120" w:line="300" w:lineRule="auto"/><w:ind w:left="720" w:hanging="720"/></w:pPr>` +
-    `<w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/><w:color w:val="1E293B"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>` +
+    `<w:pPr>${t.spacing(0, 120, 300)}<w:ind w:left="720" w:hanging="720"/></w:pPr>` +
+    `<w:rPr>${t.fonts('Georgia')}<w:color w:val="1E293B"/>${sz(21)}</w:rPr>` +
     `</w:style>` +
     `</w:styles>`
   )
+}
+
+/** First-line indent of a prose paragraph when a line spacing is stated (academic convention: ½ in). */
+const STATED_FIRST_LINE_INDENT = 720
+
+/** The blueprint carrying a stated format; unchanged (no field added) when nothing is stated. */
+export function withStatedFormat(bp: DeliverableBlueprint, f: StatedFormat | null | undefined): DeliverableBlueprint {
+  return f && !isNothingStated(f) ? { ...bp, statedFormat: f } : bp
 }
 
 export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
@@ -2027,22 +2082,33 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
   })
   const subtitleLine = [bp.subtitle?.trim(), dateLabel].filter(Boolean).join('  ·  ')
   const ctx = newDocxContext()
+  const t = docxTheme(bp)
+  const L = t.layout
+  const sz = (todays: number): string => `<w:sz w:val="${t.size(todays)}"/><w:szCs w:val="${t.size(todays)}"/>`
   const bodyStyle: DocxBodyStyle = {
-    body: { font: 'Georgia', colorHex: '1E293B', sz: 22 },
-    heading: { font: 'Calibri', colorHex: '0F172A', sz: 24, bold: true },
-    spacing: `<w:spacing w:before="0" w:after="160" w:line="320" w:lineRule="auto"/>`
+    body: { font: t.face('Georgia'), colorHex: '1E293B', sz: t.size(22) },
+    heading: { font: t.face('Calibri'), colorHex: '0F172A', sz: t.size(24), bold: true },
+    spacing: t.spacing(0, 160, 320),
+    // A stated line spacing reaches lists and headings inside the text too
+    ...(L.line !== null
+      ? { itemSpacing: t.spacing(0, 80, 320), headingSpacing: t.spacing(200, 100, 276), firstLineIndent: STATED_FIRST_LINE_INDENT }
+      : {})
   }
+  // A title page: the title block centred on a page of its own
+  const center = L.titlePage ? '<w:jc w:val="center"/>' : ''
+  const titleSpacing = L.titlePage ? `<w:spacing w:before="2880" w:after="0"${L.line !== null ? ` w:line="${L.line}"` : ' w:line="264"'} w:lineRule="auto"/>` : t.spacing(0, 60, 264)
 
   const paras: string[] = [
     // Title header block with navy bottom rule
     `<w:p>` +
-      `<w:pPr><w:pStyle w:val="Title"/><w:spacing w:before="0" w:after="60" w:line="264" w:lineRule="auto"/></w:pPr>` +
-      `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t>${xmlEsc(visibleText(bp.title))}</w:t></w:r>` +
+      `<w:pPr><w:pStyle w:val="Title"/>${titleSpacing}${center}</w:pPr>` +
+      `<w:r><w:rPr>${t.fonts('Calibri')}<w:b/><w:color w:val="0F172A"/>${sz(40)}</w:rPr><w:t>${xmlEsc(visibleText(bp.title))}</w:t></w:r>` +
       `</w:p>`,
     `<w:p>` +
-      `<w:pPr><w:pStyle w:val="Subtitle"/><w:spacing w:before="0" w:after="280" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="10" w:color="1E293B"/></w:pBdr></w:pPr>` +
-      `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:i/><w:color w:val="475569"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>${xmlEsc(visibleText(subtitleLine))}</w:t></w:r>` +
-      `</w:p>`
+      `<w:pPr><w:pStyle w:val="Subtitle"/>${t.spacing(0, 280, 276)}<w:pBdr><w:bottom w:val="single" w:sz="18" w:space="10" w:color="1E293B"/></w:pBdr>${center}</w:pPr>` +
+      `<w:r><w:rPr>${t.fonts('Calibri')}<w:i/><w:color w:val="475569"/>${sz(22)}</w:rPr><w:t>${xmlEsc(visibleText(subtitleLine))}</w:t></w:r>` +
+      `</w:p>`,
+    L.titlePage ? `<w:p><w:r><w:br w:type="page"/></w:r></w:p>` : ''
   ]
 
   // A recording's sheet lists each segment's talking points first (the script file holds the spoken
@@ -2067,8 +2133,8 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
   for (const sec of effectiveSections) {
     paras.push(
       `<w:p>` +
-        `<w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/><w:spacing w:before="320" w:after="120" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
-        `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t>${xmlEsc(visibleText(sec.heading))}</w:t></w:r>` +
+        `<w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/>${t.spacing(320, 120, 276)}<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
+        `<w:r><w:rPr>${t.fonts('Calibri')}<w:b/><w:color w:val="0F172A"/>${sz(28)}</w:rPr><w:t>${xmlEsc(visibleText(sec.heading))}</w:t></w:r>` +
         `</w:p>`
     )
     for (const rawP of sec.paragraphs) {
@@ -2093,11 +2159,11 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
       }
       // Text that cannot be carried faithfully goes in as it is
       const isBullet = /^-\s+/.test(text)
-      const indXml = isBullet ? `<w:ind w:left="480" w:hanging="240"/>` : ''
+      const indXml = isBullet ? `<w:ind w:left="480" w:hanging="240"/>` : L.line !== null ? `<w:ind w:firstLine="${STATED_FIRST_LINE_INDENT}"/>` : ''
       paras.push(
         `<w:p>` +
-          `<w:pPr><w:pStyle w:val="Normal"/><w:spacing w:before="0" w:after="160" w:line="320" w:lineRule="auto"/>${indXml}</w:pPr>` +
-          `<w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/><w:color w:val="1E293B"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>` +
+          `<w:pPr><w:pStyle w:val="Normal"/>${t.spacing(0, 160, 320)}${indXml}</w:pPr>` +
+          `<w:r><w:rPr>${t.fonts('Georgia')}<w:color w:val="1E293B"/>${sz(22)}</w:rPr><w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>` +
           `</w:p>`
       )
     }
@@ -2106,8 +2172,8 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
   if (bp.citations.length > 0) {
     paras.push(
       `<w:p>` +
-        `<w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/><w:spacing w:before="360" w:after="140" w:line="276" w:lineRule="auto"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
-        `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t>References</w:t></w:r>` +
+        `<w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/>${t.spacing(360, 140, 276)}<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>` +
+        `<w:r><w:rPr>${t.fonts('Calibri')}<w:b/><w:color w:val="0F172A"/>${sz(28)}</w:rPr><w:t>References</w:t></w:r>` +
         `</w:p>`
     )
     for (const rawCite of bp.citations) {
@@ -2115,17 +2181,18 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
       if (!cite) continue
       paras.push(
         `<w:p>` +
-          `<w:pPr><w:pStyle w:val="Reference"/><w:spacing w:before="0" w:after="120" w:line="300" w:lineRule="auto"/><w:ind w:left="720" w:hanging="720"/></w:pPr>` +
-          docxRunsXml(parseInlineMarkup(cite), ctx, { font: 'Georgia', colorHex: '1E293B', sz: 21 }) +
+          `<w:pPr><w:pStyle w:val="Reference"/>${t.spacing(0, 120, 300)}<w:ind w:left="720" w:hanging="720"/></w:pPr>` +
+          docxRunsXml(parseInlineMarkup(cite), ctx, { font: t.face('Georgia'), colorHex: '1E293B', sz: t.size(21) }) +
           `</w:p>`
       )
     }
   }
 
+  const m = L.marginTwips
   const sectPr =
     `<w:sectPr>` +
     `<w:pgSz w:w="12240" w:h="15840"/>` +
-    `<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>` +
+    `<w:pgMar w:top="${m}" w:right="${m}" w:bottom="${m}" w:left="${m}" w:header="720" w:footer="720" w:gutter="0"/>` +
     `</w:sectPr>`
 
   return createZipBuffer([
@@ -2161,7 +2228,7 @@ export function buildDocxBuffer(bp: DeliverableBlueprint): Buffer {
     },
     {
       name: 'word/styles.xml',
-      content: buildDocxStylesXml()
+      content: buildDocxStylesXml(t)
     },
     ...(ctx.usesLists ? [{ name: 'word/numbering.xml', content: docxNumberingXml(ctx) }] : []),
     {
@@ -3350,6 +3417,8 @@ export async function generateDeliverableFromPage(params: {
   topicHint?: string
   /** `<assignment_requirements>` checklist from spec-coverage.ts (steers the writer; optional). */
   requirementsChecklist?: string
+  /** The format the instructions state (spec-coverage.ts `SpecPlan.statedFormat`); absent = today's defaults. */
+  statedFormat?: StatedFormat | null
   signal: AbortSignal
   baseDir?: string
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
@@ -3370,6 +3439,7 @@ export async function generateDeliverableFromPage(params: {
     courseSources,
     topicHint,
     requirementsChecklist,
+    statedFormat,
     signal,
     baseDir,
     onRateLimitWait,
@@ -3477,7 +3547,8 @@ export async function generateDeliverableFromPage(params: {
     courseMaterialsBlock,
     voiceBlock,
     `<assignment_page_rubric>\n${snapshot.documentText.slice(0, ASSIGNMENT_PAGE_PROMPT_CHARS)}\n</assignment_page_rubric>`,
-    requirementsChecklist?.trim() || ''
+    requirementsChecklist?.trim() || '',
+    buildStatedFormatBlock(statedFormat, detection.kind)
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -3535,7 +3606,7 @@ export async function generateDeliverableFromPage(params: {
           ? mockObj.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
           : buildDefaultHumanSteps(detection)
     }
-    return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
+    return writeDeliverableFiles(applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
   }
 
   // Phase 3 Multi-Stage Grounded Generation for Mixed / Project deliverables
@@ -3737,7 +3808,7 @@ export async function generateDeliverableFromPage(params: {
     }
   }
 
-  return writeDeliverableFiles(applyReferenceCheck(blueprint, referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
+  return writeDeliverableFiles(applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
 }
 
 /**
@@ -3811,6 +3882,8 @@ export async function refineDeliverableFromFeedback(params: {
     `Deliverable Kind: ${existing.kind}`,
     courseMaterialsBlock,
     voiceBlock,
+    // The instructions' stated length and counts still hold for the revised version ('' when none)
+    buildStatedFormatBlock(existing.statedFormat, existing.kind),
     `<current_blueprint>\n${JSON.stringify(
       {
         title: existing.title,
@@ -3910,7 +3983,9 @@ export async function refineDeliverableFromFeedback(params: {
         ? refined.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
         : existing.humanStepsRemaining,
     // References an earlier check kept off the References stay listed and counted
-    ...(existing.referenceCheck ? { referenceCheck: existing.referenceCheck } : {})
+    ...(existing.referenceCheck ? { referenceCheck: existing.referenceCheck } : {}),
+    // The stated format stays applied to the rebuilt file
+    ...(existing.statedFormat ? { statedFormat: existing.statedFormat } : {})
   }
 
   // References must match a source sent to the writer. The refine request is not a source: it can
