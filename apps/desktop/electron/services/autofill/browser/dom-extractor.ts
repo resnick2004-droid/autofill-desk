@@ -9,15 +9,18 @@ import { PAYMENT_PAGE_FNS } from '../policy/payment-signals'
  * Accessible descriptions (structure first, no keyword rules): a control's description is the text
  * of the elements its `aria-describedby` / `aria-details` name (ids resolved in the control's own
  * root, read even when the referenced element is hidden, as the accessibility standard does), plus
- * its `title` when that differs from its label. An image's description is the same references plus
- * the rendered `figcaption` of a one-image `figure`. Both appear on the marker as
+ * its `title` when that differs from its label. An image's description is the same references, the
+ * references of the one-image `figure` that holds it, and that figure's rendered `figcaption`. Both appear on the marker as
  * `description="…"`, bounded by DESCRIPTION_MAX_CHARS. Hidden text that nothing references stays
  * out; no description is read from a control.
  *
- * Page instructions: when the page has question blocks (per-question submit groups), the rendered
- * text of the page's main content outside every block and outside navigation / banner / footer /
+ * Page instructions: when the page has question blocks (per-question submit groups; without them,
+ * the field-holding branches of the fields' nearest common container and the siblings built like
+ * them), the rendered text of the page's main content outside every block and outside navigation / banner / footer /
  * complementary / search landmarks is returned as `pageInstructions` (bounded by
- * PAGE_INSTRUCTIONS_MAX_CHARS); the solver carries it into every answer call.
+ * PAGE_INSTRUCTIONS_MAX_CHARS); the solver carries it into every answer call. Hidden there means
+ * hidden from the accessibility tree (display, visibility, `hidden`, `inert`, `aria-hidden`):
+ * opacity alone does not hide it, so a panel caught before its opening animation ran is read.
  */
 
 /** Upper bound of one accessible description (a control's or an image's), in characters. */
@@ -356,6 +359,16 @@ export function buildExtractorScript(idPrefix = 'af'): string {
           var par = imgs[m].parentElement, nested = false;
           while (par && par !== fig) { if (isImageLike(par)) { nested = true; break; } par = par.parentElement; }
           if (!nested) own++;
+        }
+        // The description the figure itself names (aria-describedby / aria-details on the figure)
+        // is its one picture's description
+        if (own === 1) {
+          var figRefs = describedByElements(fig);
+          for (var fr = 0; fr < figRefs.length; fr++) {
+            if (refs.indexOf(figRefs[fr]) !== -1 || figRefs[fr].contains(el)) continue;
+            refs.push(figRefs[fr]);
+            parts.push({ text: refText(figRefs[fr], 0), el: figRefs[fr] });
+          }
         }
         var cap = null;
         for (var k = 0; k < fig.children.length; k++) { if (fig.children[k].tagName === 'FIGCAPTION') { cap = fig.children[k]; break; } }
@@ -1210,6 +1223,15 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     }
     return false;
   }
+  // Hidden as the accessibility tree has it: not rendered (display / visibility), hidden, inert or
+  // aria-hidden. Opacity does not hide text from it — a panel whose opening animation never ran
+  // (a tab in the background) still holds its text, and the page says it is open.
+  function hiddenFromAccessibility(el) {
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('inert')) return true;
+    var win = el.ownerDocument && el.ownerDocument.defaultView;
+    var cs = win ? win.getComputedStyle(el) : null;
+    return Boolean(cs && (cs.display === 'none' || cs.visibility === 'hidden'));
+  }
   function instructionsRoot(box) {
     var bdoc = box.ownerDocument || document;
     try {
@@ -1234,8 +1256,8 @@ export function buildExtractorScript(idPrefix = 'af'): string {
       if (n.nodeType === 1) {
         var ntag = n.tagName;
         if (IGNORE_TAGS[ntag] || ntag === 'TEMPLATE' || ntag === 'IFRAME' || ntag === 'FRAME') return;
-        if (questionBoxes.indexOf(n) !== -1) return;
-        if (isHidden(n) || isSkippedLandmark(n) || isControlEl(n)) return;
+        if (instructionBlocks.indexOf(n) !== -1) return;
+        if (hiddenFromAccessibility(n) || isSkippedLandmark(n) || isControlEl(n)) return;
         if (ntag === 'IMG' || ntag === 'CANVAS' || String(ntag).toLowerCase() === 'svg') return;
         if (BLOCK_TAGS[ntag]) parts.push('\\n');
         if (n.shadowRoot) visit(n.shadowRoot, depth + 1);
@@ -1247,9 +1269,42 @@ export function buildExtractorScript(idPrefix = 'af'): string {
     var joined = parts.join('').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n[ \\t]+/g, '\\n').replace(/\\n{2,}/g, '\\n').trim();
     return joined.length > INSTRUCTIONS_MAX ? joined.slice(0, INSTRUCTIONS_MAX - 1).trimEnd() + '…' : joined;
   }
+  // The question blocks the instructions stand outside of. With per-question submit controls they
+  // are those controls' blocks. Without (one submit for the page, or none left): the branches of
+  // the fields' nearest common container that hold a field, and the siblings built like them (same
+  // element, role and class — questions already answered, which hold no field any more).
+  var instructionBlocks = questionBoxes.slice();
+  if (instructionBlocks.length === 0) {
+    try {
+      var repEls = [];
+      for (var rk in fieldRepEl) { if (fieldRepEl[rk]) repEls.push(fieldRepEl[rk]); }
+      if (repEls.length >= 2) {
+        var common = repEls[0].parentElement;
+        while (common) {
+          var holdsAll = true;
+          for (var rc = 1; rc < repEls.length; rc++) { if (!common.contains(repEls[rc])) { holdsAll = false; break; } }
+          if (holdsAll) break;
+          common = common.parentElement;
+        }
+        if (common) {
+          var builtLike = function(el) { return el.tagName + '|' + (el.getAttribute('role') || '') + '|' + clean(el.getAttribute('class')); };
+          var blockKinds = {};
+          var kids = common.children;
+          for (var kc = 0; kc < kids.length; kc++) {
+            for (var rd = 0; rd < repEls.length; rd++) {
+              if (kids[kc].contains(repEls[rd])) { instructionBlocks.push(kids[kc]); blockKinds[builtLike(kids[kc])] = 1; break; }
+            }
+          }
+          for (var kd = 0; kd < kids.length; kd++) {
+            if (instructionBlocks.indexOf(kids[kd]) === -1 && blockKinds[builtLike(kids[kd])]) instructionBlocks.push(kids[kd]);
+          }
+        }
+      }
+    } catch (e) { instructionBlocks = []; }
+  }
   var pageInstructions = '';
-  if (questionBoxes.length > 0) {
-    try { pageInstructions = collectInstructions(instructionsRoot(questionBoxes[0])); } catch (e) { pageInstructions = ''; }
+  if (instructionBlocks.length > 0) {
+    try { pageInstructions = collectInstructions(instructionsRoot(instructionBlocks[0])); } catch (e) { pageInstructions = ''; }
   }
 
   var text = out.join('')

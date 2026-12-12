@@ -154,6 +154,15 @@ export function buildAssignmentInstructionsBlock(pageInstructions: string | unde
   return ['<assignment_instructions source="page">', clipped, '</assignment_instructions>'].join('\n')
 }
 
+/** True when the call's page excerpt already carries every line of the page's own instructions. */
+export function pageExcerptHolds(sliceText: string, pageInstructions: string | undefined): boolean {
+  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const lines = String(pageInstructions ?? '').split('\n').map(flat).filter(Boolean)
+  if (lines.length === 0) return true
+  const hay = flat(String(sliceText ?? ''))
+  return lines.every((l) => hay.includes(l))
+}
+
 /**
  * Moves a window edge out of a `[[…]]` marker it would cut (a field or figure marker carrying a
  * long description), so a marker always reaches the model whole — its id included.
@@ -503,7 +512,10 @@ export async function solveDomSnapshot({
     if (context.trim()) {
       parts.push('', '<reference_context>', context.trim(), '</reference_context>')
     }
-    const instructionsBlock = buildAssignmentInstructionsBlock(snapshot.pageInstructions)
+    // Not repeated in a call whose page excerpt already holds every line of it
+    const instructionsBlock = pageExcerptHolds(chunk.sliceText, snapshot.pageInstructions)
+      ? ''
+      : buildAssignmentInstructionsBlock(snapshot.pageInstructions)
     if (instructionsBlock) parts.push('', instructionsBlock)
     const hasWrittenField = chunk.fields.some(
       (f) => f.kind === 'textarea' || f.kind === 'contenteditable' || f.kind === 'text'

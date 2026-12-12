@@ -13,7 +13,7 @@ import {
   PAGE_INSTRUCTIONS_MAX_CHARS
 } from '../../electron/services/autofill/browser/dom-extractor'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
-import { buildAssignmentInstructionsBlock, solveDomSnapshot } from '../../electron/services/autofill/dom-solver'
+import { buildAssignmentInstructionsBlock, pageExcerptHolds, solveDomSnapshot } from '../../electron/services/autofill/dom-solver'
 import { setLlmInterceptor, type LlmJsonRequest } from '../../electron/services/autofill/llm-router'
 import type { TestSuite } from './suites'
 
@@ -62,11 +62,15 @@ const SHADOW_PAGE = `<!DOCTYPE html><html><head><title>Shadow</title></head><bod
 </script></body></html>`
 
 const FIG_DESC = 'A graph titled Market for apples with labelled areas A, B and C between the supply and demand curves; area B is the triangle above the price line.'
+const FIG_ON_FIGURE = 'A bell curve with the area between 1 and 2 standard deviations labeled 13.5%.'
+const FIG_NOT_LOADED = 'A bar chart with five bars; the third bar is the tallest.'
 const FIGURE_PAGE = `<!DOCTYPE html><html><head><title>Figures</title></head><body><main>
 <p>Use the graph to answer.</p>
 <figure><img src="${PNG}" width="320" height="200" alt="Graph of a market" aria-describedby="g1-cap">
   <figcaption id="g1-cap"><div style="visibility:hidden">${FIG_DESC}</div></figcaption></figure>
 <p>Which area is consumer surplus? <input type="text" aria-label="Area letter"></p>
+<figure tabindex="0" aria-describedby="g4-cap"><img src="${PNG}" width="320" height="200" alt=""><figcaption id="g4-cap"><div style="visibility:hidden">${FIG_ON_FIGURE}</div></figcaption></figure>
+<figure aria-describedby="g5-cap"><img src="missing-picture.gif" width="320" height="200" alt=""><figcaption id="g5-cap"><div style="visibility:hidden">${FIG_NOT_LOADED}</div></figcaption></figure>
 <figure><img src="${PNG}" width="320" height="200" alt="Map"><figcaption>Figure 2. Rainfall by region in 2030.</figcaption></figure>
 <figure><img src="${PNG}" width="320" height="200" alt="Chart three"><figcaption style="display:none">HIDDEN-UNREFERENCED-CAPTION</figcaption></figure>
 <svg width="300" height="160" role="img" aria-labelledby="svgt" aria-describedby="svgd"><title id="svgt">Cost curves</title><desc id="svgd">Marginal cost crosses average cost at its minimum, at 40 units.</desc><rect width="300" height="160" fill="#eee"></rect></svg>
@@ -115,6 +119,28 @@ const NOT_INSTRUCTIONS = [
   'QUESTION-TWO-TEXT', 'Save Work', 'Submit Answer'
 ]
 
+/** An instructions panel the page says is open, caught before its opening animation ran (a background tab). */
+const PANEL_INSTRUCTIONS = 'PANEL-TEXT Each part keeps its own number of submissions.'
+const PANEL_PAGE = `<!DOCTYPE html><html><head><title>Homework 4</title></head><body><main>
+  <button type="button" id="pb" aria-expanded="true" aria-controls="pp">About this homework</button>
+  <div style="overflow: visible; height: 0px; opacity: 0;"><div id="pp" aria-labelledby="pb" aria-hidden="false"><p>${PANEL_INSTRUCTIONS}</p></div></div>
+  <div style="height: 0px; opacity: 0;"><div aria-hidden="true"><p>CLOSED-PANEL-TEXT</p></div></div>
+  <div style="opacity: 0;"><p style="visibility:hidden">NOT-RENDERED-TEXT</p><div inert><p>INERT-TEXT</p></div></div>
+  ${questionBlock(1, 'A car travels 120 km in 2 hours. What is its speed?')}
+  ${questionBlock(2, 'A pump fills 30 L in 5 minutes. What is its rate?')}
+</main></body></html>`
+
+/** No per-question submit controls: the fields' common container gives the question blocks. */
+const FIELDS_ONLY_PAGE = `<!DOCTYPE html><html><head><title>Homework 5</title></head><body><main>
+  <div class="intro"><h1>Homework 5: Rates</h1><p>${INSTRUCTIONS}</p></div>
+  <div class="list">
+    <div class="q"><p>ANSWERED-QUESTION-TEXT A question already marked, with no field left.</p></div>
+    <div class="q"><p>QUESTION-A-TEXT A car travels 120 km in 2 hours. What is its speed? <input type="text" aria-label="Speed"></p></div>
+    <div class="q"><p>QUESTION-B-TEXT A pump fills 30 L in 5 minutes. What is its rate? <input type="text" aria-label="Rate"></p></div>
+    <p>BETWEEN-TEXT The next part is optional.</p>
+  </div>
+</main></body></html>`
+
 const NO_GROUPS_PAGE = `<!DOCTYPE html><html><head><title>Plain</title></head><body><main><h1>Quiz</h1><p>${INSTRUCTIONS}</p>
 <p>1. Speed? <input type="text" aria-label="Speed"></p></main></body></html>`
 
@@ -158,6 +184,10 @@ async function domCases(win: BrowserWindow, step: (n: string) => void): Promise<
   const g1 = f.figures.find((x) => x.alt === 'Graph of a market')
   assert.equal(g1?.description, FIG_DESC, 'hidden caption referenced by aria-describedby')
   assert.ok(f.documentText.includes(`[[FIGURE id="${g1!.id}" alt="Graph of a market" description="${FIG_DESC}"]]`), f.documentText)
+  // The description named by the figure itself stands for its one picture (an unnamed one, or one that did not load)
+  assert.ok(f.figures.some((x) => x.description === FIG_ON_FIGURE), 'aria-describedby on the figure, picture with an empty alt')
+  assert.equal(count(f.documentText, FIG_ON_FIGURE), 1, f.documentText)
+  assert.equal(count(f.documentText, FIG_NOT_LOADED), 1, `a picture that did not load keeps its description: ${f.documentText}`)
   const map = f.figures.find((x) => x.alt === 'Map')
   assert.equal(map?.description, 'Figure 2. Rainfall by region in 2030.', 'the rendered caption of a one-image figure')
   assert.equal(count(f.documentText, 'Rainfall by region'), 1, 'the caption is given once, at the marker')
@@ -197,8 +227,20 @@ async function domCases(win: BrowserWindow, step: (n: string) => void): Promise<
     for (const out of NOT_INSTRUCTIONS) assert.ok(!ins.includes(out), `${name}: ${out} is not instructions: ${ins}`)
     assert.ok(ins.length <= PAGE_INSTRUCTIONS_MAX_CHARS)
   }
+  // Hidden for the instructions is hidden from the accessibility tree: opacity alone does not hide
+  const panel = await extract(win, PANEL_PAGE)
+  const panelIns = panel.pageInstructions || ''
+  assert.ok(panelIns.includes(PANEL_INSTRUCTIONS), `an open panel whose animation never ran is read: ${panelIns}`)
+  for (const out of ['CLOSED-PANEL-TEXT', 'NOT-RENDERED-TEXT', 'INERT-TEXT']) assert.ok(!panelIns.includes(out), `${out} is hidden: ${panelIns}`)
+  // No per-question submit controls: blocks are the field-holding branches and the siblings built like them
+  const fo = await extract(win, FIELDS_ONLY_PAGE)
+  const foIns = fo.pageInstructions || ''
+  assert.ok(!fo.stepSubmitGroups?.length, 'no per-question submit groups on this page')
+  assert.ok(foIns.includes(INSTRUCTIONS) && foIns.includes('Homework 5: Rates'), `instructions outside the fields' container: ${foIns}`)
+  assert.ok(foIns.includes('BETWEEN-TEXT'), `text beside the blocks that is not built like one stays: ${foIns}`)
+  for (const out of ['ANSWERED-QUESTION-TEXT', 'QUESTION-A-TEXT', 'QUESTION-B-TEXT']) assert.ok(!foIns.includes(out), `${out} is a question: ${foIns}`)
   const plain = await extract(win, NO_GROUPS_PAGE)
-  assert.equal(plain.pageInstructions, undefined, 'no question blocks: behaviour as today')
+  assert.equal(plain.pageInstructions, undefined, 'one field, no blocks: behaviour as today')
 
   // The bound of one description
   step('description bound')
@@ -243,6 +285,21 @@ async function solverCases(step: (n: string) => void): Promise<void> {
       assert.ok(pr.includes(`<assignment_instructions source="page">\n${INSTRUCTIONS}\n</assignment_instructions>`))
       assert.ok(pr.indexOf('<assignment_instructions') < pr.indexOf('<target_fields>'), 'before the questions')
     }
+
+    // A call whose page excerpt already holds the instructions does not get them twice
+    step('instructions already in the excerpt are not repeated')
+    prompts.length = 0
+    await solveDomSnapshot({
+      apiKey: 'AIzaTEST-not-a-key',
+      model: 'gemini-3.5-flash',
+      context: '',
+      answerStyle: 'match-page',
+      snapshot: { ...snapshot, documentText: `${INSTRUCTIONS}\n\nQuestion 1. Round to two decimals. [[INPUT id="af_1" type="text"]]`, fields: fields.slice(0, 1), totalControlsOnPage: 1 } as DomPageSnapshot,
+      signal: AbortSignal.timeout(10_000)
+    })
+    assert.equal(prompts.length, 1)
+    assert.ok(!prompts[0].includes('<assignment_instructions source="page">'), 'held by the excerpt: not repeated')
+    assert.ok(pageExcerptHolds('a  b\nc d', 'a b\n c d') && !pageExcerptHolds('a b', 'a b\nc d') && pageExcerptHolds('anything', ''))
 
     step('no instructions: prompt as today')
     prompts.length = 0

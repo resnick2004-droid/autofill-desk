@@ -194,7 +194,8 @@ export interface DomPageSnapshot {
   /**
    * The page's own instructions: rendered text of the main content outside every question block
    * and outside navigation / banner / footer / complementary / search landmarks. Set only when the
-   * page has question blocks; bounded by PAGE_INSTRUCTIONS_MAX_CHARS (browser/dom-extractor.ts).
+   * page has question blocks (per-question submit groups, or the field-holding branches of the fields'
+   * common container); bounded by PAGE_INSTRUCTIONS_MAX_CHARS (browser/dom-extractor.ts).
    * dom-solver.ts carries it into every answer call as `<assignment_instructions>`.
    */
   pageInstructions?: string
