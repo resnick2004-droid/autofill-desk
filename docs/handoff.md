@@ -179,7 +179,7 @@ choice as the option's text and a checkbox as its label with "Tick this box" (it
 option id, and nothing at all for a checkbox).
 **State after the night round of 2026-12-12: 24 cases · context pass 22/24 · sources 105/113 ·
 requirement lines 219/221 · noise 0% · delivery 24/24 plain and messy · synthetic 13/13 ·
-transport self-test 42/42 + 3/3** (decisions.md "Night round"). Merged, all local, nothing
+transport self-test 42/42 + 3/3 (47/47 + 3/3 since the sign-in fix)** (decisions.md "Night round"). Merged, all local, nothing
 pushed: the sign-in step and wiring for the app's own browser (`4f5706f`, A4 part 2); what a
 homework page says only to assistive technology, and its own instructions, reach the model
 (`40a12f3`, `5fcfedd` — ECON 321 ×3 now pass); Step-by-Step never makes the final submit, read
@@ -191,14 +191,16 @@ package is no longer cut to 8,500 characters and leaves out another unit's mater
 "Signed in" on a session that had never signed in (the real sign-in form is folded away on the
 portal's own site); the rule now also counts a password field that is not shown and compares the
 page with what a visitor with no session gets — the card reads "Signed out" on the real portal,
-self-test 47/47 + 3/3 (decisions.md, entry above "Night round"). **Two still fail context: the two final projects
+self-test 47/47 + 3/3 (decisions.md, entry above "Night round"). **A6's page-script package, step 1, merged (`6e7d29a`):** page code is a TypeScript package
+compiled into one checked-in module; the field extractor moved first, identical on 164 pages,
+whole set unchanged; step 2 (action map, step navigation, writer, autosave probe) is with a
+builder (decisions.md, top entry). **Two still fail context: the two final projects
 of the click-navigation set** (the material they draw on is never opened by that lookup); every
 course-first case passes. **What needs the owner next:** sign in once in the app's own
 browser (Settings → Your School, then "Use AutoFill Desk's browser") so the whole set can be
 captured through it and one Review First run made; a signed-in Canvas user and the file-read
-decision for A5. **Next unblocked work:** A6's page-script package (one compiled package in
-place of the inline script strings; ARIA widgets as fields; structure in place of the label word
-lists), then A7.
+decision for A5. **Next unblocked work:** merge A6 step 2 when the builder hands back (review, whole gate, whole
+set), then ARIA widgets as fields and structure in place of the label word lists, then A7.
 **Update 2026-12-12 (earlier): context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier

@@ -274,6 +274,8 @@ improvements.
 npm run dev                  # launch the desktop app (electron-vite dev). If the env has
                              # ELECTRON_RUN_AS_NODE set: env -u ELECTRON_RUN_AS_NODE npm run dev
 npm run build:shared         # REQUIRED after editing packages/shared (desktop imports its dist/)
+npm run build:page-scripts   # REQUIRED after editing apps/desktop/page-scripts/src (code that runs inside
+                             # a page); commit the regenerated module. The gate fails when it is stale
 npm run typecheck            # all workspaces;  desktop only: npm run typecheck --workspace=@copilot/desktop
 npm run test:autofill        # unit + headless DOM + mock multi-portal E2E (0 API calls). Must pass.
 npm run mock:portals         # local mock portal server on http://127.0.0.1:17930
@@ -300,6 +302,9 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
   a new launch silently. Check `ps` for `Electron.app/Contents/MacOS/Electron .` and its start time.
 - `electron-vite dev` does **not** reload the main process on edits: restart the app after changing
   anything under `apps/desktop/electron/`, and confirm its start time is after your edit.
+- Code that runs inside a web page lives in `apps/desktop/page-scripts/src/` (TypeScript, compiled to
+  `browser/page-bundle.generated.ts`, never edited by hand); a script not yet moved is still a string
+  in its module. No new string scripts: add an entry to the package (ARCHITECTURE.md "Page scripts").
 - Browser control on macOS is AppleScript (`execute javascript` in Chrome tabs). Scripts must be a
   single expression returning a string; results travel through `osascript` (32 MB buffer, 15 s timeout).
 - Dev harness (dev builds only) on `http://127.0.0.1:17923` — see docs/live-testing.md.

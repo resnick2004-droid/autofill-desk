@@ -4,6 +4,36 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — One compiled page-script package; the field extractor first (design record, A6)
+
+No owner decision; this is the "one compiled page-script package" of the approved order, step 1
+(`6e7d29a`, a builder's commit reviewed and merged by the orchestrator).
+
+- **What changed.** Code the app runs inside a web page was TypeScript-in-a-string (no types, no
+  imports, escaped twice). It is now real TypeScript in `apps/desktop/page-scripts/src/` (DOM
+  types, its own typecheck), bundled per entry by esbuild — already in the repo, no new dependency
+  (engineering rule 2) — to ONE expression each, written to a checked-in module
+  (`browser/page-bundle.generated.ts`). `--check` runs first in every runner that uses it and in
+  the desktop build, so a stale module cannot pass the gate; `npm run dev` regenerates.
+- **Moved first:** the field extractor (the walk that writes the `[[INPUT …]]` markers), with the
+  payment, answer-post and embedded-frame helpers it shares with the scripts not moved yet — one
+  source for each now. Callers are unchanged: `buildExtractorScript()` returns the compiled
+  expression plus its arguments as a JSON literal.
+- **Proof of "no behaviour change".** A parity suite keeps the old string script as a fixture and
+  compares on fresh loads: output string exactly equal, page stamps equal, two runs each, on 164
+  pages (55 recorded from the other tests, 97 crawled from the mock portal, 12 invented: shadow
+  roots, frames, caps, long descriptions). Two deliberate breaks were caught. On the merged tree:
+  whole private set unchanged (context 22/24, delivery 24/24 plain and messy, largest call the
+  same), synthetic 13/13, real-page replays (`corpus:replay`, `quality:replay`) clean, transport
+  self-test 47/47 + 3/3.
+- **Side effect:** the extractor call is about 36,000 characters against 68,300 (it travels
+  through `osascript` in the student's-browser mode).
+- **Why it matters for what is next:** an accessible-name library and ARIA-widget fields can now
+  be imported in one place instead of pasted into a string; step 2 moves the action map, step
+  navigation, the writer and the autosave probe the same way (a builder is on it).
+- **Noted, not changed:** esbuild is resolved from the workspace's installed tools (it comes with
+  the build tool), as the existing npm scripts already did; it is not a declared dependency.
+
 ## 2026-12-12 — "Signed in" on a session that never signed in (design record)
 
 No owner decision. Found by the first look at the merged sign-in card in the real app (the app's
