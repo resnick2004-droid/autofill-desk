@@ -78,6 +78,7 @@ import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 import { SUITES } from './tests/suites'
+import { installPageScriptRecorder, pageParitySuites } from './tests/page-parity.test'
 
 async function runUnitTests(): Promise<void> {
   // 1) Exact chi-square 9-cell calculator precision
@@ -1508,6 +1509,11 @@ async function runCourseNavigatorTests(): Promise<void> {
 // destroys the next suite's window ("Object has been destroyed" / ERR_FAILED). We exit explicitly.
 app.on('window-all-closed', () => {})
 
+// Opt-in (PAGE_PARITY=1): every page script compared with its baseline build on every page the
+// tests use, the mock portal and invented pages (tests/page-parity.test.ts). Before any window.
+const PAGE_PARITY = Boolean(process.env.PAGE_PARITY)
+if (PAGE_PARITY) installPageScriptRecorder()
+
 const SUITE_TIMEOUT_MS = 180_000
 
 // A test that makes files without its own folder writes into a throwaway root, never the student's
@@ -1523,7 +1529,7 @@ app.whenReady().then(async () => {
     await runDomTests()
     await runCourseNavigatorTests()
     await runMockPortalE2ETests()
-    for (const suite of SUITES) {
+    for (const suite of PAGE_PARITY ? [...SUITES, ...pageParitySuites] : SUITES) {
       const windows: BrowserWindow[] = []
       // Watchdog: a suite that does not finish in time fails with its name and last step instead of
       // hanging the whole gate (a stuck page load / server close never resolves on its own).
