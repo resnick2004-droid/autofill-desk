@@ -6,7 +6,7 @@
 import { writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AutoFillLogLevel, PortalMissionItem } from '@copilot/shared'
-import { readDeliverableIntegrityReport } from '../portal/deliverable-engine'
+import { readDeliverableIntegrityReport } from '../portal/deliver/deliverable-engine'
 import { buildTaskScorecard, formatScorecardLines, type FlightEventLike, type TaskScorecard } from './scorecard'
 
 export const SCORECARD_FILE = '.scorecard.json'

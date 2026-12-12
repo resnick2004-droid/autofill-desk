@@ -1,5 +1,5 @@
 /**
- * Local text recognition of scanned PDFs (portal/text-recognition.ts, used by portal/document-reader.ts).
+ * Local text recognition of scanned PDFs (portal/documents/text-recognition.ts, used by portal/documents/document-reader.ts).
  * Measured fault it fixes: 34 scanned readings in two real courses (pages that are pictures, no text
  * layer) reached the model as nothing — the reader returned `scanned` with empty text and the course
  * package left them out.
@@ -16,14 +16,14 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { pageMark, PAGE_MARK_RE } from '../../electron/services/autofill/portal/course-source'
-import { imagePageNumbers, pageFurnitureLines, pageOwnText, readDocument } from '../../electron/services/autofill/portal/document-reader'
+import { pageMark, PAGE_MARK_RE } from '../../electron/services/autofill/portal/course/course-source'
+import { imagePageNumbers, pageFurnitureLines, pageOwnText, readDocument } from '../../electron/services/autofill/portal/documents/document-reader'
 import {
   OCR_LIMITS,
   recognizePdfPages,
   shutdownTextRecognition,
   textRecognitionStats
-} from '../../electron/services/autofill/portal/text-recognition'
+} from '../../electron/services/autofill/portal/documents/text-recognition'
 import type { TestSuite } from './suites'
 
 function fixtureDir(): string {

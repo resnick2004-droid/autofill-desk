@@ -1,6 +1,6 @@
 /**
  * Browser transports (roadmap A4): the routing layer (browser/transport.ts), the app browser's
- * window-open rule (browser/transport-owned.ts) and the session fetch (portal/portal-fetch-session.ts),
+ * window-open rule (browser/transport-owned.ts) and the session fetch (portal/course/portal-fetch-session.ts),
  * with injected fakes — no window, no network, no AppleScript.
  *
  *  - An 'app' tab never reaches AppleScript and a student-browser tab never reaches the app browser,
@@ -35,7 +35,7 @@ import {
   createSessionPortalFetch,
   type SessionFetcher,
   type SessionGetInit
-} from '../../electron/services/autofill/portal/portal-fetch-session'
+} from '../../electron/services/autofill/portal/course/portal-fetch-session'
 import type { TestSuite } from './suites'
 
 const APP_TAB: BrowserTabTarget = { appName: 'AutoFill Desk', engine: 'app', windowId: '7', tabId: '21', url: 'http://127.0.0.1:1/a', title: 'A' }

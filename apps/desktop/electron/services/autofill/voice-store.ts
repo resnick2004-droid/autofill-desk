@@ -12,7 +12,7 @@ import type {
   WritingVoiceStrength
 } from '@copilot/shared'
 import { computeVoiceMetrics, countWords, DEFAULT_AVOID_WORDS } from './voice-engine'
-import { courseVoiceKey, fingerprintText } from './portal/voice-learning'
+import { courseVoiceKey, fingerprintText } from './portal/writing/voice-learning'
 
 export { courseVoiceKey }
 
@@ -58,7 +58,7 @@ interface VoiceStoreFile {
   avoidWords: string[]
   customNotes: string
   analyzedAt: number | null
-  /** Zero-setup voice (portal/voice-learning.ts): kept apart from the Voice-tab samples */
+  /** Zero-setup voice (portal/writing/voice-learning.ts): kept apart from the Voice-tab samples */
   learnFromPortal: boolean
   portalSamples: WritingVoiceSample[]
   portalCourses: Record<string, WritingVoiceLearnedCourse>

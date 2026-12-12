@@ -3,14 +3,14 @@
  *  - `launch`: safe launch buttons ("Start Assignment", "Resume", "Begin");
  *  - `advance`: step-advance buttons ("Submit Answer & Continue", "Check Answer", "Next Question");
  *  - anything else (`final-submit`): the final submit ("Submit Assignment", "Finish & Submit").
- * Which phase may run is decided outside (policy/execution-policy.ts, portal/persist-gate.ts).
+ * Which phase may run is decided outside (policy/execution-policy.ts, portal/safety/persist-gate.ts).
  * Proctoring, sign-in / MFA and CAPTCHA pages stop it first. A control of a form that takes payment
  * details is never clicked, in any mode (policy makePayments).
  * Returns `{kind:'gate-flagged',reason}`, `{kind:'clicked',label}` or `{kind:'none'}` as JSON.
  */
 import { afPayInForm } from '../shared/payment'
 
-/** Arguments passed by `buildStepNavigationScript()` (portal/page-scripts.ts) as a JSON literal. */
+/** Arguments passed by `buildStepNavigationScript()` (portal/mission/page-scripts.ts) as a JSON literal. */
 export interface StepNavigationArgs {
   phase: string
 }

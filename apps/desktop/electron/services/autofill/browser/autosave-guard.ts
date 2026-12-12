@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PortalDeliverableSummary } from '@copilot/shared'
-import { safeName } from '../portal/open-writing'
+import { safeName } from '../portal/writing/open-writing'
 import { PAGE_AUTOSAVE_PROBE } from './page-bundle.generated'
 import { pageScriptCall } from './page-script-call'
 

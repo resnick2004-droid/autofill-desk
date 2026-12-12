@@ -13,7 +13,7 @@ import {
   generateDeliverableFromPage,
   type DeliverableBlueprint,
   type DeliverableDetectionResult
-} from '../../electron/services/autofill/portal/deliverable-engine'
+} from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import {
   applySpecCoverage,
   buildRequirementsChecklistBlock,
@@ -26,7 +26,7 @@ import {
   selectSpecSources,
   type SpecRequirement,
   type SpecSourceCandidate
-} from '../../electron/services/autofill/portal/spec-coverage'
+} from '../../electron/services/autofill/portal/deliver/spec-coverage'
 import type { TestSuite } from './suites'
 
 const ASSIGNMENT = 'Policy Brief 2: Carbon Tax Presentation'

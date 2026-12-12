@@ -7,7 +7,7 @@
  */
 import { AF_NAV_ATTR } from '../shared/attributes'
 
-/** Arguments passed by `buildClickNavElementScript()` (portal/page-scripts.ts) as a JSON literal. */
+/** Arguments passed by `buildClickNavElementScript()` (portal/mission/page-scripts.ts) as a JSON literal. */
 export interface ClickNavArgs {
   targetId: string
   preferSameTab: boolean

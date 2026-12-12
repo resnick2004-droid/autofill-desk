@@ -46,7 +46,7 @@
  *   syn-board-question-ask course-first case (`_courses/soc110-d2l`): a weekly video reflection whose
  *                          module says to answer the question posted on the class board, linked from
  *                          the module; the saved board draws no posts (nothing readable). The right
- *                          outcome is the stop (portal/question-ask.ts): no answer call, nothing
+ *                          outcome is the stop (portal/writing/question-ask.ts): no answer call, nothing
  *                          written, the task asks the student for the question
  *                          (`expectedOutcome: 'asks-for-question'`, empty targets).
  *   syn-board-question-given
@@ -1148,7 +1148,7 @@ export function writeSyntheticSet(setRoot: string): string[] {
       },
       files: { 'page.json': { url: PSYC_REFLECTION_URL, title: 'Module 3 Video Reflection', html: PSYC_REFLECTION_PAGE_HTML, frames: [] } }
     },
-    // A question on an outside board that cannot be read (portal/question-ask.ts): the task stops
+    // A question on an outside board that cannot be read (portal/writing/question-ask.ts): the task stops
     // and asks; once the student has typed the question, it is written from it
     {
       c: {

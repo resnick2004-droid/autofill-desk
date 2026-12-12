@@ -20,7 +20,7 @@ import {
   resetSearchRefusals,
   resolveWebSources,
   type PageFetcher
-} from '../../electron/services/autofill/portal/outside-research'
+} from '../../electron/services/autofill/portal/writing/outside-research'
 import type { TestSuite } from './suites'
 
 const NOTES_TEXT = [

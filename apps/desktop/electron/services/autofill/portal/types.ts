@@ -13,7 +13,7 @@ export interface PortalScoutSnapshot {
   links: PortalScoutLink[]
   formControlCount: number
   hasPasswordInput?: boolean
-  /** Every embedded frame on the page (see portal/embedded-frames.ts) */
+  /** Every embedded frame on the page (see portal/fallback/embedded-frames.ts) */
   embeddedFrames?: EmbeddedFrameScan
 }
 
@@ -38,7 +38,7 @@ export interface UniversalNavElement {
   postsAnswers?: boolean
   /**
    * The control is a question block's submit control and the extractor found its scope from the
-   * page's structure (portal/persist-gate.ts `ControlScope`). Absent: unknown.
+   * page's structure (portal/safety/persist-gate.ts `ControlScope`). Absent: unknown.
    */
   scope?: 'question' | 'page'
 }

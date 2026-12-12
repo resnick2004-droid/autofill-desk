@@ -1,5 +1,5 @@
 /**
- * A saved course as the course connector's `PortalFetch` (portal/course-source.ts) in the offline
+ * A saved course as the course connector's `PortalFetch` (portal/course/course-source.ts) in the offline
  * eval (docs/quality/process.md §0, "course-first cases"). The connector runs for real; its GET
  * requests are answered from a course snapshot folder instead of the network:
  *
@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { PortalFetch, PortalFetchResult } from '../portal/course-source'
+import type { PortalFetch, PortalFetchResult } from '../portal/course/course-source'
 
 /** The manifest's file name inside a snapshot folder. */
 export const SNAPSHOT_MANIFEST = 'snapshot.json'

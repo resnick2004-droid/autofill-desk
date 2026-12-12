@@ -1,6 +1,6 @@
 import { app, BrowserWindow, screen } from 'electron'
 import type { BrowserTabTarget } from './browser/types'
-import { buildClickNavElementScript } from './portal/page-scripts'
+import { buildClickNavElementScript } from './portal/mission/page-scripts'
 
 /**
  * Dev-only embedded Chromium browser tab (`MOCK_BROWSER=1`).

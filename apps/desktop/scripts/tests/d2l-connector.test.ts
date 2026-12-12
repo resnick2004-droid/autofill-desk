@@ -1,5 +1,5 @@
 /**
- * D2L Brightspace read-only course connector (portal/connectors/d2l.ts, R2 contract).
+ * D2L Brightspace read-only course connector (portal/course/connectors/d2l.ts, R2 contract).
  * An invented host and an invented course served from an in-memory map: zero network. Checks the
  * tree it builds (ordering, kinds, activity merge, groups, descriptions, hidden flags), quiz paging,
  * tools turned off, a sign-in page instead of data, reading files, and the exact set of requests.
@@ -12,7 +12,7 @@ import {
   extractHtmlLinks,
   htmlToPlainText,
   parseD2lQuickLink
-} from '../../electron/services/autofill/portal/connectors/d2l'
+} from '../../electron/services/autofill/portal/course/connectors/d2l'
 import type {
   CourseNode,
   CourseSourceContext,
@@ -20,7 +20,7 @@ import type {
   DocumentReader,
   PortalFetch,
   PortalFetchResult
-} from '../../electron/services/autofill/portal/course-source'
+} from '../../electron/services/autofill/portal/course/course-source'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'

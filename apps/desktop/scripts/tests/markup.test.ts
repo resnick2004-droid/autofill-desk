@@ -1,6 +1,6 @@
 /**
  * The writer's markup read once and rendered per target (format/markup.ts, format/markup-office.ts,
- * browser/dom-writer.ts, portal/deliverable-engine.ts). The delivery checks are the eval's own
+ * browser/dom-writer.ts, portal/deliver/deliverable-engine.ts). The delivery checks are the eval's own
  * (eval/messy-format.ts) on the eval's own messy stand-in text, read back from the real targets: a
  * rich-text box in a page, a built .docx, a built .pptx. Zero network.
  */
@@ -11,9 +11,9 @@ import { officeLinesText } from '../../electron/services/autofill/eval/office-te
 import { standInMarker } from '../../electron/services/autofill/eval/stand-in'
 import type { FormatTargetKind } from '../../electron/services/autofill/eval/types'
 import { hasFormatting, markupPlainText, parseInlineMarkup, parseMarkup, runsPlainText } from '../../electron/services/autofill/format/markup'
-import { buildDocxBuffer, buildPptxBuffer, fitTextToBox, shortenAtWordBoundary, type DeliverableBlueprint } from '../../electron/services/autofill/portal/deliverable-engine'
-import { extractTextFromBuffer, listZipEntries } from '../../electron/services/autofill/portal/document-extractor'
-import { normalizeForIntegrity } from '../../electron/services/autofill/portal/output-integrity'
+import { buildDocxBuffer, buildPptxBuffer, fitTextToBox, shortenAtWordBoundary, type DeliverableBlueprint } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { extractTextFromBuffer, listZipEntries } from '../../electron/services/autofill/portal/documents/document-extractor'
+import { normalizeForIntegrity } from '../../electron/services/autofill/portal/deliver/output-integrity'
 import { inflateRawSync } from 'node:zlib'
 import type { TestSuite } from './suites'
 

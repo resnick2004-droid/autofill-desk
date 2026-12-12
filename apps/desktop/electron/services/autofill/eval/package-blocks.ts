@@ -15,7 +15,7 @@
  *      (`<course_materials course="…">`, course-context-store.ts formatContextBlock) and the
  *      writing-style block (writing-style.ts: `<writing_style kind="…">`, then a `<writing_voice>`
  *      block when the student has voice samples).
- *  - portal/deliverable-engine.ts `sharedContextBlocks` (decks, papers, scripts):
+ *  - portal/deliver/deliverable-engine.ts `sharedContextBlocks` (decks, papers, scripts):
  *      `Course:` / `Assignment:` / `Deliverable Kind:` lines, `<student_topic_angle>`,
  *      `<student_notes>`, `<course_materials>` (buildCourseMaterialsPromptBlock: an
  *      "Indexed Course Sources: …" manifest line, then the controller's block: optional untagged

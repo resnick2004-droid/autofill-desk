@@ -3,7 +3,7 @@
  * (eval/messy-format.ts). OOXML breaks lines only with elements: a paragraph (`<w:p>`, `<a:p>`) or a
  * break (`<w:br/>`, `<w:cr/>`, `<a:br/>`). A raw line feed inside a text run (`<w:t>`, `<a:t>`) is
  * not a line break; Word and PowerPoint show it as a space. The app's own extractor
- * (portal/document-extractor.ts) keeps such raw line feeds, which is right for reading course
+ * (portal/documents/document-extractor.ts) keeps such raw line feeds, which is right for reading course
  * material but would let a paragraph whose list was squeezed into one run pass as "separate lines".
  * So here every whitespace run inside a text run becomes one space, and only the elements break
  * lines.
@@ -14,7 +14,7 @@
  * Node only (zip + inflate); no file system, no network.
  */
 import { inflateRawSync } from 'node:zlib'
-import { listZipEntries, type ZipEntry } from '../portal/document-extractor'
+import { listZipEntries, type ZipEntry } from '../portal/documents/document-extractor'
 
 const MAX_ENTRY_BYTES = 16 * 1024 * 1024
 

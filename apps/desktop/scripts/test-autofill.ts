@@ -43,19 +43,19 @@ import {
   UNVERIFIED_SOURCES_STEP_PREFIX,
   verifyCitationsAgainstEvidence,
   writeDeliverableFiles
-} from '../electron/services/autofill/portal/deliverable-engine'
-import { isLowSubstanceSnippet, looksLikeGarbledText } from '../electron/services/autofill/portal/course-context-store'
-import { auditDeliverableFiles } from '../electron/services/autofill/portal/output-integrity'
-import { findReusableAssignmentTab, normalizeAssignmentAddress } from '../electron/services/autofill/portal/tab-matching'
-import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../electron/services/autofill/portal/self-tracking'
-import { looksLikeScannedPdfText } from '../electron/services/autofill/portal/scanned-document-reader'
+} from '../electron/services/autofill/portal/deliver/deliverable-engine'
+import { isLowSubstanceSnippet, looksLikeGarbledText } from '../electron/services/autofill/portal/course/course-context-store'
+import { auditDeliverableFiles } from '../electron/services/autofill/portal/deliver/output-integrity'
+import { findReusableAssignmentTab, normalizeAssignmentAddress } from '../electron/services/autofill/portal/fallback/tab-matching'
+import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../electron/services/autofill/portal/safety/self-tracking'
+import { looksLikeScannedPdfText } from '../electron/services/autofill/portal/documents/scanned-document-reader'
 import {
   isSafeNavigationItem,
   parseNavigatorDecision,
   runCourseNavigatorLoop,
   type NavItem,
   type NavigatorDecide
-} from '../electron/services/autofill/portal/ai-course-navigator'
+} from '../electron/services/autofill/portal/fallback/ai-course-navigator'
 import {
   extractTextFromBuffer,
   fetchPublicDocument,
@@ -63,8 +63,8 @@ import {
   toDirectDocumentUrl,
   looksLikeDocumentBytes,
   looksLikePlainTextDocument
-} from '../electron/services/autofill/portal/document-extractor'
-import { CourseContextStore } from '../electron/services/autofill/portal/course-context-store'
+} from '../electron/services/autofill/portal/documents/document-extractor'
+import { CourseContextStore } from '../electron/services/autofill/portal/course/course-context-store'
 import {
   assessAssignmentContextNeed,
   isUiChromePhrase,
@@ -73,8 +73,8 @@ import {
   uncoveredNumberedCues,
   looksLikeViewerChrome,
   rankInPageNavEntries
-} from '../electron/services/autofill/portal/reactive-grounding'
-import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course-discovery'
+} from '../electron/services/autofill/portal/fallback/reactive-grounding'
+import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course/course-discovery'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 import { SUITES } from './tests/suites'

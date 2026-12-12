@@ -1,5 +1,5 @@
 /**
- * Measures the whole-document reader (portal/document-reader.ts) on local files, offline.
+ * Measures the whole-document reader (portal/documents/document-reader.ts) on local files, offline.
  *
  *   npm run read:doc -- <file> [<file>…] [--out <dir>]
  *
@@ -11,7 +11,7 @@
  */
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { readDocument } from '../electron/services/autofill/portal/document-reader'
+import { readDocument } from '../electron/services/autofill/portal/documents/document-reader'
 
 /** Larger files are not read (a bound for this tool, far above any course document). */
 const MAX_FILE_BYTES = 1024 * 1024 * 1024

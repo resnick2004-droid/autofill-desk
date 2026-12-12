@@ -1,5 +1,5 @@
 /**
- * Embedded frame scan (perception for `electron/services/autofill/portal/embedded-frames.ts`, which
+ * Embedded frame scan (perception for `electron/services/autofill/portal/fallback/embedded-frames.ts`, which
  * holds the decision). Walks the document, every open shadow root (nested) and readable
  * same-origin frames, and reports each frame's size, readability and the page's own text length.
  * Structural signals only. Used by the field extractor and the portal scout directly and, through

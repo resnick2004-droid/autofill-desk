@@ -82,7 +82,7 @@ export interface DomFieldDescriptor {
   /**
    * Structural facts the extractor saw about the control (input type, autocomplete, visibility,
    * labelled region). Used only to keep non-answer controls — search boxes, pagination, sign-in
-   * fields, hidden helper inputs — out of answer slots (portal/non-answer-controls.ts).
+   * fields, hidden helper inputs — out of answer slots (portal/safety/non-answer-controls.ts).
    */
   signals?: DomFieldSignals
 }
@@ -115,7 +115,7 @@ export interface DomStepSubmitGroup {
   /** Parsed remaining submission attempts if shown on the question (null when not shown) */
   remainingAttempts: number | null
   /**
-   * What the block's submit control acts on, from structure only (portal/persist-gate.ts
+   * What the block's submit control acts on, from structure only (portal/safety/persist-gate.ts
    * `ControlScope`): `question` when the page holds at least two disjoint blocks that each hold
    * answer fields and carry their own submit control (so this block holds a strict subset of the
    * page's answer fields); otherwise `page`. Absent (older snapshots): unknown.
@@ -143,7 +143,7 @@ export interface DomFigureDescriptor {
 
 /**
  * One embedded frame (`<iframe>`/`<frame>`) found anywhere on the page — light DOM, inside (nested)
- * open shadow roots, or inside readable same-origin frames. See portal/embedded-frames.ts.
+ * open shadow roots, or inside readable same-origin frames. See portal/fallback/embedded-frames.ts.
  */
 export interface EmbeddedFrameInfo {
   /** Raw `src` attribute */
@@ -186,7 +186,7 @@ export type DomAnsweredControl = Pick<DomFieldDescriptor, 'kind' | 'label' | 'pl
 
 export interface DomPageSnapshot {
   target: BrowserTabTarget
-  /** Every embedded frame on the page (see portal/embedded-frames.ts); absent on older captures */
+  /** Every embedded frame on the page (see portal/fallback/embedded-frames.ts); absent on older captures */
   embeddedFrames?: EmbeddedFrameScan
   url: string
   title: string
@@ -219,7 +219,7 @@ export interface DomPageSnapshot {
   paymentFieldCount?: number
   /**
    * Set when self-tracking controls (to-do / "mark as done" / progress checkboxes) were removed from
-   * `fields` so nothing ever ticks them (see portal/self-tracking.ts). `todoChecklist` means the
+   * `fields` so nothing ever ticks them (see portal/safety/self-tracking.ts). `todoChecklist` means the
    * whole page is a to-do list — the work is what its entries describe, not a form.
    */
   selfTracking?: {
@@ -230,7 +230,7 @@ export interface DomPageSnapshot {
   }
   /**
    * Controls removed from `fields` because they are not answer slots (search, pagination, sort,
-   * hidden helper inputs, sign-in fields — see portal/non-answer-controls.ts).
+   * hidden helper inputs, sign-in fields — see portal/safety/non-answer-controls.ts).
    */
   nonAnswerControls?: Array<{ label: string; reason: string }>
 }

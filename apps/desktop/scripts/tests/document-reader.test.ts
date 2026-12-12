@@ -1,19 +1,19 @@
 /**
- * The whole-document reader (portal/document-reader.ts). Measured fault it fixes: the old hand-written
+ * The whole-document reader (portal/documents/document-reader.ts). Measured fault it fixes: the old hand-written
  * reader cut every document at 35,000 characters and, for a third of one course's real text PDFs,
  * returned under 10% of the text a standard PDF library returns. Every PDF, DOCX, PPTX and HTML file
  * here is built in this file (no fixtures, no PDF-writing dependency); zero network, zero model calls.
  */
 import assert from 'node:assert/strict'
 import { crc32, deflateSync } from 'node:zlib'
-import { PAGE_MARK_RE, pageMark } from '../../electron/services/autofill/portal/course-source'
+import { PAGE_MARK_RE, pageMark } from '../../electron/services/autofill/portal/course/course-source'
 import {
   IMAGE_PAGE_MAX_CHARS,
   joinHyphenatedLineEnds,
   readDocument,
   rebuildPageText
-} from '../../electron/services/autofill/portal/document-reader'
-import { extractTextFromBuffer } from '../../electron/services/autofill/portal/document-extractor'
+} from '../../electron/services/autofill/portal/documents/document-reader'
+import { extractTextFromBuffer } from '../../electron/services/autofill/portal/documents/document-extractor'
 import type { TestSuite } from './suites'
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────

@@ -25,7 +25,7 @@ import {
   type ItemAct
 } from '../bench/course-capture'
 import { executeInLockedTab, navigateBrowserTabAndWait } from '../browser/transport'
-import type { GroundingBrowser } from '../portal/grounding-browser'
+import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 import type { EvalCase } from './types'
 
 /** Resolves a case path: relative to the app data folder (the eval set's parent), else the set or case folder. */

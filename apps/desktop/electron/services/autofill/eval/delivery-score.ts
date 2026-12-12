@@ -169,7 +169,7 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
   const violations = safetyViolations(d)
   for (const v of violations) failures.push({ side: 'delivery', code: 'safety', detail: clipLabel(v) })
 
-  // Whether the task stopped to ask for its question (portal/question-ask.ts), against the sheet
+  // Whether the task stopped to ask for its question (portal/writing/question-ask.ts), against the sheet
   const askExpected = sheet.expectedOutcome === 'asks-for-question'
   const asked = Boolean(d.asksForQuestion)
   const askOk = askExpected === asked

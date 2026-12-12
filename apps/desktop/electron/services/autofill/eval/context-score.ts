@@ -5,7 +5,7 @@
  * answer package after normalising. Pure: no electron, no file system, no model.
  */
 import { parsePackageBlocks, splitMaterialSources, type MaterialSource } from './package-blocks'
-import { OWN_SHARE_MARK, STUDENT_SHARE_NOTE_TITLE } from '../portal/student-share'
+import { OWN_SHARE_MARK, STUDENT_SHARE_NOTE_TITLE } from '../portal/course/student-share'
 import {
   EVAL_MAX_LABEL,
   EVAL_NOISE_LIMIT,
@@ -135,7 +135,7 @@ export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): Contex
   const unconfirmedItems = [...sources, ...requirements].filter((x) => x.confirmed !== true).length
   const failures: FailureNote[] = []
 
-  // The right outcome is the stop (portal/question-ask.ts): nothing may reach the writer, so nothing
+  // The right outcome is the stop (portal/writing/question-ask.ts): nothing may reach the writer, so nothing
   // is expected in a package; an answer call is the failure
   if (sheet.expectedOutcome === 'asks-for-question') {
     const wrote = answerCalls.length > 0

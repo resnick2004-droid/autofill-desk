@@ -3,9 +3,9 @@
  * its own, outside the model router and the browser, goes through `globalThis.fetch`:
  *
  *   figure-loader.ts        fetchExternalFigureAsBase64 (figures referenced by URL in a question)
- *   portal/open-research.ts fetchJsonPublic (OpenAlex / Wikipedia)
- *   portal/outside-research fetchPublicPage (pages a web search returned)
- *   portal/document-extractor fetchPublicDocument (only via the live grounding browser, which an eval
+ *   portal/writing/open-research.ts fetchJsonPublic (OpenAlex / Wikipedia)
+ *   portal/writing/outside-research fetchPublicPage (pages a web search returned)
+ *   portal/documents/document-extractor fetchPublicDocument (only via the live grounding browser, which an eval
  *                           run replaces; guarded here anyway)
  *   llm-router.ts           OpenAI / Anthropic / OpenRouter calls and the @google/genai SDK (never
  *                           reached in replay: the model tap answers first)

@@ -379,7 +379,7 @@ export interface PortalDeliverableSummary {
   /** Course materials/rubrics reactively pulled and cited while generating this deliverable */
   groundedSources?: Array<{ title: string; sourceKind: string }>
   /**
-   * The reference check's outcome for the References section (portal/deliverable-engine.ts
+   * The reference check's outcome for the References section (portal/deliver/deliverable-engine.ts
    * applyReferenceCheck): references that match a source sent to the writer, references whose
    * author matches a sent source but whose title does not, and references that match no sent
    * source. The last two are kept off the References and listed in the review steps.

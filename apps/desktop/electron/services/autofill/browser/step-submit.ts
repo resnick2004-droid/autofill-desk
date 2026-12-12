@@ -1,4 +1,4 @@
-import { buildClickNavElementScript, buildStepNavigationScript } from '../portal/page-scripts'
+import { buildClickNavElementScript, buildStepNavigationScript } from '../portal/mission/page-scripts'
 import type { PortalStepActionOutcome } from '../portal/types'
 import {
   DEFAULT_VISUAL,
@@ -16,8 +16,8 @@ import {
 } from './types'
 import { buildExtractorScript } from './dom-extractor'
 import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
-import { stripSelfTrackingControls } from '../portal/self-tracking'
-import { stripNonAnswerControls } from '../portal/non-answer-controls'
+import { stripSelfTrackingControls } from '../portal/safety/self-tracking'
+import { stripNonAnswerControls } from '../portal/safety/non-answer-controls'
 import {
   buildFillerScript,
   buildSingleFieldAnimateStartScript,

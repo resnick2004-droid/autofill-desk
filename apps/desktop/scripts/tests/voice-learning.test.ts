@@ -1,6 +1,6 @@
 /**
- * Zero-setup writing voice (portal/voice-learning.ts) + writing-style templates
- * (portal/writing-style.ts) + learned samples in the voice store.
+ * Zero-setup writing voice (portal/writing/voice-learning.ts) + writing-style templates
+ * (portal/writing/writing-style.ts) + learned samples in the voice store.
  *
  * Synthetic fixtures with different markup families (Canvas-like nested articles, Moodle-like
  * forum tables with "by <Name> - <date>" posts, a D2L-like page with the post inside a shadow root),
@@ -25,14 +25,14 @@ import {
   type VoiceLearningOps,
   type VoicePageLink,
   type VoicePageScan
-} from '../../electron/services/autofill/portal/voice-learning'
+} from '../../electron/services/autofill/portal/writing/voice-learning'
 import {
   anchorsFromContext,
   buildWritingStyleBlock,
   parseLengthRequirement,
   voiceProfileForTask
-} from '../../electron/services/autofill/portal/writing-style'
-import { detectOpenWritingTask, type OpenWritingTask } from '../../electron/services/autofill/portal/open-writing'
+} from '../../electron/services/autofill/portal/writing/writing-style'
+import { detectOpenWritingTask, type OpenWritingTask } from '../../electron/services/autofill/portal/writing/open-writing'
 import { MAX_PORTAL_SAMPLES_PER_COURSE, WritingVoiceStore } from '../../electron/services/autofill/voice-store'
 import { computeVoiceMetrics } from '../../electron/services/autofill/voice-engine'
 import type { TestSuite } from './suites'

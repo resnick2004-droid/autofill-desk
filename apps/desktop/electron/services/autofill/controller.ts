@@ -10,32 +10,32 @@ import {
   setLlmAttemptObserver,
   type LlmAttemptEvent
 } from './llm-router'
-import { CourseContextStore, isLowSubstanceSnippet, normalizeCourseKey } from './portal/course-context-store'
-import { applySpecCoverage, coverageNotePhrase, prepareSpecPlan } from './portal/spec-coverage'
-import { summarizeIntegrityReport } from './portal/output-integrity'
-import { findReusableAssignmentTab } from './portal/tab-matching'
-import { followEmbeddedToolFromSnapshot, openEmbeddedToolTab, scoutThroughEmbeddedTool } from './portal/embedded-tool-follow'
-import { decideEmbeddedToolForScout } from './portal/embedded-frames'
+import { CourseContextStore, isLowSubstanceSnippet, normalizeCourseKey } from './portal/course/course-context-store'
+import { applySpecCoverage, coverageNotePhrase, prepareSpecPlan } from './portal/deliver/spec-coverage'
+import { summarizeIntegrityReport } from './portal/deliver/output-integrity'
+import { findReusableAssignmentTab } from './portal/fallback/tab-matching'
+import { followEmbeddedToolFromSnapshot, openEmbeddedToolTab, scoutThroughEmbeddedTool } from './portal/fallback/embedded-tool-follow'
+import { decideEmbeddedToolForScout } from './portal/fallback/embedded-frames'
 import {
   detectDeliverablePage,
   readDeliverableIntegrityReport,
   generateDeliverableFromPage,
   loadStoredBlueprint,
   refineDeliverableFromFeedback
-} from './portal/deliverable-engine'
-import { findEmptySections, repairCoverageGaps, snapshotDeliverableFolder } from './portal/coverage-repair'
-import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources } from './portal/outside-research'
+} from './portal/deliver/deliverable-engine'
+import { findEmptySections, repairCoverageGaps, snapshotDeliverableFolder } from './portal/deliver/coverage-repair'
+import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources } from './portal/writing/outside-research'
 import { isMockSolverEnabled } from './mock-solver'
-import { gatherReactiveCourseContext, type ReactiveGroundingResult } from './portal/reactive-grounding'
-import { CourseSnapshotStore } from './portal/course-snapshot-store'
-import { courseSourceFor, gatherCourseFirst } from './portal/course-context'
-import type { CourseFirstResult } from './portal/course-source'
-import { readPageFromScreen } from './portal/screen-page-reader'
-import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/scanned-document-reader'
-import { createAiCourseNavigator, type AiCourseNavigator } from './portal/ai-course-navigator'
-import { createRelevanceRanker, type RelevanceRanker } from './portal/relevance-ranker'
-import { createGroundingJudge, type GroundingJudge } from './portal/grounding-judge'
-import { liveGroundingBrowser, type GroundingBrowser } from './portal/grounding-browser'
+import { gatherReactiveCourseContext, type ReactiveGroundingResult } from './portal/fallback/reactive-grounding'
+import { CourseSnapshotStore } from './portal/course/course-snapshot-store'
+import { courseSourceFor, gatherCourseFirst } from './portal/course/course-context'
+import type { CourseFirstResult } from './portal/course/course-source'
+import { readPageFromScreen } from './portal/documents/screen-page-reader'
+import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/documents/scanned-document-reader'
+import { createAiCourseNavigator, type AiCourseNavigator } from './portal/fallback/ai-course-navigator'
+import { createRelevanceRanker, type RelevanceRanker } from './portal/fallback/relevance-ranker'
+import { createGroundingJudge, type GroundingJudge } from './portal/fallback/grounding-judge'
+import { liveGroundingBrowser, type GroundingBrowser } from './portal/fallback/grounding-browser'
 import { evalIsolationProblem, isEvalMode } from './eval/eval-mode'
 import type { EvalControllerAccess, EvalOverrides } from './eval/controller-access'
 import { buildDescribeNavControlScript, CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ItemActControl, type ReplayMiss } from './bench/course-capture'
@@ -43,7 +43,7 @@ import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-ba
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
-import { classifyControl, gateControlClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/persist-gate'
+import { classifyControl, gateControlClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -58,7 +58,7 @@ import {
   writingNoEditorNote,
   writingNoun,
   type OpenWritingTask
-} from './portal/open-writing'
+} from './portal/writing/open-writing'
 import {
   buildWritingRequirementsContext,
   checkWrittenPost,
@@ -66,7 +66,7 @@ import {
   prepareWritingPlan,
   splitWrittenPost,
   type WritingPlan
-} from './portal/writing-coverage'
+} from './portal/writing/writing-coverage'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_DEFAULT_HOTKEY,
@@ -229,15 +229,15 @@ import { WritingVoiceStore } from './voice-store'
 // Zero-setup voice + writing-style templates (see writingStyleFor below)
 import { executeInLockedTab } from './browser-dom'
 import { isMockBrowserEnabled } from './mock-browser'
-import { learnVoiceFromPortal, snippet as voiceSnippet } from './portal/voice-learning'
-import { buildWritingStyleBlock } from './portal/writing-style'
+import { learnVoiceFromPortal, snippet as voiceSnippet } from './portal/writing/voice-learning'
+import { buildWritingStyleBlock } from './portal/writing/writing-style'
 import {
   applyStudentQuestion,
   cleanStudentQuestion,
   QUESTION_NEEDED_LABEL,
   QuestionNeededError,
   questionStop
-} from './portal/question-ask'
+} from './portal/writing/question-ask'
 import type { AutoFillWindowManager } from './window'
 
 const MAX_LOG_ENTRIES = 300
@@ -332,13 +332,13 @@ export class AutoFillController {
   private readonly campusMemory = new CampusMemoryStore()
   private readonly courseMap = new CourseMapStore()
   private readonly courseContextStore = new CourseContextStore()
-  /** Courses read once as data (portal/course-source.ts) and saved on this computer. */
+  /** Courses read once as data (portal/course/course-source.ts) and saved on this computer. */
   private readonly courseSnapshotStore = new CourseSnapshotStore(app.getPath('userData'))
   /** One course-first lookup per assignment page and run (classification and grounding share it). */
   private readonly courseFirstRuns = new Map<string, Promise<CourseFirstResult | null>>()
   /**
    * The checklist item being worked on now: its title, the address the checklist listed, and the
-   * question the student gave for it (portal/question-ask.ts), if any.
+   * question the student gave for it (portal/writing/question-ask.ts), if any.
    */
   private courseFirstItem: { title: string; url: string; studentQuestion?: string } | null = null
   private readonly flightRecorder = new FlightRecorder()
@@ -984,7 +984,7 @@ export class AutoFillController {
    * every other portal).
    *
    * FALLBACK ONLY: the click-navigation lookup's model helpers (relevance ranker, course navigator,
-   * grounding judge — portal/reactive-grounding.ts) run only on that second branch. Once
+   * grounding judge — portal/fallback/reactive-grounding.ts) run only on that second branch. Once
    * course-first has handed over a package none of them may be called; the eval fails a case that
    * does (`fallback-helper`, eval/runner.ts).
    */
@@ -1010,7 +1010,7 @@ export class AutoFillController {
         missingQuestion: cf.missingQuestion?.where ?? null
       })
       // The question the task answers could not be read (AGENTS.md principle 8): without the
-      // student's own copy of it nothing is written — the task stops and asks (portal/question-ask.ts)
+      // student's own copy of it nothing is written — the task stops and asks (portal/writing/question-ask.ts)
       const stopWhere = questionStop(cf.missingQuestion, this.studentQuestionFor(args.assignmentTitle))
       if (stopWhere !== null) {
         this.log('warn', `[Course] The question for "${args.assignmentTitle}" is in ${stopWhere} and could not be read — nothing is written; the task asks the student for it.`)
@@ -1146,7 +1146,7 @@ export class AutoFillController {
         sources: g.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
       })
     } catch (err) {
-      if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/question-ask.ts)
+      if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/writing/question-ask.ts)
       this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — drafting from the page alone`)
     }
     const plan = await this.prepareOpenWritingPlan(item, task, this.withCourseInstructions(snapshot.documentText, courseInstr), grounding, groundedTitles, signal)
@@ -1197,7 +1197,7 @@ export class AutoFillController {
     this.broadcastMission()
   }
 
-  /** Writing task's requirement list, length target and course sources to reference (portal/writing-coverage.ts). */
+  /** Writing task's requirement list, length target and course sources to reference (portal/writing/writing-coverage.ts). */
   private async prepareOpenWritingPlan(
     item: PortalMissionPlan['items'][number],
     task: OpenWritingTask,
@@ -1248,7 +1248,7 @@ export class AutoFillController {
     return res.notePhrase ? ` ${res.notePhrase}` : ''
   }
 
-  // ── Zero-setup voice + writing style (portal/voice-learning.ts, portal/writing-style.ts) ──────────
+  // ── Zero-setup voice + writing style (portal/writing/voice-learning.ts, portal/writing/writing-style.ts) ──────────
   /**
    * Open-writing task: when this course has no fresh learned voice, read the student's own past
    * posts in its discussions (read-only: links opened by address in a temporary tab, nothing clicked
@@ -1774,7 +1774,7 @@ export class AutoFillController {
     assignments?: CapturedAssignment[]
     /** Use the AI ranker/navigator (the app's default); false = rules only, no model calls */
     ai?: boolean
-    /** Add the grounding judge (portal/grounding-judge.ts) on top of the AI ranker/navigator */
+    /** Add the grounding judge (portal/fallback/grounding-judge.ts) on top of the AI ranker/navigator */
     judge?: boolean
     /** Replay only these assignment ids */
     ids?: string[]
@@ -2376,7 +2376,7 @@ export class AutoFillController {
       item.topicHint = patch.topicHint.trim() || undefined
     }
     if (typeof patch.studentQuestion === 'string') {
-      // The question a stopped task asked for (portal/question-ask.ts): kept on the task; the task is
+      // The question a stopped task asked for (portal/writing/question-ask.ts): kept on the task; the task is
       // queued again so the next Run writes it from this question
       applyStudentQuestion(item, patch.studentQuestion)
     }
@@ -3042,7 +3042,7 @@ export class AutoFillController {
       }
 
       // A page that only wraps an embedded external tool (e.g. an LTI frame in a shadow root): open the
-      // tool's own address in its own tab and keep scouting there (portal/embedded-frames.ts).
+      // tool's own address in its own tab and keep scouting there (portal/fallback/embedded-frames.ts).
       const embedded = decideEmbeddedToolForScout(cap.scout, followedEmbedded)
       const toolTab = embedded.follow
         ? await openEmbeddedToolTab(activeExternalTab, embedded, params.signal, followedEmbedded)
@@ -5167,7 +5167,7 @@ export class AutoFillController {
       return
     }
 
-    // Test-build floor (portal/persist-gate.ts `testBuildRunMode`): in a test build every selected
+    // Test-build floor (portal/safety/persist-gate.ts `testBuildRunMode`): in a test build every selected
     // item's mode passes through `agentRunMode`, so a submit mode runs as Review First unless the
     // owner started the app with AUTOFILL_DEV_ALLOW_SUBMIT=1. The student's choice on the item is kept;
     // only this run uses the floor. Packaged builds are not affected.
@@ -5418,7 +5418,7 @@ export class AutoFillController {
             continue
           }
 
-          // Open writing (discussion post, journal, short answer…): see portal/open-writing.ts
+          // Open writing (discussion post, journal, short answer…): see portal/writing/open-writing.ts
           let writingTask: OpenWritingTask = detectOpenWritingTask({ title: item.title, itemType: item.itemType })
           let writingPromptText = ''
           let writingPlan: WritingPlan | null = null
@@ -5815,7 +5815,7 @@ export class AutoFillController {
                   relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
                   browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                 }).catch((err: unknown) => {
-                  if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/question-ask.ts)
+                  if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/writing/question-ask.ts)
                   this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                   return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
                 })
@@ -6193,7 +6193,7 @@ export class AutoFillController {
                   relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
                   browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                   }).catch((err: unknown) => {
-                    if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/question-ask.ts)
+                    if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/writing/question-ask.ts)
                     this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                     return { block: '', sources: [], fetchedCount: 0, tabReloaded: false }
                   })
@@ -6210,7 +6210,7 @@ export class AutoFillController {
                   }
                   writingPlan = await this.prepareOpenWritingPlan(item, writingTask, this.withCourseInstructions(writingPromptText || snapshot.documentText, formGrounding), formGrounding.block, formGrounding.sources.map((s) => s.title), taskSignal)
                 }
-                // ── Writing style + learned voice (writingStyleFor; portal/writing-style.ts) ──
+                // ── Writing style + learned voice (writingStyleFor; portal/writing/writing-style.ts) ──
                 const writingStyleBlock = writingTask.isWriting
                   ? await this.writingStyleFor({
                       item,

@@ -1,5 +1,5 @@
 /**
- * Relevance by meaning (portal/relevance-ranker.ts): a cheap model re-orders and narrows the course
+ * Relevance by meaning (portal/fallback/relevance-ranker.ts): a cheap model re-orders and narrows the course
  * material the rules allowed — what to open and what to send to the writer. Fake rankers only:
  * zero network/API use. Covers the prompt, the answer parser, the fallback guarantees (no key,
  * failure, timeout, budget, unusable picks → rule order), the safety filter on table-of-contents
@@ -21,15 +21,15 @@ import {
   spreadAcrossTerm,
   type RelevanceRanker,
   type RelevanceRequest
-} from '../../electron/services/autofill/portal/relevance-ranker'
-import type { CourseContextSnippet } from '../../electron/services/autofill/portal/course-context-store'
-import { isAdministrativeSource } from '../../electron/services/autofill/portal/course-span'
+} from '../../electron/services/autofill/portal/fallback/relevance-ranker'
+import type { CourseContextSnippet } from '../../electron/services/autofill/portal/course/course-context-store'
+import { isAdministrativeSource } from '../../electron/services/autofill/portal/course/course-span'
 import {
   applyReferenceCheck,
   courseMaterialCitations,
   referencesRequired,
   type DeliverableBlueprint
-} from '../../electron/services/autofill/portal/deliverable-engine'
+} from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import type { TestSuite } from './suites'
 
 const snip = (id: string, title: string, sourceKind: CourseContextSnippet['sourceKind'], excerpt: string, fetchedAt = 1): CourseContextSnippet => ({

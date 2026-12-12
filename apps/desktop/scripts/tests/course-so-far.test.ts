@@ -18,12 +18,12 @@ import {
   type CourseSourceContext,
   type CourseTree,
   type DocumentText
-} from '../../electron/services/autofill/portal/course-source'
-import { NAME_WORKS_MAX, activityHandoutOf, bracketListsIn, nameWrittenIn, selectForAssignment, titleNameParts, titleWordPairs } from '../../electron/services/autofill/portal/course-select'
-import { isDocumentAddress } from '../../electron/services/autofill/portal/document-extractor'
-import { createOutsidePageReader } from '../../electron/services/autofill/portal/outside-page-reader'
-import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course-first-grounding'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course-snapshot-store'
+} from '../../electron/services/autofill/portal/course/course-source'
+import { NAME_WORKS_MAX, activityHandoutOf, bracketListsIn, nameWrittenIn, selectForAssignment, titleNameParts, titleWordPairs } from '../../electron/services/autofill/portal/course/course-select'
+import { isDocumentAddress } from '../../electron/services/autofill/portal/documents/document-extractor'
+import { createOutsidePageReader } from '../../electron/services/autofill/portal/documents/outside-page-reader'
+import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
+import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'

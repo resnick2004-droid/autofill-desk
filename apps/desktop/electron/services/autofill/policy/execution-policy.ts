@@ -24,7 +24,7 @@
  * | navigateAndRead          | yes          | yes             | yes          | yes             |
  *
  * `persistScope` is not a stored cell: it follows from the three rows above it and is what the click
- * gate reads (portal/persist-gate.ts `gateControlClick`). `question`: a persisting control is clicked
+ * gate reads (portal/safety/persist-gate.ts `gateControlClick`). `question`: a persisting control is clicked
  * only when the page's structure shows it acts on one question block (`ControlDescription.scope`,
  * browser/dom-extractor.ts); a control on the whole page, or of unknown scope, is left to the student,
  * so Step-by-Step can check each question but never make the final submission. `any`: every
@@ -46,7 +46,7 @@ export interface ExecutionPolicy {
   readonly typeIntoAutosavingPage: boolean
   /** Click a control classed `reveal` that opens a writing editor (compose / reply / new thread). */
   readonly clickEditorReveal: boolean
-  /** Click a control classed `persist` (submit, post, save, start an attempt…; portal/persist-gate.ts). */
+  /** Click a control classed `persist` (submit, post, save, start an attempt…; portal/safety/persist-gate.ts). */
   readonly clickPersist: boolean
   /** Click per-question check / submit-step buttons (answer walls). */
   readonly submitSteps: boolean
@@ -58,7 +58,7 @@ export interface ExecutionPolicy {
    * shows it acts on one question block — never the whole assignment), or `any`.
    */
   readonly persistScope: PersistScope
-  /** Fill a self-tracking control (to-do / mark-as-done checkbox; portal/self-tracking.ts). Never. */
+  /** Fill a self-tracking control (to-do / mark-as-done checkbox; portal/safety/self-tracking.ts). Never. */
   readonly fillSelfTracking: false
   /** Answer a page pop-up ("Leave site?", "Start the quiz?") for the student (browser/page-dialog.ts). Never. */
   readonly answerPagePopups: false
@@ -176,7 +176,7 @@ export function executionPolicyOrNull(mode: string | null | undefined): Executio
 /**
  * A test build: unpacked and started for development or by a harness. The same condition enables
  * the dev harness (dev-harness.ts). In a test build a run is held to the test-phase floor
- * (portal/persist-gate.ts `testBuildRunMode`); a packaged build never is.
+ * (portal/safety/persist-gate.ts `testBuildRunMode`); a packaged build never is.
  */
 export function isTestBuild(build: { isPackaged: boolean; env: Record<string, string | undefined> }): boolean {
   return !build.isPackaged && (Boolean(build.env.ELECTRON_RENDERER_URL) || build.env.DEV_HARNESS === '1')

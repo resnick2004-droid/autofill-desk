@@ -9,8 +9,8 @@ import type {
   CourseWorkspaceAnalysis,
   ExternalLaunchDecision,
   SyllabusToolRadarResult
-} from './portal/course-discovery'
-import { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
+} from './portal/course/course-discovery'
+import { classifyWorkLaneFromMetadata } from './portal/deliver/deliverable-engine'
 import { executionPolicy } from './policy/execution-policy'
 import type {
   DiscoveryTarget,

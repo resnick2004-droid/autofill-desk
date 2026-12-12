@@ -520,7 +520,7 @@ export async function solveDomSnapshot({
     const hasWrittenField = chunk.fields.some(
       (f) => f.kind === 'textarea' || f.kind === 'contenteditable' || f.kind === 'text'
     )
-    // A writing task's context already carries the voice (portal/writing-style.ts): don't add it twice
+    // A writing task's context already carries the voice (portal/writing/writing-style.ts): don't add it twice
     if (writingVoice && hasWrittenField && !context.includes('<writing_voice>')) {
       const { block } = buildWritingVoiceBlock(writingVoice, chunk.sliceText)
       if (block) parts.push('', block)

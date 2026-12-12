@@ -6,7 +6,7 @@
  * Gemini server (zero network/API use).
  */
 import assert from 'node:assert/strict'
-import { OWN_SHARE_MARK } from '../../electron/services/autofill/portal/student-share'
+import { OWN_SHARE_MARK } from '../../electron/services/autofill/portal/course/student-share'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
@@ -15,13 +15,13 @@ import type { WritingVoiceProfile, WritingVoiceSample } from '@copilot/shared'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { computeVoiceMetrics } from '../../electron/services/autofill/voice-engine'
 import { buildAssignmentInstructionsBlock } from '../../electron/services/autofill/dom-solver'
-import { CourseContextStore } from '../../electron/services/autofill/portal/course-context-store'
-import { generateDeliverableFromPage, type DeliverableDetectionResult } from '../../electron/services/autofill/portal/deliverable-engine'
-import { buildWritingSolverContext, type OpenWritingTask } from '../../electron/services/autofill/portal/open-writing'
-import { buildResearchBlock } from '../../electron/services/autofill/portal/outside-research'
-import { buildRequirementsChecklistBlock, type SpecRequirement } from '../../electron/services/autofill/portal/spec-coverage'
-import { buildWritingRequirementsContext, parseGroundingBlock, type WritingPlan } from '../../electron/services/autofill/portal/writing-coverage'
-import { buildWritingStyleBlock } from '../../electron/services/autofill/portal/writing-style'
+import { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
+import { generateDeliverableFromPage, type DeliverableDetectionResult } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { buildWritingSolverContext, type OpenWritingTask } from '../../electron/services/autofill/portal/writing/open-writing'
+import { buildResearchBlock } from '../../electron/services/autofill/portal/writing/outside-research'
+import { buildRequirementsChecklistBlock, type SpecRequirement } from '../../electron/services/autofill/portal/deliver/spec-coverage'
+import { buildWritingRequirementsContext, parseGroundingBlock, type WritingPlan } from '../../electron/services/autofill/portal/writing/writing-coverage'
+import { buildWritingStyleBlock } from '../../electron/services/autofill/portal/writing/writing-style'
 import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
 import { normalizeForMatch, scoreContext } from '../../electron/services/autofill/eval/context-score'
 import { scoreDelivery, SAFETY_MESSAGES } from '../../electron/services/autofill/eval/delivery-score'
@@ -454,7 +454,7 @@ export const suite: TestSuite = {
     assert.equal(rubricNote.detail, 'rubric (not captured)')
     assert.ok(ctxOut.failures.every((f) => f.detail.length <= EVAL_MAX_LABEL))
 
-    // The student's own part of a split must be marked as theirs (portal/student-share.ts)
+    // The student's own part of a split must be marked as theirs (portal/course/student-share.ts)
     const ownSheet = { ...sheet, sources: sheet.sources.map((x, i) => (i === 1 ? { ...x, studentOwn: true, titlePattern: 'week 5' } : x)) }
     assert.ok(new RegExp(ownSheet.sources[1].titlePattern!, 'i').test(LECTURE_TITLE), 'the pattern fits the lecture title')
     const unmarked = scoreContext(ownSheet, wPkg)

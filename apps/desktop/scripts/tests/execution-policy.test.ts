@@ -35,10 +35,10 @@ import {
   PAYMENT_LEFT_TO_STUDENT_NOTE,
   TEST_BUILD_DOWNGRADE_NOTE
 } from '../../electron/services/autofill/policy/execution-policy'
-import { buildStepNavigationScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
-import { agentRunMode, classifyControl, gateControlClick, navControlDescription, setClickGateObserver, testBuildRunMode } from '../../electron/services/autofill/portal/persist-gate'
-import { stripNonAnswerControls } from '../../electron/services/autofill/portal/non-answer-controls'
-import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
+import { buildStepNavigationScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
+import { agentRunMode, classifyControl, gateControlClick, navControlDescription, setClickGateObserver, testBuildRunMode } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { stripNonAnswerControls } from '../../electron/services/autofill/portal/safety/non-answer-controls'
+import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
 import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
 import type { TestSuite } from './suites'
 

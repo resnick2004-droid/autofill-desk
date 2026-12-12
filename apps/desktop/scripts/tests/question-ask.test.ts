@@ -1,5 +1,5 @@
 /**
- * Asking the student for the question (portal/question-ask.ts, AGENTS.md principle 8): the stop when
+ * Asking the student for the question (portal/writing/question-ask.ts, AGENTS.md principle 8): the stop when
  * the question a task answers could not be read, the question kept on the checklist item, and the
  * package with a given question (first, marked as the student's; the missing-question decision
  * unchanged). Plus the eval's explicit stop outcome (`expectedOutcome: 'asks-for-question'`).
@@ -20,11 +20,11 @@ import {
   questionStop,
   STUDENT_QUESTION_MAX_CHARS,
   STUDENT_QUESTION_TITLE
-} from '../../electron/services/autofill/portal/question-ask'
-import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course-first-grounding'
-import type { CourseNode, CourseSource, CourseSourceContext, CourseTree, DocumentText } from '../../electron/services/autofill/portal/course-source'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course-snapshot-store'
-import { mergeMissionPlans } from '../../electron/services/autofill/portal/mission-dedup'
+} from '../../electron/services/autofill/portal/writing/question-ask'
+import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
+import type { CourseNode, CourseSource, CourseSourceContext, CourseTree, DocumentText } from '../../electron/services/autofill/portal/course/course-source'
+import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
+import { mergeMissionPlans } from '../../electron/services/autofill/portal/mission/mission-dedup'
 import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
 import { scoreContext } from '../../electron/services/autofill/eval/context-score'
 import { scoreDelivery } from '../../electron/services/autofill/eval/delivery-score'

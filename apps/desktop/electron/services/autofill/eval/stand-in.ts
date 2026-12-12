@@ -174,7 +174,7 @@ export function solverStandIn(req: Pick<LlmJsonRequest, 'promptText'>, seq: numb
   for (const f of fields) {
     const base = { fieldId: f.id, fieldLabel: f.label, fieldKind: f.kind }
     if (f.id === 'af_draft_body') {
-      // Virtual draft body (portal/open-writing.ts): three paragraphs, each with its own marker
+      // Virtual draft body (portal/writing/open-writing.ts): three paragraphs, each with its own marker
       const paras = [1, 2, 3].map((k) => {
         const marker = standInMarker(seq, ++n)
         if (style === 'messy') {

@@ -21,15 +21,15 @@ import {
   decideEmbeddedToolForScout,
   decideEmbeddedToolForSnapshot,
   isEmbeddedDocumentFrame
-} from '../../electron/services/autofill/portal/embedded-frames'
-import { buildPortalScoutScript } from '../../electron/services/autofill/portal/page-scripts'
+} from '../../electron/services/autofill/portal/fallback/embedded-frames'
+import { buildPortalScoutScript } from '../../electron/services/autofill/portal/mission/page-scripts'
 import { mockBrowser } from '../../electron/services/autofill/mock-browser'
 import { captureExternalPortalScout } from '../../electron/services/autofill/browser/transport-applescript'
 import { recaptureBrowserDomSnapshot } from '../../electron/services/autofill/browser/step-submit'
 import {
   followEmbeddedToolFromSnapshot,
   scoutThroughEmbeddedTool
-} from '../../electron/services/autofill/portal/embedded-tool-follow'
+} from '../../electron/services/autofill/portal/fallback/embedded-tool-follow'
 import type { PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
 import type { TestSuite } from './suites'
 

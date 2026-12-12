@@ -6,13 +6,13 @@
  */
 import { buildExtractorScript } from '../browser/dom-extractor'
 import type { BrowserTabTarget } from '../browser/types'
-import { isAdministrativeSource, isThinLectureShell, unitNumberOf } from '../portal/course-span'
-import type { CourseContextStore } from '../portal/course-context-store'
-import type { AiCourseNavigator } from '../portal/ai-course-navigator'
-import type { GroundingJudge } from '../portal/grounding-judge'
-import type { GroundingBrowser } from '../portal/grounding-browser'
-import { buildPortalScoutScript } from '../portal/page-scripts'
-import { isLoginWallSnapshot } from '../portal/course-discovery'
+import { isAdministrativeSource, isThinLectureShell, unitNumberOf } from '../portal/course/course-span'
+import type { CourseContextStore } from '../portal/course/course-context-store'
+import type { AiCourseNavigator } from '../portal/fallback/ai-course-navigator'
+import type { GroundingJudge } from '../portal/fallback/grounding-judge'
+import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
+import { buildPortalScoutScript } from '../portal/mission/page-scripts'
+import { isLoginWallSnapshot } from '../portal/course/course-discovery'
 import type { PortalScoutSnapshot } from '../portal/types'
 import {
   assessAssignmentContextNeed,
@@ -20,9 +20,9 @@ import {
   gatherReactiveCourseContext,
   isSameItemTitle,
   uncoveredNumberedCues
-} from '../portal/reactive-grounding'
-import type { RelevanceRanker } from '../portal/relevance-ranker'
-import type { ScannedDocumentReader } from '../portal/scanned-document-reader'
+} from '../portal/fallback/reactive-grounding'
+import type { RelevanceRanker } from '../portal/fallback/relevance-ranker'
+import type { ScannedDocumentReader } from '../portal/documents/scanned-document-reader'
 import type { CapturedAssignment } from './course-capture'
 
 export interface GroundedSource {

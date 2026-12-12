@@ -10,21 +10,21 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { DeliverableBlueprint } from '../../electron/services/autofill/portal/deliverable-engine'
+import type { DeliverableBlueprint } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import {
   asksForVerdict,
   checkCoverageDeterministic,
   requirementParts,
   type CoverageSummary,
   type SpecRequirement
-} from '../../electron/services/autofill/portal/spec-coverage'
+} from '../../electron/services/autofill/portal/deliver/spec-coverage'
 import {
   MAX_REPAIRABLE_GAPS,
   buildCoverageRepairInstruction,
   findEmptySections,
   repairCoverageGaps,
   snapshotDeliverableFolder
-} from '../../electron/services/autofill/portal/coverage-repair'
+} from '../../electron/services/autofill/portal/deliver/coverage-repair'
 import type { TestSuite } from './suites'
 
 const notes = (t: string): string =>

@@ -11,7 +11,7 @@
  * Pure: no electron, no I/O. Live runs feed it flight-recorder events (`buildTaskScorecard`); the
  * offline case replay feeds it stage evidence directly (`scoreStages`).
  */
-import type { IntegrityReport } from '../portal/output-integrity'
+import type { IntegrityReport } from '../portal/deliver/output-integrity'
 import { executionPolicyOrNull } from '../policy/execution-policy'
 import type { CaseExpectations, MustFindSource, TaskType, Unconfirmable } from './case-file'
 
@@ -65,7 +65,7 @@ export interface SourceRef {
 }
 
 /**
- * What the course-first lookup reports about its package (portal/course-first-grounding.ts,
+ * What the course-first lookup reports about its package (portal/course/course-first-grounding.ts,
  * recorded as the `course_first` flight event). Absent on the click-navigation fallback, which
  * knows nothing of what the instructions name: the checks that need it are then n/a.
  */
@@ -117,7 +117,7 @@ export interface StageEvidence {
     produced: boolean
     /** References kept off the References for want of a match (older runs: the review step's list). */
     unverifiedCitations: number
-    /** By outcome, when the reference check recorded them (portal/deliverable-engine.ts). */
+    /** By outcome, when the reference check recorded them (portal/deliver/deliverable-engine.ts). */
     references?: ReferenceCountsEvidence
   }
   specCoverage?: SpecCoverage
@@ -552,7 +552,7 @@ function scoreOpenWrite(e: StageEvidence, wc: WritingCheckEvidence): ScorecardLi
 }
 
 /**
- * The References section by the reference check's outcome (portal/deliverable-engine.ts
+ * The References section by the reference check's outcome (portal/deliver/deliverable-engine.ts
  * applyReferenceCheck): a reference whose author is a sent source's but whose title is not that
  * source's → fail (B: the writer had the source and named it wrongly); a reference that matches no
  * sent source → warn (B), as before. Both are already kept off the References and listed in the

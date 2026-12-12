@@ -18,17 +18,17 @@ import { installFetchGuard } from '../../electron/services/autofill/eval/network
 import type { LlmCassette } from '../../electron/services/autofill/eval/types'
 import { setLlmInterceptor, type LlmJsonRequest } from '../../electron/services/autofill/llm-router'
 import { TASK_STEP_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal-autopilot'
-import { NAVIGATOR_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/ai-course-navigator'
+import { NAVIGATOR_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/fallback/ai-course-navigator'
 import {
   generateDeliverableFromPage,
   readDeliverableIntegrityReport,
   type DeliverableDetectionResult
-} from '../../electron/services/autofill/portal/deliverable-engine'
-import { extractTextFromBuffer } from '../../electron/services/autofill/portal/document-extractor'
-import { JUDGE_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/grounding-judge'
-import { normalizeForIntegrity } from '../../electron/services/autofill/portal/output-integrity'
-import { SYSTEM_INSTRUCTION as SCANNED_SYSTEM } from '../../electron/services/autofill/portal/scanned-document-reader'
-import { JUDGE_SYSTEM, prepareSpecPlan, type SpecSourceCandidate } from '../../electron/services/autofill/portal/spec-coverage'
+} from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { extractTextFromBuffer } from '../../electron/services/autofill/portal/documents/document-extractor'
+import { JUDGE_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/fallback/grounding-judge'
+import { normalizeForIntegrity } from '../../electron/services/autofill/portal/deliver/output-integrity'
+import { SYSTEM_INSTRUCTION as SCANNED_SYSTEM } from '../../electron/services/autofill/portal/documents/scanned-document-reader'
+import { JUDGE_SYSTEM, prepareSpecPlan, type SpecSourceCandidate } from '../../electron/services/autofill/portal/deliver/spec-coverage'
 import type { TestSuite } from './suites'
 
 const KEY = 'AIzaEVAL-placeholder-key-not-real'

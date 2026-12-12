@@ -18,19 +18,19 @@ import { createHash } from 'node:crypto'
 import { DOM_SYSTEM_INSTRUCTION } from '../dom-solver'
 import type { LlmJsonRequest, LlmJsonResponse, LlmWebSource } from '../llm-router'
 import { PORTAL_SYSTEM_PROMPT, DISCOVERY_SYSTEM_INSTRUCTION, TASK_STEP_SYSTEM_INSTRUCTION } from '../portal-autopilot'
-import { NAVIGATOR_SYSTEM_INSTRUCTION } from '../portal/ai-course-navigator'
+import { NAVIGATOR_SYSTEM_INSTRUCTION } from '../portal/fallback/ai-course-navigator'
 import {
   COURSE_INVENTORY_SYSTEM_INSTRUCTION,
   COURSE_WORKSPACE_SYSTEM_INSTRUCTION,
   EXTERNAL_LAUNCH_SYSTEM_INSTRUCTION,
   SYLLABUS_RADAR_SYSTEM_INSTRUCTION
-} from '../portal/course-discovery'
-import { JUDGE_SYSTEM_INSTRUCTION as GROUNDING_JUDGE_SYSTEM } from '../portal/grounding-judge'
+} from '../portal/course/course-discovery'
+import { JUDGE_SYSTEM_INSTRUCTION as GROUNDING_JUDGE_SYSTEM } from '../portal/fallback/grounding-judge'
 import {
   BRIEF_INSTRUCTION as SCANNED_BRIEF_SYSTEM,
   SYSTEM_INSTRUCTION as SCANNED_NOTES_SYSTEM
-} from '../portal/scanned-document-reader'
-import { EXTRACTION_SYSTEM, JUDGE_SYSTEM as COVERAGE_JUDGE_SYSTEM } from '../portal/spec-coverage'
+} from '../portal/documents/scanned-document-reader'
+import { EXTRACTION_SYSTEM, JUDGE_SYSTEM as COVERAGE_JUDGE_SYSTEM } from '../portal/deliver/spec-coverage'
 import { SYSTEM_INSTRUCTION as VISION_SYSTEM } from '../vision'
 import { buildStandInResponse, type StandInPartDetail } from './stand-in'
 import type { EvalLlmMode, LlmCallPurpose, LlmCassette, RecordedLlmCall, StandInAnswer, StandInStyle } from './types'
@@ -99,7 +99,7 @@ export function classifyLlmCall(req: Pick<LlmJsonRequest, 'systemInstruction' | 
 }
 
 /**
- * A call made by the older course lookup (portal/reactive-grounding.ts): the relevance ranker, the
+ * A call made by the older course lookup (portal/fallback/reactive-grounding.ts): the relevance ranker, the
  * grounding judge or the course navigator. They are the fallback for portals with no connector; a
  * run whose course-first step handed over a package must make none of them (process.md §0, roadmap
  * R2 exit).
@@ -145,7 +145,7 @@ export interface EvalTapOptions {
 /** Field / option id → page control, as read from the page when the solver was asked. */
 export type SlotResolver = (id: string) => string | undefined
 
-/** Draft fields the app invents itself (portal/open-writing.ts): no page control behind them. */
+/** Draft fields the app invents itself (portal/writing/open-writing.ts): no page control behind them. */
 const VIRTUAL_FIELD_IDS = new Set(['af_draft_body', 'af_draft_subject'])
 
 export interface EvalTap {

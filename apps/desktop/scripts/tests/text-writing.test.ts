@@ -10,13 +10,13 @@ import type { BrowserWindow } from 'electron'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildSingleFieldAsyncScript } from '../../electron/services/autofill/browser/dom-writer'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../../electron/services/autofill/browser/types'
-import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliverable-engine'
+import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import {
   analyzeNonAnswerControls,
   classifyNonAnswerField,
   removeFieldMarker,
   stripNonAnswerControls
-} from '../../electron/services/autofill/portal/non-answer-controls'
+} from '../../electron/services/autofill/portal/safety/non-answer-controls'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -30,10 +30,10 @@ import {
   saveWritingDraft,
   writingFilledNote,
   writingNoEditorNote
-} from '../../electron/services/autofill/portal/open-writing'
-import { buildClickNavElementScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
-import { agentRunMode, classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/persist-gate'
-import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
+} from '../../electron/services/autofill/portal/writing/open-writing'
+import { buildClickNavElementScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
+import { agentRunMode, classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
 import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
 import { startMockPortalServer } from '../mock-portal-server'
 import type { TestSuite } from './suites'

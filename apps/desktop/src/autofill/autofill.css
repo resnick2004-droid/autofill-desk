@@ -2987,7 +2987,7 @@ kbd {
   opacity: 0.78;
 }
 
-/* A task that stopped to ask for its question (portal/question-ask.ts): one box, one button */
+/* A task that stopped to ask for its question (portal/writing/question-ask.ts): one box, one button */
 .ap-question-ask {
   display: flex;
   align-items: flex-end;

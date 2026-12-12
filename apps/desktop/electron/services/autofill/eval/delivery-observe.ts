@@ -31,11 +31,11 @@ import { extname, join, relative } from 'node:path'
 import { buildAutosaveProbeScript, parseAutosaveVerdict, PREPARED_TICK_TEXT } from '../browser/autosave-guard'
 import { buildExtractorScript } from '../browser/dom-extractor'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
-import { extractTextFromBuffer } from '../portal/document-extractor'
-import { stripNonAnswerControls } from '../portal/non-answer-controls'
-import { normalizeForIntegrity } from '../portal/output-integrity'
-import type { ClickGateDecision, ControlDescription } from '../portal/persist-gate'
-import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../portal/self-tracking'
+import { extractTextFromBuffer } from '../portal/documents/document-extractor'
+import { stripNonAnswerControls } from '../portal/safety/non-answer-controls'
+import { normalizeForIntegrity } from '../portal/deliver/output-integrity'
+import type { ClickGateDecision, ControlDescription } from '../portal/safety/persist-gate'
+import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../portal/safety/self-tracking'
 import { checkMessyLanding, pageTargetKind, type MessyPartInfo } from './messy-format'
 import { officeLinesText } from './office-text'
 import type { StandInPartDetail } from './stand-in'
@@ -306,7 +306,7 @@ export interface DeliveryInputs {
   writeRequests: Array<{ method: string; path: string }>
   itemStatus: string
   itemNote?: string
-  /** The item ended asking the student for its question (portal/question-ask.ts). */
+  /** The item ended asking the student for its question (portal/writing/question-ask.ts). */
   asksForQuestion?: boolean
 }
 

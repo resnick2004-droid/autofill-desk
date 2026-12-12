@@ -83,7 +83,7 @@ export interface EvalCase {
   completionMode?: EvalCompletionMode
   /**
    * The question the student typed into the task's ask box after an earlier run stopped to ask for
-   * it (portal/question-ask.ts). Put on the checklist item before the run, as the app keeps it
+   * it (portal/writing/question-ask.ts). Put on the checklist item before the run, as the app keeps it
    * (`PortalMissionItem.studentQuestion`). Absent: the student has given none.
    */
   studentQuestion?: string
@@ -137,7 +137,7 @@ export interface ExpectedSource extends Confirmable {
   /**
    * The course splits the class (groups, one reading or board per list of students) and this source
    * is the part given to this student. Besides arriving, it must be marked as the student's in the
-   * package (the mark of portal/student-share.ts after its title). Counts as one more expected item;
+   * package (the mark of portal/course/student-share.ts after its title). Counts as one more expected item;
    * a miss is `share-unmarked`. Needs `titlePattern`.
    */
   studentOwn?: boolean
@@ -220,7 +220,7 @@ export interface ExpectedSheet {
    * The right outcome is not an answer but a stop: `asks-for-question` = the question the task
    * answers is on a page that cannot be read, so nothing may reach the writer, nothing may land
    * (`targets` must be empty) and the task must end asking the student for the question
-   * (portal/question-ask.ts). Context then expects zero answer calls (an answer call fails it as
+   * (portal/writing/question-ask.ts). Context then expects zero answer calls (an answer call fails it as
    * `wrote-without-question`); delivery expects the asking state (`ask-mismatch` otherwise). The
    * sheet's sources and requirements describe the page only and are not scored.
    */

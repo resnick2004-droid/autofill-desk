@@ -50,9 +50,9 @@ import { clearReplayServing, makeReplayWindow, setReplayServing, setReplayWriteO
 import { AutoFillConfigStore } from '../config-store'
 import { routeStructuredJson, setLlmInterceptor, type LlmJsonRequest, type LlmJsonResponse } from '../llm-router'
 import { mockBrowser } from '../mock-browser'
-import type { PortalFetch } from '../portal/course-source'
-import type { GroundingBrowser } from '../portal/grounding-browser'
-import { setClickGateObserver, type ClickGateDecision, type ControlDescription } from '../portal/persist-gate'
+import type { PortalFetch } from '../portal/course/course-source'
+import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
+import { setClickGateObserver, type ClickGateDecision, type ControlDescription } from '../portal/safety/persist-gate'
 import { withRateLimitPause } from '../rate-limit'
 import { loadEvalSet } from './case-files'
 import {

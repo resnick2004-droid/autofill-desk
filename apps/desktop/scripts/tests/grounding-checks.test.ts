@@ -12,10 +12,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { AssignmentRef, CourseNode, CourseSource, CourseSourceContext, CourseTree, DocumentText } from '../../electron/services/autofill/portal/course-source'
-import { selectForAssignment } from '../../electron/services/autofill/portal/course-select'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course-snapshot-store'
-import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course-first-grounding'
+import type { AssignmentRef, CourseNode, CourseSource, CourseSourceContext, CourseTree, DocumentText } from '../../electron/services/autofill/portal/course/course-source'
+import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
+import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
+import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
 import {
   applyReferenceCheck,
   checkReferences,
@@ -25,8 +25,8 @@ import {
   UNVERIFIED_SOURCES_STEP_PREFIX,
   writeDeliverableFiles,
   type DeliverableBlueprint
-} from '../../electron/services/autofill/portal/deliverable-engine'
-import { buildResearchBlock } from '../../electron/services/autofill/portal/outside-research'
+} from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { buildResearchBlock } from '../../electron/services/autofill/portal/writing/outside-research'
 import { buildTaskScorecard, type ScorecardStage, type TaskRunEvidence, type TaskScorecard } from '../../electron/services/autofill/quality/scorecard'
 import type { TestSuite } from './suites'
 

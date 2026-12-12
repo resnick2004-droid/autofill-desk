@@ -1,5 +1,5 @@
 /**
- * Canvas LMS read-only course connector (portal/connectors/canvas.ts, R2 contract, roadmap A5).
+ * Canvas LMS read-only course connector (portal/course/connectors/canvas.ts, R2 contract, roadmap A5).
  * An invented host and an invented course served from an in-memory map: zero network. Checks the
  * tree it builds (order, kinds, stable ids, merges of module items with the lists, groups for what
  * no module holds, descriptions + links, due dates, hidden), paging, the `while(1);` prefix, a site
@@ -7,10 +7,10 @@
  * (GET only, never an address that marks progress, posts or starts an attempt).
  */
 import assert from 'node:assert/strict'
-import { canvasCourseFromUrl, canvasCourseSource } from '../../electron/services/autofill/portal/connectors/canvas'
-import { d2lCourseSource } from '../../electron/services/autofill/portal/connectors/d2l'
-import { courseSourceFor } from '../../electron/services/autofill/portal/course-context'
-import { selectForAssignment } from '../../electron/services/autofill/portal/course-select'
+import { canvasCourseFromUrl, canvasCourseSource } from '../../electron/services/autofill/portal/course/connectors/canvas'
+import { d2lCourseSource } from '../../electron/services/autofill/portal/course/connectors/d2l'
+import { courseSourceFor } from '../../electron/services/autofill/portal/course/course-context'
+import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
 import type {
   CourseNode,
   CourseSourceContext,
@@ -18,7 +18,7 @@ import type {
   DocumentReader,
   PortalFetch,
   PortalFetchResult
-} from '../../electron/services/autofill/portal/course-source'
+} from '../../electron/services/autofill/portal/course/course-source'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://learn.example.edu'

@@ -1,6 +1,6 @@
 /**
  * Step-by-Step never makes the final submission (roadmap A6, gates half). The click gate
- * (portal/persist-gate.ts `gateControlClick`) reads the policy's derived `persistScope`: in a mode
+ * (portal/safety/persist-gate.ts `gateControlClick`) reads the policy's derived `persistScope`: in a mode
  * that checks single questions (`question`) a persisting control is clicked only when the page's
  * STRUCTURE shows it acts on one question block (`ControlDescription.scope`), never from its label.
  *
@@ -33,12 +33,12 @@ import {
   finalSubmitLeftNote,
   PAYMENT_LEFT_TO_STUDENT_NOTE
 } from '../../electron/services/autofill/policy/execution-policy'
-import { buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
+import { buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
 import {
   gateControlClick,
   navControlDescription,
   stepGroupControlDescription
-} from '../../electron/services/autofill/portal/persist-gate'
+} from '../../electron/services/autofill/portal/safety/persist-gate'
 import type { UniversalActionMap, UniversalNavElement } from '../../electron/services/autofill/portal/types'
 import type { TestSuite } from './suites'
 

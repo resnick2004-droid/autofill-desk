@@ -45,7 +45,7 @@ import {
   buildClickNavElementScript,
   buildPortalScoutScript,
   buildUniversalActionMapScript
-} from '../portal/page-scripts'
+} from '../portal/mission/page-scripts'
 import type { PortalScoutSnapshot, UniversalActionMap } from '../portal/types'
 import {
   buildUnsavedAppWorkScript,

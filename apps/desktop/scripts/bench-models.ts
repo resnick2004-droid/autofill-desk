@@ -14,7 +14,7 @@ import { buildExtractorScript, buildSingleFieldAsyncScript } from '../electron/s
 import type { DomPageSnapshot } from '../electron/services/autofill/browser/types'
 import { solveDomSnapshot } from '../electron/services/autofill/dom-solver'
 import { classifyFailureBucket, type FailureBucket } from '../electron/services/autofill/flight-recorder'
-import { detectDeliverablePage } from '../electron/services/autofill/portal/deliverable-engine'
+import { detectDeliverablePage } from '../electron/services/autofill/portal/deliver/deliverable-engine'
 import { buildStepNavigationScript } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 

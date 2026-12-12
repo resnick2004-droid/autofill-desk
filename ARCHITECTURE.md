@@ -17,17 +17,25 @@ each stage has a scorecard line ([docs/quality/process.md](docs/quality/process.
 
 | Stage | Modules |
 |---|---|
-| **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course-discovery.ts`, `portal/mission-dedup.ts`, `portal/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
-| **Perceive & navigate** (read pages, move between them) | `browser/transport.ts` (routing; see *Transports* below) over `browser/transport-applescript.ts` + `browser/transport-owned.ts`, `browser/dom-extractor.ts` + `portal/page-scripts.ts` (scout, scroll sweep, action map, click, step navigation; their in-page code is the page-script package, see *Page scripts* below; `browser/page-script-call.ts` builds each call), `portal/tab-matching.ts`, `portal/embedded-frames.ts` + `portal/embedded-tool-follow.ts` (tools inside frames/shadow roots) |
-| **Classify** (task type, lane, safety) | `portal/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/self-tracking.ts`, `portal/persist-gate.ts`, `policy/execution-policy.ts` (what each mode may do), payment fields and answer-posting controls in the page-script package (`page-scripts/src/shared/payment.ts`, `shared/answer-post.ts`) |
-| **Ground** (spec, rubric, course material) | **Course-first (R2):** `portal/course-source.ts` (contract: a course as a tree, read one item), `portal/connectors/d2l.ts` (read-only connector), `portal/connectors/canvas.ts` (the same for Canvas, built from the documented API; not yet run on a real site), `portal/portal-fetch-tab.ts` (GET through the signed-in tab), `portal/course-select.ts` (place the assignment, select by rule, no model request), `portal/course-first-grounding.ts` (read, send whole inside one budget), `portal/course-snapshot-store.ts`, `portal/document-reader.ts` (whole text, pdf.js), `portal/text-recognition.ts` (scanned PDF pages → text, local Tesseract in WebAssembly; `portal/pdfjs-node.ts` shares pdf.js), `portal/outside-page-reader.ts` + `portal/screen-page-reader.ts` (page text → visible tab → screenshot read → ask), `portal/question-ask.ts` (the ask: when the question the task answers could not be read, the task stops before any writer call in every mode, ends flagged with `questionNeeded` and the checklist row asks for it; the student's answer is kept on the item as `studentQuestion` and the next run packs it first, marked as given by the student; the decision itself stays `detectMissingQuestion`'s), `portal/student-share.ts` (the student's own part when the course splits the class: name from the account menu, the list that names them, lines written to them), `portal/course-context.ts` (wiring). **Fallback for portals without a connector:** `portal/reactive-grounding.ts`, `portal/course-span.ts` (whole-course prompts: content vs. admin pages, picks spread across the term), `portal/relevance-ranker.ts` (AI picks what to open and what to send, by meaning; rules filter, failures keep rule order), `portal/ai-course-navigator.ts`, `portal/document-extractor.ts`, `portal/scanned-document-reader.ts`, `portal/course-context-store.ts`, `portal/spec-coverage.ts` (requirement list from the instructions), `portal/voice-learning.ts` (student's own past posts → voice) |
-| **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts` (in-page code: `page-scripts/src/writer/`), `browser/autosave-guard.ts` (pages that save as you type: answers prepared in a file, never typed; probe in `page-scripts/src/autosave/`), `browser/step-submit.ts`, `portal/deliverable-engine.ts` (generation + .pptx/.docx renderers), `format/markup.ts` + `format/markup-office.ts` (the writer's markdown read once with markdown-it, rendered as rich-text elements, Word and slide runs), `portal/open-writing.ts` + `portal/writing-style.ts` + `portal/writing-coverage.ts` (open writing: reveal, style/voice, requirements), `voice-store.ts`, `voice-engine.ts` |
-| **Check** (verify before the student sees it) | `portal/output-integrity.ts`, `applyReferenceCheck()` in `portal/deliverable-engine.ts`, `portal/spec-coverage.ts` (coverage check), `quality/honest-status.ts`, `quality/scorecard.ts` + `quality/live-scorecard.ts` (per-task stage scorecard), `quality/case-file.ts` |
+| **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course/course-discovery.ts`, `portal/mission/mission-dedup.ts`, `portal/deliver/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
+| **Perceive & navigate** (read pages, move between them) | `browser/transport.ts` (routing; see *Transports* below) over `browser/transport-applescript.ts` + `browser/transport-owned.ts`, `browser/dom-extractor.ts` + `portal/mission/page-scripts.ts` (scout, scroll sweep, action map, click, step navigation; their in-page code is the page-script package, see *Page scripts* below; `browser/page-script-call.ts` builds each call), `portal/fallback/tab-matching.ts`, `portal/fallback/embedded-frames.ts` + `portal/fallback/embedded-tool-follow.ts` (tools inside frames/shadow roots) |
+| **Classify** (task type, lane, safety) | `portal/deliver/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/safety/self-tracking.ts`, `portal/safety/persist-gate.ts`, `policy/execution-policy.ts` (what each mode may do), payment fields and answer-posting controls in the page-script package (`page-scripts/src/shared/payment.ts`, `shared/answer-post.ts`) |
+| **Ground** (spec, rubric, course material) | **Course-first (R2):** `portal/course/course-source.ts` (contract: a course as a tree, read one item), `portal/course/connectors/d2l.ts` (read-only connector), `portal/course/connectors/canvas.ts` (the same for Canvas, built from the documented API; not yet run on a real site), `portal/course/portal-fetch-tab.ts` (GET through the signed-in tab), `portal/course/course-select.ts` (place the assignment, select by rule, no model request), `portal/course/course-first-grounding.ts` (read, send whole inside one budget), `portal/course/course-snapshot-store.ts`, `portal/documents/document-reader.ts` (whole text, pdf.js), `portal/documents/text-recognition.ts` (scanned PDF pages → text, local Tesseract in WebAssembly; `portal/documents/pdfjs-node.ts` shares pdf.js), `portal/documents/outside-page-reader.ts` + `portal/documents/screen-page-reader.ts` (page text → visible tab → screenshot read → ask), `portal/writing/question-ask.ts` (the ask: when the question the task answers could not be read, the task stops before any writer call in every mode, ends flagged with `questionNeeded` and the checklist row asks for it; the student's answer is kept on the item as `studentQuestion` and the next run packs it first, marked as given by the student; the decision itself stays `detectMissingQuestion`'s), `portal/course/student-share.ts` (the student's own part when the course splits the class: name from the account menu, the list that names them, lines written to them), `portal/course/course-context.ts` (wiring). **Fallback for portals without a connector:** `portal/fallback/reactive-grounding.ts`, `portal/course/course-span.ts` (whole-course prompts: content vs. admin pages, picks spread across the term), `portal/fallback/relevance-ranker.ts` (AI picks what to open and what to send, by meaning; rules filter, failures keep rule order), `portal/fallback/ai-course-navigator.ts`, `portal/documents/document-extractor.ts`, `portal/documents/scanned-document-reader.ts`, `portal/course/course-context-store.ts`, `portal/deliver/spec-coverage.ts` (requirement list from the instructions), `portal/writing/voice-learning.ts` (student's own past posts → voice) |
+| **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts` (in-page code: `page-scripts/src/writer/`), `browser/autosave-guard.ts` (pages that save as you type: answers prepared in a file, never typed; probe in `page-scripts/src/autosave/`), `browser/step-submit.ts`, `portal/deliver/deliverable-engine.ts` (generation + .pptx/.docx renderers), `format/markup.ts` + `format/markup-office.ts` (the writer's markdown read once with markdown-it, rendered as rich-text elements, Word and slide runs), `portal/writing/open-writing.ts` + `portal/writing/writing-style.ts` + `portal/writing/writing-coverage.ts` (open writing: reveal, style/voice, requirements), `voice-store.ts`, `voice-engine.ts` |
+| **Check** (verify before the student sees it) | `portal/deliver/output-integrity.ts`, `applyReferenceCheck()` in `portal/deliver/deliverable-engine.ts`, `portal/deliver/spec-coverage.ts` (coverage check), `quality/honest-status.ts`, `quality/scorecard.ts` + `quality/live-scorecard.ts` (per-task stage scorecard), `quality/case-file.ts` |
 | **Run & observe** | `controller.ts` (mission runner), `llm-router.ts`, `rate-limit.ts`, `flight-recorder.ts`, `dev-harness.ts` |
 | **Quality tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `page-corpus/` (capture + offline replay), `quality/` (case replay → scorecard, `npm run quality:replay`), `tests/` (suites registry), `page-scripts/build.mjs` (page-script compiler), `bench-models.ts`, `mock-portal-server.ts`, `simulate-student.ts` |
 
 New code goes in the module for its stage; a new task type gets its own handler module, never a
 per-site branch.
+
+`portal/` is split by what a module does (roadmap A7): `portal/course/` the course as data
+(contract, connectors in `course/connectors/`, selection, course-first grounding, saved course,
+fetch through the session or a tab, student's share), `portal/documents/` reading files and pages
+into text, `portal/fallback/` the click-navigation lookup for portals without a connector,
+`portal/writing/` open-ended writing and research, `portal/deliver/` building and checking
+deliverables, `portal/safety/` what may be clicked or touched, `portal/mission/` the sweep and the
+checklist; `portal/types.ts` holds the shared types.
 
 ### Transports
 
@@ -55,7 +63,7 @@ With the app browser chosen (A4 part 2):
   on the portal's site, else a new tab never shown at `portalHomeUrl`. Signed out → nothing starts, the
   status bar says to sign in and offers the button; the sign-in window is never forced open. Nothing in
   the student's own browser is touched in this mode.
-- **Connectors read through the session** — `portal/course-context.ts` `portalFetchForTab`: a lookup
+- **Connectors read through the session** — `portal/course/course-context.ts` `portalFetchForTab`: a lookup
   running on an app-browser tab gets `createSessionPortalFetch({ origin })` (that tab's site, GET only,
   no tab); any other tab gets `createTabPortalFetch`, as before. Offline eval runs reach neither.
 - **Page pop-ups answered by the student** — the transport reports alert/confirm/prompt;
@@ -77,7 +85,7 @@ nothing from `electron/`):
   (checked in, never edited by hand). Today: `field-extractor`; the portal scripts `portal-scout`,
   `portal-scroll-sweep`, `action-map`, `click-nav-element`, `step-navigation`; the writer scripts
   `dom-filler`, `single-field-async`, `single-field-animate`, `single-field-verify`; `autosave-probe`;
-  and `embedded-frame-scan` (bound as `EMBEDDED_FRAME_SCAN_FN` in `portal/embedded-frames.ts` for
+  and `embedded-frame-scan` (bound as `EMBEDDED_FRAME_SCAN_FN` in `portal/fallback/embedded-frames.ts` for
   `buildEmbeddedFrameScanScript()`, still a string script).
 - `field-extractor/` — the extractor's logic in modules (context, constants, dom, descriptions,
   figures, labels, signals, feedback, controls, walk, step-groups, instructions, extract).
@@ -154,7 +162,7 @@ Review First, Step-by-Step, Auto-Fill & Submit (`PortalCompletionMode`). `execut
 returns a frozen object of named booleans (type answers, type into a page that saves as you type,
 open an editor, click a persist control, submit steps, final submit; never: fill self-tracking
 controls, answer page pop-ups, pay) and every mode decision reads it — the click gate
-(`portal/persist-gate.ts` `gateControlClick`), the autosave hold (`browser/autosave-guard.ts`), the
+(`portal/safety/persist-gate.ts` `gateControlClick`), the autosave hold (`browser/autosave-guard.ts`), the
 step loop in `controller.ts`, the step-decision prompt in `portal-autopilot.ts`. The detection rules
 (persist classifier, autosave probe, self-tracking, payment fields in `page-scripts/src/shared/payment.ts`)
 are the safety floor; the policy decides what a mode does with them. Prepare Only is the autosave
@@ -223,8 +231,8 @@ Always separate **product/wrapper mechanics** (Buckets A, C, D — tested at \$0
 
 ## 4b. Reactive Course Grounding (deliverables & open-ended work)
 
-`portal/reactive-grounding.ts` → `gatherReactiveCourseContext()`, cache in `portal/course-context-store.ts`
-(`course-context.json`), consumed by `portal/deliverable-engine.ts`.
+`portal/fallback/reactive-grounding.ts` → `gatherReactiveCourseContext()`, cache in `portal/course/course-context-store.ts`
+(`course-context.json`), consumed by `portal/deliver/deliverable-engine.ts`.
 
 1. **Triage (0 LLM calls):** decides whether the assignment needs course material and extracts search
    cues (UI-chrome, date and toolbar phrases are filtered out). Stale/low-substance cache entries
@@ -235,10 +243,10 @@ Always separate **product/wrapper mechanics** (Buckets A, C, D — tested at \$0
    max 4 clicks) and collect the links that appear; then extract up to 3 targets (deliverables). Each
    target page is resolved to its underlying document (pdf.js `?file=`, `data-location`, embeds).
 4. **Documents:** text extracted locally (`document-extractor.ts`); PDFs without usable text (scanned, or
-   fonts with no Unicode map) go to `portal/scanned-document-reader.ts`, which has Gemini read the pages
+   fonts with no Unicode map) go to `portal/documents/scanned-document-reader.ts`, which has Gemini read the pages
    and return paraphrased study notes (Gemini keys only, ≤3 per run). Unreadable material is reported
    in the log, never cached as filler.
-5. **Outcome gate → AI navigator:** if the rule-based path read nothing, `portal/ai-course-navigator.ts`
+5. **Outcome gate → AI navigator:** if the rule-based path read nothing, `portal/fallback/ai-course-navigator.ts`
    gets ≤5 read-only steps on the course site (open/click/stop over an accessibility-label snapshot;
    a safety gate removes submit/start-quiz/post/delete/off-site controls before the model sees them).
    If still nothing, the log says so plainly and the draft relies on the assignment page.
@@ -247,7 +255,7 @@ Always separate **product/wrapper mechanics** (Buckets A, C, D — tested at \$0
    (assignment page, course material, student text). Others leave the References and are listed in the
    student's review steps ("look up and confirm these outside sources").
 7. **Refine (optional):** `refineDeliverableFromFeedback()` edits a finished deck from `.blueprint.json`.
-8. **Output-integrity check:** after files are written, `portal/output-integrity.ts` reads them back
+8. **Output-integrity check:** after files are written, `portal/deliver/output-integrity.ts` reads them back
    and confirms every item the model wrote (headings, bullets, metric cards, steps, table cells,
    speaker notes, references) is present in full — bucket **D** if dropped or cut. Prompt caps that
    hid part of the assignment page or course material are bucket **A**. Saved as `.integrity.json`
@@ -273,10 +281,10 @@ a free-tier 429 pauses with a countdown and resumes; it never cancels the step. 
 | Before-Audit Monolith | Before | After | Extracted Modules |
 | :--- | ---: | ---: | :--- |
 | `browser-dom.ts` | 2,767 | **5** (barrel) | `browser/types.ts` (147), `browser/transport-applescript.ts` (711), `browser/dom-extractor.ts` (807), `browser/dom-writer.ts` (661), `browser/step-submit.ts` (482) |
-| `portal-autopilot.ts` | 2,446 | **755** | `portal/types.ts` (50), `portal/page-scripts.ts` (499), `portal/mission-dedup.ts` (367), `portal/course-discovery.ts` (711), `portal/calendar-export.ts` (81), `portal/deliverable-engine.ts` (591) |
+| `portal-autopilot.ts` | 2,446 | **755** | `portal/types.ts` (50), `portal/mission/page-scripts.ts` (499), `portal/mission/mission-dedup.ts` (367), `portal/course/course-discovery.ts` (711), `portal/deliver/calendar-export.ts` (81), `portal/deliver/deliverable-engine.ts` (591) |
 | `AutoFillApp.tsx` | 3,533 | **2,098** | `constants.ts` (296), `components/UiPrimitives.tsx` (80), `tabs/StealthTab.tsx` (194), `tabs/VoiceTab.tsx` (512), `tabs/SettingsTab.tsx` (773) |
 | `public/campus-lab/` | 604 (17 files) | **0** (deleted) | Superseded by `scripts/mock-portal-server.ts` (983 lines, 4-archetype local sandbox) |
-| New Core Capabilities | — | Added | `llm-router.ts` (242 — Gemini/OpenRouter/OpenAI/Claude + instant 429 failover), `storage/mission-store.ts` (51), `portal/deliverable-engine.ts` (591 — `.pptx`/`.docx`/Teleprompter script + Comments-trap guard) |
+| New Core Capabilities | — | Added | `llm-router.ts` (242 — Gemini/OpenRouter/OpenAI/Claude + instant 429 failover), `storage/mission-store.ts` (51), `portal/deliver/deliverable-engine.ts` (591 — `.pptx`/`.docx`/Teleprompter script + Comments-trap guard) |
 
 **Remaining Next-Pass Modularization Targets:** Extract `portal/mission-runner.ts` from `controller.ts` (currently 5,167 lines) and `tabs/WorkspaceTab.tsx` from `AutoFillApp.tsx` (currently 2,098 lines) in a fresh chat.
 

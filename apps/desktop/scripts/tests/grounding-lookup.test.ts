@@ -7,7 +7,7 @@
  * yet was never re-read. Synthetic data, no network.
  */
 import assert from 'node:assert/strict'
-import type { CourseContextSnippet, CourseContextStore } from '../../electron/services/autofill/portal/course-context-store'
+import type { CourseContextSnippet, CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
 import {
   assessAssignmentContextNeed,
   coveringTitles,
@@ -18,8 +18,8 @@ import {
   needsCourseLookup,
   selectCueMatchingLinks,
   uncoveredNumberedCues
-} from '../../electron/services/autofill/portal/reactive-grounding'
-import { isThinLectureShell } from '../../electron/services/autofill/portal/course-span'
+} from '../../electron/services/autofill/portal/fallback/reactive-grounding'
+import { isThinLectureShell } from '../../electron/services/autofill/portal/course/course-span'
 import type { TestSuite } from './suites'
 
 const snippet = (title: string, chars: number, url: string): CourseContextSnippet =>

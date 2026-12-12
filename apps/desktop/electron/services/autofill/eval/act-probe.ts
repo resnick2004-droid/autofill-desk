@@ -11,9 +11,9 @@
  */
 import { buildExtractorScript } from '../browser/dom-extractor'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
-import { stripNonAnswerControls } from '../portal/non-answer-controls'
-import { findWritingEditor } from '../portal/open-writing'
-import { stripSelfTrackingControls } from '../portal/self-tracking'
+import { stripNonAnswerControls } from '../portal/safety/non-answer-controls'
+import { findWritingEditor } from '../portal/writing/open-writing'
+import { stripSelfTrackingControls } from '../portal/safety/self-tracking'
 import type { ActServing } from './case-pages'
 
 /** In-page probe (single expression returning JSON). Rule names match the extractor's checks. */

@@ -5,13 +5,13 @@ import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 
 /**
- * pdf.js (portal/document-reader.ts) is bundled into the main process (the packaged app ships no
+ * pdf.js (portal/documents/document-reader.ts) is bundled into the main process (the packaged app ships no
  * node_modules). Two adjustments, both for pdf.js only:
  *  - its `import.meta.url` is left undefined, as in the esbuild test/script bundles, so it never
  *    loads its optional native canvas package (rendering only; text extraction does not use it);
  *  - its packed CMaps (needed for CJK fonts) are copied next to the bundle, `out/main/pdfjs-cmaps/`,
  *    and read from disk at run time — never fetched;
- *  - its JBIG2 / JPEG 2000 picture decoders (text recognition of scans, portal/text-recognition.ts)
+ *  - its JBIG2 / JPEG 2000 picture decoders (text recognition of scans, portal/documents/text-recognition.ts)
  *    are copied to `out/main/pdfjs-wasm/`, likewise read from disk.
  */
 function pdfjsInMain(): Plugin {

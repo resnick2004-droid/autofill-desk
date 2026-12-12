@@ -11,8 +11,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { detectOpenWritingTask } from '../../electron/services/autofill/portal/open-writing'
-import { checkCoverageDeterministic, type SpecSourceCandidate } from '../../electron/services/autofill/portal/spec-coverage'
+import { detectOpenWritingTask } from '../../electron/services/autofill/portal/writing/open-writing'
+import { checkCoverageDeterministic, type SpecSourceCandidate } from '../../electron/services/autofill/portal/deliver/spec-coverage'
 import {
   buildWritingRequirementsContext,
   checkWritingSpecificity,
@@ -25,7 +25,7 @@ import {
   splitWrittenPost,
   writingLengthTarget,
   writtenPostBlueprint
-} from '../../electron/services/autofill/portal/writing-coverage'
+} from '../../electron/services/autofill/portal/writing/writing-coverage'
 import { evidenceFromTaskRun, scoreStages, type FlightEventLike } from '../../electron/services/autofill/quality/scorecard'
 import type { TestSuite } from './suites'
 

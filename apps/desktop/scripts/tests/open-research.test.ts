@@ -15,7 +15,7 @@ import {
   searchWikipedia,
   type JsonFetcher,
   type ModelJsonCall
-} from '../../electron/services/autofill/portal/open-research'
+} from '../../electron/services/autofill/portal/writing/open-research'
 import type { TestSuite } from './suites'
 
 const inverted = (text: string): Record<string, number[]> => {

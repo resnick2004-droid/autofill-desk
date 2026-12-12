@@ -18,8 +18,8 @@ import {
 } from '../../electron/services/autofill/bench/course-capture'
 import { runGroundingCase, scoreGrounding } from '../../electron/services/autofill/bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from '../../electron/services/autofill/bench/replay-session'
-import { CourseContextStore } from '../../electron/services/autofill/portal/course-context-store'
-import type { GroundingBrowser } from '../../electron/services/autofill/portal/grounding-browser'
+import { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
+import type { GroundingBrowser } from '../../electron/services/autofill/portal/fallback/grounding-browser'
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
 import type { TestSuite } from './suites'
 

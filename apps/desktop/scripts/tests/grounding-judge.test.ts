@@ -1,5 +1,5 @@
 /**
- * Grounding judge (portal/grounding-judge.ts): answer parsing, the rule guard rails around the
+ * Grounding judge (portal/fallback/grounding-judge.ts): answer parsing, the rule guard rails around the
  * judge's choice, bench noise scoring, and a full offline run over a synthetic course where the rule
  * lookup only reaches a to-do list and the judge sends the navigator for the lecture two folders deep.
  */
@@ -10,15 +10,15 @@ import { join } from 'node:path'
 import { CourseCaptureStore, createReplayBrowser, type ReplayMiss } from '../../electron/services/autofill/bench/course-capture'
 import { noiseOf, runGroundingCase } from '../../electron/services/autofill/bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from '../../electron/services/autofill/bench/replay-session'
-import { runCourseNavigatorLoop, type AiCourseNavigator, type NavigatorDecision } from '../../electron/services/autofill/portal/ai-course-navigator'
-import { CourseContextStore, type CourseContextSnippet } from '../../electron/services/autofill/portal/course-context-store'
+import { runCourseNavigatorLoop, type AiCourseNavigator, type NavigatorDecision } from '../../electron/services/autofill/portal/fallback/ai-course-navigator'
+import { CourseContextStore, type CourseContextSnippet } from '../../electron/services/autofill/portal/course/course-context-store'
 import {
   applyJudgeGuardRails,
   buildJudgePrompt,
   parseJudgeVerdict,
   type GroundingJudge,
   type JudgeRequest
-} from '../../electron/services/autofill/portal/grounding-judge'
+} from '../../electron/services/autofill/portal/fallback/grounding-judge'
 import type { TestSuite } from './suites'
 
 const page = (url: string, title: string, body: string): string =>

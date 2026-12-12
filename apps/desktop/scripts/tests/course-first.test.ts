@@ -20,7 +20,7 @@ import {
   type CourseSourceContext,
   type CourseTree,
   type DocumentText
-} from '../../electron/services/autofill/portal/course-source'
+} from '../../electron/services/autofill/portal/course/course-source'
 import {
   carriedOutsideAddress,
   ASSIGNMENT_PAGE_ID,
@@ -30,8 +30,8 @@ import {
   namedUnitsIn,
   selectForAssignment,
   titleCores
-} from '../../electron/services/autofill/portal/course-select'
-import { CourseSnapshotStore, courseSnapshotKey } from '../../electron/services/autofill/portal/course-snapshot-store'
+} from '../../electron/services/autofill/portal/course/course-select'
+import { CourseSnapshotStore, courseSnapshotKey } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import {
   isSamePageText,
   detectMissingQuestion,
@@ -39,10 +39,10 @@ import {
   gatherCourseFirstContext,
   instructionsHoldQuestion,
   spreadExtract
-} from '../../electron/services/autofill/portal/course-first-grounding'
+} from '../../electron/services/autofill/portal/course/course-first-grounding'
 import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
-import { buildDocxBuffer, buildSpeakerScriptMarkdown, detectDeliverablePage } from '../../electron/services/autofill/portal/deliverable-engine'
-import { readDocument } from '../../electron/services/autofill/portal/document-reader'
+import { buildDocxBuffer, buildSpeakerScriptMarkdown, detectDeliverablePage } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { readDocument } from '../../electron/services/autofill/portal/documents/document-reader'
 import {
   addressedLines,
   findPeopleLists,
@@ -55,7 +55,7 @@ import {
   OTHERS_SHARE_MARK,
   OWN_SHARE_MARK,
   STUDENT_SHARE_NOTE_TITLE
-} from '../../electron/services/autofill/portal/student-share'
+} from '../../electron/services/autofill/portal/course/student-share'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'

@@ -42,7 +42,7 @@ export function isSensitive(ctx: ExtractorContext, el: Element, label: string): 
 }
 
 // Structural facts used (outside the page) to keep non-answer controls out of answer slots:
-// portal/non-answer-controls.ts. Roles, input types and ARIA labels only — never site markup.
+// portal/safety/non-answer-controls.ts. Roles, input types and ARIA labels only — never site markup.
 export function controlSignals(el: Element): ControlSignals {
   const s: ControlSignals = {}
   try {

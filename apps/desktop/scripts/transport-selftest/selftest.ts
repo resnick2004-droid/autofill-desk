@@ -34,7 +34,7 @@ import {
 } from '../../electron/services/autofill/browser/transport-owned'
 import { PageDialogBlockedError } from '../../electron/services/autofill/browser/page-dialog'
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
-import { createSessionPortalFetch } from '../../electron/services/autofill/portal/portal-fetch-session'
+import { createSessionPortalFetch } from '../../electron/services/autofill/portal/course/portal-fetch-session'
 import { createStudentPopupAnswerHandler } from '../../electron/ipc/page-popup-ipc'
 import {
   checkPortalSignIn,
@@ -44,7 +44,7 @@ import {
 import { createAppBrowserStartHost } from '../../electron/services/autofill/browser/app-browser-start-host'
 import { createPagePopupRelay } from '../../electron/services/autofill/browser/page-popup-relay'
 import { onOwnedPageDialogClosed } from '../../electron/services/autofill/browser/transport-owned'
-import { portalFetchForTab } from '../../electron/services/autofill/portal/course-context'
+import { portalFetchForTab } from '../../electron/services/autofill/portal/course/course-context'
 
 const args = process.argv.slice(2)
 const value = (name: string): string | undefined => {

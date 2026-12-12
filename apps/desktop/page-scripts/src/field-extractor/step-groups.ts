@@ -2,7 +2,7 @@
  * Per-question / per-part submit controls (e.g. "Submit Answer", "Check Answer"): each unanswered
  * field is mapped to its enclosing question block so the app can submit one block at a time (and
  * unlock answer-walled parts). The control is stamped `data-af-qsubmit` (its group) and
- * `data-af-qscope` (its scope, from structure only: portal/persist-gate.ts ControlScope).
+ * `data-af-qscope` (its scope, from structure only: portal/safety/persist-gate.ts ControlScope).
  */
 import { AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { afPayInForm } from '../shared/payment'
@@ -290,7 +290,7 @@ export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroups
       })
     }
 
-    // Scope of each block's submit control, from structure only (portal/persist-gate.ts ControlScope;
+    // Scope of each block's submit control, from structure only (portal/safety/persist-gate.ts ControlScope;
     // the gate lets a mode that never makes the final submit click a 'question' control only). The
     // blocks above are disjoint by construction (each is the largest container around its control
     // that holds no other block's control). A block is per-question when the page holds at least two

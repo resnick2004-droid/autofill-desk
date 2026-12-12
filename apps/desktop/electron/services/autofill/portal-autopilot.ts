@@ -28,16 +28,16 @@ import {
 } from './rate-limit'
 import { buildWritingVoiceBlock } from './voice-engine'
 import type { DiscoveryTarget, PortalScoutSnapshot, UniversalActionMap, UniversalTaskDecision } from './portal/types'
-import { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
-import { deduplicatePortalItems, parsePortalDueTimestamp } from './portal/mission-dedup'
+import { classifyWorkLaneFromMetadata } from './portal/deliver/deliverable-engine'
+import { deduplicatePortalItems, parsePortalDueTimestamp } from './portal/mission/mission-dedup'
 import { DEFAULT_COMPLETION_MODE, executionPolicy } from './policy/execution-policy'
 
 export * from './portal/types'
-export * from './portal/page-scripts'
-export * from './portal/mission-dedup'
-export * from './portal/course-discovery'
-export * from './portal/calendar-export'
-export { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
+export * from './portal/mission/page-scripts'
+export * from './portal/mission/mission-dedup'
+export * from './portal/course/course-discovery'
+export * from './portal/deliver/calendar-export'
+export { classifyWorkLaneFromMetadata } from './portal/deliver/deliverable-engine'
 
 const VALID_IMPORTANCE = new Set<PortalItemImportance>(['critical', 'high', 'standard', 'fyi'])
 const VALID_BUCKETS = new Set<PortalItemBucket>(['task', 'upcoming', 'action_needed', 'note'])

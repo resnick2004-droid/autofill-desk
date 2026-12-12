@@ -1,5 +1,5 @@
 /**
- * The reading ladder for outside pages (portal/outside-page-reader.ts): document link → page text
+ * The reading ladder for outside pages (portal/documents/outside-page-reader.ts): document link → page text
  * in a background tab → the same page shown (boards that draw only when visible) → a picture of the
  * page → nothing. Fakes only; no browser, no network, no model.
  */
@@ -8,8 +8,8 @@ import {
   createOutsidePageReader,
   type OutsidePageReaderDeps,
   type OutsidePageText
-} from '../../electron/services/autofill/portal/outside-page-reader'
-import { readPageFromScreen, SCREEN_READ_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/screen-page-reader'
+} from '../../electron/services/autofill/portal/documents/outside-page-reader'
+import { readPageFromScreen, SCREEN_READ_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/documents/screen-page-reader'
 import { setLlmInterceptor, type LlmJsonRequest } from '../../electron/services/autofill/llm-router'
 import type { TestSuite } from './suites'
 

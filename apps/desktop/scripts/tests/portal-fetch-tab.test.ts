@@ -1,5 +1,5 @@
 /**
- * `PortalFetch` over a browser tab (portal/portal-fetch-tab.ts): a course connector's read-only GET,
+ * `PortalFetch` over a browser tab (portal/course/portal-fetch-tab.ts): a course connector's read-only GET,
  * run with the page's own session. A hidden window on a local page server stands in for the
  * signed-in tab. Checks: bytes arrive whole in several chunks, status and type are reported, another
  * site is refused, a body over the size limit is refused, a stop signal ends the request, and the
@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { createTabPortalFetch } from '../../electron/services/autofill/portal/portal-fetch-tab'
+import { createTabPortalFetch } from '../../electron/services/autofill/portal/course/portal-fetch-tab'
 import type { SuiteContext, TestSuite } from './suites'
 
 function bigBody(n: number): Buffer {

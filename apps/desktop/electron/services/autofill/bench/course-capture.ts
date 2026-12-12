@@ -25,8 +25,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BrowserTabTarget } from '../browser/types'
-import type { BrowserAttachmentFetchResult } from '../portal/document-extractor'
-import type { GroundingBrowser } from '../portal/grounding-browser'
+import type { BrowserAttachmentFetchResult } from '../portal/documents/document-extractor'
+import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 
 export interface CapturedAssignment {
   id: string

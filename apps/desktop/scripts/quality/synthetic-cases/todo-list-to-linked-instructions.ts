@@ -5,7 +5,7 @@
  * self-tracking checkboxes (never ticked), to-do list → deliverable, numbered material ("Unit 5")
  * leading to a content page, linked instruction document inside an iframe, honest status.
  */
-import type { DeliverableBlueprint } from '../../../electron/services/autofill/portal/deliverable-engine'
+import type { DeliverableBlueprint } from '../../../electron/services/autofill/portal/deliver/deliverable-engine'
 import type { QualityCase } from '../../../electron/services/autofill/quality/case-file'
 import type { CorpusPage } from '../case-replay'
 

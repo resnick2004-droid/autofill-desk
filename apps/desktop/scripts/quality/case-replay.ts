@@ -20,14 +20,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
-import type { CourseContextStore } from '../../electron/services/autofill/portal/course-context-store'
+import type { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
 import {
   detectDeliverablePage,
   readDeliverableIntegrityReport,
   writeDeliverableFiles,
   type DeliverableBlueprint
-} from '../../electron/services/autofill/portal/deliverable-engine'
-import { buildPortalScoutScript } from '../../electron/services/autofill/portal/page-scripts'
+} from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { buildPortalScoutScript } from '../../electron/services/autofill/portal/mission/page-scripts'
 import {
   assessAssignmentContextNeed,
   buildMaterialPageExtractorScript,
@@ -35,8 +35,8 @@ import {
   MAX_TIER2_TARGETS_DELIVERABLE,
   pickLinkedInstructionDocs,
   selectCueMatchingLinks
-} from '../../electron/services/autofill/portal/reactive-grounding'
-import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
+} from '../../electron/services/autofill/portal/fallback/reactive-grounding'
+import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
 import type { PortalScoutLink, PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
 import type { MustFindSource, QualityCase } from '../../electron/services/autofill/quality/case-file'
 import { nothingDoneVerdict } from '../../electron/services/autofill/quality/honest-status'
