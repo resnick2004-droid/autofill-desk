@@ -9,6 +9,7 @@
  * closed again, nothing typed or clicked on any page.
  */
 import type { BrowserTabTarget } from '../browser/types'
+import { canvasCourseSource } from './connectors/canvas'
 import { d2lCourseSource } from './connectors/d2l'
 import { gatherCourseFirstContext } from './course-first-grounding'
 import type { CourseSnapshotStore } from './course-snapshot-store'
@@ -20,7 +21,7 @@ import { createOutsidePageReader, type OutsidePageText } from './outside-page-re
 import { createTabPortalFetch } from './portal-fetch-tab'
 
 /** Every connector the app has. The first whose `canServe` accepts the course address is used. */
-export const COURSE_SOURCES: CourseSource[] = [d2lCourseSource]
+export const COURSE_SOURCES: CourseSource[] = [d2lCourseSource, canvasCourseSource]
 
 export function courseSourceFor(courseUrl: string | undefined): CourseSource | null {
   if (!courseUrl) return null
