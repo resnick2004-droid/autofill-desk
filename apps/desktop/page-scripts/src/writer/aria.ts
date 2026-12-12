@@ -4,7 +4,13 @@
  * option chosen, keys typed into a `textbox` that is not editable — then the state is READ BACK
  * (aria-checked, aria-selected, the combobox's shown value). The click alone never counts. A widget
  * that only answers the keyboard gets one keyboard fallback per the ARIA authoring practices (Space;
- * Home / arrows / Enter in a list); if that changes nothing either, the item fails.
+ * Home / arrows in a list); if that changes nothing either, the item fails.
+ *
+ * Enter is the one key a page may read as "send": it is pressed only where the widget itself says
+ * it is taking keys for a choice or a line break — a combobox whose list is open (Enter accepts the
+ * option), a textbox that declares `aria-multiline` (Enter is a new line). Never on a radio, a
+ * checkbox, an option or a plain listbox, and never in a single-line textbox (a line break in the
+ * answer is typed there as a space).
  */
 import { AF_WRITTEN_ATTR } from '../shared/attributes'
 import {
@@ -127,10 +133,9 @@ export function writeAriaChoice(el: any): AriaWriteResult {
     n.click()
     if (ariaIsOn(el)) return { ok: true, value: name }
   }
-  // Keyboard fallback: Space on the focused widget (Enter as well for an option)
+  // Keyboard fallback: Space on the focused widget
   const target = focusOf(el)
   pressKey(target, ' ')
-  if (!ariaIsOn(el) && roleOf(el) === 'option') pressKey(target, 'Enter')
   if (ariaIsOn(el)) return { ok: true, value: name }
   return { ok: false, value: '', reason: 'The ' + roleOf(el) + ' did not take the answer (' + stateText(el) + ' is not "true" after a click and Space)' }
 }
@@ -179,13 +184,14 @@ export function writeAriaSelect(el: any, value: any): AriaWriteResult {
   }
   if (!taken()) personClick(opt)
   if (taken()) return { ok: true, value: name }
-  // Keyboard fallback: focus the widget, open a collapsed combobox, Home, ArrowDown to the option, Enter
+  // Keyboard fallback: focus the widget, open a collapsed combobox, Home, ArrowDown to the option;
+  // then Space in a listbox, Enter in a combobox whose list is open (see the note on Enter above)
   const target = focusOf(el)
   if (isCombo && !expanded()) pressKey(target, 'ArrowDown')
   pressKey(target, 'Home')
   for (let k = 0; k < idx; k++) pressKey(target, 'ArrowDown')
-  if (!taken()) pressKey(target, 'Enter')
   if (!taken() && !isCombo) pressKey(target, ' ')
+  if (!taken() && isCombo && expanded()) pressKey(target, 'Enter')
   if (taken()) return { ok: true, value: name }
   if (isCombo && expanded()) pressKey(target, 'Escape')
   return { ok: false, value: '', reason: 'The ' + (isCombo ? 'combobox' : 'listbox') + ' did not take "' + name + '" (read back after a click and the keyboard)' }
@@ -209,7 +215,9 @@ export function readAria(el: any): AriaWriteResult {
 
 /** Text typed key by key into a `textbox` that is not editable, read back from what it shows. */
 export function typeIntoKeyOnlyTextbox(el: any, value: any): AriaWriteResult {
-  const text = String(value == null ? '' : value)
+  // A line break is typed as Enter only where the box says it holds several lines (note on Enter above)
+  const multiline = String(el.getAttribute('aria-multiline') || '').toLowerCase() === 'true'
+  const text = multiline ? String(value == null ? '' : value) : String(value == null ? '' : value).replace(/\s*\n+\s*/g, ' ')
   const win = (el.ownerDocument && el.ownerDocument.defaultView) || window
   try {
     el.setAttribute(AF_WRITTEN_ATTR, '1')

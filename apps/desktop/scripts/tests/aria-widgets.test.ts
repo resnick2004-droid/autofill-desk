@@ -150,7 +150,7 @@ root.innerHTML = '<span id="sq">Shadow group</span><div role="radiogroup" aria-l
 root.querySelectorAll('[role="radio"]').forEach(function(r){ r.addEventListener('click', function(){ root.querySelectorAll('[role="radio"]').forEach(function(o){ o.setAttribute('aria-checked', o === r ? 'true' : 'false'); }); }); });
 var f = document.createElement('iframe'); document.getElementById('slot').appendChild(f);
 f.contentDocument.open();
-f.contentDocument.write('<!DOCTYPE html><html><body><span role="checkbox" aria-checked="false" id="fc">Frame box</span><script>var c = document.getElementById("fc"); c.addEventListener("click", function(){ c.setAttribute("aria-checked", "true"); });<\\/script></body></html>');
+f.contentDocument.write('<!DOCTYPE html><html><body><span role="checkbox" aria-checked="false" id="fc">Frame box</span> <span role="checkbox" aria-checked="false" id="fc2">Frame box two</span><script>var c = document.getElementById("fc"); c.addEventListener("click", function(){ c.setAttribute("aria-checked", "true"); });<\\/script></body></html>');
 f.contentDocument.close();
 </script></main></body></html>`
 
@@ -185,26 +185,64 @@ const TODO_PAGE = `<!DOCTYPE html><html><head><title>Week 3</title></head><body>
 const SAFETY_PAGE = `<!DOCTYPE html><html><head><title>Quiz 2</title></head><body>
 <nav aria-label="Course"><div role="radiogroup" aria-label="Nav group"><div role="radio" aria-checked="false">NavA</div><div role="radio" aria-checked="false">NavB</div></div></nav>
 <div role="search"><div role="combobox" aria-label="Find" aria-controls="find-list" aria-expanded="false">All</div><ul role="listbox" id="find-list" hidden><li role="option">All</li><li role="option">Posts</li></ul></div>
-<main><h1>Quiz 2</h1>
+<main><h1>Quiz 2</h1><form action="#">
 <span id="sq1">Velo kram?</span><div role="radiogroup" aria-labelledby="sq1"><div role="radio" aria-checked="false">Ya</div><div role="radio" aria-checked="false">Nu</div></div>
 <p><span role="checkbox" aria-checked="false" tabindex="0">Mark as complete</span></p>
 <span id="sort">Sort by</span><ul role="listbox" aria-labelledby="sort"><li role="option" aria-selected="false">Newest first</li><li role="option" aria-selected="false">Oldest first</li></ul>
 <div role="combobox" aria-label="Card type" autocomplete="cc-type" aria-controls="pay-list" aria-expanded="false">Choose one</div>
 <ul role="listbox" id="pay-list" hidden><li role="option">Visa</li><li role="option">Other</li></ul>
 <div role="textbox" aria-label="Credit card number" tabindex="0"></div>
-</main></body></html>`
+</form></main></body></html>`
 
-const AUTOSAVE_PAGE = `<!DOCTYPE html><html><head><title>Autosave</title></head><body><main>
+const AUTOSAVE_PAGE = `<!DOCTYPE html><html><head><title>Autosave</title></head><body><main><form action="#">
 <span id="aq">Doru pelt?</span><div role="radiogroup" aria-labelledby="aq"><div role="radio" aria-checked="false" id="ar1" data-w="radio">Kesh</div><div role="radio" aria-checked="false" id="ar2" data-w="radio">Lorn</div></div>
 <p><span role="checkbox" aria-checked="false" id="ac1" data-w="checkbox">Vamo</span></p>
 <p role="status">All answers saved automatically at 10:02</p>
-</main>${WIDGET_SCRIPT}</body></html>`
+</form></main>${WIDGET_SCRIPT}</body></html>`
 
 /** Two question blocks, each with its own per-question submit and ARIA widgets only. */
 const BLOCKS_PAGE = `<!DOCTYPE html><html><head><title>Blocks</title></head><body><main>
 <div><h3>Question 1</h3><span id="b1">Wira?</span><div role="radiogroup" aria-labelledby="b1"><div role="radio" aria-checked="false">Xa</div><div role="radio" aria-checked="false">Xo</div></div><button type="button">Submit Answer</button></div>
 <div><h3>Question 2</h3><span role="checkbox" aria-checked="false">Yop</span><button type="button">Submit Answer</button></div>
 </main></body></html>`
+
+/**
+ * Page chrome that carries widget roles (found on a saved real page: a filter chip that is a link
+ * with the checkbox role, alone in a named group on a page with no form; and a styled picker whose
+ * current choice sits in a read-only textbox). None of it is an answer.
+ */
+const CHROME_PAGE = `<!DOCTYPE html><html><head><title>Forum</title></head><body><div role="main">
+<div role="group" aria-label="Zorvo"><div role="presentation"><a role="checkbox" aria-checked="false" href="javascript:void(0)" id="lk1">Linkbox</a></div></div>
+<div role="group" aria-label="Pelka"><button type="button" role="checkbox" aria-checked="false" id="lone1">Lonebox</button></div>
+<div role="toolbar" aria-label="Kex"><span role="checkbox" aria-checked="false">BarA</span><span role="checkbox" aria-checked="false">BarB</span></div>
+<div role="menu" aria-label="Vun"><div role="radiogroup" aria-label="Menu group"><div role="radio" aria-checked="false">MenuA</div><div role="radio" aria-checked="false">MenuB</div></div></div>
+<p>Thread list text.</p>
+<p>Tongue <span role="textbox" aria-readonly="true" id="shown">Shownvalue</span></p>
+</div></body></html>`
+
+/** The same lone checkbox where the page gives it a place among answers: in a form; beside a link chip that does not count. */
+const LONE_IN_FORM_PAGE = `<!DOCTYPE html><html><head><title>Form</title></head><body><main>
+<form action="#"><p>Dravo kel?</p><button type="button" role="checkbox" aria-checked="false" id="inform">Formbox</button></form>
+<div><a role="checkbox" aria-checked="false" href="#x">Linkbox</a> <a role="checkbox" aria-checked="false" id="nohref1">Plain one</a> <a role="checkbox" aria-checked="false" id="nohref2">Plain two</a></div>
+</main></body></html>`
+
+/**
+ * Widgets that ignore the pointer, on a page that counts every Enter key it hears (a page may read
+ * Enter as "send"): the writer presses it only in an open combobox and in a multi-line textbox.
+ */
+const ENTER_PAGE = `<!DOCTYPE html><html><head><title>Keys</title></head><body><main><form action="#" onsubmit="window.__sent = 1; return false">
+<span id="kq1">Line box</span><div role="textbox" id="kt1" aria-labelledby="kq1" tabindex="0"></div>
+<span id="kq2">Many lines</span><div role="textbox" id="kt2" aria-labelledby="kq2" aria-multiline="true" tabindex="0"></div>
+<span id="kq3">Deaf list</span><ul role="listbox" aria-labelledby="kq3" id="kl1" tabindex="0"><li role="option" aria-selected="false">Uno</li><li role="option" aria-selected="false">Duo</li></ul>
+<span id="kq4">Deaf many</span><ul role="listbox" aria-labelledby="kq4" aria-multiselectable="true" id="kl2"><li role="option" aria-selected="false">Tri</li><li role="option" aria-selected="false">Qua</li></ul>
+<span id="kq5">Shut combo</span><div role="combobox" id="kc1" aria-labelledby="kq5" aria-controls="kc1-list" aria-expanded="false" tabindex="0">Choose one</div>
+<ul role="listbox" id="kc1-list" style="display:none"><li role="option">Pen</li><li role="option">Hex</li></ul>
+<span id="kq6">Deaf group</span><div role="radiogroup" aria-labelledby="kq6"><div role="radio" aria-checked="false" tabindex="0">Sep</div><div role="radio" aria-checked="false">Oct</div></div>
+</form></main><script>
+window.__enter = 0; window.__sent = 0;
+document.addEventListener('keydown', function(e){ if (e.key === 'Enter') window.__enter++; });
+['kt1','kt2'].forEach(function(id){ var t = document.getElementById(id); t.addEventListener('keydown', function(e){ if (e.key.length === 1) t.appendChild(document.createTextNode(e.key)); else if (e.key === 'Enter') t.appendChild(document.createElement('br')); }); });
+</script></body></html>`
 
 async function load(win: BrowserWindow, html: string): Promise<void> {
   await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
@@ -481,5 +519,49 @@ export const suite: TestSuite = {
       'reading and preparing change nothing on the page'
     )
     assert.equal(await js(win, 'window.__ev.length'), 0)
+
+    // ── Page chrome with widget roles is not an answer (regression: a saved real page) ──────
+    step?.('chrome toggles, links and display boxes are text')
+    await load(win, CHROME_PAGE)
+    const chrome = await extract(win)
+    assert.deepEqual(chrome.fields, [], 'a link with a role, a lone toggle, a toolbar, a menu: no answer fields')
+    assert.ok(!/\[\[|ALREADY|CHECKED/.test(chrome.documentText), chrome.documentText)
+    for (const word of ['Linkbox', 'Lonebox', 'BarA', 'BarB', 'MenuA', 'Thread list text.', 'Tongue Shownvalue']) {
+      assert.ok(chrome.documentText.includes(word), `"${word}" is read as text: ${chrome.documentText}`)
+    }
+    assert.equal(chrome.alreadyAnsweredCount, 0, 'a display box is not an answer already given')
+    assert.equal(await js(win, "document.querySelectorAll('[data-af-id]').length"), 0, 'nothing is stamped for the filler')
+
+    await load(win, LONE_IN_FORM_PAGE)
+    const placed = await extract(win)
+    assert.deepEqual(
+      placed.fields.map((f) => `${f.kind}:${f.label}`),
+      ['checkbox:Formbox', 'checkbox:Plain one', 'checkbox:Plain two'],
+      'in a form, or beside other answer controls, a checkbox widget is an answer option; a link never is'
+    )
+    assert.ok(placed.documentText.includes('Linkbox'))
+
+    // ── Enter is pressed only where a widget takes it for a choice or a line break ──────────
+    step?.('the Enter key')
+    await load(win, ENTER_PAGE)
+    const keys = await extract(win)
+    const kid = (label: string): string => byLabel(keys, label).id
+    const deaf = await fill(win, [
+      { id: kid('Line box'), action: 'fill', value: 'ab\ncd' },
+      { id: kid('Deaf list'), action: 'select', value: 'Duo' },
+      { id: kid('Tri'), action: 'check', value: '' },
+      { id: kid('Shut combo'), action: 'select', value: 'Hex' },
+      { id: kid('Deaf group'), action: 'check', value: optionId(byLabel(keys, 'Deaf group'), 'Oct') }
+    ])
+    assert.equal(await js(win, 'window.__enter'), 0, 'no Enter at a radio, an option, a listbox, a combobox that did not open, a one-line textbox')
+    assert.equal(await js(win, 'window.__sent'), 0)
+    assert.equal(await js(win, "document.getElementById('kt1').textContent"), 'ab cd', 'a line break is typed as a space in a one-line textbox')
+    assert.deepEqual(deaf.filled.map((f) => f.id), [kid('Line box')], JSON.stringify(deaf))
+    assert.equal(deaf.failed.length, 4, 'widgets that take neither the pointer nor the allowed keys fail, reported')
+    const lines = await fill(win, [{ id: kid('Many lines'), action: 'fill', value: 'ab\ncd' }])
+    assert.equal(lines.failed.length, 0, JSON.stringify(lines.failed))
+    assert.equal(await js(win, 'window.__enter'), 1, 'a textbox that declares aria-multiline takes Enter as a line break')
+    assert.equal(await js(win, "document.getElementById('kt2').innerHTML"), 'ab<br>cd', 'typed key by key, the line break by Enter')
+    assert.equal(await js(win, 'window.__sent'), 0)
   }
 }

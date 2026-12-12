@@ -6,7 +6,7 @@
  */
 import { AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { afPayInForm } from '../shared/payment'
-import { ariaDisabled, ariaIsOn, isNativeFormControl, listboxOptions, roleOf } from '../shared/aria'
+import { ariaDisabled, ariaIsOn, ariaWidgetRole, listboxOptions, roleOf } from '../shared/aria'
 import { clean } from '../shared/text'
 import { ARIA_FIELD_SEL, ATTR, EXCLUDE_BTN_RE, FINAL_SUBMIT_RE, PLACEHOLDER_SELECT_RE, SCOPE_FIELD_SEL, STEP_SUBMIT_RE } from './constants'
 import type { ExtractorContext } from './context'
@@ -110,7 +110,7 @@ function countFilledControls(box: Element): number {
   const countedGroups: Element[] = []
   for (let wi = 0; wi < widgets.length; wi++) {
     const w = widgets[wi]
-    if (isNativeFormControl(w) || ariaDisabled(w) || isHidden(w)) continue
+    if (!ariaWidgetRole(w) || ariaDisabled(w) || isHidden(w)) continue
     const wr = roleOf(w)
     if (wr === 'listbox') {
       if (w.getAttribute('aria-multiselectable') === 'true') {
@@ -183,6 +183,12 @@ function readBlockState(box: HTMLElement): BlockState {
     submissionState = 'submitted'
   }
   return { submissionState: submissionState, remainingAttempts: remainingAttempts }
+}
+
+/** A control's label names a per-question or final submit (the lists in constants.ts; nothing new). */
+export function isAnswerSubmitLabel(label: string): boolean {
+  if (!label || label.length > 56 || EXCLUDE_BTN_RE.test(label)) return false
+  return FINAL_SUBMIT_RE.test(label) || STEP_SUBMIT_RE.test(label)
 }
 
 export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroupsResult {

@@ -10,7 +10,8 @@
  *   combobox that only opens a listbox → like a `select` with the listbox's options
  *
  * (`textbox` was already read like an editable region.) `switch` is a setting, never an answer.
- * A native control (input, select, textarea) is never read as a widget, whatever its role.
+ * A native control (input, select, textarea) is never read as a widget, whatever its role; neither
+ * is a link, nor anything in a bar or menu of commands.
  * Used by the field extractor (reading), the writer (answering and reading back) and the eval's
  * control dump mirrors the same states.
  */
@@ -32,9 +33,25 @@ export function roleOf(el: Element | null | undefined): string {
   return clean(el.getAttribute('role')).toLowerCase().split(' ')[0] || ''
 }
 
-/** The ARIA widget role of a non-native element that may be an answer field ('' otherwise). */
+/** A link (an anchor or area with an href): a click runs its href, whatever role it carries. */
+export function isNativeLink(el: Element | null | undefined): boolean {
+  if (!el || el.nodeType !== 1) return false
+  const t = el.tagName
+  return (t === 'A' || t === 'AREA') && el.hasAttribute('href')
+}
+
+/** Inside a bar or menu of commands (toolbar, menubar, menu, tablist): what sits there acts on the page. */
+export function inCommandBar(el: Element): boolean {
+  return Boolean(el.closest && el.closest('[role="toolbar"], [role="menubar"], [role="menu"], [role="tablist"]'))
+}
+
+/**
+ * The ARIA widget role of an element that may be an answer field ('' otherwise). A native control
+ * and a link keep what their tags make them: a link with the checkbox role is still a command (the
+ * click gate reads it as a toggle that saves, portal/safety/persist-gate.ts), never an answer.
+ */
 export function ariaWidgetRole(el: Element | null | undefined): string {
-  if (!el || isNativeFormControl(el)) return ''
+  if (!el || isNativeFormControl(el) || isNativeLink(el)) return ''
   const r = roleOf(el)
   return ARIA_FIELD_ROLES[r] ? r : ''
 }

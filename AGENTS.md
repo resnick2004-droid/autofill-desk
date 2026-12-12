@@ -205,6 +205,16 @@ synthetic regression case so no other platform with that pattern can hit it agai
   "done" mark): they save whatever their label says, in any language; a control that only shows or
   hides part of the page (`aria-expanded`) is reading. The label lists stay as the floor: on real
   pages structure alone cannot tell what saves (measured, docs/decisions.md 2026-12-12)
+- Custom widgets (a question built from elements with ARIA roles — `radio` in a `radiogroup`,
+  `checkbox`, `listbox` / `option`, a `combobox` that only opens a list, `textbox` — instead of
+  native inputs): read and answered by role and state like their native equivalents; every answer
+  is read back and a widget that did not take it is reported, never assumed. The same roles on
+  page chrome are not answers, by structure: a link stays a link whatever role it carries; nothing
+  in a toolbar, menu or tab list is an answer; a lone checkbox outside a form, away from other
+  answer controls, on a page with no control that sends answers is a toggle (it can save); a
+  read-only textbox only shows a value. Enter is the one key a page may read as "send": pressed
+  only in a combobox whose list is open and in a textbox that declares several lines
+  (`page-scripts/src/shared/aria.ts`, `field-extractor/aria-widgets.ts`, `writer/aria.ts`)
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
 Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard

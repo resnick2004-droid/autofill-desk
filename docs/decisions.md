@@ -4,6 +4,67 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Custom (ARIA) widgets are answer fields; what the saved real pages showed before the merge (design record, A6)
+
+No owner decision. A builder made the capability (`a645519`, picked as `c413b94`): a question
+built from elements with ARIA roles instead of native inputs — the radios of a `radiogroup`, a
+`checkbox`, a `listbox` of options (one answer or several), a `combobox` that only opens a list,
+a `textbox` that is not editable — is read by the field extractor with the same field records and
+markers as its native equivalent, and answered by the writer the way a person would (pointer and
+click; one keyboard fallback), with every answer read back and a widget that did not take it
+reported as failed. Disabled, read-only, mixed, payment and sensitive widgets, `switch`, and
+widgets in navigation or search are no fields.
+
+**Checked on real pages before merging** (offline: the 78 saved pages of the corpus and the eval
+set, replayed on 127.0.0.1 in a window never shown, old extractor against new; counts and
+interface labels only). Two things came out:
+
+1. **The saved real pages hold no custom answer widget at all.** Every element with one of these
+   roles there is page chrome: hidden lists and checkboxes inside search (17), a video site's
+   hidden lists (7), native inputs that carry a role (28), one styled language picker, one filter
+   chip. So the capability is proven on invented pages only (unit suite, synthetic case
+   `syn-aria-widgets`) and changes no score on the real set; what the real pages could show was
+   only harm, and they showed two cases of it.
+2. **Chrome became answers.** (a) A discussion list's filter chip — a link (`a href`) carrying
+   the checkbox role, alone in a named group, on a page with no form — became an answer checkbox:
+   a page with nothing to fill would have read as a form, and filling it would have clicked a
+   control the click gate itself classes as saving. (b) A styled language picker shows its current
+   choice in a `textbox` marked read-only; the old reader called that "already filled" (a small
+   wrong of its own) and the new one dropped the text.
+
+**Rules added, all from structure, none from a label** (the label rules in
+`portal/safety/non-answer-controls.ts` stay as they are): a link keeps being a link whatever role
+it carries; nothing inside a `toolbar`, `menubar`, `menu` or `tablist` is an answer; a lone
+checkbox widget is a toggle unless the page gives it a place among answers — inside a form,
+beside other answer controls, or on a page with a control that sends answers (the existing
+submit label lists; no new words); a `textbox` widget marked read-only or disabled is text,
+read where it stands. After them the 78 pages give the same 261 fields as before the capability
+(78 of 78 pages identical), and the only changed text is the picker's value, now plain text.
+
+**The Enter key.** The builder's keyboard fallback pressed Enter on options and listboxes, and
+typed a line break as Enter into any key-only textbox. A page may read Enter as "send" (a
+one-line answer box that submits on Enter is common), and nothing that sends may happen in
+Review First. Enter is now pressed only where the widget itself says it is taking keys for a
+choice or a line break: a combobox whose list is open, a textbox that declares `aria-multiline`.
+A line break typed into a one-line textbox becomes a space. Regression case: a page that counts
+every Enter it hears.
+
+**Limits, recorded:** a combobox whose options exist only once it is opened is not a field (the
+reader never clicks); a widget that changes its state only after a delay fails honestly rather
+than being waited for; `spinbutton`, `slider`, `menuitemradio`, tree and grid widgets are not
+read; radios with no `radiogroup` are grouped by the nearest ancestor holding two or more; on a
+question page a chrome toggle that sits beside the answers (a "flag this question" checkbox,
+custom or native) is still offered as a field — the label rules are the only floor there; a
+filter bar of several custom checkboxes outside any form, on a page with other answer controls
+near it, would pass too. In the eval, saved item pages get the standard ARIA behaviour added
+(`eval/aria-behaviour.ts`), because a saved page runs no script of its own: delivery to custom
+widgets is measured against how the roles are specified to behave, not against a real site's
+own script. The first real page built this way that the app meets is the real test.
+
+Gate, synthetic 14/14 (was 13; the new case), whole set 22/24 and 24/24 plain and messy,
+real-page replays and the transport self-test (47/47 + 3/3): unchanged apart from the new
+synthetic case.
+
 ## 2026-12-12 — `portal/` split into seven folders; `apps/api` parked (design record, A7)
 
 No owner decision; the last step of the approved order. `portal/` held 44 modules and a

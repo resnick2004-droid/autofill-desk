@@ -110,6 +110,14 @@ nothing from `electron/`):
   controls. No field: `aria-disabled` (inherited) or a `disabled` attribute, `aria-readonly`, a mixed
   checkbox, `switch` (a setting; a native input with that role too), payment (`shared/payment.ts`
   `afPayAttrs`) and sensitive widgets, widgets in navigation or search; their text is read as text.
+  Page chrome that carries these roles is no field either, by structure alone (found on a saved
+  real page, decisions.md 2026-12-12): a link (`a[href]`) keeps being a link whatever role it
+  carries; nothing inside a `toolbar`, `menubar`, `menu` or `tablist` is an answer; and a lone
+  checkbox widget is only a toggle unless the page gives it a place among answers — inside a
+  form, beside other answer controls, or on a page with a control that sends answers (`loneToggle`; the
+  click gate already reads such a toggle as saving). A `textbox` widget marked read-only or
+  disabled only shows a value (a styled picker's current choice): its text is read where it
+  stands, not as an answer already given.
   A native radio / checkbox paired with a widget (inside it, the control of the label that holds it,
   or its adjacent sibling) is reported once: the native input when it is itself clickable (not
   hidden, not transparent, takes pointer events, wider and taller than 2 px, not clipped), else the
@@ -155,7 +163,7 @@ return a promise (Electron `executeJavaScript` awaits it); the animated start sc
 and runs its typing on page timers, for AppleScript, which does not await. Nothing leaks a global;
 the same string runs through AppleScript `execute javascript` and Electron `executeJavaScript`. Size
 of each call (characters, all ASCII; every script travels through `osascript`), new against the
-string script it replaced: extractor ~45,700 (68,300; ~36,000 before ARIA widgets); scout 7,555
+string script it replaced: extractor ~46,900 (68,300; ~36,000 before ARIA widgets); scout 7,555
 (10,660); action map 5,439 (8,615); step navigation 3,572 (4,521); click 2,217 (2,724); scroll sweep
 1,543 (1,814); filler with one short answer ~13,100 (11,218; 6,107 before ARIA widgets); one field
 async ~16,500 (14,851; 9,530 before), animated ~16,000 (14,447; 9,180 before), verify ~4,700 (11,797:

@@ -11,7 +11,7 @@ import { byIdInRoot, isHidden } from './dom'
 import { captureFigureElement } from './figures'
 import { handleControl } from './controls'
 import { handleAriaWidget } from './aria-widgets'
-import { ariaWidgetRole } from '../shared/aria'
+import { ariaDisabled, ariaReadonly, ariaWidgetRole, isNativeFormControl, roleOf } from '../shared/aria'
 import { extractMathAwareText, getLabelText } from './labels'
 import { noteAnswered } from './signals'
 
@@ -153,8 +153,13 @@ export function walk(ctx: ExtractorContext, node: Node | null): void {
     }
 
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox') {
-      handleControl(ctx, el)
-      return
+      // A textbox widget marked read-only or disabled only shows a value (a styled picker's current
+      // choice): it is text, read where it stands, not a control and not an answer already given
+      const showsOnly = !isNativeFormControl(el) && roleOf(el) === 'textbox' && (ariaDisabled(el) || ariaReadonly(el))
+      if (!showsOnly) {
+        handleControl(ctx, el)
+        return
+      }
     }
 
     if (tag === 'TD' || tag === 'TH') {

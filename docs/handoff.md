@@ -203,9 +203,15 @@ captured through it and one Review First run made; a signed-in Canvas user and t
 decision for A5. **A7 done (`5e80bd9`, `27445e0`):** `portal/` is split into `course/`, `documents/`,
 `fallback/`, `writing/`, `deliver/`, `safety/`, `mission/`; `apps/api` is parked. The click gate now classes toggles
 (saving) and disclosures (reveal) from their ARIA state — measured on 78 saved pages: structure
-cannot replace the label lists there, only add (decisions.md). **Next unblocked work:** ARIA
-widgets (`role="radio"`, `role="option"`, `role="checkbox"`, `role="combobox"`) as fields, in the
-extractor and the writer; then the last small string scripts.
+cannot replace the label lists there, only add (decisions.md). **ARIA widgets are answer fields
+(`c413b94` + review fixes):** custom radios, checkboxes, listboxes, list-only comboboxes and
+key-only textboxes are read and answered by role and state, each answer read back. Proven on
+invented pages only: the 78 saved real pages hold no such answer widget, only chrome with these
+roles, and a check before merging found two pieces of it wrongly read — fixed by structure (a
+link stays a link, a lone toggle is not an answer, command bars, read-only display boxes); the
+writer presses Enter only in an open combobox and a multi-line textbox (decisions.md, top entry).
+**Next unblocked work:** the last small string scripts (`browser/step-submit.ts`, the standalone
+frame scan, eval and bench probes) into the page-script package.
 **Update 2026-12-12 (earlier): context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier
