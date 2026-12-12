@@ -8,6 +8,7 @@
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "build": "npm run typecheck && electron-vite build",
+    "read:doc": "npx esbuild scripts/read-document.ts --bundle --platform=node --external:electron --log-level=warning --outfile=out/read-document.cjs && ELECTRON_RUN_AS_NODE=1 ../../node_modules/.bin/electron out/read-document.cjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
@@ -18,6 +19,7 @@
     "@copilot/shared": "*",
     "@google/genai": "^1.0.0",
     "dotenv": "^16.4.7",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -33,4 +35,3 @@
     "vite": "^6.2.0"
   }
 }
-

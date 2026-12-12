@@ -28,7 +28,9 @@ export interface BrowserAttachmentFetchResult {
   error?: string
 }
 
-function cleanExtractedText(raw: string, maxChars = MAX_OUTPUT_CHARS): string {
+/** `maxChars` defaults to the 35,000 cap every existing caller relies on; the whole-document reader
+ * (document-reader.ts) passes Infinity. */
+export function cleanExtractedText(raw: string, maxChars = MAX_OUTPUT_CHARS): string {
   if (!raw) return ''
   const normalized = raw
     .replace(/\u0000/g, '')
@@ -78,7 +80,7 @@ function decodeHtmlEntities(input: string): string {
   })
 }
 
-function extractTextFromHtml(rawHtml: string): string {
+export function extractTextFromHtml(rawHtml: string, maxChars = MAX_OUTPUT_CHARS): string {
   let html = rawHtml
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
@@ -89,10 +91,10 @@ function extractTextFromHtml(rawHtml: string): string {
     .replace(/<[^>]+>/g, ' ')
 
   html = decodeHtmlEntities(html)
-  return cleanExtractedText(html)
+  return cleanExtractedText(html, maxChars)
 }
 
-interface ZipEntry {
+export interface ZipEntry {
   name: string
   compressionMethod: number
   compressedSize: number
@@ -110,7 +112,7 @@ function findZipEndOfCentralDirectory(buf: Buffer): number {
   return -1
 }
 
-function listZipEntries(buf: Buffer): ZipEntry[] {
+export function listZipEntries(buf: Buffer): ZipEntry[] {
   if (buf.length < 22) return []
   const entries: ZipEntry[] = []
 
@@ -213,7 +215,7 @@ function extractWordXmlText(xml: string): string {
   return decodeHtmlEntities(withStructure)
 }
 
-function extractDocxFromEntries(buf: Buffer, entries: ZipEntry[]): string {
+export function extractDocxFromEntries(buf: Buffer, entries: ZipEntry[], maxChars = MAX_OUTPUT_CHARS): string {
   const headerEntries = entries
     .filter((e) => /^word\/header\d*\.xml$/i.test(e.name))
     .sort((a, b) => extractNumericSuffix(a.name) - extractNumericSuffix(b.name))
@@ -236,7 +238,7 @@ function extractDocxFromEntries(buf: Buffer, entries: ZipEntry[]): string {
     if (budget <= 0) break
   }
 
-  return cleanExtractedText(parts.join('\n\n'))
+  return cleanExtractedText(parts.join('\n\n'), maxChars)
 }
 
 function extractDrawingMlText(xml: string): string {
@@ -275,7 +277,7 @@ function extractDrawingMlText(xml: string): string {
   return runs.join('\n')
 }
 
-function extractPptxFromEntries(buf: Buffer, entries: ZipEntry[]): string {
+export function extractPptxFromEntries(buf: Buffer, entries: ZipEntry[], maxChars = MAX_OUTPUT_CHARS): string {
   const slideEntries = entries
     .filter((e) => /^ppt\/slides\/slide\d+\.xml$/i.test(e.name))
     .sort((a, b) => extractNumericSuffix(a.name) - extractNumericSuffix(b.name))
@@ -346,7 +348,7 @@ function extractPptxFromEntries(buf: Buffer, entries: ZipEntry[]): string {
     }
   }
 
-  return cleanExtractedText(sections.join('\n\n'))
+  return cleanExtractedText(sections.join('\n\n'), maxChars)
 }
 
 function decodePdfLiteralString(raw: string): string {
@@ -843,7 +845,7 @@ function extractTextFromPdf(buf: Buffer): string {
   }
 }
 
-function detectKind(buf: Buffer, filenameOrMime: string): ExtractedDocumentKind {
+export function detectKind(buf: Buffer, filenameOrMime: string): ExtractedDocumentKind {
   const hint = (filenameOrMime || '').toLowerCase()
 
   // Magic-byte detection takes precedence for binary PDF / ZIP-OOXML (handles extensionless LMS download URLs)
@@ -889,7 +891,7 @@ function detectKind(buf: Buffer, filenameOrMime: string): ExtractedDocumentKind 
   return 'unknown'
 }
 
-function isMostlyUtf8Text(sample: Buffer): boolean {
+export function isMostlyUtf8Text(sample: Buffer): boolean {
   if (sample.length === 0) return false
   let suspicious = 0
   for (let i = 0; i < sample.length; i++) {

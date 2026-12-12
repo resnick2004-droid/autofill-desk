@@ -30,6 +30,7 @@ import { suite as outsidePageReaderSuite } from './outside-page-reader.test'
 import { suite as d2lConnectorSuite } from './d2l-connector.test'
 import { suite as evalCourseSnapshotSuite } from './eval-course-snapshot.test'
 import { suite as courseFirstSuite } from './course-first.test'
+import { suite as documentReaderSuite } from './document-reader.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -69,4 +70,5 @@ export const SUITES: TestSuite[] = [
   d2lConnectorSuite,
   evalCourseSnapshotSuite,
   courseFirstSuite,
+  documentReaderSuite,
 ]
