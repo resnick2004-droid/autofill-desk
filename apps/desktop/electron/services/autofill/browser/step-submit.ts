@@ -289,7 +289,7 @@ export async function runBrowserStepNavigation(
  * through open shadow roots and same-origin frames): outlines it, focuses and clicks it once.
  * In-page code: page-scripts/src/submit/question-submit.ts. Only `clickBrowserQuestionSubmit` runs it.
  */
-export function buildQuestionSubmitClickScript(groupId: string): string {
+function buildQuestionSubmitClickScript(groupId: string): string {
   return pageScriptCall(PAGE_QUESTION_SUBMIT_CLICK, { gid: groupId })
 }
 
@@ -298,7 +298,7 @@ export function buildQuestionSubmitClickScript(groupId: string): string {
  * length, whether the stamped control is still there, a busy page). Reads only. The group id is
  * matched with its double quotes removed, as the string script did.
  */
-export function buildQuestionSubmitProbeScript(groupId: string): string {
+function buildQuestionSubmitProbeScript(groupId: string): string {
   return pageScriptCall(PAGE_QUESTION_SUBMIT_PROBE, { gid: groupId.replace(/"/g, '') })
 }
 

@@ -12,6 +12,3 @@ export function run(): string {
     return JSON.stringify({ ownTextLength: 0, viewportWidth: 0, viewportHeight: 0, frames: [] })
   }
 }
-
-// TEMPORARY (A6 step 3): the legacy builder in the parity suite's fixture binds this name
-export { afScanEmbeddedFrames }

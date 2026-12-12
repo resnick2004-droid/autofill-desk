@@ -189,7 +189,7 @@ attachment fetch `{url,maxBytes}`, voice page `{known}`, describe `{id}`, frame 
 the rest `.run()`. Module sizes (characters, before `.run(...)`; a short script grows by ~470, the
 esbuild export wrapper), against the string script: voice page 13,415 (21,807); material page 4,136
 (6,917); control dump 4,181 (5,816); act probe 3,649 (5,196); navigator snapshot 3,181 (3,856);
-frame scan 3,624; attachment fetch 2,479 (3,164); in-page nav entries 2,096 (2,594); account menu
+frame scan 3,597; attachment fetch 2,479 (3,164); in-page nav entries 2,096 (2,594); account menu
 2,042 (1,956); pdf.js start 2,037 (2,381); outside page text 1,861 (1,639); question submit click
 1,597 (1,657) and probe 1,172 (991); describe 1,541 (1,435); tab fetch start 1,570 (1,185); in-page
 nav click 1,280 (1,141); sign-in probe 1,213 (883); navigation state 1,108 (790); unsaved work 1,017

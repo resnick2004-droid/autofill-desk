@@ -759,11 +759,11 @@ async function fetchAttachmentInTab(
  * layer instead of re-downloading a multi-MB binary through the browser bridge. Async work stores
  * its result on window.__afPdfExtract; poll it with buildPdfJsExtractPollScript().
  */
-export function buildPdfJsExtractStartScript(documentUrl: string): string {
+function buildPdfJsExtractStartScript(documentUrl: string): string {
   return pageScriptCall(PAGE_PDFJS_EXTRACT_START, { docUrl: documentUrl })
 }
 
-export function buildPdfJsExtractPollScript(): string {
+function buildPdfJsExtractPollScript(): string {
   return pageScriptCall(PAGE_PDFJS_EXTRACT_POLL)
 }
 

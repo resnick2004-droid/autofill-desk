@@ -105,7 +105,7 @@ export function inertHtml(html: string, baseUrl: string): string {
  * Puts each saved same-origin frame's document back into its iframe (as srcdoc) and waits for it.
  * In-page code: page-scripts/src/quality/inject-frames.ts (entry `replay-inject-frames`).
  */
-export function injectFramesScript(frames: Array<{ i: number; html: string }>): string {
+function injectFramesScript(frames: Array<{ i: number; html: string }>): string {
   return pageScriptCall(PAGE_REPLAY_INJECT_FRAMES, { frames })
 }
 
