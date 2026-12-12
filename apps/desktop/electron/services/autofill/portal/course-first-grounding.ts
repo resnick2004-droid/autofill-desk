@@ -14,6 +14,8 @@ import {
   isStaleRead,
   COURSE_PACKAGE_CHAR_BUDGET,
   COURSE_PACKAGE_MIN_SOURCE_CHARS,
+  COURSE_SO_FAR_MAX_NEW_READS,
+  COURSE_THIN_MATERIAL_CHARS,
   COURSE_TREE_MAX_AGE_MS,
   PAGE_MARK_RE,
   sourceHeadLine,
@@ -68,6 +70,8 @@ function packRank(role: Role, kind: CoursePackageSourceKind): number {
       return 7
     case 'syllabus':
       return 4.5
+    case 'course-material':
+      return 8
     case 'outside':
       return kind === 'board' ? 4 : 6
   }
@@ -730,6 +734,61 @@ async function gather(
       if (i >= kept || !putWithin(c, shares[i])) leave(c)
     })
     stopped = true
+  }
+
+  // ── 6b. The course so far. An assignment with no teaching unit of its own (a paper, a final
+  //       project, a whole-course discussion), or one whose package holds almost no material,
+  //       draws on what the course has taught up to its place: whole documents only, the shortest
+  //       first, so the room that is left carries as many complete works as it can.
+  // Material teaches; an assignment's, discussion's or quiz's own text tells what to hand in
+  const ACTIVITY_KINDS = new Set(['assignment', 'discussion', 'quiz', 'tool', 'checklist'])
+  const isMaterial = (s: CoursePackageSource): boolean =>
+    !INSTRUCTION_TYPE_ROLES.has(s.role) && s.sourceKind !== 'board' && s.sourceKind !== 'instructions' && !ACTIVITY_KINDS.has((s.nodeId && byId.get(s.nodeId)?.kind) || '')
+  const materialChars = packed.filter(isMaterial).reduce((sum, s) => sum + s.chars, 0)
+  const soFar = selection.courseSoFar
+  const wantsCourse = soFar.courseLevel || materialChars < COURSE_THIN_MATERIAL_CHARS
+  if (!stopped && wantsCourse && soFar.nodeIds.length > 0 && remaining > COURSE_PACKAGE_MIN_SOURCE_CHARS) {
+    const why = soFar.courseLevel ? 'the assignment has no teaching unit of its own' : 'the package holds almost no course material'
+    const read: Candidate[] = []
+    let newReads = 0
+    let unread = 0
+    for (const id of soFar.nodeIds) {
+      const node = byId.get(id)
+      if (!node) continue
+      const saved = Boolean(p.store.loadItem(courseName, node.id))
+      if (!saved && (p.ctx.signal.aborted || newReads >= COURSE_SO_FAR_MAX_NEW_READS)) {
+        unread++
+        continue
+      }
+      const title = oneLine(node.title) || oneLine(node.fileName || '') || 'Untitled item'
+      const before = fetchedCount
+      const item = await readContent(node, title)
+      if (fetchedCount > before) newReads++
+      if (!item?.doc || qualityProblem(item.doc)) continue
+      const text = sanitizeBody(item.doc.text)
+      if (seenText.has(dedupKey(text))) continue
+      const c: Candidate = { title, role: 'course-material', kind: sourceKindFor('course-material', node, item.doc.kind), nodeId: node.id, text, order: order++ }
+      seenText.set(dedupKey(text), c)
+      read.push(c)
+    }
+    let added = 0
+    let tooLarge = 0
+    for (const c of [...read].sort((a, b) => a.text.length - b.text.length || a.order - b.order)) {
+      const cost = (chunks.length > 0 ? 2 : 0) + headOf(c).length + c.text.length
+      if (cost > remaining) {
+        tooLarge++
+        continue
+      }
+      put(c, c.text, true)
+      noteCandidate(c.nodeId, c)
+      added++
+    }
+    log(
+      'info',
+      `the course so far (${soFar.upTo === null ? 'every counted unit' : `units up to ${soFar.upTo}`}; ${why}): ${added} whole document(s) added of ${soFar.nodeIds.length} listed` +
+        (tooLarge ? `, ${tooLarge} too large for the room left` : '') +
+        (unread ? `, ${unread} not read yet` : '')
+    )
   }
 
   // ── 7. Block

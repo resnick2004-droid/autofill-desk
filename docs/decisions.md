@@ -4,6 +4,24 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — The course so far, and a work named by a name alone (design record)
+
+- **Why:** the largest context loss left on the whole set was material pointed at without a title:
+  a final project or paper about the whole course, "the readings so far", a reading called by its
+  author's name. An earlier whole-course rule was tried and reverted because it added noise.
+- **Rules, from structure only (engineering rule 1; no keyword decides):** (1) a listed work is
+  named when every name in its title is written in the instructions with its capitals and that
+  name stands on one listed work; (2) when the assignment has no teaching unit of its own, or its
+  package holds under 1,500 characters of teaching material, the documents of the counted units up
+  to its place are added whole in the room left, shortest first, at the lowest rank.
+- **Why it does not add noise this time:** it only uses room nothing else claimed, sends whole
+  documents or none, and is off when the assignment's own unit already supplies material.
+- **Measured:** context pass 5/24 → 8/24, sources 59% → 70%, noise 2% → 2%, delivery unchanged; no
+  case fell. The first attempt scored lower (4/24) and was corrected by the set, not kept as it
+  stood (benchmark.md "The course so far").
+- **Limits chosen:** at most 40 first-time reads for this rank in one run (saved reads are free);
+  a name on two or more listed works names none of them.
+
 ## 2026-12-11 — Writer markup is read once and rendered per target (design record)
 
 - **Why:** the messy-format stand-in showed one bucket-D cause behind 20 of 24 delivery failures:

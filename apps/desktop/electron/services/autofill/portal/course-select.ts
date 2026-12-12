@@ -582,6 +582,160 @@ export function isOutsideMaterialLink(link: CourseLink, courseUrl: string): bool
 
 // ── Selection ──────────────────────────────────────────────────────────────────────────────────
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// A work named by a name alone ("the articles by Kimmerer, Raffles and Beldo")
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A name points at a work only when it stands on that one work in the course's listed titles. An
+ * author of two readings, named in passing, would bring both in (measured: 68,000 characters of
+ * unasked reading in one package).
+ */
+export const NAME_WORKS_MAX = 1
+
+const NAME_PIECE_RE = /^\p{Lu}[\p{L}'’-]{2,}(?:\s\p{Lu}[\p{L}'’-]{2,})?$/u
+
+/**
+ * The parts of a listed title that are names: one to three pieces joined by "&", "and" or commas,
+ * each one or two capitalised words ("Kimmerer", "Barker & Feiner", "Beneria et al", "United
+ * Nations"). A reading is listed as "Title - Author" or "Author - Title"; which side is the author
+ * is not known and does not need to be: a short title in capitals ("Feminism") written the same way
+ * in the instructions names the work just as well.
+ */
+export function titleNameParts(title: string): string[][] {
+  const out: string[][] = []
+  for (const core of titleCores(title)) {
+    const bare = core
+      .replace(/\s*[([][^()[\]]{0,40}[)\]]\s*$/g, '')
+      .replace(/,?\s+et\.?\s+al\.?$/i, '')
+      .trim()
+    const pieces = bare
+      .split(/\s*(?:&|,|\band\b)\s*/i)
+      .map((x) => x.trim())
+      .filter(Boolean)
+    if (pieces.length === 0 || pieces.length > 3) continue
+    if (!pieces.every((x) => NAME_PIECE_RE.test(x) && !NOT_SURNAMES.has(x.toLowerCase()))) continue
+    // One short word is too little to be a name
+    if (pieces.length === 1 && pieces[0].length < 4) continue
+    out.push(pieces)
+  }
+  return out
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * True when `name` is written in `raw` as a name: with the same capitals, as whole words, inside a
+ * sentence (a sentence's first word has a capital whatever it is), and never in lower case anywhere
+ * in the same text (then it is an ordinary word there). A line break is a space: a document's
+ * lines wrap in the middle of sentences.
+ */
+export function nameWrittenIn(name: string, raw: string): boolean {
+  if (!name || !raw) return false
+  const whole = (x: string, flags: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(x)}(?![\\p{L}\\p{N}])`, flags)
+  if (name !== name.toLowerCase() && whole(name.toLowerCase(), 'u').test(raw)) return false
+  for (const m of raw.matchAll(whole(name, 'gu'))) {
+    const before = raw.slice(Math.max(0, (m.index ?? 0) - 4), m.index ?? 0)
+    if (/[\p{L}\p{N},;&]\s{1,3}$|\($/u.test(before)) return true
+  }
+  return false
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The course so far
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A course counts its units when at least this many of its top-level modules carry a number. */
+const COUNTED_COURSE_MIN_UNITS = 3
+
+/** The first unit number a title carries in the course's own counting (week, or module/unit/…). */
+function unitNumberIn(title: string, counting: string): number | null {
+  const ref = unitRefsIn(title).find((r) => sameCounting(r.label, counting))
+  return ref ? ref.n : null
+}
+
+/**
+ * The documents of the course's counted units up to the assignment's place, nearest unit first.
+ *  - The counting is the label most top-level modules are numbered with ("Week 3", "Module 3").
+ *  - A document's unit is the number in its own title ("Module 2 Lecture Slides"), else that of
+ *    the nearest module around it.
+ *  - The assignment's place: the number of the unit it sits in; else, for an item between the
+ *    units, the number of the nearest counted module on the earlier side — the side the numbers
+ *    fall towards, since courses are listed oldest first or newest first; else unknown (`upTo`
+ *    null: an item outside the sequence draws on every counted unit).
+ * A document listed twice (in its week and in a "Readings" folder) is offered once.
+ */
+function courseSoFarFor(
+  t: TreeIndex,
+  placed: CourseNode | null,
+  unitChain: CourseNode[],
+  free: (n: CourseNode) => boolean
+): { nodeIds: string[]; upTo: number | null } {
+  const top = t.nodes.filter((n) => n.kind === 'module' && !n.parentId)
+  const labels = new Map<string, number>()
+  for (const m of top) {
+    const ref = unitRefsIn(m.title)[0]
+    if (ref) labels.set(ref.label, (labels.get(ref.label) || 0) + 1)
+  }
+  const counting = [...labels.entries()].sort((x, y) => y[1] - x[1])[0]
+  if (!counting || counting[1] < COUNTED_COURSE_MIN_UNITS) return { nodeIds: [], upTo: null }
+  const label = counting[0]
+  const numbered = top.map((m) => ({ m, n: unitNumberIn(m.title, label) })).filter((x): x is { m: CourseNode; n: number } => x.n !== null)
+
+  // The assignment's place
+  let upTo: number | null = null
+  for (const m of unitChain) {
+    const n = unitNumberIn(m.title, label)
+    if (n !== null) {
+      upTo = n
+      break
+    }
+  }
+  if (upTo === null && placed) {
+    let rises = 0
+    for (let i = 1; i < numbered.length; i++) rises += Math.sign(numbered[i].n - numbered[i - 1].n)
+    const at = t.position.get(placed.id)!
+    const earlier = numbered.filter((x) => (rises >= 0 ? t.position.get(x.m.id)! < at : t.position.get(x.m.id)! > at))
+    if (earlier.length > 0) upTo = rises >= 0 ? earlier[earlier.length - 1].n : earlier[0].n
+  }
+
+  const unitOf = (n: CourseNode): number | null => {
+    const own = unitNumberIn(n.title, label)
+    if (own !== null) return own
+    // A number that continues the count of the documents listed beside it ("Modlue 3 Lecture
+    // Slides" between "Module 2 …" and "Module 4 …": a slip in the label, not in the number)
+    const beside = t.nodes.filter((x) => x.parentId === n.parentId && x.kind === n.kind)
+    const at = beside.indexOf(n)
+    const neighbours = [beside[at - 1], beside[at + 1]].map((x) => (x ? unitNumberIn(x.title, label) : null)).filter((k): k is number => k !== null)
+    if (neighbours.length > 0) {
+      const inTitle = (n.title.match(/(?<![\p{L}\p{N}])\d{1,3}(?![\p{L}\p{N}])/gu) || []).map(Number)
+      const next = inTitle.find((k) => neighbours.every((j) => Math.abs(j - k) === 1))
+      if (next !== undefined) return next
+    }
+    for (const m of t.ancestors(n)) {
+      const k = m.kind === 'module' ? unitNumberIn(m.title, label) : null
+      if (k !== null) return k
+    }
+    return null
+  }
+  const seen = new Set<string>()
+  const docs: Array<{ id: string; unit: number; pos: number }> = []
+  for (const n of t.nodes) {
+    if (n.kind !== 'file' || !n.readable || !free(n)) continue
+    if (RUBRIC_TITLE_RE.test(n.title) || SYLLABUS_TITLE_RE.test(n.title) || SYLLABUS_TITLE_RE.test(n.fileName || '')) continue
+    const unit = unitOf(n)
+    if (unit === null || (upTo !== null && unit > upTo)) continue
+    const key = (n.fileName || n.title).trim().toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    docs.push({ id: n.id, unit, pos: t.position.get(n.id)! })
+  }
+  // Nearest unit first (the latest, when the place is unknown), then the order the course lists them
+  const from = upTo ?? Math.max(0, ...docs.map((d) => d.unit))
+  docs.sort((x, y) => Math.abs(from - x.unit) - Math.abs(from - y.unit) || x.pos - y.pos)
+  return { nodeIds: docs.map((d) => d.id), upTo }
+}
+
 export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseSelection {
   const t = new TreeIndex(tree)
   const placement = placeAssignment(t, a)
@@ -686,15 +840,28 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   const instrText = `${pageOnlyText}\n${trustedText}`
   interface NameSource {
     norm: string
+    /** The text as written (capitals kept): a name is told from a word by its capital. */
+    raw: string
     links: CourseLink[]
     authors: AuthorYearRef[]
   }
   const trustedNames: NameSource = {
     norm: phraseNorm(trustedText),
+    raw: trustedText,
     links: instrNodes.flatMap((n) => n.descriptionLinks || []),
     authors: authorYearRefsIn(trustedText)
   }
-  const pageNames: NameSource = { norm: phraseNorm(pageOnlyText), links: a.pageLinks || [], authors: authorYearRefsIn(pageOnlyText) }
+  const pageNames: NameSource = { norm: phraseNorm(pageOnlyText), raw: pageOnlyText, links: a.pageLinks || [], authors: authorYearRefsIn(pageOnlyText) }
+  // How many different works each name in the course's listed titles stands on: a name on many
+  // works ("Beneria" on five readings) points at none of them
+  const worksOfName = new Map<string, Set<string>>()
+  for (const n of t.nodes) {
+    if (n.kind !== 'file') continue
+    for (const names of titleNameParts(n.title)) {
+      const k = names.join('\u0000')
+      worksOfName.set(k, (worksOfName.get(k) || new Set<string>()).add((n.fileName || n.title).toLowerCase()))
+    }
+  }
   // Units named per text: a description naming its own unit ("Module 1 Video Reflection: …" in
   // Module 1's description) is talking about itself, not pointing at other material
   const unitRefs: Array<{ ref: UnitRef; selfIds: Set<string>; fromPage: boolean }> = []
@@ -706,11 +873,33 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   for (const x of instrNodes) for (const ref of namedUnitsIn(x.description || '')) unitRefs.push({ ref, selfIds: chainIds(x), fromPage: false })
   const pageUnitRefs = namedUnitsIn(pageOnlyText)
 
+  /** Names written in a text that belong to a listed work of two or more names, all of them written. */
+  const jointNames = new Map<NameSource, Set<string>>()
+  const jointNamesIn = (src: NameSource): Set<string> => {
+    let set = jointNames.get(src)
+    if (!set) {
+      set = new Set<string>()
+      for (const key of worksOfName.keys()) {
+        const names = key.split('\u0000')
+        if (names.length > 1 && names.every((name) => nameWrittenIn(name, src.raw))) for (const name of names) set.add(name)
+      }
+      jointNames.set(src, set)
+    }
+    return set
+  }
   const namedIn = (n: CourseNode, src: NameSource): string | null => {
     if (src.links.some((l) => nodeAddresses(n).some((u) => isSameItemAddress(u, l.href)))) return 'The instructions link to it.'
     if (titleNamedIn(n.title, src.norm) || (n.fileName && titleNamedIn(n.fileName, src.norm))) return 'The instructions name it by title.'
     const ay = src.authors.length > 0 ? matchesAuthorYear(n, src.authors) : null
     if (ay) return `The instructions cite ${ay.surnames[0]} (${ay.year}).`
+    if (n.kind === 'file') {
+      for (const names of titleNameParts(n.title)) {
+        if ((worksOfName.get(names.join('\u0000'))?.size || 0) > NAME_WORKS_MAX) continue
+        // "Quillfeather and Marlowe" is their joint work, not also everything by Quillfeather alone
+        if (names.length === 1 && jointNamesIn(src).has(names[0])) continue
+        if (names.every((name) => nameWrittenIn(name, src.raw))) return `The instructions name ${names.join(' and ')}, as its listed title does.`
+      }
+    }
     return null
   }
   // Does the page name a few things, or everything? Count what only the page names.
@@ -784,10 +973,12 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   // ── unit-material
   // The unit is the nearest module around the assignment that holds documents: an assignment often
   // sits in a folder of its own inside its week, with the week's readings in sibling folders.
+  // A folder that holds only the assignment's own handout is not that unit: the week around it is.
+  const ownDocIds = new Set(byRole.get('instructions')!.filter((x) => x.part === 'content').map((x) => x.nodeId))
   const allFiles = t.nodes.filter((n) => n.kind === 'file' && n.readable && pickable(n)).length
   let scope: CourseNode | null = null
   for (const m of unitChain) {
-    const files = t.descendants(m).filter((n) => n.kind === 'file' && n.readable && pickable(n)).length
+    const files = t.descendants(m).filter((n) => n.kind === 'file' && n.readable && pickable(n) && !ownDocIds.has(n.id)).length
     if (files === 0) continue
     // Widening past the assignment's own module: a module that holds most of the course is the
     // course itself, not this assignment's unit
@@ -802,6 +993,10 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
       add(n, 'unit-material', 'content', why)
     }
   }
+
+  // ── the course so far (offered, not picked: the packer decides, course-first-grounding.ts)
+  const courseSoFar = courseSoFarFor(t, placed, unitChain, (n) => pickable(n) && !taken.has(`${n.id}\u0000content`))
+  const courseLevel = !scope && unitRefs.length === 0
 
   // ── syllabus
   const syllabi = t.nodes.filter(
@@ -860,7 +1055,9 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
     named.push({ nodeId: n.id, title: (n.title || n.fileName || '').replace(/\s+/g, ' ').trim(), why, ...(href ? { href } : {}) })
   }
 
-  return { placement, picks, outsideLinks, named }
+  // What became a pick after the course so far was listed (the syllabus) is not offered twice
+  const soFarIds = courseSoFar.nodeIds.filter((id) => !taken.has(`${id}\u0000content`))
+  return { placement, picks, outsideLinks, named, courseSoFar: { nodeIds: soFarIds, upTo: courseSoFar.upTo, courseLevel } }
 }
 
 /** `fromNodeId` of an outside link found on the assignment's own page. */

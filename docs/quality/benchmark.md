@@ -383,6 +383,60 @@ Still open in the rule: a book chapter cited by the book's title reads as a titl
 write stage fails and the reference is kept off); a reference the student names in Refine is not
 verified. Neither appears in the eval set yet — each needs a case before the rule is changed.
 
+### The course so far; a work named by a name alone (2026-12-11, 24 cases)
+
+The largest context loss left was material the instructions point at without a title: "the readings
+so far", a final project or paper on the whole course, a reading called by its author's name. Two
+selection rules, both from the course's own structure (no keyword decides anything):
+
+- **A work named by a name alone.** A listed document whose title carries names ("Name - Title",
+  "Title by Name and Name") is picked when the instructions write every name of it, capitalised as
+  in the listing and never as an ordinary lower-case word, and that name stands on one listed work
+  only. Two names written together name their joint work, not each one's solo work.
+- **The course so far.** When the assignment has no teaching unit of its own (a course-level paper
+  or project), or its package holds almost no teaching material (under 1,500 characters apart from
+  instructions, rubric, syllabus and boards), the documents of the counted units (Week 1…, Module
+  1…) up to the assignment's place are listed, nearest unit first, and added **whole** in whatever
+  room is left after everything else — shortest first, so the most documents fit; one that does not
+  fit is left out, never cut. The count comes from the modules' own titles; a listing given newest
+  first is read in its own direction; a title with a slip in it takes its number from its
+  neighbours. This rank is below every other and never displaces a pick.
+
+Whole set, same 24 cases, before → after:
+
+| | Before | After |
+|---|---|---|
+| Context pass | 5/24 | 8/24 |
+| Mean recall | 81% | 84% |
+| Sources arrived | 67/113 (59%) | 79/113 (70%) |
+| Requirement lines arrived | 206/221 (93%) | 209/221 (95%) |
+| Mean noise share | 2% | 2% |
+| Delivery pass (plain and messy) | 23/24 | 23/24 |
+| Largest single call | about 42,200 tokens | about 42,200 tokens (budget 50,000) |
+
+Cases that moved (none fell): ANTH 335 short paper 0.79 → 1.00 (passes), ANTH 335 writing exercise
+0.60 → 0.80, ECON/WGSS 361 paper 1 0.76 → 1.00 (passes), paper 2 0.84 → 0.95, final project
+(course-first) 0.95 → 1.00 (passes). Synthetic set 7/7.
+
+The first attempt at these rules scored **lower** than before (context pass 4/24, noise 6%) and
+was not kept as it stood; the whole set named four faults, each fixed as a rule and not for its
+case: a name standing on two listed works brought an unrelated one (now: one work only); a unit
+whose only document was the assignment's own handout counted as "the unit has material" (now: the
+assignment's own instruction documents do not count); an assignment's description counted as
+teaching material (now: activity items never do); a line break before a name hid it.
+
+What the set still shows, by root cause:
+- **A page that only points at its document (ECON 320, 3 course-first cases, 25 sources).** The
+  course so far now brings each week's page, but the page is a few hundred characters with the
+  lecture deck linked or framed inside it, on an outside document host; the step does not follow a
+  read page's own links, and the eval's course-first path has no saved copy to answer from. Next
+  root cause to fix (bucket A): a thin page stands for the document it links or frames.
+- **A topical pointer** ("the three pieces on …", "the ethics readings"): 3 sources in the ANTH
+  writing exercise, 1 group in paper 2. Not a name and not a unit; needs the unit's own topic
+  line, not keywords.
+- **Units larger than one call** (modules 7 and 8): unchanged.
+- **Requirement lines in the homework tool** (ECON 321, 5 lines) and the checkbox delivery: unchanged.
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).

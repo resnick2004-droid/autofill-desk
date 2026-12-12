@@ -158,6 +158,21 @@ university sign-in works in the app-owned browser; the portal's sign-in cookies 
 and must be kept by the app (done in the spike); Cengage's launch inside the portal's frame is
 still to be read (`apps/desktop/scripts/spike/transport-spike.cjs`).
 
+**Update, 2026-12-11 (fourth session) — state: 24 cases · context pass 8/24 · recall 84% · noise 2%
+· delivery 23/24 (plain and messy); sources arrived 79/113, requirement lines 209/221**
+(benchmark.md "The course so far"). The whole-course rule is built and kept: a work named by a
+name alone, and the course so far added whole in the room left (`course-select.ts`
+`courseSoFarFor`, `titleNameParts`; `course-first-grounding.ts` step 6b; tests
+`scripts/tests/course-so-far.test.ts`). **Next root cause, largest on the set (ECON 320, 25
+sources in 3 cases):** a week's page is a few hundred characters that link or frame the lecture
+deck on an outside document host; the course-first step follows links only from descriptions, link
+items and the assignment's page, not from a page it read, and the eval's course-first path has no
+saved copy of those decks to answer from (the snapshot folder holds their text under `docs/`, but
+nothing serves it). Fix generally: a thin read page stands for the document it links or frames
+(its `doc.links`), read through the same outside reader; then save the decks for the eval the way
+the outside pages were saved. After that: topical pointers ("the three pieces on …"), units larger
+than one call. The spike window (A3) still waits for the owner's sign-in inside it.
+
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
 case ids using the script in section 7). Apply the owner's corrections to the `expected.json` files,

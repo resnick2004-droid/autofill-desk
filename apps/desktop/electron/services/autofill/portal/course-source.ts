@@ -281,6 +281,12 @@ export type CoursePickRole =
   | 'unit-material'
   /** The course syllabus. */
   | 'syllabus'
+  /**
+   * Teaching material of the course up to the assignment's place in it (`CourseSelection.courseSoFar`).
+   * Never a pick: read and packed last, only when the assignment has no teaching unit of its own
+   * or its package holds almost no material.
+   */
+  | 'course-material'
 
 export const PICK_ROLE_ORDER: CoursePickRole[] = [
   'instructions',
@@ -330,7 +336,26 @@ export interface CourseSelection {
    * for a named link item: the outside address it was listed under in `outsideLinks`.
    */
   named: Array<{ nodeId: string; title: string; why: string; href?: string }>
+  /**
+   * The course so far: the documents of the course's counted units (weeks, modules, units) up to
+   * the assignment's place in the course, nearest unit first — or of every counted unit when its
+   * place cannot be told (`upTo` null). None of them is a pick. `courseLevel` is true when the
+   * assignment has no unit of its own with documents and its instructions name no unit: a paper, a
+   * final project, a whole-course discussion. The packer gives these the room that is left
+   * (course-first-grounding.ts), whole documents only.
+   */
+  courseSoFar: { nodeIds: string[]; upTo: number | null; courseLevel: boolean }
 }
+
+/**
+ * A package with less course material than this (about half a page) has a unit that teaches
+ * nothing readable — a workshop or review week, a lecture that is only a video — so the assignment
+ * draws on the course so far.
+ */
+export const COURSE_THIN_MATERIAL_CHARS = 1_500
+
+/** Most documents of the course so far read anew in one run (saved ones are free). */
+export const COURSE_SO_FAR_MAX_NEW_READS = 40
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The package

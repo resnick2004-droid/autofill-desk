@@ -137,7 +137,13 @@ synthetic regression case so no other platform with that pattern can hit it agai
   a scan can carry a text layer that is only page furniture — the same stamp or running head on
   every page — and is still a scan)
 - Reading lists (a work is listed as "Title - Author (25 pp)", "“Title” by Author" or "Author: Title"
-  and then called by its title alone: a part of the listed title names it)
+  and then called by its title alone or by its author's name alone: a part of the listed title names
+  it; so does every name of it, written with its capitals, when that name stands on one listed work)
+- Assignments about the whole course (a final project, a paper with no teaching unit of its own, "the
+  readings so far", or a unit that holds almost no material): the documents of the counted units up
+  to the assignment's place are added whole in the room left after everything else, nearest unit
+  first, never cut and never in place of a pick. The count is read from the modules' own titles
+  (`portal/course-select.ts` `courseSoFarFor`)
 - Package room (rules documents are bounded, readings are not: instructions, rubric, boards and the
   syllabus go in before readings, and readings of one rank share what is left)
 - Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only)

@@ -385,7 +385,8 @@ async function gatherCases(dir: string): Promise<void> {
   const course = { name: COURSE, courseUrl: COURSE_URL }
   const vr8: AssignmentRef = ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501&isprv=0`, pageText: 'Submit your reflection here.' })
   const docs: Record<string, DocumentText | null> = {
-    'file:m8a': doc('Labor supply notes. Workers choose hours by comparing wages with leisure.'),
+    // A real teaching document (over COURSE_THIN_MATERIAL_CHARS): the module is a teaching unit
+    'file:m8a': doc(`Labor supply notes. Workers choose hours by comparing wages with leisure. ${'A higher wage makes an hour of leisure cost more and makes a worker richer at once. '.repeat(20)}`),
     'file:m8-sub-a': doc('', { quality: 'scanned', imagePages: 3 }),
     'file:syllabus': doc('Syllabus. Video reflections must be 3-5 minutes and cite one course concept.')
   }
