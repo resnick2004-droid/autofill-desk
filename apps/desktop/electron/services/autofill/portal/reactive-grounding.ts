@@ -57,6 +57,16 @@ import {
   type JudgeVerdict
 } from './grounding-judge'
 
+import { COURSE_PACKAGE_CHAR_BUDGET } from './course-source'
+/**
+ * Room for the course block the writer gets on this path (the lookup by navigation, used when no
+ * connector reads the course). The same measured package budget as the course-first path
+ * (course-source.ts): the few sources chosen for the writer go in as they were saved, not cut to
+ * share 8,500 characters as they were before the model's real limit was measured.
+ */
+const FALLBACK_WRITER_BLOCK_CHARS = COURSE_PACKAGE_CHAR_BUDGET
+
+
 export type DirectAttachmentKind = 'rubric' | 'reading' | 'slides' | 'syllabus'
 
 export interface PageLinkInput {
@@ -240,6 +250,22 @@ export function uncoveredNumberedCues(cues: string[], savedTitles: string[]): st
     const re = new RegExp(`(?:^|[^a-z0-9])${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s*')}(?![0-9])`, 'i')
     return !titles.some((t) => re.test(t))
   })
+}
+
+/**
+ * When the assignment names numbered units ("Module 10"), a saved source whose title carries a
+ * unit number that is none of them ("Week 6: …") is another unit's material: it is not offered to
+ * the writer by word match. Sources with no number (the syllabus, a reading) stay. The counting
+ * word is not compared — a course may call the same unit a week on one page and a module on
+ * another — only the number.
+ */
+export function offNamedUnit(cues: string[]): (s: Pick<CourseContextSnippet, 'title'>) => boolean {
+  const named = new Set(cues.map((c) => unitNumberOf(c)).filter((n): n is number => n !== null))
+  if (named.size === 0) return () => false
+  return (s) => {
+    const n = unitNumberOf(s.title)
+    return n !== null && !named.has(n)
+  }
 }
 
 /** The work's own instructions (spec, guidelines, rubric): admin by title, yet the material a unit names. */
@@ -2452,7 +2478,7 @@ export async function gatherReactiveCourseContext(params: {
       const chosen = applyJudgeGuardRails({ useIds: [...verdict.use, ...fresh, ...requested], saved, isSelf: isSelfSource, namedUnitSources, courseWide })
       if (chosen) {
         onLog?.('info', `[Judge] Sources for the writer (${chosen.length} of ${saved.length} saved): ${chosen.map((s) => `"${s.title.slice(0, 50)}"`).join(', ')}`)
-        judgedContext = store.contextFromSnippets(courseName, orderChosenPackage(chosen, saved, courseWide), 8500, courseWide)
+        judgedContext = store.contextFromSnippets(courseName, orderChosenPackage(chosen, saved, courseWide), FALLBACK_WRITER_BLOCK_CHARS, courseWide)
       }
     }
   }
@@ -2473,8 +2499,8 @@ export async function gatherReactiveCourseContext(params: {
       onLog
     })) ??
     (courseWide
-      ? store.retrieveCourseSpanContext(courseName, 8500)
-      : store.retrieveRelevantContext(courseName, queryText, 8500))
+      ? store.retrieveCourseSpanContext(courseName, FALLBACK_WRITER_BLOCK_CHARS)
+      : store.retrieveRelevantContext(courseName, queryText, FALLBACK_WRITER_BLOCK_CHARS, { skip: offNamedUnit(need.cues) }))
   return {
     ...finalContext,
     fetchedCount,
@@ -2563,5 +2589,5 @@ async function choosePackageByMeaning(p: {
       .map((s) => `"${s.title.slice(0, 50)}"`)
       .join(', ')}${choice.reason ? ` — ${choice.reason}` : ''}`
   )
-  return p.store.contextFromSnippets(p.courseName, ordered, 8500, p.courseWide)
+  return p.store.contextFromSnippets(p.courseName, ordered, FALLBACK_WRITER_BLOCK_CHARS, p.courseWide)
 }

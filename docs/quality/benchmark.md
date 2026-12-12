@@ -517,6 +517,8 @@ Whole set, offline, same sheets. Each row is the set after that change.
 | A description named by the `figure` itself (`5fcfedd`) | 17/24 | 214/221 | 2% | 24/24 / 24/24 |
 | Step-by-Step scope, a "next" that saves, the ask for the question | 17/24 | 214/221 | 2% | 24/24 / 24/24 |
 | Course-so-far room goes first to documents that share the assignment's topic words (see below) | 18/24 | 214/221 | 2% | 24/24 / 24/24 |
+| The fallback path's package: sources as saved, not cut to 8,500 characters (see below) | 21/24 | 219/221 | 2% | 24/24 / 24/24 |
+| …and another unit's material not offered by word match | 22/24 | 219/221 | 0% | 24/24 / 24/24 |
 
 The second row moved nothing on its own: the two pages it was meant for have no per-question
 submit control left, so the instructions were never collected there; the third row's rule is what
@@ -532,6 +534,20 @@ documents carry it (`course-select.ts` `topicShareOf`); the room goes to the hig
 then the shortest. Sources arrived 95/113 → 96/113, context pass 17/24 → 18/24, no case lost,
 largest call about 81,800 tokens. **Still failing context: the six click-navigation regression
 cases only** (ECON 320 ×5, the final project) — every course-first case passes.
+
+**The fallback path's package (same day).** The six click-navigation cases shared one cause: the
+lookup by navigation gave the writer a course block of 8,500 characters in all, and saved at most
+14,000 characters of any source — limits from before the free key's real limit was measured — so
+every deck arrived in part (2 of 5 marks). The block now has the measured package budget
+(`FALLBACK_WRITER_BLOCK_CHARS` = `COURSE_PACKAGE_CHAR_BUDGET`) and a source is saved as the
+reader read it (60,000). Sources arrived 96/113 → 105/113, requirement lines 214 → 219 of 221,
+context pass 18/24 → 21/24. One passing case then failed on noise: a discussion naming
+"Module 10" got a whole "Week 6" deck the word match had always picked (it used to be a sliver).
+When the assignment names numbered units, a saved source whose title carries another number is no
+longer offered by word match (`offNamedUnit`; sources with no number stay) → 22/24, noise 2% → 0%.
+The helper calls (ranking, judge) are neutral stand-ins in the eval, so this measures the rule
+path only. **Still failing context (2): both final projects of the click-navigation set** — the
+decks and readings the project draws on were never opened by that lookup (sources missing, not cut).
 
 ### Model use against the free key's limits (owner condition 5)
 

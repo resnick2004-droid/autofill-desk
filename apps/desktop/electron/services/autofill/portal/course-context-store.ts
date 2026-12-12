@@ -111,6 +111,8 @@ export interface RetrieveContextOptions {
   minScore?: number
   /** When true, require actual lexical/keyword overlap (prevents rubric/file bonus alone from matching unrelated tasks) */
   requireLexicalMatch?: boolean
+  /** Saved sources that are not offered at all (e.g. material of a unit other than the one the assignment names) */
+  skip?: (snippet: CourseContextSnippet) => boolean
 }
 
 export interface RetrievedCourseContext {
@@ -124,7 +126,12 @@ interface CourseContextFile {
 }
 
 const MAX_SNIPPETS_PER_COURSE = 25
-const MAX_EXCERPT_CHARS = 14_000
+/**
+ * The most of one source that is saved: the document readers' own limit (reactive-grounding.ts reads
+ * up to 60,000 characters of a document), so a deck or reading is saved as it was read, not cut a
+ * second time. It was 14,000 when the writer's whole course block was 8,500.
+ */
+const MAX_EXCERPT_CHARS = 60_000
 const MAX_KEYWORDS_PER_SNIPPET = 40
 
 const VALID_SOURCE_KINDS = new Set<CourseContextSourceKind>([
@@ -575,7 +582,7 @@ export class CourseContextStore {
     maxChars = 7500,
     options?: RetrieveContextOptions
   ): RetrievedCourseContext {
-    const candidates = this.listForCourse(courseName).filter((s) => !isLowSubstanceSnippet(s))
+    const candidates = this.listForCourse(courseName).filter((s) => !isLowSubstanceSnippet(s) && !options?.skip?.(s))
     if (candidates.length === 0) {
       return { block: '', sources: [] }
     }

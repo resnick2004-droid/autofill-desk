@@ -64,10 +64,12 @@ import {
   looksLikeDocumentBytes,
   looksLikePlainTextDocument
 } from '../electron/services/autofill/portal/document-extractor'
+import { CourseContextStore } from '../electron/services/autofill/portal/course-context-store'
 import {
   assessAssignmentContextNeed,
   isUiChromePhrase,
   pickLinkedInstructionDocs,
+  offNamedUnit,
   uncoveredNumberedCues,
   looksLikeViewerChrome,
   rankInPageNavEntries
@@ -558,6 +560,30 @@ async function runUnitTests(): Promise<void> {
   assert.deepEqual(uncoveredNumberedCues(['Week 16', 'Tourism Economics'], ['Course Syllabus', 'Week 1 To-Do List', 'Week 2: Lecture Video and Slides']), ['Week 16'])
   assert.deepEqual(uncoveredNumberedCues(['Week 16'], ['Week 16: Lecture Video and Slides']), [])
   assert.deepEqual(uncoveredNumberedCues(['Week 1'], ['Week 16 slides']), ['Week 1'], '"Week 16" does not cover "Week 1"')
+
+  // The lookup by navigation gives the writer its chosen sources as they were saved, not cut to
+  // share a few thousand characters; and when the assignment names a unit, another unit's material
+  // is not offered by word match (docs/quality/benchmark.md "The fallback path's package").
+  {
+    const skip = offNamedUnit(['Module 10', 'Discussion Title'])
+    assert.equal(skip({ title: 'Week 6: Market Structure and Pricing' }), true, 'another unit, whatever it is counted in')
+    assert.equal(skip({ title: 'Week 10: Lecture Video and Slides' }), false, 'the named number')
+    assert.equal(skip({ title: 'Course Syllabus' }), false, 'no number: stays')
+    assert.equal(offNamedUnit(['Tourism Economics'])({ title: 'Week 6: Market Structure' }), false, 'no unit named: nothing is skipped')
+
+    const fbStore = new CourseContextStore({ filePath: null })
+    const para = (word: string, n: number): string => Array.from({ length: n }, (_, i) => `${word} harbour pricing sentence number ${i} about market structure.`).join(' ')
+    const deck = para('deck', 600) // about 36,000 characters
+    fbStore.upsertSnippet({ courseName: 'FB 101', title: 'Week 10: Market Structure and Pricing', sourceKind: 'slides', excerpt: deck })
+    fbStore.upsertSnippet({ courseName: 'FB 101', title: 'Week 6: Harbour Pricing', sourceKind: 'slides', excerpt: para('other', 200) })
+    const query = 'Module 10 discussion: market structure and harbour pricing'
+    const small = fbStore.retrieveRelevantContext('FB 101', query, 8500)
+    const whole = fbStore.retrieveRelevantContext('FB 101', query, 320_000, { skip })
+    assert.ok(small.block.length <= 8600 && !small.block.includes('sentence number 599'), 'the old room cut the deck')
+    assert.ok(whole.block.includes('deck harbour pricing sentence number 599'), 'saved and sent as read: the last sentence of the deck is there')
+    assert.ok(!whole.block.includes('other harbour pricing'), 'another unit\'s deck is not offered by word match')
+    assert.deepEqual(whole.sources.map((x) => x.title), ['Week 10: Market Structure and Pricing'])
+  }
   assert.deepEqual(uncoveredNumberedCues(['Chapter 4', 'Module 3'], ['Chapter 4 reading', 'module 3 overview']), [])
   for (const real of ['Week 16', 'Module 3', 'Tourism Economics', 'Unit 2 Reading']) {
     assert.ok(!isUiChromePhrase(real), `real cue wrongly rejected: "${real}"`)
