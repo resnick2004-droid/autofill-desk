@@ -148,6 +148,12 @@ items f–g). An outside audit's proposals are in section 9, item 8.
 eval round is updated; the messy-format stand-in and the two scorecard checks were handed to two
 builders in worktrees (review each diff, merge, run the whole set, list the faults the messy mode
 finds). A3 (transport spike) needs the owner to sign in once inside the app-owned browser.
+Messy mode is merged and run: delivery 3/24 with formatted answers against 23/24 with plain ones,
+one root cause (benchmark.md "Messy-format stand-in"); the rendering step is the next build, after
+the scorecard-checks builder (same file, `deliverable-engine.ts`) is merged. Spike so far: the
+university sign-in works in the app-owned browser; the portal's sign-in cookies are session-only
+and must be kept by the app (done in the spike); Cengage's launch inside the portal's frame is
+still to be read (`apps/desktop/scripts/spike/transport-spike.cjs`).
 
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any

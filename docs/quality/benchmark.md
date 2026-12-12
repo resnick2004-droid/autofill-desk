@@ -307,6 +307,34 @@ free key's budget, not a lookup fault); the final project's "frameworks we've co
 whole-course rule. Recognition is English only, at most 60 pages or 3 minutes per file; 24 of the
 34 real scans have not been through it (their cases do not select them).
 
+### Messy-format stand-in, first whole-set run, 2026-12-11 (24 cases)
+
+`npm run eval -- --messy` (roadmap A2): every free-text stand-in answer carries markdown (heading,
+bold, italic, bullets, numbered steps, a link), curly quotes, an em dash, an accented letter and
+inline LaTeX, each with its own probe token, and four rule checks read what landed. Default mode
+is unchanged by the merge (24 cases · context 5/24 · recall 81% · delivery 23/24).
+
+| | Default stand-in | Messy stand-in |
+|---|---|---|
+| Delivery pass | 23/24 | **3/24** |
+| Mean landed (content) | 97% | 97% |
+| Cases with markdown left as visible text (`format-leak`) | — | **20** |
+| Cases with lists and paragraphs merged (`structure-lost`) | — | **10** |
+| Probes missing · characters altered | — | 0 · 0 |
+
+By target (every landing of a formatted part): rich-text editor 9 of 9 leak markup; `.pptx` 48 of
+48 leak; `.docx` 12 of 12 leak **and** lose structure (a whole section, line breaks included, goes
+into one paragraph); `.md` and `.txt` files and plain text boxes are clean. Nothing is cut and no
+character is damaged. LaTeX arrives literal everywhere (recorded, not judged: whether math is
+rendered is a product choice).
+
+**One root cause (bucket D), 20 cases:** the app has no step that turns the writer's markup into
+the target's own formatting. `writeRichText` writes it as plain text nodes; the `.docx` builder puts
+each section into one run; the `.pptx` bullet and notes builders pass it through. The plain
+markers hid all of it. The fix is one capability — read the writer's markup once into paragraphs,
+headings, lists, emphasis and links, then render that per target (editor nodes, Word paragraphs and
+runs, slide paragraphs and runs, clean text for plain boxes) — not three patches.
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).
