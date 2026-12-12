@@ -705,7 +705,11 @@ export const suite: TestSuite = {
     const report = formatEvalReport(summary)
     assert.ok(report.includes('## Model use (free-key limits)'))
     assert.ok(report.includes(`| hist214-d5 | 2 | `), report)
-    assert.ok(report.includes('| Task type | Cases | Context pass | Mean recall | Mean noise share | Delivery pass | Mean landed |'))
+    assert.ok(report.includes('| Task type | Cases | Context pass | Mean recall | Sources arrived | Requirement lines arrived | Mean noise share | Delivery pass | Mean landed |'))
+    // Sources and requirement lines are also given apart (a pooled recall hides missing sources)
+    const o = summary.overall
+    assert.ok(o.sourcesExpected > 0 && o.requirementsExpected > 0 && o.sourcesPresent <= o.sourcesExpected && o.requirementsPresent <= o.requirementsExpected)
+    assert.ok(report.includes(`Context by kind, whole set: sources ${o.sourcesPresent}/${o.sourcesExpected} (`))
     assert.ok(report.includes('| open-writing | 2 | 1/2 |'))
     assert.ok(/^- hist214-d6 · context: source-missing, requirement-missing · delivery: part-cut · run: cassette-miss$/m.test(report), report)
     assert.ok(!/^- hist214-d5 /m.test(report), 'a passing case is not listed')

@@ -15,6 +15,10 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
    output quality is not the work; the harness is):
    - **Context** — did the package sent to the model hold what the task needs (its instructions and
      rubric, the course material it names or depends on, the full requirement list) and little else?
+     The report gives recall per case and, apart, how many expected **sources** and how many
+     **requirement lines** arrived over the whole set: requirement lines mostly sit on the
+     assignment's own page, so quote the sources figure when describing what is missing. Anchors
+     for a source only the app's own reader can read are taken from a second, independent reader.
    - **Delivery** — with a fixed stand-in answer in place of the model, did every part land in the
      right field or file, intact, with nothing submitted or saved?
    Buckets A and D are the work; B is recorded and left alone. To tell A from B, send the same

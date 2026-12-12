@@ -251,6 +251,62 @@ mistake (11,000 characters of real noise, under the limit; one case, no rule bui
 remaining `not-captured` cases are a homework set's plot images, a course home page and a sign-in
 app, none of them outside reading.
 
+### Scanned readings read; rules before readings; readings share the room, 2026-12-11 (24 cases)
+
+Local text recognition was merged and run on the real scans. Its first whole-set run *lowered* the
+score (recall 78% → 74%, ECON/WGSS 361 86% → 72%): a recognised chapter is 50,000–115,000
+characters, three of them fill the package, and the syllabus (packed last) fell out with the
+rules it holds. Fixed generally, each with a synthetic regression case:
+
+- **Rules before readings.** The syllabus is one bounded document; readings are unbounded. It is
+  now packed after the boards and before the material.
+- **Readings of one rank share the room.** When a unit's readings do not all fit, each gets a
+  share (short ones whole, long ones as whole passages from start, middle and end) instead of the
+  first taking everything; the last are dropped only when a share would be under 4,000 characters.
+- **A scan whose only text layer is a stamp.** One reading carried the same two-line library stamp
+  as text on each of its 17 pages and nothing else, so it was judged a text PDF and reached the
+  model as 17 stamps. Lines that repeat on at least half the pages are page furniture; a page with
+  nothing else is a picture page. Over the 101 saved PDFs of the four courses the rule changes
+  exactly 6 files (3 readings, each listed twice), all scans; no text PDF changes class.
+- **A reading named by its title alone.** A live run of the final project (side session, Review
+  First) packed only the instructions and the syllabus: the instructions name a reading by title,
+  the course lists it as "Title - Author (25 pp)" and "“Title” by Author". A part of a listed title
+  (between " - ", " by ", ": " or in quotes, 3+ significant words) now names the work.
+- **Recognised scans are saved for the eval** (`<app data>/eval-ocr-cache`, by file content and
+  engine version), so a whole-set run is back to about 80 s from about 550 s.
+
+**How good is the recognised text.** Checked against a second, independent reader (the one built
+into macOS) on the 10 real scans the eval read (7–33 pages each, 205 pages): word agreement
+96.4–99.7% per file (8 of 10 at 98.6% or more); every asked page was read; 48 of 50 anchors taken
+from the second reader are found in the app's text. The sheets' anchors for the scanned readings
+come from that second reader, not from the app's own output.
+
+Sheets changed first: the scanned readings have anchors (15 sources in 7 sheets); module 8's four
+chapters are four sources; the final project has a course-first copy (`econ361-cf-final-project`,
+set of 24) and its unnamed framework reading moved from expected to acceptable.
+
+| | Before (23 cases) | Recognition alone | Now (24 cases) |
+|---|---|---|---|
+| Whole set: context pass | 3/23 | 2/23 | **5/24** |
+| Whole set: mean recall · noise | 78% · 2% | 74% · 2% | **81% · 2%** |
+| Sources arrived · requirement lines arrived | not reported | not reported | **67/113 (59%) · 206/221 (93%)** |
+| Delivery pass | 22/23 | 22/23 | 23/24 |
+| ECON/WGSS 361 mean recall | 86% (8 cases) | 72% | **91%** (9 cases) |
+| Modules 4 · 7 · 8 · 10 · 12 reflections | 100 · 92 · 92 · 94 · 77% | — | **100 · 92 · 93 · 100 · 100%** |
+| Final project, course-first | not in the set (live: 2 sources) | — | **95%** (3 of 4 sources) |
+| Largest single call | 26,055 tokens | 41,805 | 42,178 (budget 50,000) |
+
+The report now gives sources and requirement lines apart: requirement lines mostly sit on the
+assignment's own page, so the pooled recall hid that **4 in 10 expected sources still do not
+arrive** (ECON 320 32%, ANTH 36%, ECON/WGSS 361 71%, ECON 321 100%).
+
+What is left in ECON/WGSS 361: module 7's two readings total 200,000 characters and module 8's four
+chapters 200,000, more than one call holds, so one source in each arrives in part (a limit of the
+free key's budget, not a lookup fault); the final project's "frameworks we've covered in class"
+(Module 2 slides) and both papers' "readings so far" are not named by title — the open
+whole-course rule. Recognition is English only, at most 60 pages or 3 minutes per file; 24 of the
+34 real scans have not been through it (their cases do not select them).
+
 ### Model use against the free key's limits (owner condition 5)
 
 Measured, not assumed. Tokens are estimates (4 characters a token, 258 per image).

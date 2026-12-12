@@ -9,6 +9,8 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
+  DOCUMENT_READER_VERSION,
+  isStaleRead,
   COURSE_PACKAGE_MIN_SOURCE_CHARS,
   COURSE_TREE_MAX_AGE_MS,
   pageMark,
@@ -26,12 +28,14 @@ import {
   isOutsideMaterialLink,
   isSameItemAddress,
   namedUnitsIn,
-  selectForAssignment
+  selectForAssignment,
+  titleCores
 } from '../../electron/services/autofill/portal/course-select'
 import { CourseSnapshotStore, courseSnapshotKey } from '../../electron/services/autofill/portal/course-snapshot-store'
 import {
   isSamePageText,
   detectMissingQuestion,
+  fairShares,
   gatherCourseFirstContext,
   instructionsHoldQuestion,
   spreadExtract
@@ -222,6 +226,27 @@ function authorYearCase(): void {
   // Title naming (two significant words, unit prefix and extension ignored)
   const sel2 = selectForAssignment(courseTree(), ref({ title: 'Short Response', pageText: 'Read the supply curves reading and the Labor Supply Notes before you write.' }))
   assert.deepEqual(sel2.picks.filter((p) => p.role === 'named').map((p) => p.nodeId), ['file:w3a', 'file:m8a'])
+
+  // A reading listed as "Title - Author (25 pp)" or "“Title” by Author" and called by its title alone.
+  // Measured fault: a real final project named a reading by its title in quotes; the course lists it
+  // with the author and a page count after it, so it was never picked and the deck cited it blind.
+  assert.deepEqual(titleCores('Tidal Ledger Accounts - Quillfeather (25 pp)').sort(), ['Quillfeather', 'Tidal Ledger Accounts', 'Tidal Ledger Accounts - Quillfeather'])
+  assert.deepEqual(titleCores('“Harbour Wage Records” by Okafor').sort(), ['Harbour Wage Records', 'Okafor'])
+  assert.deepEqual(titleCores('Okafor: Wage Floors in Port Towns').sort(), ['Okafor', 'Wage Floors in Port Towns'])
+  assert.deepEqual(titleCores('Supply Curves Reading'), [], 'a plain title has no parts')
+  const lib = courseTree()
+  lib.nodes.push(
+    n({ id: 'file:ledger', parentId: 'module:refs', kind: 'file', title: 'Tidal Ledger Accounts - Quillfeather (25 pp)', order: 4 }),
+    n({ id: 'file:ledger-copy', parentId: 'module:w3', kind: 'file', title: '"Tidal Ledger Accounts" by Quillfeather', order: 4 }),
+    n({ id: 'file:slides-w9', parentId: 'module:w9', kind: 'file', title: 'Lecture Slides - Policy Tools', order: 4 }),
+    n({ id: 'file:wages-okafor', parentId: 'module:refs', kind: 'file', title: 'Port Wages - Okafor', order: 5 })
+  )
+  const sel3 = selectForAssignment(lib, ref({ title: 'Final Presentation', pageText: 'Step 7: carry out a “Tidal Ledger Accounts” analysis of your proposal. Compare the policy tools and discuss port wages.' }))
+  assert.deepEqual(
+    sel3.picks.filter((p) => p.role === 'named').map((p) => p.nodeId).sort(),
+    ['file:ledger', 'file:ledger-copy'],
+    'both listings of the named work; a two-word part ("Policy Tools", "Port Wages") names nothing'
+  )
 }
 
 function rubricCase(): void {
@@ -458,7 +483,7 @@ async function gatherCases(dir: string): Promise<void> {
 /** Expected packing rank of a "role|kind|title" line (instruction roles, boards, named, readings, unit, syllabus). */
 function order(line: string): number {
   const [role, kind] = line.split('|')
-  const rank: Record<string, number> = { instructions: 0, 'unit-instructions': 1, 'series-instructions': 2, rubric: 3, named: 5, 'unit-material': 7, syllabus: 8 }
+  const rank: Record<string, number> = { instructions: 0, 'unit-instructions': 1, 'series-instructions': 2, rubric: 3, named: 5, 'unit-material': 7, syllabus: 4.5 }
   return role === 'outside' ? (kind === 'board' ? 4 : 6) : rank[role]
 }
 
@@ -513,20 +538,24 @@ async function qualityAndBudgetCases(dir: string): Promise<void> {
   assert.match(leftWhy['Old Handout'], /no readable text/)
   assert.match(leftWhy['Moved File'], /could not be fetched/)
   assert.equal(roomy.packed.some((s) => s.title === 'Rubric Copy Notes'), false, 'identical text not repeated')
-  assert.deepEqual(roomy.packed.map((s) => s.role), ['instructions', 'rubric', 'unit-material', 'unit-material', 'syllabus'])
+  // The syllabus (a bounded rules document) goes before the unit's readings, which can be any size
+  assert.deepEqual(roomy.packed.map((s) => s.role), ['instructions', 'rubric', 'syllabus', 'unit-material', 'unit-material'])
   assert.equal(roomy.packed[0].title, 'Week 2 Lab Report')
 
-  // Tight budget: instructions and rubric whole, the textbook chapter spread with its note, later ones dropped
+  // Tight budget: instructions, rubric and syllabus whole; the unit's two readings share what is
+  // left — the short one whole, the textbook chapter spread with its note
   const budget = 6_000
   const tight = (await run(budget, 'q2'))!
   assert.ok(tight.block.length <= budget, `block within budget (${tight.block.length})`)
   assert.deepEqual(tight.packed.map((s) => [s.title, s.whole]), [
     ['Week 2 Lab Report', true],
     ['Lab Report Rubric', true],
-    ['Cell Biology Textbook Chapter', false]
+    ['Syllabus', true],
+    ['Cell Biology Textbook Chapter', false],
+    ['Membranes Reading', true]
   ])
-  assert.ok(tight.left.some((l) => l.title === 'Membranes Reading' && l.why === 'over the size budget'))
-  assert.ok(tight.left.some((l) => l.title === 'Syllabus' && l.why === 'over the size budget'))
+  assert.equal(tight.left.some((l) => l.why === 'over the size budget'), false)
+  assert.equal(tight.left.some((l) => l.title === 'Syllabus'), false, 'a large reading does not push the syllabus out')
   const srcs = splitMaterialSources(parsePackageBlocks(tight.block)[0].text)
   const chapter = srcs.find((s) => s.title === 'Cell Biology Textbook Chapter')!.text
   assert.match(chapter, /^\[\[page 1\]\]/, 'starts with the first page')
@@ -538,8 +567,54 @@ async function qualityAndBudgetCases(dir: string): Promise<void> {
   // Too little left for a spread: the source and every later one go to `left`
   const instrCost = instructions.length + rubricText.length + 300
   const small = (await run(instrCost + COURSE_PACKAGE_MIN_SOURCE_CHARS - 500, 'q3'))!
-  assert.deepEqual(small.packed.map((s) => s.title), ['Week 2 Lab Report', 'Lab Report Rubric'])
-  assert.ok(['Cell Biology Textbook Chapter', 'Membranes Reading', 'Syllabus'].every((t) => small.left.some((l) => l.title === t && l.why === 'over the size budget')))
+  assert.deepEqual(small.packed.map((s) => s.title), ['Week 2 Lab Report', 'Lab Report Rubric', 'Syllabus'])
+  assert.ok(['Cell Biology Textbook Chapter', 'Membranes Reading'].every((t) => small.left.some((l) => l.title === t && l.why === 'over the size budget')))
+
+  // Several large readings of one unit share the room: a part of each, none left out, none whole
+  const chapterOf = (name: string): string => Array.from({ length: 10 }, (_, i) => `${pageMark(i + 1)}\n${PARA(`${name} page ${i + 1}`, i).repeat(4)}`).join('\n')
+  const shareTree: CourseTree = {
+    ...tree,
+    nodes: [
+      n({ id: 'module:w2', kind: 'module', title: 'Week 2: Cells' }),
+      n({ id: 'assignment:lab', parentId: 'module:w2', kind: 'assignment', title: 'Week 2 Lab Report', readable: false, description: instructions }),
+      n({ id: 'file:c1', parentId: 'module:w2', kind: 'file', title: 'Chapter One', order: 1 }),
+      n({ id: 'file:c2', parentId: 'module:w2', kind: 'file', title: 'Chapter Two', order: 2 }),
+      n({ id: 'file:c3', parentId: 'module:w2', kind: 'file', title: 'Chapter Three', order: 3 }),
+      n({ id: 'file:note', parentId: 'module:w2', kind: 'file', title: 'Reading Note', order: 4 })
+    ]
+  }
+  const shareDocs: Record<string, DocumentText | null> = {
+    'file:c1': doc(chapterOf('One'), { pages: 10 }),
+    'file:c2': doc(chapterOf('Two'), { pages: 10 }),
+    'file:c3': doc(chapterOf('Three'), { pages: 10 }),
+    'file:note': doc('Read all three chapters before the lab.')
+  }
+  const shareRun = (budgetChars: number, sub: string): ReturnType<typeof gatherCourseFirstContext> =>
+    gatherCourseFirstContext({ course, assignment, sources: [fakeSource({ tree: () => shareTree, docs: shareDocs, calls })], ctx: ctx([]), store: new CourseSnapshotStore(join(dir, sub)), now: () => T0, budgetChars })
+  const oneChapter = shareDocs['file:c1']!.text.length
+  const shared = (await shareRun(instructions.length + Math.round(oneChapter * 1.8), 'q5'))!
+  assert.deepEqual(shared.packed.map((s) => [s.title, s.whole]), [
+    ['Week 2 Lab Report', true],
+    ['Chapter One', false],
+    ['Chapter Two', false],
+    ['Chapter Three', false],
+    ['Reading Note', true]
+  ])
+  const parts = shared.packed.filter((s) => !s.whole).map((s) => s.chars)
+  assert.ok(Math.max(...parts) - Math.min(...parts) < oneChapter * 0.15, `the chapters get like shares (${parts.join(', ')})`)
+  assert.equal(shared.left.length, 0)
+  assert.ok(shared.block.length <= instructions.length + Math.round(oneChapter * 1.8))
+  for (const name of ['One', 'Two', 'Three']) {
+    assert.ok(shared.block.includes(`${name} page 1 paragraph`), `chapter ${name} starts in the package`)
+    assert.ok(shared.block.includes(`${name} page 10 paragraph`), `chapter ${name} ends in the package`)
+  }
+  // Too little for a useful piece of each: the last chapter is dropped, the others share
+  const two = (await shareRun(instructions.length + COURSE_PACKAGE_MIN_SOURCE_CHARS * 2 + 700, 'q6'))!
+  assert.deepEqual(two.packed.map((s) => s.title), ['Week 2 Lab Report', 'Chapter One', 'Chapter Two'])
+  assert.ok(['Chapter Three', 'Reading Note'].every((t) => two.left.some((l) => l.title === t && l.why === 'over the size budget')))
+  assert.deepEqual(fairShares([10, 500, 500], 400), [10, 195, 195])
+  assert.deepEqual(fairShares([300, 100], 1000), [300, 100])
+  assert.deepEqual(fairShares([50, 50], 0), [0, 0])
 
   // Instruction roles go first whatever their size: a large rubric is still packed before material
   const bigRubric = (await gatherCourseFirstContext({
@@ -903,6 +978,42 @@ async function studentShareGatherCase(dir: string): Promise<void> {
   assert.ok(!blind.packed.some((s) => s.title === STUDENT_SHARE_NOTE_TITLE), 'nothing is claimed about the student')
 }
 
+/** A scan saved unread by the older reader is read again once; one saved by this reader is not. */
+async function staleScanCase(dir: string): Promise<void> {
+  const course = { name: COURSE, courseUrl: COURSE_URL }
+  const vr8: AssignmentRef = ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501`, pageText: 'Submit your reflection here.' })
+  const store = new CourseSnapshotStore(join(dir, 'stale-scan'))
+  const scanned = doc('', { quality: 'scanned', kind: 'pdf', pages: 9, imagePages: 9 })
+  const tree = courseTree()
+  store.saveTree({ ...tree, courseName: COURSE })
+  store.saveItem(COURSE, { nodeId: 'file:m8a', doc: scanned }) // no readerVersion: the older reader
+  const calls: FakeCalls = { list: 0, read: [] }
+  const nowRead = doc('Labor supply notes, now read from the scanned pages. ' + PARA('scan', 1), { recognizedPages: 9, imagePages: 9, pages: 9 })
+  const logs: string[] = []
+  const run = (): ReturnType<typeof gatherCourseFirstContext> =>
+    gatherCourseFirstContext({ course, assignment: vr8, sources: [fakeSource({ tree: courseTree, docs: { 'file:m8a': nowRead }, calls })], ctx: ctx(logs), store, now: () => T0 + 60_000 })
+  const r = await run()
+  assert.ok(r)
+  assert.ok(calls.read.includes('file:m8a'), 'the stale scan was read again')
+  assert.ok(r.packed.some((x) => x.title === 'Labor Supply Notes'), 'and its text is now in the package')
+  assert.ok(logs.some((l) => /is a scan: read 9 of 9 page\(s\) by text recognition/.test(l)))
+  assert.equal(store.loadItem(COURSE, 'file:m8a')?.readerVersion, DOCUMENT_READER_VERSION)
+  // A scan this reader could not read is saved with its version and not tried again
+  store.saveItem(COURSE, { nodeId: 'file:m8a', doc: scanned, readerVersion: DOCUMENT_READER_VERSION })
+  calls.read.length = 0
+  const again = await run()
+  assert.ok(again)
+  assert.ok(!calls.read.includes('file:m8a'), 'not read again')
+
+  // Which saved reads are worth doing again: an older reader's scan, or its nearly empty PDF
+  const stampOnly = doc('Downloaded from the archive.\n'.repeat(17), { kind: 'pdf', pages: 17 })
+  assert.equal(isStaleRead({ nodeId: 'a', doc: stampOnly }), true, 'a 17-page PDF saved with a stamp a page')
+  assert.equal(isStaleRead({ nodeId: 'a', doc: stampOnly, readerVersion: DOCUMENT_READER_VERSION }), false, 'this reader already tried')
+  assert.equal(isStaleRead({ nodeId: 'a', doc: doc('Rules. '.repeat(900), { kind: 'pdf', pages: 4 }) }), false, 'a PDF with real text is kept')
+  assert.equal(isStaleRead({ nodeId: 'a', doc: doc('One short page.', { kind: 'pdf', pages: 1 }) }), false, 'a short handout is kept')
+  assert.equal(isStaleRead({ nodeId: 'a', doc: doc('A short page of notes.', { kind: 'html' }) }), false, 'only PDFs have page pictures')
+}
+
 export const suite: TestSuite = {
   name: 'course-first grounding (place, select, pack whole)',
   run: async (sctx) => {
@@ -922,6 +1033,7 @@ export const suite: TestSuite = {
       sctx.step?.('the student’s own part of a split')
       studentShareCases()
       await studentShareGatherCase(dir)
+      await staleScanCase(dir)
       sctx.step?.('snapshot store')
       storeCases(join(dir, 'store'))
       sctx.step?.('gather: tree, reads, block')

@@ -111,7 +111,8 @@ export interface CourseTree {
 /**
  * What a reader could get out of a document.
  *  - `text`: readable language, whole.
- *  - `scanned`: pages are images; `text` is what local text recognition returned ('' if none ran).
+ *  - `scanned`: pages are images and local text recognition got no readable text out of them (or
+ *    did not run); `text` is whatever text layer the file has, often ''.
  *  - `unreadable`: bytes are a document but no readable text came out (undecodable fonts, damaged).
  *  - `media`: audio, video or an image; no text.
  *  - `empty`: nothing there.
@@ -187,6 +188,35 @@ export interface CourseSourceContext {
 export interface CourseItemContent {
   nodeId: string
   doc: DocumentText
+  /**
+   * The reader version that produced `doc` (DOCUMENT_READER_VERSION), set when the item is saved.
+   * A saved result an older reader could not read well (`isStaleRead`) is read again once: the
+   * newer one may read it.
+   */
+  readerVersion?: number
+}
+
+/**
+ * 2: scanned PDFs go through local text recognition (portal/text-recognition.ts).
+ * 3: a scan whose only text layer is page furniture (a stamp on every page) is recognised too.
+ */
+export const DOCUMENT_READER_VERSION = 3
+
+/** Text per page below this, in a saved PDF of three or more pages, is thin enough to try again. */
+const THIN_PDF_CHARS_PER_PAGE = 600
+
+/**
+ * A saved read worth doing again with the current reader: made by an older one, and either a scan
+ * it could not read or a PDF it read almost nothing from for its length (what a stamp-only text
+ * layer over page pictures looks like once saved). Everything else is kept as saved.
+ */
+export function isStaleRead(item: CourseItemContent): boolean {
+  if ((item.readerVersion ?? 1) >= DOCUMENT_READER_VERSION) return false
+  const doc = item.doc
+  if (!doc) return false
+  if (doc.quality === 'scanned') return true
+  const pages = doc.pages ?? 0
+  return doc.kind === 'pdf' && pages >= 3 && doc.text.length / pages < THIN_PDF_CHARS_PER_PAGE
 }
 
 export interface CourseSource {

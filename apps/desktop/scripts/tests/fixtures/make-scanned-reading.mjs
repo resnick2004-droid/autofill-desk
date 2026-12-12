@@ -16,6 +16,9 @@
  *      T.6 encoder below (pdf.js decodes it with its WebAssembly decoder, jbig2.wasm).
  *
  * `--pages N --out FILE` writes an N-page scan (the four pages repeated) for timing runs.
+ * `--stamp --out FILE` adds the same two-line archive stamp to every page as real PDF text (the way
+ * a library's download system prints one over a scan): `stamped-scan.pdf` was made that way
+ *   node apps/desktop/scripts/tests/fixtures/make-scanned-reading.mjs --stamp --out apps/desktop/scripts/tests/fixtures/stamped-scan.pdf
  */
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -271,6 +274,9 @@ for (let p = 0; p < pageCount; p++) {
     )
     content = '0 g q 792 0 0 612 0 0 cm /Im0 Do Q\n'
     pageDict = '/MediaBox [0 0 792 612] /Rotate 90'
+  }
+  if (args.includes('--stamp')) {
+    content += `BT /F1 7 Tf 9 TL 40 30 Td (Downloaded from the Marrowby Sound Archive reading room on 11 Dec 2026 ${String(p + 3).padStart(2, '0')}:14 UTC) Tj T* (All use subject to the archive's terms and conditions of use. Page ${p + 1} of ${pageCount}) Tj ET\n`
   }
   const contents = add(stream('<<', Buffer.from(content, 'latin1')))
   const page = add(

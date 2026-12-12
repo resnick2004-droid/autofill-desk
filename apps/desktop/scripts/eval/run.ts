@@ -110,6 +110,8 @@ function launchApp(userData: string, logPath: string): ChildProcess {
     DEV_HARNESS: '1',
     DEV_HARNESS_PORT: String(PORT),
     AUTOFILL_DEV_USER_DATA: userData,
+    // Scanned readings recognised once are reused by later runs (private folder, never in the repo)
+    AUTOFILL_OCR_CACHE_DIR: process.env.AUTOFILL_OCR_CACHE_DIR || join(APP_DATA, 'eval-ocr-cache'),
     // Placeholder so the app takes its normal keyed path; the model tap answers before any call
     GEMINI_API_KEY: PLACEHOLDER_KEY
   })

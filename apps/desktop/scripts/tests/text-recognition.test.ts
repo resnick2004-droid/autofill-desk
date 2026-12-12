@@ -12,11 +12,12 @@
  * calls.
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { pageMark, PAGE_MARK_RE } from '../../electron/services/autofill/portal/course-source'
-import { readDocument } from '../../electron/services/autofill/portal/document-reader'
+import { imagePageNumbers, pageFurnitureLines, pageOwnText, readDocument } from '../../electron/services/autofill/portal/document-reader'
 import {
   OCR_LIMITS,
   recognizePdfPages,
@@ -318,6 +319,85 @@ async function run(step: (name: string) => void): Promise<void> {
   assert.ok(none && none.pagesRecognized === 0 && !none.stoppedBy)
   const outOfRange = await recognizePdfPages(scan, [0, 9, -1, 2.5], {})
   assert.ok(outOfRange && outOfRange.pagesRecognized === 0)
+
+  step('a scan whose only text layer is a stamp on every page is still a scan')
+  // Measured fault: a real reading carried the same two-line library stamp as text on each of its
+  // 17 pages and nothing else; it was judged a text PDF and reached the model as 17 stamps.
+  const stampA = 'Downloaded from the Harbour Archive on 11 Dec 2026 03:14 UTC'
+  const stampB = 'All use subject to the terms. Page 1 of 4'
+  const fold = (l: string, n: number): string => l.replace('03:14', `0${n + 3}:14`).replace('Page 1', `Page ${n + 1}`)
+  const stampedTexts = [0, 1, 2, 3].map((n) => `${fold(stampA, n)}\n${fold(stampB, n)}`)
+  const furniture = pageFurnitureLines(stampedTexts)
+  assert.equal(furniture.size, 2, 'both stamp lines repeat once digits are folded')
+  assert.deepEqual(imagePageNumbers(stampedTexts), [1, 2, 3, 4])
+  assert.equal(pageOwnText(`Chapter Four\n${stampedTexts[1]}`, furniture), 'Chapter Four')
+  // Fewer than three pages with text: nothing is called furniture
+  assert.equal(pageFurnitureLines(stampedTexts.slice(0, 2)).size, 0)
+  // A line on one page in four is not furniture; pages of running text stay text pages
+  const topics = ['the harbour ledger', 'whale oil prices', 'the keeper and his family', 'storms of the long winter']
+  const prosePages = topics.map((t) => `Running head\n${`This page of the chapter is about ${t}. `.repeat(8)}`)
+  assert.deepEqual([...pageFurnitureLines(prosePages)], ['Running head'])
+  assert.deepEqual(imagePageNumbers(prosePages), [])
+  // Pages that are copies of each other are content, not furniture
+  const copy = Array.from({ length: 30 }, (_, i) => `Question ${i + 1}: explain the tide table entry in your own words.`).join('\n')
+  assert.equal(pageOwnText(copy, pageFurnitureLines([copy, copy, copy])), copy)
+  assert.deepEqual(imagePageNumbers([copy, copy, copy]), [])
+
+  const stamped = readFileSync(join(fixtureDir(), 'stamped-scan.pdf'))
+  const stampedOff = await readDocument(stamped, 'stamped.pdf', { recognizeText: false })
+  assert.equal(stampedOff.quality, 'text', 'with recognition off it is what its text layer says, as before')
+  assert.equal(stampedOff.imagePages, 4, 'all four pages are pictures once the stamp is set aside')
+  assert.ok(!/Marrowby Sound$/m.test(stampedOff.text) && !/Keeping the Ledger/.test(stampedOff.text))
+  const stampedDoc = await readDocument(stamped, 'stamped.pdf')
+  assert.equal(stampedDoc.quality, 'text')
+  assert.equal(stampedDoc.recognizedPages, 4)
+  for (const phrase of ['The Lamplighters of Marrowby Sound', 'Keeping the Ledger', 'Questions for Discussion', 'Further Reading'])
+    assert.ok(flat(stampedDoc.text).includes(phrase), `stamped scan lost "${phrase}"`)
+  assert.equal(stampedDoc.text.split('Marrowby Sound Archive reading room').length - 1, 1, 'the stamp is kept once, not on every page')
+
+  step('repeated lines in an ordinary text PDF change nothing')
+  const sBefore = textRecognitionStats()
+  const worksheet = ['Tide Table Worksheet', 'Name: ____________   Date: ____________']
+  const sheets = await readDocument(buildTextPdf([worksheet, worksheet, worksheet]), 'worksheet.pdf')
+  const sheetsOff = await readDocument(buildTextPdf([worksheet, worksheet, worksheet]), 'worksheet.pdf', { recognizeText: false })
+  assert.equal(sheets.quality, sheetsOff.quality)
+  assert.equal(sheets.text, sheetsOff.text)
+  assert.ok(sheets.text.includes('Tide Table Worksheet'), 'three copies of a short page keep their text')
+  assert.equal(sheets.recognizedPages, undefined)
+  assert.equal(textRecognitionStats().enginePages, sBefore.enginePages, 'no page of a text PDF reaches the engine')
+
+  step('saved results: off by default, reused when a folder is named, never for a run cut short')
+  assert.equal(process.env.AUTOFILL_OCR_CACHE_DIR, undefined, 'no saved-results folder in tests by default')
+  const cacheDir = mkdtempSync(join(tmpdir(), 'af-ocr-cache-'))
+  process.env.AUTOFILL_OCR_CACHE_DIR = cacheDir
+  try {
+    const s0 = textRecognitionStats()
+    const first = await recognizePdfPages(scan, [2], {})
+    assert.ok(first && first.pagesRecognized === 1 && !first.stoppedBy)
+    assert.equal(textRecognitionStats().enginePages - s0.enginePages, 1)
+    assert.equal(readdirSync(cacheDir).filter((f) => f.endsWith('.json')).length, 1)
+    const second = await recognizePdfPages(scan, [2], {})
+    assert.deepEqual(second!.pageTexts, first!.pageTexts, 'the saved text is what recognition gave')
+    assert.equal(textRecognitionStats().enginePages - s0.enginePages, 1, 'no page recognised twice')
+    assert.equal(textRecognitionStats().savedHits - s0.savedHits, 1)
+    // Other pages of the same file are a different result
+    const other = await recognizePdfPages(scan, [3], {})
+    assert.match(flat(other!.pageTexts[2]), /Questions for Discussion/)
+    assert.equal(textRecognitionStats().enginePages - s0.enginePages, 2)
+    // A run stopped by the clock is not saved
+    const cut = await recognizePdfPages(scan, [1, 2, 3, 4], { budgetMs: 250 })
+    assert.equal(cut?.stoppedBy, 'time')
+    assert.equal(readdirSync(cacheDir).filter((f) => f.endsWith('.json')).length, 2)
+    // A damaged saved file is ignored and done again
+    const file = join(cacheDir, readdirSync(cacheDir).filter((f) => f.endsWith('.json'))[0])
+    writeFileSync(file, '{not json')
+    const redo = await recognizePdfPages(scan, [2], {})
+    const redo3 = await recognizePdfPages(scan, [3], {})
+    assert.ok(redo && redo.pagesRecognized === 1 && redo3 && redo3.pagesRecognized === 1)
+  } finally {
+    delete process.env.AUTOFILL_OCR_CACHE_DIR
+    rmSync(cacheDir, { recursive: true, force: true })
+  }
 
   step('shutdown is clean and repeatable')
   await shutdownTextRecognition()

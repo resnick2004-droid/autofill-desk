@@ -131,6 +131,19 @@ tried and not kept" says what a kept version needs); mark the ranker, navigator 
 fallback-only; a visible "the question could not be read, type it here" step; a live run of the
 split step inside the app (only the name reading was confirmed live).
 
+**Update, later on 2026-12-11 (third session) — state: 24 cases · context pass 5/24 · recall 81% ·
+noise 2% · delivery 23/24; sources arrived 67/113, requirement lines 206/221** (benchmark.md
+"Scanned readings read"). Text recognition is merged and measured on real scans (96–99.7% word
+agreement with a second reader); the syllabus is packed before the readings; readings of one rank
+share the room; a stamp-only text layer no longer hides a scan; a reading named by its title alone
+is picked; the eval saves recognised scans (`eval-ocr-cache`). Still open from the list above:
+the whole-course rule (now the largest loss: final project slides, both papers), fallback-only
+marking, the visible "type the question" step, a live run of the split step. New, from a live
+Review First run of the final project by a side session: the app's own in-run scorecard passed
+"ground" with none of the named readings packed, and its citation check counted an invented
+reference as verified because the syllabus's reading list shares its words (roadmap R2 status,
+items f–g). An outside audit's proposals are in section 9, item 8.
+
 **Next 1 — Owner confirms a sample of expected sheets.** The review file is
 `<app data>/eval-set/_review/sheets-to-confirm.md` (4 sheets, one per kind of case; regenerate with any
 case ids using the script in section 7). Apply the owner's corrections to the `expected.json` files,
@@ -288,3 +301,13 @@ Per milestone:
    `econ361-mod7-video-reflection`); the module 4 titles are the instructor's slip. The group, board
    and question are now worked out by the app (`portal/student-share.ts`) and checked by the eval
    (`studentOwn`). The readings without text stay a harness gap (scanned files, unsaved outside pages).
+8. **Outside audit, 2026-12-11 — three decisions are the owner's** (the assessment was given in
+   chat; nothing is decided or built). (a) Replacing the AppleScript browser control: attaching to
+   the student's own Chrome over its debugging port is believed blocked for the default profile
+   (check first), so the choice is an extension (an install step) or an app-owned browser the
+   student signs in to once. (b) Whether any paid service is allowed (search, text recognition, a
+   stronger writer model) — today's rule is no. (c) Whether a small set graded on the real writer's
+   output is wanted before launch, given the rule that the harness is the measure. Agreed without a
+   decision needed and not yet done: stand-in answers with messy formatting; the eval round's
+   reviewers only on failing cases and on a cheaper model; more connectors (Canvas next); one
+   compiled page script; `portal/` split into folders.

@@ -113,11 +113,16 @@ export function buildCaseResult(p: {
 export function groupScore(results: CaseResult[]): EvalGroupScore {
   const n = results.length
   const mean = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
+  const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
   return {
     cases: n,
     contextPass: results.filter((r) => r.contextPass).length,
     deliveryPass: results.filter((r) => r.deliveryPass).length,
     contextRecall: mean(results.map((r) => r.context?.recall ?? 0)),
+    sourcesPresent: sum(results.map((r) => r.context?.sourcesPresent ?? 0)),
+    sourcesExpected: sum(results.map((r) => r.context?.sourcesExpected ?? 0)),
+    requirementsPresent: sum(results.map((r) => r.context?.requirementsPresent ?? 0)),
+    requirementsExpected: sum(results.map((r) => r.context?.requirementsExpected ?? 0)),
     noiseShare: mean(results.filter((r) => r.context).map((r) => (r.context as NonNullable<CaseResult['context']>).noiseShare)),
     deliveryLanded: mean(results.map((r) => r.delivery?.landed ?? 0)),
     callsPerCase: mean(results.filter((r) => r.modelUse).map((r) => (r.modelUse as ModelUse).calls)),
@@ -159,12 +164,15 @@ const pct = (x: number): string => `${Math.round(x * 100)}%`
 /** A table cell: clipped, and never able to break the table. */
 const cell = (s: string): string => clipLabel(s).replace(/\|/g, '/')
 
+/** "57/107 (53%)"; "—" when nothing was expected. */
+const part = (present: number, expected: number): string => (expected > 0 ? `${present}/${expected} (${pct(present / expected)})` : '—')
+
 function groupTable(head: string, groups: Record<string, EvalGroupScore>, overall: EvalGroupScore): string[] {
   const row = (label: string, g: EvalGroupScore): string =>
-    `| ${label} | ${g.cases} | ${g.contextPass}/${g.cases} | ${pct(g.contextRecall)} | ${pct(g.noiseShare)} | ${g.deliveryPass}/${g.cases} | ${pct(g.deliveryLanded)} |`
+    `| ${label} | ${g.cases} | ${g.contextPass}/${g.cases} | ${pct(g.contextRecall)} | ${part(g.sourcesPresent, g.sourcesExpected)} | ${part(g.requirementsPresent, g.requirementsExpected)} | ${pct(g.noiseShare)} | ${g.deliveryPass}/${g.cases} | ${pct(g.deliveryLanded)} |`
   return [
-    `| ${head} | Cases | Context pass | Mean recall | Mean noise share | Delivery pass | Mean landed |`,
-    '|---|---|---|---|---|---|---|',
+    `| ${head} | Cases | Context pass | Mean recall | Sources arrived | Requirement lines arrived | Mean noise share | Delivery pass | Mean landed |`,
+    '|---|---|---|---|---|---|---|---|---|',
     ...Object.entries(groups).map(([k, g]) => row(cell(k), g)),
     row('**All**', overall)
   ]
@@ -179,6 +187,7 @@ export function formatEvalReport(summary: EvalSummary): string {
     `Started ${cell(summary.startedAt)} · code ${cell(summary.codeRev)} · helper calls: ${summary.llmMode}`,
     '',
     `Overall: ${o.cases} cases · context pass ${o.contextPass}/${o.cases} (mean recall ${pct(o.contextRecall)}, mean noise share ${pct(o.noiseShare)}) · delivery pass ${o.deliveryPass}/${o.cases} (mean landed ${pct(o.deliveryLanded)})`,
+    `Context by kind, whole set: sources ${part(o.sourcesPresent, o.sourcesExpected)} · requirement lines ${part(o.requirementsPresent, o.requirementsExpected)}. Recall pools the two per case.`,
     `A case passes context at recall 100% with noise share ≤ ${pct(EVAL_NOISE_LIMIT)}, and delivery at landed 100% with every expected target met.`,
     '',
     '## By task type',

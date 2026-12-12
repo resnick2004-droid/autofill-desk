@@ -82,9 +82,15 @@ after the student's-own-part rules and saving the outside pages). Still open bef
 prompts about the whole course or "the readings so far" (one rule tried and reverted: it added
 noise); (b) the ranker,
 navigator and judge are still used on the fallback path and are not yet marked fallback-only in the
-code; (c) scanned readings (local text recognition; in progress); (d) ~~outside pages saved for the
+code; (c) ~~scanned readings~~ done 2026-12-11 (local text recognition measured on real scans; benchmark.md "Scanned readings read"; set now 24 cases: context pass 5/24, recall 81%, delivery 23/24); (d) ~~outside pages saved for the
 eval~~ done 2026-12-11 (`not-captured` 8 → 3, none of them outside reading); (e) the app has no visible "ask the student for the question" step yet (it
-logs and records it).
+logs and records it); (f) the app's own in-run scorecard passes "ground" when the instructions name
+course material that is not in the package (live final-project run, 2026-12-11): it should fail or
+warn; (g) the citation check counts a reference as verified when its words appear anywhere in the
+evidence, so an invented title passed because the syllabus lists the author: a reference must match
+a source that was sent (title or author of a packed source) — a delivery check for the eval too;
+(h) packages are bounded by the free key's budget: a unit whose readings total more than one call
+holds arrives in parts (modules 7 and 8).
 
 ## R3 — Error-analysis loop
 

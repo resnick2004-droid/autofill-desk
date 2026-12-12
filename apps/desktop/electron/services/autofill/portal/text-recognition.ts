@@ -17,7 +17,8 @@
  *   is terminated), or by `shutdownTextRecognition()`.
  * - Never throws. Never logs page text.
  */
-import { existsSync } from 'fs'
+import { createHash } from 'crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { createRequire } from 'module'
 import { join } from 'path'
 import * as workerThreads from 'worker_threads'
@@ -406,8 +407,8 @@ let idleTimer: ReturnType<typeof setTimeout> | null = null
 let turn: Promise<void> = Promise.resolve()
 
 /** Counters for tests and timing runs: what recognition has cost so far in this process. */
-const counters = { documents: 0, engineStarts: 0, enginePages: 0 }
-export function textRecognitionStats(): { documents: number; engineStarts: number; enginePages: number } {
+const counters = { documents: 0, engineStarts: 0, enginePages: 0, savedHits: 0 }
+export function textRecognitionStats(): { documents: number; engineStarts: number; enginePages: number; savedHits: number } {
   return { ...counters }
 }
 
@@ -658,6 +659,77 @@ function tidy(text: string): string {
  * blank picture never start it).
  */
 export async function recognizePdfPages(
+  bytes: Buffer,
+  pageNumbers: number[],
+  opts: { signal?: AbortSignal; maxPages?: number; budgetMs?: number; onPage?: (done: number, of: number) => void } = {}
+): Promise<RecognizedPdf | null> {
+  const saved = savedResultPath(bytes, pageNumbers, opts.maxPages)
+  if (saved) {
+    const hit = readSavedResult(saved)
+    if (hit) {
+      counters.savedHits++
+      return { ...hit, ms: 0 }
+    }
+  }
+  const fresh = await recognizeNow(bytes, pageNumbers, opts)
+  // Only a result that does not depend on this run's clock is saved: every asked page done, or
+  // stopped at the page limit. One cut short by time, a cancel or the engine is done again.
+  if (saved && fresh && (!fresh.stoppedBy || fresh.stoppedBy === 'pages')) writeSavedResult(saved, fresh)
+  return fresh
+}
+
+/**
+ * Saved results (off unless `AUTOFILL_OCR_CACHE_DIR` names a folder; the eval command sets it to a
+ * private folder so a whole-set run does not recognise the same scans again each time). The app
+ * itself does not need it: it saves a read document with the course. The file name is a hash of
+ * the PDF's bytes, the pages asked for, the limits that shape the result and the engine version,
+ * so a changed file, limit or engine is recognised afresh.
+ */
+const SAVED_RESULT_VERSION = 'tesseract.js-7.0.0/eng-1.0.0/r1'
+
+function savedResultPath(bytes: Buffer, pageNumbers: number[], maxPages: number | undefined): string | null {
+  const dir = process.env.AUTOFILL_OCR_CACHE_DIR
+  if (!dir) return null
+  const h = createHash('sha256')
+  h.update(bytes)
+  h.update(
+    JSON.stringify({
+      v: SAVED_RESULT_VERSION,
+      pages: [...new Set(pageNumbers)].sort((a, b) => a - b),
+      maxPages: Math.max(0, Math.floor(maxPages ?? OCR_LIMITS.maxPages)),
+      minDpi: OCR_LIMITS.minDpi,
+      maxDpi: OCR_LIMITS.maxDpi,
+      maxPagePixels: OCR_LIMITS.maxPagePixels,
+      minInkShare: OCR_LIMITS.minInkShare,
+      minPageConfidence: OCR_LIMITS.minPageConfidence
+    })
+  )
+  return join(dir, `${h.digest('hex')}.json`)
+}
+
+function readSavedResult(path: string): RecognizedPdf | null {
+  try {
+    const r = JSON.parse(readFileSync(path, 'utf8')) as RecognizedPdf
+    if (!Array.isArray(r.pageTexts) || !r.pageTexts.every((t) => typeof t === 'string')) return null
+    if (typeof r.pagesRecognized !== 'number' || typeof r.pagesTotal !== 'number') return null
+    return r
+  } catch {
+    return null
+  }
+}
+
+function writeSavedResult(path: string, r: RecognizedPdf): void {
+  try {
+    mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 })
+    const tmp = `${path}.${process.pid}.tmp`
+    writeFileSync(tmp, JSON.stringify(r), { mode: 0o600 })
+    renameSync(tmp, path)
+  } catch {
+    // saving is an optimisation; the result is still returned
+  }
+}
+
+async function recognizeNow(
   bytes: Buffer,
   pageNumbers: number[],
   opts: { signal?: AbortSignal; maxPages?: number; budgetMs?: number; onPage?: (done: number, of: number) => void } = {}

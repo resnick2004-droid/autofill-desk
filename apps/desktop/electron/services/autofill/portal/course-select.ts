@@ -426,12 +426,40 @@ function nameForLookup(s: string): string {
     .trim()
 }
 
-/** True when the title (prefix-free) of 2+ significant words appears as a phrase in `instrNorm`. */
+/**
+ * The parts of a reading-list title that can stand alone as the work's name. Instructors list a
+ * reading as "Title - Author (25 pp)", "“Title” by Author", "Author: Title" or "Title | Source",
+ * and then call it by its title alone in an assignment. Returned: every part between such
+ * separators and every quoted part, without a trailing bracketed note. The whole title is not one
+ * of them.
+ */
+export function titleCores(title: string): string[] {
+  const name = nameForLookup(title)
+  const out = new Set<string>()
+  for (const m of name.matchAll(/["“”«»]([^"“”«»]{4,})["“”«»]/g)) out.add(m[1].trim())
+  const bare = name.replace(/\s*[([][^()[\]]{0,40}[)\]]\s*$/g, '').trim()
+  const parts = bare.split(/\s+[-–—|]\s+|\s+by\s+|:\s+/i).map((x) => x.replace(/^["“”«»'‘’\s]+|["“”«»'‘’\s.,;]+$/g, '').trim())
+  if (parts.length > 1) for (const x of parts) if (x) out.add(x)
+  if (bare !== name && bare) out.add(bare.replace(/^["“”«»\s]+|["“”«»\s]+$/g, ''))
+  out.delete(name)
+  return [...out]
+}
+
+/** A part of a title names the work only when it is this specific: three significant words. */
+const TITLE_CORE_MIN_WORDS = 3
+
+/**
+ * True when the title (prefix-free) of 2+ significant words appears as a phrase in `instrNorm`,
+ * or one of its cores (`titleCores`) of 3+ significant words does.
+ */
 function titleNamedIn(title: string, instrNorm: string): boolean {
   const name = nameForLookup(title)
-  if (significantWords(name).length < 2) return false
-  const p = phraseNorm(name)
-  return p.trim().length >= 6 && instrNorm.includes(p)
+  const named = (x: string, minWords: number): boolean => {
+    if (significantWords(x).length < minWords) return false
+    const p = phraseNorm(x)
+    return p.trim().length >= 6 && instrNorm.includes(p)
+  }
+  return named(name, 2) || titleCores(title).some((core) => named(core, TITLE_CORE_MIN_WORDS))
 }
 
 const NOT_SURNAMES = new Set([

@@ -64,6 +64,57 @@ export const IMAGE_PAGE_MAX_CHARS = 40
  */
 export const SCANNED_MIN_IMAGE_PAGE_SHARE = 0.5
 
+/**
+ * Page furniture: lines that repeat on at least half the pages that have any text, in a document
+ * of three or more such pages (digits folded, so "Page 3 of 17" and a dated stamp still repeat).
+ * Running heads, footers and the stamp a library or archive prints on every page of a scan
+ * ("Downloaded from … All use subject to …") are text, but they are not what the page says: a
+ * scan that carries only such a stamp has a text layer on every page and no content in it.
+ */
+export function pageFurnitureLines(pageTexts: string[]): Set<string> {
+  const withText = pageTexts.filter((t) => t.trim().length > 0)
+  const out = new Set<string>()
+  if (withText.length < 3) return out
+  const seen = new Map<string, number>()
+  for (const t of withText) {
+    for (const key of new Set(t.split('\n').map(furnitureKey).filter(Boolean))) seen.set(key, (seen.get(key) || 0) + 1)
+  }
+  for (const [key, n] of seen) if (n * 2 >= withText.length) out.add(key)
+  return out
+}
+
+function furnitureKey(line: string): string {
+  return line.trim().replace(/\s+/g, ' ').replace(/\d+/g, '#')
+}
+
+/**
+ * Furniture on one page is a few lines. When more of a page than this repeats across the document
+ * the pages are copies of each other (a worksheet printed three times), and that is content.
+ */
+export const PAGE_FURNITURE_MAX_CHARS = 600
+
+/** A page's text without the document's furniture lines. */
+export function pageOwnText(pageText: string, furniture: Set<string>): string {
+  if (furniture.size === 0) return pageText
+  const lines = pageText.split('\n')
+  const kept = lines.filter((l) => !furniture.has(furnitureKey(l)))
+  const removed = lines.filter((l) => furniture.has(furnitureKey(l))).join('').replace(/\s+/g, '').length
+  if (removed > PAGE_FURNITURE_MAX_CHARS) return pageText
+  return kept
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** Pages (1-based) that are pictures: less own text than `IMAGE_PAGE_MAX_CHARS`, furniture aside. */
+export function imagePageNumbers(pageTexts: string[], furniture = pageFurnitureLines(pageTexts)): number[] {
+  const out: number[] = []
+  pageTexts.forEach((t, i) => {
+    if (pageOwnText(t, furniture).replace(/\s+/g, '').length < IMAGE_PAGE_MAX_CHARS) out.push(i + 1)
+  })
+  return out
+}
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Media
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -403,19 +454,24 @@ export const RECOGNIZED_MIN_CHARS = 200
  * caller keeps the scan as `scanned`, as before recognition existed).
  */
 async function recognizeImagePages(bytes: Buffer, layerTexts: string[], signal: AbortSignal | undefined): Promise<PdfReadResult | null> {
-  const imagePageNumbers: number[] = []
-  layerTexts.forEach((t, i) => {
-    if (t.replace(/\s+/g, '').length < IMAGE_PAGE_MAX_CHARS) imagePageNumbers.push(i + 1)
-  })
-  if (imagePageNumbers.length === 0) return null
-  const rec = await recognizePdfPages(bytes, imagePageNumbers, { signal })
+  const furniture = pageFurnitureLines(layerTexts)
+  const imagePages = imagePageNumbers(layerTexts, furniture)
+  if (imagePages.length === 0) return null
+  const rec = await recognizePdfPages(bytes, imagePages, { signal })
   if (!rec || rec.pagesRecognized === 0 || signal?.aborted) return null
-  const recognizedOnly = imagePageNumbers.map((n) => rec.pageTexts[n - 1] || '').join('\n\n')
+  const recognizedOnly = imagePages.map((n) => rec.pageTexts[n - 1] || '').join('\n\n')
   const recognizedChars = (recognizedOnly.match(/[\p{L}\p{N}]/gu) || []).length
   if (recognizedChars < RECOGNIZED_MIN_CHARS || isGlyphNoise(recognizedOnly)) return null
+  // The furniture of a scan's text layer (an archive's stamp, which can name the source) is kept
+  // on the first page that has it and not repeated on every recognised page after that.
+  let furnitureKept = false
   const merged = layerTexts.map((layer, i) => {
     const ocr = (rec.pageTexts[i] || '').trim()
-    const own = layer.trim()
+    let own = layer.trim()
+    if (ocr && own && furniture.size > 0) {
+      if (furnitureKept) own = pageOwnText(layer, furniture)
+      else furnitureKept = pageOwnText(layer, furniture).length < own.length
+    }
     const body = own && ocr ? `${own}\n\n${ocr}` : own || ocr
     return body ? `${pageMark(i + 1)}\n${body}` : pageMark(i + 1)
   })
@@ -426,17 +482,23 @@ async function recognizeImagePages(bytes: Buffer, layerTexts: string[], signal: 
 
 /** The text layer, then (for a scan, unless turned off) text recognition with the text layer closed. */
 async function readPdf(bytes: Buffer, signal: AbortSignal | undefined, recognize: boolean): Promise<PdfReadResult> {
-  const { layerTexts, ...layer } = await readPdfTextLayer(bytes, signal)
-  if (layer.quality !== 'scanned' || !layerTexts || !recognize || signal?.aborted) return layer
+  const { layerTexts, asPlainText, ...layer } = await readPdfTextLayer(bytes, signal)
+  // A file that is a scan only because its text is page furniture: when recognition is off or
+  // reads nothing, it stays what its text layer alone says it is.
+  const unread = asPlainText ?? layer
+  if (layer.quality !== 'scanned' || !layerTexts || !recognize || signal?.aborted) return layer.quality === 'scanned' ? unread : layer
   try {
     const recognized = await recognizeImagePages(bytes, layerTexts, signal)
-    return recognized ? { ...recognized, pages: layer.pages, imagePages: layer.imagePages } : layer
+    return recognized ? { ...recognized, pages: layer.pages, imagePages: layer.imagePages } : unread
   } catch {
-    return layer
+    return unread
   }
 }
 
-async function readPdfTextLayer(bytes: Buffer, signal: AbortSignal | undefined): Promise<PdfReadResult & { layerTexts?: string[] }> {
+async function readPdfTextLayer(
+  bytes: Buffer,
+  signal: AbortSignal | undefined
+): Promise<PdfReadResult & { layerTexts?: string[]; asPlainText?: PdfReadResult }> {
   const started = Date.now()
   let pdfjs: PdfJsModule
   try {
@@ -477,7 +539,6 @@ async function readPdfTextLayer(bytes: Buffer, signal: AbortSignal | undefined):
     if (!total) return { text: '', quality: 'empty', pages: 0, imagePages: 0 }
     const toRead = Math.min(total, PDF_LIMITS.maxPages)
     const pageTexts: string[] = []
-    let imagePages = 0
     for (let n = 1; n <= toRead; n++) {
       // pdf.js runs in this thread and hands work back through promises only: let timers, the
       // abort signal and the app's own events run between pages.
@@ -495,21 +556,33 @@ async function readPdfTextLayer(bytes: Buffer, signal: AbortSignal | undefined):
         if (signal?.aborted) throw new ReadStopped('aborted')
         pageText = '' // one damaged or stuck page does not lose the rest
       }
-      if (pageText.replace(/\s+/g, '').length < IMAGE_PAGE_MAX_CHARS) imagePages++
       pageTexts.push(pageText)
     }
+    // Judged once every page is read: what repeats on most pages is furniture, not the page's text
+    const imagePages = imagePageNumbers(pageTexts).length
     // Pages never reached (ceiling) are not counted as image pages; `pages` stays the true total.
     const read = pageTexts.length
     const anyText = pageTexts.some((t) => t.trim().length > 0)
     let text = anyText ? pageTexts.map((t, i) => (t ? `${pageMark(i + 1)}\n${t}` : pageMark(i + 1))).join('\n\n') : ''
     text = joinHyphenatedLineEnds(text)
     const scanned = read > 0 && imagePages / read >= SCANNED_MIN_IMAGE_PAGE_SHARE
+    const quality = qualityOfText(text)
+    const plain: PdfReadResult = { text: quality === 'text' ? text : '', quality: quality === 'empty' ? 'unreadable' : quality, pages: total, imagePages }
     if (scanned) {
       // `text` keeps whatever text layer exists; readPdf then runs text recognition on the image pages.
-      return { text: isGlyphNoise(stripPageMarks(text)) ? '' : text, quality: 'scanned', pages: total, imagePages, layerTexts: pageTexts }
+      // Pages with no text at all, counted without the furniture rule, say whether it was a scan anyway.
+      const bare = pageTexts.filter((t) => t.replace(/\s+/g, '').length < IMAGE_PAGE_MAX_CHARS).length
+      const byFurnitureOnly = bare / read < SCANNED_MIN_IMAGE_PAGE_SHARE
+      return {
+        text: isGlyphNoise(stripPageMarks(text)) ? '' : text,
+        quality: 'scanned',
+        pages: total,
+        imagePages,
+        layerTexts: pageTexts,
+        asPlainText: byFurnitureOnly ? plain : undefined
+      }
     }
-    const quality = qualityOfText(text)
-    return { text: quality === 'text' ? text : '', quality: quality === 'empty' ? 'unreadable' : quality, pages: total, imagePages }
+    return plain
   } catch {
     return { text: '', quality: 'unreadable', pages: doc?.numPages }
   } finally {

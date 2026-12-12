@@ -4,6 +4,25 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-11 — Scanned readings: read, measured, and what they exposed
+
+Closing the last "not a question" gap of the entry below (readings with no text).
+
+- **Recognition alone made the set worse**, and the set said so (recall 78% → 74%): large readings
+  pushed the syllabus out of the package. Kept only after two packing rules: the syllabus (bounded,
+  holds the rules) goes before the readings (unbounded), and readings of one rank share the room.
+  Result on the whole set: context pass 3 → 5, recall 81%, ECON/WGSS 361 91%.
+- **Sheet anchors never come from the app's own output.** For readings only the app's recogniser
+  could read, anchors were taken from a second, independent reader (macOS's own), which also gave
+  an accuracy figure (96–99.7% word agreement). Rule for future sheets of unreadable sources.
+- **Two more general patterns** found while checking: a scan whose only text layer is a stamp on
+  every page (page furniture is not content), and a reading listed as "Title - Author (25 pp)" but
+  named by its title alone (a part of a listed title names the work).
+- **Report sources and requirement lines apart.** The pooled recall (81%) hid that only 59% of
+  expected sources arrive; the eval report now prints both.
+- **From a side session's live run and an outside audit (same day):** recorded as open items
+  (roadmap R2 f–h) and owner decisions (handoff §9 item 8); nothing from the audit is decided.
+
 ## 2026-12-11 — Course facts are found, not asked (owner)
 
 Asked five questions about the ECON/WGSS 361 sheets (which group's board is the owner's, one or five

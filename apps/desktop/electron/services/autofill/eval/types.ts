@@ -542,6 +542,15 @@ export interface EvalGroupScore {
   deliveryPass: number
   /** Mean over cases, 0–1. */
   contextRecall: number
+  /**
+   * The two halves of recall, summed over the group's cases (not means): expected sources that
+   * arrived, and expected requirement lines that arrived. Requirement lines mostly sit on the
+   * assignment's own page, so one pooled figure hides how many of the course's sources are missing.
+   */
+  sourcesPresent: number
+  sourcesExpected: number
+  requirementsPresent: number
+  requirementsExpected: number
   noiseShare: number
   deliveryLanded: number
   /** Mean model requests per case, and the largest single call (estimated tokens) in the group. */

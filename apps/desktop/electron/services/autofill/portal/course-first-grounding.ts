@@ -9,6 +9,8 @@
  * had (the caller then uses the click-navigation lookup). Never throws.
  */
 import {
+  DOCUMENT_READER_VERSION,
+  isStaleRead,
   COURSE_PACKAGE_CHAR_BUDGET,
   COURSE_PACKAGE_MIN_SOURCE_CHARS,
   COURSE_TREE_MAX_AGE_MS,
@@ -42,7 +44,12 @@ import {
 
 type Role = CoursePickRole | 'outside'
 
-/** Packing rank: instruction roles, then boards (the question), then the rest in pick order. */
+/**
+ * Packing rank: instruction roles, the rubric, boards (the question), then the syllabus, then the
+ * material. The syllabus is one bounded document that holds the course's rules for the task (length,
+ * format, grading); readings are unbounded — one scanned chapter can be a third of the budget — so
+ * the rules are placed before them and the material shares what is left.
+ */
 function packRank(role: Role, kind: CoursePackageSourceKind): number {
   switch (role) {
     case 'instructions':
@@ -58,7 +65,7 @@ function packRank(role: Role, kind: CoursePackageSourceKind): number {
     case 'unit-material':
       return 7
     case 'syllabus':
-      return 8
+      return 4.5
     case 'outside':
       return kind === 'board' ? 4 : 6
   }
@@ -83,6 +90,22 @@ function shareRank(c: Candidate): number {
   if (c.share === 'others') return 9
   const rank = packRank(c.role, c.kind)
   return c.share === 'own' ? Math.min(rank, 2.5) : rank
+}
+
+/**
+ * Splits `room` characters among sources of the given sizes: no source gets more than its size,
+ * and what a short one does not need goes to the longer ones (the shortest are served first).
+ */
+export function fairShares(sizes: number[], room: number): number[] {
+  const out = sizes.map(() => 0)
+  let left = Math.max(0, Math.floor(room))
+  const bySize = sizes.map((size, i) => ({ size, i })).sort((a, b) => a.size - b.size)
+  bySize.forEach(({ size, i }, n) => {
+    const share = Math.min(size, Math.floor(left / (bySize.length - n)))
+    out[i] = share
+    left -= share
+  })
+  return out
 }
 
 function shareTitle(c: Candidate): string {
@@ -408,7 +431,10 @@ async function gather(
   /** One item's content: the saved copy, else fetched now and saved whatever its quality. */
   const readContent = async (node: CourseNode, title: string): Promise<CourseItemContent | null> => {
     let item: CourseItemContent | null = p.store.loadItem(courseName, node.id)
-    if (item || p.ctx.signal.aborted) return item
+    // A scan saved unread (or barely read) by an older reader is read again, once
+    const staleScan = Boolean(item && isStaleRead(item))
+    if ((item && !staleScan) || p.ctx.signal.aborted) return item
+    const startedAt = now()
     try {
       item = await source.readItem(tree, node, p.ctx)
     } catch (e) {
@@ -418,7 +444,10 @@ async function gather(
     if (item) {
       fetchedCount++
       // Saved whatever its quality, so an unreadable item is not fetched again while this tree is in use
-      if (!p.store.saveItem(courseName, { ...item, nodeId: node.id })) log('warn', `“${title}” could not be saved on this computer`)
+      if (!p.store.saveItem(courseName, { ...item, nodeId: node.id, readerVersion: DOCUMENT_READER_VERSION })) log('warn', `“${title}” could not be saved on this computer`)
+      if (item.doc?.recognizedPages) {
+        log('info', `“${title}” is a scan: read ${item.doc.recognizedPages} of ${item.doc.imagePages ?? item.doc.recognizedPages} page(s) by text recognition on this computer (${Math.round((now() - startedAt) / 1000)} s); saved, so it is not done again`)
+      }
     }
     return item
   }
@@ -604,7 +633,8 @@ async function gather(
     )
   }
 
-  // ── 6. Budget: instruction roles first, then pick order; a source too big is spread, then stop
+  // ── 6. Budget: instruction roles first, then pick order. Sources of one rank that do not all fit
+  //       share what is left (each whole or as a spread of its start, middle and end); then stop
   const ordered = [...candidates].sort((a, b) => shareRank(a) - shareRank(b) || a.order - b.order)
   const header = `<course_materials course="${courseName.replace(/"/g, "'")}">\n`
   const footer = `\n</course_materials>`
@@ -612,41 +642,68 @@ async function gather(
   const chunks: string[] = []
   const packed: CoursePackageSource[] = []
   let stopped = false
-  for (const c of ordered) {
-    if (stopped) {
-      left.push({ title: c.title, role: c.role, why: 'over the size budget' })
-      continue
-    }
-    const title = shareTitle(c)
-    const head = `${sourceHeadLine(packed.length + 1, c.kind, title)}\n`
+  const headOf = (c: Candidate): string => `${sourceHeadLine(packed.length + 1, c.kind, shareTitle(c))}\n`
+  const put = (c: Candidate, body: string, whole: boolean): void => {
+    const head = headOf(c)
     const sep = chunks.length > 0 ? 2 : 0
-    const whole = sep + head.length + c.text.length
-    if (whole <= remaining) {
-      chunks.push(`${head}${c.text}`)
-      packed.push({ title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: c.text.length, whole: true })
-      remaining -= whole
+    chunks.push(`${head}${body}`)
+    packed.push({ title: shareTitle(c), sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: body.length, whole })
+    remaining -= sep + head.length + body.length
+  }
+  /** One source into what is left: whole, else a spread of it. False when nothing of it went in. */
+  const putWithin = (c: Candidate, room: number): boolean => {
+    if (c.text.length <= room) {
+      put(c, c.text, true)
+      return true
+    }
+    const ex = room > 0 ? spreadExtract(c.text, room) : { body: '', includedChars: 0 }
+    if (ex.includedChars === 0) return false
+    put(c, ex.body, false)
+    log('info', `“${c.title}” (${c.text.length} chars) is larger than its share of the budget; gave whole parts from its start, middle and end (${ex.includedChars} chars)`)
+    return true
+  }
+  const leave = (c: Candidate): void => {
+    left.push({ title: c.title, role: c.role, why: 'over the size budget' })
+  }
+  for (let at = 0; at < ordered.length; ) {
+    const rank = shareRank(ordered[at])
+    let next = at
+    while (next < ordered.length && shareRank(ordered[next]) === rank) next++
+    const tier = ordered.slice(at, next)
+    at = next
+    if (stopped) {
+      tier.forEach(leave)
       continue
     }
-    if (c.share === 'others') {
+    // Head lines and separators of the tier, counted as if every member went in
+    const overhead = (c: Candidate, i: number): number => (chunks.length + i > 0 ? 2 : 0) + sourceHeadLine(packed.length + i + 1, c.kind, shareTitle(c)).length + 1
+    const wholeCost = tier.reduce((sum, c, i) => sum + overhead(c, i) + c.text.length, 0)
+    if (wholeCost <= remaining) {
+      for (const c of tier) put(c, c.text, true)
+      continue
+    }
+    if (tier[0].share === 'others') {
       // Another student's part is given whole or not at all: a cut piece of it helps nobody
-      left.push({ title: c.title, role: c.role, why: 'assigned to other students; left out for size' })
+      for (const c of tier) {
+        const cost = (chunks.length > 0 ? 2 : 0) + headOf(c).length + c.text.length
+        if (cost <= remaining) put(c, c.text, true)
+        else left.push({ title: c.title, role: c.role, why: 'assigned to other students; left out for size' })
+      }
       continue
     }
-    const room = remaining - sep - head.length
-    if (remaining < COURSE_PACKAGE_MIN_SOURCE_CHARS || room <= 0) {
-      left.push({ title: c.title, role: c.role, why: 'over the size budget' })
-      stopped = true
-      continue
+    // The tier does not fit: its members share the room. The last ones are dropped until every
+    // one kept gets a useful piece (COURSE_PACKAGE_MIN_SOURCE_CHARS, or all of a shorter source).
+    let kept = tier.length
+    let shares: number[] = []
+    for (; kept > 0; kept--) {
+      const members = tier.slice(0, kept)
+      const room = remaining - members.reduce((sum, c, i) => sum + overhead(c, i), 0)
+      shares = fairShares(members.map((c) => c.text.length), room)
+      if (members.every((c, i) => shares[i] >= Math.min(c.text.length, COURSE_PACKAGE_MIN_SOURCE_CHARS))) break
     }
-    const ex = spreadExtract(c.text, room)
-    if (ex.includedChars === 0) {
-      left.push({ title: c.title, role: c.role, why: 'over the size budget' })
-    } else {
-      chunks.push(`${head}${ex.body}`)
-      packed.push({ title, sourceKind: c.kind, ...(c.nodeId ? { nodeId: c.nodeId } : {}), role: c.role, chars: ex.body.length, whole: false })
-      remaining -= sep + head.length + ex.body.length
-      log('info', `“${c.title}” (${c.text.length} chars) is larger than what is left of the budget; gave whole parts from its start, middle and end (${ex.includedChars} chars)`)
-    }
+    tier.forEach((c, i) => {
+      if (i >= kept || !putWithin(c, shares[i])) leave(c)
+    })
     stopped = true
   }
 

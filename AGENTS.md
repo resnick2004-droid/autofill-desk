@@ -99,7 +99,13 @@ synthetic regression case so no other platform with that pattern can hit it agai
   cloud share links like Google Docs/Drive holding the instructions or rubric; a frame set into the
   instructions is a link to what it shows; a page on the portal that carries a whole outside address
   in a parameter stands for that address)
-- Document formats (text PDFs, scanned PDFs, PDFs with undecodable fonts, DOCX, PPTX, HTML, transcripts)
+- Document formats (text PDFs, scanned PDFs, PDFs with undecodable fonts, DOCX, PPTX, HTML, transcripts;
+  a scan can carry a text layer that is only page furniture — the same stamp or running head on
+  every page — and is still a scan)
+- Reading lists (a work is listed as "Title - Author (25 pp)", "“Title” by Author" or "Author: Title"
+  and then called by its title alone: a part of the listed title names it)
+- Package room (rules documents are bounded, readings are not: instructions, rubric, boards and the
+  syllabus go in before readings, and readings of one rank share what is left)
 - Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only)
 - Page pop-ups that freeze a tab ("Leave site?", alert/confirm such as "Start the quiz?"): while one
   is open no script runs in that tab. Never navigate away from text the app filled and the student
@@ -225,6 +231,8 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
   **Never call `/student/reset`** against the owner's real data.
 - Secrets: never print, log or commit API keys, `.env` values or session tokens; redact URLs with
   `redactUrlForTrace()`. Keys are stored encrypted in the app config.
+- The eval keeps recognised scans in `~/Library/Application Support/@copilot/desktop/eval-ocr-cache`
+  (by file content and engine version; safe to delete, the next run takes about 8 minutes longer).
 - Saved course material lives in `~/Library/Application Support/@copilot/desktop/course-context.json`;
   generated deliverables in `~/Documents/AutoFill Deliverables/`.
 
