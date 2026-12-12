@@ -2035,7 +2035,7 @@ export class AutoFillController {
         signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitOverlay('retrying', `${label} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.emitPause(sec, `${label} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
         }
       },
       (level, msg) => this.log(level, `[Course data] ${msg}`)
@@ -4708,10 +4708,20 @@ export class AutoFillController {
       // what is due comes from the course's own data, and its course pages are not read by a model
       const dueClasses: ClassDueResult[] = []
       const dueServed = new Map<string, ClassDueResult>()
-      for (const c of this.courseMap.list()) {
+      const dataClasses = this.courseMap.list().filter((c) => c.enabled && c.courseUrl && courseSourceFor(c.courseUrl))
+      for (const [n, c] of dataClasses.entries()) {
         if (run.signal.aborted) break
-        if (!c.enabled || !c.courseUrl || !courseSourceFor(c.courseUrl)) continue
-        this.emitOverlay('reading', 'Daily Sweep · Reading course lists', `Reading what ${c.name} lists as due…`, 0, 1, true)
+        this.emitOverlay(
+          'reading',
+          'Daily Sweep · Reading what your classes list as due',
+          `${c.name} · class ${n + 1} of ${dataClasses.length}`,
+          n,
+          dataClasses.length,
+          true,
+          undefined,
+          undefined,
+          { step: 'finding-work', course: c.name, item: c.name, itemIndex: n + 1, itemTotal: dataClasses.length }
+        )
         const due = await this.readClassDueFor(activeTab, c.name, c.courseUrl, run.signal)
         if (!due) continue
         dueClasses.push(due)
@@ -4719,6 +4729,24 @@ export class AutoFillController {
       }
       const duePlan = await this.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Daily Sweep')
       if (duePlan) combined = mergeMissionPlans(combined, duePlan)
+
+      // A class its course data answers for is done: its course page is not a stop (an outside tool
+      // still is), so the steps counted below are the ones really taken
+      for (let i = destinations.length - 1; i >= 0; i--) {
+        const dest = destinations[i]
+        const dueFor = dest.courseId ? dueServed.get(dest.courseId) : undefined
+        if (!dueFor || dest.isExternal) continue
+        this.log('info', `[Daily Sweep] ${dest.label}: ${dueFor.listed.length} item(s) from the course data — page not read`)
+        this.courseMap.upsert({
+          name: dest.courseName || dest.label,
+          portalDomain: this.getHostname(startUrl),
+          location: this.courseMap.findById(dest.courseId!)?.location ?? 'course-page',
+          needsSignIn: false,
+          lastCheckedAt: Date.now(),
+          lastFoundCount: dueFor.listed.length
+        })
+        destinations.splice(i, 1)
+      }
 
       const totalSteps = destinations.length + 1
       this.mission = { ...combined, status: destinations.length > 0 ? 'scanning' : 'awaiting-approval' }
@@ -4739,21 +4767,6 @@ export class AutoFillController {
           undefined,
           { step: 'finding-work', item: dest.label, itemIndex: i + 2, itemTotal: totalSteps, ...(dest.courseName ? { course: dest.courseName } : {}) }
         )
-
-        // A class its course data answers for: its course page is not read (an outside tool still is)
-        const dueFor = dest.courseId ? dueServed.get(dest.courseId) : undefined
-        if (dueFor && !dest.isExternal) {
-          this.log('info', `[Daily Sweep] ${dest.label}: ${dueFor.listed.length} item(s) from the course data — page not read`)
-          this.courseMap.upsert({
-            name: dest.courseName || dest.label,
-            portalDomain: this.getHostname(startUrl),
-            location: this.courseMap.findById(dest.courseId!)?.location ?? 'course-page',
-            needsSignIn: false,
-            lastCheckedAt: Date.now(),
-            lastFoundCount: dueFor.listed.length
-          })
-          continue
-        }
 
         let subPlan: PortalMissionPlan | null = null
         // A stop that ended on a failed load twice: an alert on the checklist, never "nothing due"
