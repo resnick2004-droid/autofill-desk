@@ -29,7 +29,7 @@ Useful renderer calls (`script` runs in the desk window):
 
 `POST /student/screenshot` captures the app. **Never call `/student/reset`** — it wipes real state.
 `POST /run-cengage` (an older scoped helper) runs **Review First** whatever mode it is sent, and when
-it is sent none: a harness run is an agent's run (`agentRunMode` in `portal/persist-gate.ts`). Only
+it is sent none: a harness run is an agent's run (`agentRunMode` in `portal/safety/persist-gate.ts`). Only
 the owner lifts that, by starting the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
 
 ### Browser transport (app's own browser vs. the student's browser)
@@ -143,7 +143,7 @@ curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: applicatio
   or a whole-course prompt drawing on < 2 units.
 - Fidelity: rules-mode replay matched live on 7/7 ECON 320 assignments (2026-12-10). With AI ranking
   the verdicts match but the exact pages can differ (the model's picks vary run to run).
-- `"judge":true` (with `"ai":true`) adds the grounding judge (portal/grounding-judge.ts): after the
+- `"judge":true` (with `"ai":true`) adds the grounding judge (portal/fallback/grounding-judge.ts): after the
   lookup a model checks "is this enough for this prompt, what's missing, what should the writer get?",
   may send the navigator for what's missing (≤ 2 rounds), and picks the writer's sources inside the
   rule guard rails. Judged replays reuse the AI capture's pages first; the summary also counts

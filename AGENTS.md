@@ -155,7 +155,7 @@ synthetic regression case so no other platform with that pattern can hit it agai
   never in place of a pick; the ones whose own or unit's title shares the words of the assignment's
   instructions go first ("the ethics-focused readings": a word counts by how few of the course's
   titles carry it), then the shortest. The count is read from the modules' own titles
-  (`portal/course-select.ts` `courseSoFarFor`)
+  (`portal/course/course-select.ts` `courseSoFarFor`)
 - Package room (rules documents are bounded, readings are not: instructions, rubric, boards and the
   syllabus go in before readings, and readings of one rank share what is left)
 - Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only)
@@ -179,7 +179,7 @@ synthetic regression case so no other platform with that pattern can hit it agai
   app finds the student's own part itself — the name the portal shows beside its sign-out control, the
   list that names them, the sources carrying that list's label, the lines written to them by name —
   puts it first, marks it, does not open other students' boards once the split is certain, and sets
-  other students' parts last (`portal/student-share.ts`)
+  other students' parts last (`portal/course/student-share.ts`)
 - Page chrome that names other tasks (a page's text can be mostly the course menu: "Reflection Paper",
   "Slides", a "Video Assignment" tool): the item's own title and the course's instructions for it
   decide what kind of task it is and what it names; the page's wider text decides only when they
@@ -199,7 +199,7 @@ synthetic regression case so no other platform with that pattern can hit it agai
 - Controls that send answers whatever they are called (the submit control of a POST form that
   holds answer fields: a wizard's "Next", "Continue", an arrow): they save, so only a submit mode
   clicks them; and a mode that checks single questions clicks a submit control only when the
-  page's structure shows it belongs to one question block (`portal/persist-gate.ts`,
+  page's structure shows it belongs to one question block (`portal/safety/persist-gate.ts`,
   `policy/execution-policy.ts` `persistScope`)
 - Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
 
@@ -230,7 +230,7 @@ improvements.
   *Restated by the owner 2026-12-12 as the one standing permission boundary for automated work:*
   nothing from the real portal is ever actually submitted, and no real payment is ever made. Both
   are enforced in code as well as by rule: a run an agent starts is Review First whatever it asks
-  for, and a test build does not submit (`agentRunMode`, `portal/persist-gate.ts`). The switch that
+  for, and a test build does not submit (`agentRunMode`, `portal/safety/persist-gate.ts`). The switch that
   lifts this, `AUTOFILL_DEV_ALLOW_SUBMIT=1`, is the owner's alone — an agent never sets it. A
   control that pays is never clicked and a payment field never filled, in any mode.
   Stop and tell the owner only when: an action would cross a hard limit; the owner has to act (sign

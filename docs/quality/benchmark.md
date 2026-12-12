@@ -190,7 +190,7 @@ beside their name on a shared board. Before, the package held every group's boar
 which was the student's; in module 10 another student's 128,000-character reading filled the package
 and pushed the syllabus out.
 
-Change: `portal/student-share.ts` (general rules, no site named) plus one sheet field, `studentOwn`
+Change: `portal/course/student-share.ts` (general rules, no site named) plus one sheet field, `studentOwn`
 (the package must mark that source as the student's; a miss is `share-unmarked`). The sheets changed
 with the code, so this is not a pure before/after: three sources gained the `studentOwn` check, and
 the module 7 case was corrected to a video reflection (it had been saved as a written reply by

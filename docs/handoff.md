@@ -122,7 +122,7 @@ First run in the app passed every scorecard stage). Three ECON 320 cases were co
 cases (`econ320-cf-*`; the set is 23 cases). **State on 2026-12-11, end of day: context pass 3/23,
 recall 78%, noise 2%, delivery 22/23** (benchmark.md "The student's own part of a split" and
 "Outside pages"). Done since: the student's own group, board and question are worked out by the app
-(`portal/student-share.ts`; owner rule "course facts are found, not asked"); the outside pages the
+(`portal/course/student-share.ts`; owner rule "course facts are found, not asked"); the outside pages the
 cases link are saved (`not-captured` 8 → 3; the 3 left are not outside reading). Open, in order:
 local text recognition for scanned readings (a builder branch is in progress: review it, merge it,
 run the whole set — it is the one source still missing in every ECON/WGSS 361 reflection case); a
@@ -200,9 +200,11 @@ of the click-navigation set** (the material they draw on is never opened by that
 course-first case passes. **What needs the owner next:** sign in once in the app's own
 browser (Settings → Your School, then "Use AutoFill Desk's browser") so the whole set can be
 captured through it and one Review First run made; a signed-in Canvas user and the file-read
-decision for A5. **Next unblocked work:** A7's `portal/` split (file moves only), then ARIA widgets as fields and
-structure in place of the label word lists in the gate (measure on the saved pages first: today a
-control whose effect cannot be told is clicked in Review First).
+decision for A5. **A7 done (`5e80bd9`, `27445e0`):** `portal/` is split into `course/`, `documents/`,
+`fallback/`, `writing/`, `deliver/`, `safety/`, `mission/`; `apps/api` is parked. **Next unblocked
+work:** in the click gate, a structural class for toggles (saving) and disclosures (reveal) —
+measured first on 78 saved pages: structure cannot replace the label lists there, only add
+(decisions.md) — then ARIA widgets (`role="radio"`, `role="option"`) as fields.
 **Update 2026-12-12 (earlier): context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier
@@ -379,7 +381,7 @@ Per milestone:
    rule: **these are not questions for the owner** (AGENTS.md "Course facts are found, not asked").
    Every module takes video responses only (the "written reply" case was a capture mistake, now
    `econ361-mod7-video-reflection`); the module 4 titles are the instructor's slip. The group, board
-   and question are now worked out by the app (`portal/student-share.ts`) and checked by the eval
+   and question are now worked out by the app (`portal/course/student-share.ts`) and checked by the eval
    (`studentOwn`). The readings without text stay a harness gap (scanned files, unsaved outside pages).
 8. ~~Outside audit, 2026-12-11 — three decisions.~~ **Decided the same day** (decisions.md "Outside
    audit"; roadmap "Approved order"): transport = app-owned browser profile first, extension only if

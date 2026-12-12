@@ -4,6 +4,22 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — `portal/` split into seven folders; `apps/api` parked (design record, A7)
+
+No owner decision; the last step of the approved order. `portal/` held 44 modules and a
+`connectors/` folder flat. They now sit in `portal/course/` (the course as data: the contract,
+connectors, selection, the snapshot store, the reads through the session), `portal/documents/`
+(files and pages into text), `portal/fallback/` (the click-navigation lookup), `portal/writing/`,
+`portal/deliver/`, `portal/safety/` (the click gate, self-tracking and non-answer controls) and
+`portal/mission/` (sweep scripts, de-duplication); `portal/types.ts` stays. The commit (`5e80bd9`,
+a builder's, reviewed) is 45 renames plus import lines and path comments — a search of the diff for
+any other changed line found only three trailing comments. Gate, synthetic 13/13, whole set
+22/24 and 24/24 plain and messy, real-page replays and the transport self-test are unchanged.
+Paths in AGENTS.md and the docs were rewritten to match. `apps/api` is parked with a README
+(`27445e0`): only the old screen-capture path can call it, and it only stays in the typecheck.
+Noted, not changed: `deliverable-engine.ts` is 3,858 lines and `reactive-grounding.ts` 2,593;
+splitting files was not part of A7.
+
 ## 2026-12-12 — Can structure replace the gate's label lists? Measured: no, it can only add (design record, A6)
 
 No owner decision. The roadmap's A6 row says "the label word lists in `persist-gate.ts` … replaced
@@ -461,7 +477,7 @@ and you should be able to find and understand properly."*
 - **What the questions really were.** Three were one missing capability: the instructor splits the
   class ("GROUP 3: …", "<reading> – ASSIGNED TO: …") and writes each student's question beside their
   name on a shared board; the package held every group's board and never said which was the
-  student's. Built as a universal pattern, `portal/student-share.ts`: the signed-in name from the
+  student's. Built as a universal pattern, `portal/course/student-share.ts`: the signed-in name from the
   page's account menu (the container around its sign-out control, hidden parts included), the list
   that names the student, the sources whose titles carry that list's label, the lines written to the
   student by name. The student's part goes first and is marked; other students' parts go last and are
@@ -696,7 +712,7 @@ and you should be able to find and understand properly."*
   resource"; approved: "build the relevance step").** Rule scoring picked material by word overlap
   and, for whole-course prompts, spread blindly across the term. Now one cheap ranking call decides
   which unread pages / table-of-contents sections to open, and one decides which saved sources go to
-  the writer (`portal/relevance-ranker.ts`). The model sees the prompt, the syllabus's week-by-week
+  the writer (`portal/fallback/relevance-ranker.ts`). The model sees the prompt, the syllabus's week-by-week
   outline and objectives, and only candidates the rules already allowed (no admin/to-do pages, no
   controls that save, nothing already read). No key, a timeout (20 s), a rate limit or an unusable
   answer keeps the rule order — the step is optional and never holds up or cancels a task. A fixture
@@ -753,7 +769,7 @@ and you should be able to find and understand properly."*
   verdict question ("overall assessment", "whether … or …") are never passed by word overlap; the judge
   must see every part and an explicit verdict. When the check finds ≤5 gaps, the app runs ONE targeted
   revision (via the Refine path) and keeps it only if more requirements are covered, else restores the
-  first draft byte-for-byte (`portal/coverage-repair.ts`). Writer rules (bucket B): keep a theory's
+  first draft byte-for-byte (`portal/deliver/coverage-repair.ts`). Writer rules (bucket B): keep a theory's
   defining features consistent and reason out each effect's direction; never credit a claim to a
   source that isn't in the course material or the references; plain section-word headings, no
   corporate buzzwords.
@@ -763,7 +779,7 @@ and you should be able to find and understand properly."*
   readings), one Gemini call with Google's search tool finds 3–5 sources. A source is kept only if
   the search actually retrieved its site (Google's redirect followed to the real URL and page
   title); the kept sources go to the writer with a "Cite as" line, so the reference check accepts
-  them and still drops invented ones (`portal/outside-research.ts`). A refused search never puts the
+  them and still drops invented ones (`portal/writing/outside-research.ts`). A refused search never puts the
   key in a cooldown for ordinary calls. **Free-key finding:** the search tool is paid-only for
   Gemini 3.x on the free tier, and 2.5 Flash-Lite (the one free-tier search model) is closed to new
   users, so on the app's free key it is refused: the app writes from course material, tells the
@@ -853,7 +869,7 @@ and you should be able to find and understand properly."*
   4 FAIL to 5 PASS · 1 WARN · 1 FAIL. Next: the model-judged "do we have what the prompt needs?"
   loop, compared against this baseline on the same capture.
 - **Model-judged grounding loop (owner: "build the model-judged loop and compare it"), 2026-12-11.**
-  Instead of one more rule per assignment type, a small model (`portal/grounding-judge.ts`, scan
+  Instead of one more rule per assignment type, a small model (`portal/fallback/grounding-judge.ts`, scan
   tier, ≤ 3 calls) reads the prompt and a preview of every saved source and answers: enough? what's
   missing (as link titles)? what goes to the writer? "Not enough" sends the AI navigator for exactly
   what it named (≤ 2 rounds, read-only). Rules stay as guard rails on its answer: own page never
