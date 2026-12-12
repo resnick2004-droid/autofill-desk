@@ -304,6 +304,19 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }
 
+      // The shape (never the values) of a read-only GET on the portal's own site
+      if (req.method === 'POST' && urlPath === '/bench/portal-get-shape') {
+        const payload = await readJsonBody<{ path?: string }>(req)
+        if (!payload.path || !payload.path.startsWith('/')) return sendJson(400, { ok: false, error: 'path is required' })
+        return sendJson(200, await autofill.portalGetShape(payload.path))
+      }
+
+      // What each mapped course's own data says is due (read-only, no page opened, no model call)
+      if (req.method === 'GET' && urlPath === '/bench/due-list') {
+        const res = await autofill.listCoursesDue()
+        return sendJson(res.ok ? 200 : 400, res)
+      }
+
       // Offline eval run (docs/quality/process.md §0): only in an app started with AUTOFILL_EVAL=1
       if (req.method === 'POST' && urlPath === '/eval/run') {
         const access = autofill.evalAccess()

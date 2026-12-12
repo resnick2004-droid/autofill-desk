@@ -137,6 +137,22 @@ curl -s -X POST http://127.0.0.1:17923/bench/course-first -H 'Content-Type: appl
   (private, never committed). A first whole-course task on a scan-heavy course can take many
   minutes: text recognition runs once per document.
 
+### What the course data says is due, and the shape of a portal answer (read-only)
+
+```bash
+curl -s http://127.0.0.1:17923/bench/due-list            # per mapped class: activities, dated, upcoming
+curl -s -X POST http://127.0.0.1:17923/bench/portal-get-shape -H 'Content-Type: application/json' \
+  -d '{"path":"/…"}'                                     # status, type, size, field names and list lengths
+```
+
+- `due-list` reads each mapped class's tree through its connector (no page opened, no model call)
+  and saves the activities with their due dates to
+  `<app data>/benchmark/course-first-live/due-list.json`: the reference a sweep's checklist is
+  compared with.
+- `portal-get-shape` makes one GET on the portal's own site through the signed-in tab and returns
+  only the shape of the answer, never its values: for working out what a portal's data interface
+  offers before a connector reads it.
+
 ### Course grounding benchmark (whole course, offline)
 
 Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:

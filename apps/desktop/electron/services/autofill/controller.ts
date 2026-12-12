@@ -28,7 +28,7 @@ import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources }
 import { isMockSolverEnabled } from './mock-solver'
 import { gatherReactiveCourseContext, type ReactiveGroundingResult } from './portal/fallback/reactive-grounding'
 import { CourseSnapshotStore } from './portal/course/course-snapshot-store'
-import { courseSourceFor, gatherCourseFirst } from './portal/course/course-context'
+import { courseSourceFor, gatherCourseFirst, portalFetchForTab } from './portal/course/course-context'
 import type { CourseFirstResult } from './portal/course/course-source'
 import { readPageFromScreen } from './portal/documents/screen-page-reader'
 import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/documents/scanned-document-reader'
@@ -1855,6 +1855,110 @@ export class AutoFillController {
         this.courseBenchRunning = false
       })
     return { ok: true, out }
+  }
+
+  /**
+   * Dev-only, read-only: what each mapped course's own data says is handed in, with its due date
+   * (the connector's course tree — no page opened, no model call). The reference a sweep's
+   * checklist is compared with. Titles are cut short; the file stays in the private data folder.
+   */
+  async listCoursesDue(): Promise<{ ok: boolean; error?: string; out?: string; courses?: Array<{ course: string; source: string; nodes: number; activities: number; dated: number; upcoming: number }> }> {
+    if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
+    this.courseBenchRunning = true
+    try {
+      const ctl = new AbortController()
+      const appStart = await this.appBrowserStart(ctl.signal, 'Bench')
+      if (appStart && 'error' in appStart) return { ok: false, error: appStart.error }
+      const tab = appStart ? appStart.tab : await detectActiveBrowserTab()
+      if (!tab) return { ok: false, error: 'no browser tab to read through' }
+      const now = Date.now()
+      const handedIn = new Set(['assignment', 'discussion', 'quiz', 'tool', 'checklist'])
+      const detail: Array<{ course: string; source: string; nodes: number; items: Array<{ kind: string; title: string; dueAt: string | null; hidden: boolean }> }> = []
+      for (const c of this.courseMap.list()) {
+        if (!c.enabled || !c.courseUrl) continue
+        const source = courseSourceFor(c.courseUrl)
+        if (!source) {
+          detail.push({ course: c.name, source: 'none', nodes: 0, items: [] })
+          continue
+        }
+        const tree = await source.listCourse(
+          { name: c.name, courseUrl: c.courseUrl },
+          {
+            fetch: portalFetchForTab(tab, (js) => liveGroundingBrowser.read(tab, js), c.courseUrl),
+            readDocument: async (bytes) => ({ text: '', quality: 'empty', kind: 'unknown', byteLength: bytes.length }),
+            signal: ctl.signal
+          }
+        )
+        detail.push({
+          course: c.name,
+          source: tree ? source.id : `${source.id}: not read`,
+          nodes: tree?.nodes.length ?? 0,
+          items: (tree?.nodes ?? [])
+            .filter((n) => handedIn.has(n.kind))
+            .map((n) => ({ kind: n.kind, title: n.title.slice(0, 60), dueAt: n.dueAt ?? null, hidden: Boolean(n.hidden) }))
+        })
+      }
+      const outDir = join(app.getPath('userData'), 'benchmark', 'course-first-live')
+      const out = join(outDir, 'due-list.json')
+      mkdirSync(outDir, { recursive: true, mode: 0o700 })
+      writeFileSync(out, JSON.stringify({ at: new Date(now).toISOString(), courses: detail }, null, 1), { mode: 0o600 })
+      return {
+        ok: true,
+        out,
+        courses: detail.map((d) => ({
+          course: d.course,
+          source: d.source,
+          nodes: d.nodes,
+          activities: d.items.length,
+          dated: d.items.filter((i) => i.dueAt).length,
+          upcoming: d.items.filter((i) => i.dueAt && !i.hidden && Date.parse(i.dueAt) >= now).length
+        }))
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message.slice(0, 200) : String(err) }
+    } finally {
+      this.courseBenchRunning = false
+    }
+  }
+
+  /**
+   * Dev-only, read-only: the SHAPE of what a GET on the portal's own site returns through the
+   * signed-in tab — status, type, size, and for JSON the field names and list lengths. Never the
+   * values. For working out what a portal's data interface offers before a connector reads it.
+   */
+  async portalGetShape(path: string): Promise<{ ok: boolean; error?: string; status?: number; mime?: string; bytes?: number; shape?: unknown }> {
+    try {
+      const ctl = new AbortController()
+      const appStart = await this.appBrowserStart(ctl.signal, 'Bench')
+      if (appStart && 'error' in appStart) return { ok: false, error: appStart.error }
+      const tab = appStart ? appStart.tab : await detectActiveBrowserTab()
+      if (!tab) return { ok: false, error: 'no browser tab to read through' }
+      const home = this.store.getSettings().portalHomeUrl || tab.url
+      const url = new URL(path, new URL(home).origin)
+      if (url.origin !== new URL(home).origin) return { ok: false, error: 'only the portal\'s own site' }
+      const res = await portalFetchForTab(tab, (js) => liveGroundingBrowser.read(tab, js), home).get(url.toString(), ctl.signal)
+      const shapeOf = (v: unknown, depth: number): unknown => {
+        if (Array.isArray(v)) return { list: v.length, of: v.length && depth < 3 ? shapeOf(v[0], depth + 1) : null }
+        if (v && typeof v === 'object') {
+          if (depth >= 3) return 'object'
+          const o: Record<string, unknown> = {}
+          for (const [k, x] of Object.entries(v as Record<string, unknown>)) o[k] = x === null ? 'null' : typeof x === 'object' ? shapeOf(x, depth + 1) : typeof x
+          return o
+        }
+        return v === null ? 'null' : typeof v
+      }
+      let shape: unknown = null
+      if (res.bytes && /json/i.test(res.mime)) {
+        try {
+          shape = shapeOf(JSON.parse(res.bytes.toString('utf8').replace(/^while\(1\);/, '')), 0)
+        } catch {
+          shape = 'unparsed'
+        }
+      }
+      return { ok: res.ok, status: res.status, mime: res.mime, bytes: res.bytes?.length ?? 0, shape }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message.slice(0, 200) : String(err) }
+    }
   }
 
   private benchAi(
