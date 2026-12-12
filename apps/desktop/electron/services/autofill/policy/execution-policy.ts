@@ -121,7 +121,7 @@ const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
     finalSubmit: false
   },
   'fill-and-submit': {
-    label: 'Auto-Fill & Submit',
+    label: 'Fill and Submit',
     typeAnswers: true,
     typeIntoAutosavingPage: false, // as submit-steps: today's behaviour kept
 

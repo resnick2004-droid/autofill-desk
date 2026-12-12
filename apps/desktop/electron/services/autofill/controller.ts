@@ -59,6 +59,7 @@ import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
 import { classifyControl, gateControlClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
+import { applyDefaultCompletionMode, buildTaskResult, isDefaultCompletionMode, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -373,6 +374,8 @@ export class AutoFillController {
   private readonly flightRecorder = new FlightRecorder()
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
+  /** Checklist items the list has already given a mode (new ones take the saved default: task-outcome.ts) */
+  private readonly modeKnownItemIds = new Set<string>()
   private missionTabTarget: BrowserTabTarget | null = null
   /** Signed in to the school in the app's own browser (browser/app-browser-start.ts) */
   private schoolSignIn: SchoolSignInPayload = { state: 'not-set-up', checking: false }
@@ -762,6 +765,9 @@ export class AutoFillController {
         this.courseMap.list().map((c) => [c.id, this.courseContextStore.listForCourse(c.name).length])
       ),
       mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
+      defaultCompletionMode: settings.defaultCompletionMode,
+      // Read from the gate itself (never changes it): a test build runs a submit mode as Review First
+      submitOff: testBuildRunMode('fill-and-submit', { isPackaged: app.isPackaged, env: process.env }).downgraded,
       hideWindowWhileFilling: settings.hideWindowWhileFilling,
       listening: this.listening,
       status: this.status,
@@ -1140,8 +1146,9 @@ export class AutoFillController {
     signal: AbortSignal
     /** Prepare Only: the editor was left closed on purpose (policy `clickEditorReveal` off). */
     preparedOnly?: boolean
-  }): Promise<void> {
+  }): Promise<{ sources: Array<{ title: string; sourceKind: string }>; draft: string }> {
     const { item, task, snapshot, signal } = p
+    const drafted: { sources: Array<{ title: string; sourceKind: string }>; draft: string } = { sources: [], draft: '' }
     const noun = writingNoun(task)
     this.log(
       p.preparedOnly ? 'info' : 'warn',
@@ -1178,6 +1185,7 @@ export class AutoFillController {
       grounding = g.block
       courseInstr = g
       groundedTitles = g.sources.map((src) => src.title)
+      drafted.sources = g.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
       this.flightRecorder.record('grounding', {
         title: item.title,
         sources: g.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
@@ -1218,10 +1226,11 @@ export class AutoFillController {
       subject = answers.find((a) => a.id === DRAFT_SUBJECT_ID && a.action === 'fill')?.value ?? ''
       body = answers.find((a) => a.id === DRAFT_BODY_ID && a.action === 'fill')?.value ?? ''
     } catch (err) {
-      if (signal.aborted) return
+      if (signal.aborted) return drafted
       this.log('warn', `[Autopilot] Drafting the ${noun} failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)}`)
     }
-    if (signal.aborted) return
+    if (signal.aborted) return drafted
+    drafted.draft = body
     if (body.trim()) {
       // eval seam (docs/quality/process.md §0): baseDir is undefined outside eval (~/Documents default)
       item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject, body, task, baseDir: this.evalOverrides?.outDir })
@@ -1232,6 +1241,7 @@ export class AutoFillController {
     this.flightRecorder.record('writing_draft_only', { why: p.why, drafted: Boolean(body.trim()), chars: body.length })
     item.note += await this.checkOpenWritingOutput(item, task, plan, subject, body, signal)
     this.broadcastMission()
+    return drafted
   }
 
   /** Writing task's requirement list, length target and course sources to reference (portal/writing/writing-coverage.ts). */
@@ -1525,6 +1535,7 @@ export class AutoFillController {
       stealthBookmarkLabel?: string
       stealthBookmarkIcon?: string | null
       hideWindowWhileFilling?: boolean
+      defaultCompletionMode?: AutoFillOptionsPatch['defaultCompletionMode']
     } = {}
 
     if (typeof patch.profileName === 'string' && patch.profileName.trim()) {
@@ -1580,6 +1591,9 @@ export class AutoFillController {
     }
     if (typeof patch.hideWindowWhileFilling === 'boolean') {
       next.hideWindowWhileFilling = patch.hideWindowWhileFilling
+    }
+    if (isDefaultCompletionMode(patch.defaultCompletionMode)) {
+      next.defaultCompletionMode = patch.defaultCompletionMode
     }
 
     const updated = this.store.update(next)
@@ -2602,6 +2616,7 @@ export class AutoFillController {
     if (!loaded) return
     this.mission = loaded.mission
     this.nextMissionId = loaded.nextMissionId
+    for (const i of loaded.mission.items) this.modeKnownItemIds.add(i.id)
   }
 
   private persistMission(): void {
@@ -2609,6 +2624,10 @@ export class AutoFillController {
   }
 
   private broadcastMission(): void {
+    // Work found after the student chose how far the app goes starts in that mode (Settings)
+    if (this.mission) {
+      applyDefaultCompletionMode(this.mission.items, this.modeKnownItemIds, () => this.store.getSettings().defaultCompletionMode)
+    }
     this.persistMission()
     const payload = this.mission
       ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) }
@@ -2862,6 +2881,8 @@ export class AutoFillController {
       currentItemId: null,
       items: mission.items.map((i) => ({ ...i }))
     }
+    // An undo puts back items as they were, modes included
+    for (const i of this.mission.items) this.modeKnownItemIds.add(i.id)
     this.broadcastMission()
     return this.mission
   }
@@ -5726,6 +5747,7 @@ export class AutoFillController {
         // Every run starts fresh: a file from an earlier run (e.g. a saved draft) must not make this
         // run end as "deliverable ready" and skip its own checks (live 2026-12-10).
         item.deliverable = undefined
+        item.result = undefined
         this.mission.currentItemId = item.id
         this.courseFirstItem = item.url
           ? { title: item.title, url: item.url, ...(item.studentQuestion ? { studentQuestion: item.studentQuestion } : {}) }
@@ -5764,6 +5786,8 @@ export class AutoFillController {
         let taskTotal = 0
         let taskSkipped = 0
         let taskFailed = 0
+        // What this task did, for its result block on Today (task-outcome.ts buildTaskResult)
+        const outcome: Pick<TaskOutcomeFacts, 'prepared' | 'submitted' | 'sources' | 'draft'> = { prepared: 0, submitted: false, sources: [], draft: '' }
 
         try {
           // 1) Resolve destination URL — if this task belongs to an external courseware platform
@@ -5887,6 +5911,35 @@ export class AutoFillController {
           // Subject already in the editor when the task started (kept, not rewritten)
           let writingExistingSubject = ''
           let writingRevealTried = false
+          // The editor was opened by the app (a click that persists nothing: Reply, Compose, New thread)
+          let editorRevealed = false
+          /** Opens a writing task's editor from `from`; returns the outcome and the tab it ended on. */
+          const openWritingEditor = async (
+            from: BrowserTabTarget
+          ): Promise<{ rev: Awaited<ReturnType<typeof revealWritingEditor>>; tab: BrowserTabTarget }> => {
+            let revealTab: BrowserTabTarget = from
+            const rev = await revealWritingEditor({
+              captureActionMap: () => captureBrowserUniversalActionMap(revealTab),
+              click: async (id) => {
+                const c = await clickAndFollowNewTab(revealTab, id, taskSignal)
+                if (c.ok) revealTab = c.target
+                if (c.ok && c.openedNewTab) openedDedicatedTab = true
+                return c
+              },
+              recapture: () => recaptureBrowserDomSnapshot(revealTab),
+              ensureVisible: async () => {
+                const vis = await bringBrowserTabToFront(revealTab)
+                this.log('info', `[Autopilot] Writing task: showing the page before opening its editor (${vis}).`)
+                this.flightRecorder.record('tab_brought_forward', { reason: 'writing-editor', visibility: vis })
+                return vis
+              },
+              wait: (ms) => delay(ms, taskSignal),
+              signal: taskSignal
+            })
+            this.log(rev.outcome === 'revealed' ? 'info' : 'warn', `[Autopilot] Writing task: ${rev.reason}.`)
+            this.flightRecorder.record('writing_reveal', { outcome: rev.outcome, control: rev.control?.label.slice(0, 60) ?? null })
+            return { rev, tab: revealTab }
+          }
           let writingNoEditorWhy = 'no compose or reply button on the page'
           // Instructions found in the course for a page that says almost nothing (course-first)
           let courseHintTried = false
@@ -5994,29 +6047,11 @@ export class AutoFillController {
             if (writingHere.isWriting && !writingRevealTried) {
               writingRevealTried = true
               writingPromptText = initialSnap?.documentText || ''
-              let revealTab: BrowserTabTarget = activeTab
-              const rev = await revealWritingEditor({
-                captureActionMap: () => captureBrowserUniversalActionMap(revealTab),
-                click: async (id) => {
-                  const c = await clickAndFollowNewTab(revealTab, id, taskSignal)
-                  if (c.ok) revealTab = c.target
-                  if (c.ok && c.openedNewTab) openedDedicatedTab = true
-                  return c
-                },
-                recapture: () => recaptureBrowserDomSnapshot(revealTab),
-                ensureVisible: async () => {
-                  const vis = await bringBrowserTabToFront(revealTab)
-                  this.log('info', `[Autopilot] Writing task: showing the page before opening its editor (${vis}).`)
-                  this.flightRecorder.record('tab_brought_forward', { reason: 'writing-editor', visibility: vis })
-                  return vis
-                },
-                wait: (ms) => delay(ms, taskSignal),
-                signal: taskSignal
-              })
-              activeTab = revealTab
-              this.log(rev.outcome === 'revealed' ? 'info' : 'warn', `[Autopilot] Writing task: ${rev.reason}.`)
-              this.flightRecorder.record('writing_reveal', { outcome: rev.outcome, control: rev.control?.label.slice(0, 60) ?? null })
+              const opened = await openWritingEditor(activeTab)
+              const rev = opened.rev
+              activeTab = opened.tab
               if (rev.outcome === 'revealed') {
+                editorRevealed = true
                 writingTask = writingHere
                 continue
               }
@@ -6393,7 +6428,7 @@ export class AutoFillController {
 
               // Open writing with no editor reachable: still draft it, save it, and say where it goes.
               if (writingTask.isWriting && snapshot.fields.length === 0 && !todoChecklist) {
-                await this.draftOpenWritingWithoutEditor({
+                const drafted = await this.draftOpenWritingWithoutEditor({
                   item,
                   task: writingTask,
                   snapshot,
@@ -6404,6 +6439,8 @@ export class AutoFillController {
                   signal: taskSignal,
                   preparedOnly: !policy.clickEditorReveal
                 })
+                outcome.sources = drafted.sources
+                outcome.draft = drafted.draft
                 break
               }
             }
@@ -6686,6 +6723,7 @@ export class AutoFillController {
                   })
                   this.evalOverrides?.onGrounding?.(formGrounding.sources) // eval seam (docs/quality/process.md §0)
                   reactiveFormContext = formGrounding.block
+                  outcome.sources = formGrounding.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
                   // Scorecard "ground" line for form / writing tasks (deliverables carry groundedSources).
                   this.flightRecorder.record('grounding', {
                     title: item.title,
@@ -6693,7 +6731,15 @@ export class AutoFillController {
                   })
                   if (formGrounding.tabReloaded && !taskSignal.aborted) {
                     // Re-tag DOM fields after single-tab restore so data-af-id handles stay valid
-                    await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
+                    const restored = await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
+                    // The restore reloads the page, which closes an editor the app had opened: open it
+                    // again so the answer goes where it was found (same structure, same field handles)
+                    if (editorRevealed && restored && restored.fields.length < snapshot.fields.length) {
+                      this.log('info', '[Autopilot] Writing task: the page was reloaded after reading the course — opening its editor again.')
+                      const reopened = await openWritingEditor(activeTab)
+                      activeTab = reopened.tab
+                      if (reopened.rev.outcome === 'revealed') await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
+                    }
                   }
                   writingPlan = await this.prepareOpenWritingPlan(item, writingTask, this.withCourseInstructions(writingPromptText || snapshot.documentText, formGrounding), formGrounding.block, formGrounding.sources.map((s) => s.title), taskSignal)
                 }
@@ -7126,6 +7172,12 @@ export class AutoFillController {
             continue
           }
 
+          outcome.prepared = preparedAnswers.length
+          outcome.submitted = outcome.submitted || submittedFinal || submittedStepsCount > 0
+          if (!outcome.draft && writingTask.isWriting) {
+            outcome.draft = splitWrittenPost(writingWritten.length > 0 ? writingWritten : preparedAnswers).body
+          }
+
           // Prepare Only with nothing worked out falls through to the honest status below
           if (
             answerHold &&
@@ -7183,6 +7235,7 @@ export class AutoFillController {
               // Only look for a final whole-assignment submit button if this isn't purely per-question graded
               // OR if a real final submit button exists outside navigation bars
               const fin = await runBrowserStepNavigation(activeTab, 'final-submit')
+              if (fin.kind === 'clicked') outcome.submitted = true
               item.status = 'completed'
               item.note =
                 fin.kind === 'clicked'
@@ -7202,7 +7255,7 @@ export class AutoFillController {
               completedTasks += 1
             } else if (pausedAtAnswerWall) {
               item.status = 'ready-review'
-              item.note = `Filled ${taskFilled} visible answer(s) — paused at answer wall (each part requires submitting to unlock the next). Review in tab, or switch to Step-by-Step / Auto-Fill & Submit to unlock all parts.`
+              item.note = `Filled ${taskFilled} visible answer(s) — paused at answer wall (each part requires submitting to unlock the next). Review in tab, or switch to Step-by-Step / Fill and Submit to unlock all parts.`
               completedTasks += 1
             } else if (policy.submitSteps && submittedStepsCount > 0) {
               item.status = 'ready-review'
@@ -7279,6 +7332,15 @@ export class AutoFillController {
           // A task held below the student's choice by the test-build floor says so in its note
           if (runMode.downgraded && !(item.note || '').startsWith(TEST_BUILD_DOWNGRADE_NOTE)) {
             item.note = item.note ? `${TEST_BUILD_DOWNGRADE_NOTE} ${item.note}` : TEST_BUILD_DOWNGRADE_NOTE
+            this.broadcastMission()
+          }
+          // The task's result block (polish plan C6): only a task that ran to an end has one
+          if (taskRanToAnEnd(item.status)) {
+            item.result = buildTaskResult(
+              item,
+              { ...outcome, ranAs: policy.mode, heldBack: runMode.downgraded, filled: taskFilled, total: taskTotal },
+              Date.now()
+            )
             this.broadcastMission()
           }
           // End-of-task scorecard (docs/quality/process.md §2): log, flight event, .scorecard.json

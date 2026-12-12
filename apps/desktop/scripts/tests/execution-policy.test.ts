@@ -65,7 +65,7 @@ const TABLE: Row[] = [
   // Derived, today's values: the tab stays open unless the assignment is submitted; page-loop budget
   ['keepTabOpen', true, true, true, false],
   ['maxSteps', 3, 3, 70, 70],
-  ['label', 'Prepare Only', 'Review First', 'Step-by-Step', 'Auto-Fill & Submit']
+  ['label', 'Prepare Only', 'Review First', 'Step-by-Step', 'Fill and Submit']
 ]
 
 function tableCases(): void {
@@ -94,7 +94,7 @@ function tableCases(): void {
   // The UI's mode list: the four modes, the contract's labels, a one-line description each
   assert.deepEqual(PORTAL_COMPLETION_MODES.map((m) => m.value).sort(), [...MODES].sort())
   const labels = Object.fromEntries(PORTAL_COMPLETION_MODES.map((m) => [m.value, m.label]))
-  assert.deepEqual(labels, { 'fill-and-submit': 'Auto-Fill & Submit', 'fill-and-review': 'Review First', 'prepare-only': 'Prepare Only', 'submit-steps': 'Step-by-Step' })
+  assert.deepEqual(labels, { 'fill-and-submit': 'Fill and Submit', 'fill-and-review': 'Review First', 'prepare-only': 'Prepare Only', 'submit-steps': 'Step-by-Step' })
   for (const m of PORTAL_COMPLETION_MODES) {
     assert.equal(executionPolicy(m.value).label, m.label, `${m.value}: one label in the UI and the policy`)
     assert.ok(m.description.length > 20 && !/\n/.test(m.description), `${m.value}: one-line description`)

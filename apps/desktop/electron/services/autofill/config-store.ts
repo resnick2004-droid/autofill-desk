@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, safeStorage } from 'electron'
 import {
+  DEFAULT_COMPLETION_MODE_CHOICES,
   AUTOFILL_DEFAULT_ANSWER_STYLE,
   AUTOFILL_DEFAULT_HOTKEY,
   AUTOFILL_DEFAULT_MODEL,
@@ -15,11 +16,14 @@ import {
   type AutoFillSpeed,
   type AutoFillTheme,
   type BrowserTransport,
+  type DefaultCompletionMode,
   type KeybindActionId,
   type KeybindMap,
   type PortalSource,
   type PortalSourceKind
 } from '@copilot/shared'
+
+const VALID_DEFAULT_MODES: ReadonlySet<string> = new Set<string>(DEFAULT_COMPLETION_MODE_CHOICES)
 
 const VALID_SOURCE_KINDS: ReadonlySet<string> = new Set<PortalSourceKind>([
   'portal',
@@ -108,6 +112,8 @@ interface AutoFillConfigFile {
   listenerEnabled: boolean
   /** Browser driven when no tab is named (browser/transport.ts). Default the student's own browser. */
   browserTransport: BrowserTransport
+  /** The mode new work on the list starts in (Settings → How far the app goes). Default Review First. */
+  defaultCompletionMode: DefaultCompletionMode
 }
 
 export interface AutoFillSettings {
@@ -132,6 +138,7 @@ export interface AutoFillSettings {
   hideWindowWhileFilling: boolean
   listenerEnabled: boolean
   browserTransport: BrowserTransport
+  defaultCompletionMode: DefaultCompletionMode
 }
 
 const DEFAULTS: AutoFillConfigFile = {
@@ -156,7 +163,8 @@ const DEFAULTS: AutoFillConfigFile = {
   portalHomeUrl: '',
   hideWindowWhileFilling: true,
   listenerEnabled: false,
-  browserTransport: 'student-browser'
+  browserTransport: 'student-browser',
+  defaultCompletionMode: 'fill-and-review'
 }
 
 export class AutoFillConfigStore {
@@ -288,7 +296,11 @@ export class AutoFillConfigStore {
       browserTransport:
         typeof parsed.browserTransport === 'string' && VALID_BROWSER_TRANSPORTS.has(parsed.browserTransport)
           ? (parsed.browserTransport as BrowserTransport)
-          : DEFAULTS.browserTransport
+          : DEFAULTS.browserTransport,
+      defaultCompletionMode:
+        typeof parsed.defaultCompletionMode === 'string' && VALID_DEFAULT_MODES.has(parsed.defaultCompletionMode)
+          ? (parsed.defaultCompletionMode as DefaultCompletionMode)
+          : DEFAULTS.defaultCompletionMode
     }
     return this.data
   }
@@ -328,7 +340,8 @@ export class AutoFillConfigStore {
       portalHomeUrl,
       hideWindowWhileFilling,
       listenerEnabled,
-      browserTransport
+      browserTransport,
+      defaultCompletionMode
     } = this.load()
     return {
       profile,
@@ -351,7 +364,8 @@ export class AutoFillConfigStore {
       portalHomeUrl,
       hideWindowWhileFilling,
       listenerEnabled,
-      browserTransport
+      browserTransport,
+      defaultCompletionMode
     }
   }
 
@@ -375,6 +389,9 @@ export class AutoFillConfigStore {
     }
     if ('browserTransport' in nextPatch && !VALID_BROWSER_TRANSPORTS.has(String(nextPatch.browserTransport))) {
       delete nextPatch.browserTransport
+    }
+    if ('defaultCompletionMode' in nextPatch && !VALID_DEFAULT_MODES.has(String(nextPatch.defaultCompletionMode))) {
+      delete nextPatch.defaultCompletionMode
     }
     if (nextPatch.keybinds) {
       nextPatch.keybinds = { ...current.keybinds, ...nextPatch.keybinds }

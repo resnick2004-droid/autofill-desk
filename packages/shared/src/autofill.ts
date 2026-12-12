@@ -272,8 +272,39 @@ export const PORTAL_COMPLETION_MODES: ReadonlyArray<{ value: PortalCompletionMod
   { value: 'fill-and-review', label: 'Review First', description: 'Fills in your answers on the page and leaves submitting to you' },
   { value: 'prepare-only', label: 'Prepare Only', description: 'Works out your answers and saves them in a file — nothing on the page is touched' },
   { value: 'submit-steps', label: 'Step-by-Step', description: 'Fills and checks each question as it goes, then stops before the final submit' },
-  { value: 'fill-and-submit', label: 'Auto-Fill & Submit', description: 'Fills in your answers and submits the assignment for you' }
+  { value: 'fill-and-submit', label: 'Fill and Submit', description: 'Fills in your answers and submits the assignment for you' }
 ]
+
+/**
+ * The modes the student can set for new work (Settings → How far the app goes). Step-by-Step is a
+ * per-task choice only, so it is never a default.
+ */
+export type DefaultCompletionMode = 'prepare-only' | 'fill-and-review' | 'fill-and-submit'
+export const DEFAULT_COMPLETION_MODE_CHOICES: readonly DefaultCompletionMode[] = ['prepare-only', 'fill-and-review', 'fill-and-submit']
+
+/**
+ * What a finished task did, recorded by the run where it already knows each fact (controller
+ * `runMission`), for the task's result block on Today. Never parsed back out of the note text.
+ */
+export interface PortalTaskResult {
+  /** The mode the task really ran in (a submit mode runs as Review First in a test build) */
+  ranAs: PortalCompletionMode
+  /** The test-build floor held the task below the student's choice (`completionMode`) */
+  heldBack?: boolean
+  /** Answers typed into the page */
+  filled: number
+  /** Questions the page asked (0 when the task had no form) */
+  total: number
+  /** Answers worked out into a file instead of typed (Prepare Only, a page that saves as you type) */
+  prepared: number
+  /** The run sent something on the page (a final submit, or questions checked one by one) */
+  submitted: boolean
+  /** Course material the writing was given, in the order it was given */
+  sources: Array<{ title: string; sourceKind: string }>
+  /** The first lines of the text the app wrote (a post, a reply), when it wrote prose */
+  draftStart?: string
+  finishedAt: number
+}
 export type PortalPacingMode = 'human' | 'balanced' | 'express'
 
 /**
@@ -473,6 +504,8 @@ export interface PortalMissionItem {
   note?: string
   suggestedAction?: PortalSuggestedAction
   deliverable?: PortalDeliverableSummary
+  /** What the last run of this task did (absent until it has run to an end) */
+  result?: PortalTaskResult
 }
 
 export interface PortalMissionPlan {
@@ -689,6 +722,14 @@ export interface AutoFillState {
   /** Cached reactive course-material snippet counts keyed by course id */
   courseContextCounts?: Record<string, number>
   mission: PortalMissionPlan | null
+  /** The mode new work on the list starts in (Settings → How far the app goes) */
+  defaultCompletionMode: DefaultCompletionMode
+  /**
+   * True in a test build: a submit mode runs as Review First (portal/safety/persist-gate.ts
+   * `testBuildRunMode`). Read from the gate so the interface can say nothing will be sent; it
+   * changes nothing.
+   */
+  submitOff: boolean
   hideWindowWhileFilling: boolean
   listening: boolean
   status: AutoFillStatus
@@ -717,6 +758,8 @@ export interface AutoFillOptionsPatch {
   browserTransport?: BrowserTransport
   /** The school portal's address: https only (an empty string clears it) */
   portalHomeUrl?: string
+  /** The mode new work starts in (Step-by-Step is not one: it is a per-task choice) */
+  defaultCompletionMode?: DefaultCompletionMode
 }
 
 export interface AutoFillResult {
