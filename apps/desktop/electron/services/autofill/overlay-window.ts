@@ -4,6 +4,7 @@ import { isEvalMode } from './eval/eval-mode'
 import {
   AUTOFILL_OVERLAY_CHANNELS,
   type AutoFillAccent,
+  type AutoFillAttentionItem,
   type AutoFillOverlayPosition,
   type AutoFillOverlayState,
   type AutoFillTheme,
@@ -197,14 +198,16 @@ export class AssignmentOverlayManager {
       return
     }
 
-    // A page's pop-up waiting for the student stays on the bar whatever the progress line says
+    // A page's pop-up waiting for the student, and the checklist items that wait on them, stay on
+    // the bar whatever the progress line says
     const pagePopup = this.state.pagePopup ?? null
+    const attention = this.state.attention ?? []
     if (this.dismissed) {
-      this.state = { ...next, pagePopup, visible: false }
+      this.state = { ...next, pagePopup, attention, visible: false }
       return
     }
 
-    this.state = { ...next, pagePopup, visible: true }
+    this.state = { ...next, pagePopup, attention, visible: true }
     const win = this.ensure()
     this.reposition(win)
     this.raiseAboveAll(win)
@@ -248,6 +251,17 @@ export class AssignmentOverlayManager {
       this.restore()
       return
     }
+    if (this.win && !this.win.isDestroyed()) this.sendState()
+  }
+
+  /**
+   * The checklist items that wait on the student (problem states, plan C9), refreshed whenever the
+   * checklist changes. Unlike a pop-up it does not bring back a bar the student closed.
+   */
+  setAttention(items: AutoFillAttentionItem[]): void {
+    const before = JSON.stringify(this.state.attention ?? [])
+    if (before === JSON.stringify(items)) return
+    this.state = { ...this.state, attention: items }
     if (this.win && !this.win.isDestroyed()) this.sendState()
   }
 

@@ -28,6 +28,7 @@ import {
   type DueGroupKey
 } from '../today-model'
 import { Chip, Segmented } from '../components/UiPrimitives'
+import { TodayProblems } from '../components/ProblemNotice'
 
 export interface TodayTabProps {
   state: AutoFillState
@@ -1409,6 +1410,16 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           </span>
         </div>
       )}
+
+      <TodayProblems
+        state={state}
+        mission={mission}
+        setMission={setMission}
+        progress={progress}
+        running={running}
+        onCheckAgain={() => void checkForWork()}
+        onShowList={() => setView('list')}
+      />
 
       {noKey && !engineFirst && (
         <div className="notice notice--warn">

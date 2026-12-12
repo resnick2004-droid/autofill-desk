@@ -47,6 +47,7 @@ import { suite as ariaWidgetsSuite } from './aria-widgets.test'
 import { suite as ocrResponsivenessSuite } from './ocr-responsiveness.test'
 import { suite as progressWhereSuite } from './progress-where.test'
 import { suite as courseDueSuite } from './course-due.test'
+import { suite as firstRunSuite } from './first-run.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -102,5 +103,6 @@ export const SUITES: TestSuite[] = [
   ariaWidgetsSuite,
   ocrResponsivenessSuite,
   progressWhereSuite,
-  courseDueSuite
+  courseDueSuite,
+  firstRunSuite
 ]

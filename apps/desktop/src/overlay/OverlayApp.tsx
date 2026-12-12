@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { AutoFillOverlayState, PagePopupChoice, PagePopupPrompt } from '@copilot/shared'
 import { describeWhere, formatElapsed } from '../autofill/progress-words'
+import { ProblemNotice, useTick } from '../autofill/components/ProblemNotice'
+import { problemsOf, type Problem } from '../autofill/components/problem-states'
 
 const INITIAL: AutoFillOverlayState = {
   visible: false,
@@ -51,6 +53,19 @@ export default function OverlayApp(): React.JSX.Element {
     return () => clearInterval(timer)
   }, [state.visible, state.running, state.stage, state.title])
 
+  // Problem states (plan C9): the same sentence and one button as on Today. While a run goes on
+  // only its rate-limit pause is shown; afterwards, what waits on the student comes first.
+  const pausing = state.running && state.where?.step === 'waiting' && state.where.slowBecause === 'rate-limit'
+  const now = useTick(Boolean(state.visible && pausing))
+  const problems = problemsOf({
+    signedOut: Boolean(state.signInAction),
+    running: state.running,
+    where: state.where,
+    items: state.attention ?? [],
+    now
+  })
+  const problem = state.running ? problems.find((p) => p.kind === 'rate-limit') : problems[0]
+
   if (!state.visible) return <div className="ov-stage" />
 
   if (state.pagePopup) {
@@ -62,6 +77,29 @@ export default function OverlayApp(): React.JSX.Element {
           accent={state.accent}
           onAnswer={(choice) => void api?.answerPagePopup(state.pagePopup!.id, choice)}
           onDismiss={() => void api?.dismiss()}
+        />
+      </div>
+    )
+  }
+
+  if (problem) {
+    // The status bar cannot type a question or queue a task again: those buttons open the desk
+    const act = (p: Problem): void => {
+      if (p.action === 'sign-in') void api?.signIn()
+      else if (p.action === 'stop') void api?.stop()
+      else if (p.action === 'check-again') void api?.scanPortal()
+      else void api?.openDashboard()
+    }
+    return (
+      <div className="ov-stage">
+        <ProblemNotice
+          problem={problem}
+          variant="bar"
+          theme={state.theme}
+          accent={state.accent}
+          label={problem.action === 'retry-task' ? 'Open' : undefined}
+          onAction={act}
+          onClose={() => void api?.dismiss()}
         />
       </div>
     )

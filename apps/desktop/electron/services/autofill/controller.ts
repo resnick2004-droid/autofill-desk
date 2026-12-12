@@ -117,6 +117,8 @@ import {
   type HudActivityPayload,
   type HudActivityTone,
   type HudBookmarkPayload,
+  type AutoFillAttentionItem,
+  PORTAL_UNCHECKED_ITEM_TYPE,
   type KeybindActionId,
   type KeybindMap,
   type PortalItemPatch,
@@ -471,6 +473,7 @@ export class AutoFillController {
     if (this.appBrowserSelected()) void this.checkSchoolSignIn()
     setLlmAttemptObserver((e) => this.onLlmAttempt(e))
     this.loadPersistedMission()
+    this.overlay.setAttention(this.attentionItems())
     this.overlay.setVisibilityListener(() => {
       this.setStatus(this.status)
       this.onModeOrListenerChanged?.(this.store.getSettings().operatingMode, this.listening)
@@ -2611,6 +2614,32 @@ export class AutoFillController {
       ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) }
       : null
     this.window.send(AUTOFILL_CHANNELS.PORTAL_MISSION, payload)
+    this.overlay.setAttention(this.attentionItems())
+  }
+
+  /**
+   * Checklist items that wait on the student, for the status bar (problem states, plan C9): a class
+   * that could not be checked, a task that needs its question, a tab frozen by a pop-up.
+   */
+  private attentionItems(): AutoFillAttentionItem[] {
+    return (this.mission?.items ?? [])
+      .filter(
+        (i) =>
+          i.status !== 'completed' &&
+          i.status !== 'skipped' &&
+          (i.itemType === PORTAL_UNCHECKED_ITEM_TYPE || (i.status === 'flagged' && Boolean(i.questionNeeded || i.pagePopupBlocked)))
+      )
+      .map((i) => ({
+        id: i.id,
+        title: i.title,
+        course: i.course,
+        itemType: i.itemType,
+        status: i.status,
+        ...(i.sourceName ? { sourceName: i.sourceName } : {}),
+        ...(i.questionNeeded ? { questionNeeded: { ...i.questionNeeded } } : {}),
+        ...(i.studentQuestion ? { studentQuestion: i.studentQuestion } : {}),
+        ...(i.pagePopupBlocked ? { pagePopupBlocked: { ...i.pagePopupBlocked } } : {})
+      }))
   }
 
   async attachCourseNotes(
@@ -2699,6 +2728,8 @@ export class AutoFillController {
         if (item.note === 'Marked done.' || item.note === 'Dismissed.') {
           item.note = undefined
         }
+        // Queued again after the student answered the page's pop-up themselves
+        item.pagePopupBlocked = undefined
       }
     }
   }
@@ -5678,6 +5709,7 @@ export class AutoFillController {
         item.totalFields = 0
         item.note = undefined
         item.questionNeeded = undefined
+        item.pagePopupBlocked = undefined
         // Every run starts fresh: a file from an earlier run (e.g. a saved draft) must not make this
         // run end as "deliverable ready" and skip its own checks (live 2026-12-10).
         item.deliverable = undefined
@@ -7214,6 +7246,7 @@ export class AutoFillController {
             // for the student — they choose, then re-run the task.
             item.status = 'flagged'
             item.note = err.message
+            item.pagePopupBlocked = { tab: err.tabTitle, answeredOn: err.answeredOn }
             this.log('warn', `[Autopilot] "${item.title}" paused: ${err.message}`)
             this.emitHud('A page is waiting for you to answer a pop-up', 'warn')
             this.flightRecorder.record('page_dialog_blocked', { title: item.title })
@@ -8568,7 +8601,11 @@ export class AutoFillController {
       const at = this.position.current()
       this.beforePause = at && this.lastWorkEmit ? { where: at, emit: this.lastWorkEmit } : null
     }
-    this.emitOverlay('retrying', title, detail, completed, total, running, undefined, undefined, { step: 'waiting', slowBecause: 'rate-limit' })
+    this.emitOverlay('retrying', title, detail, completed, total, running, undefined, undefined, {
+      step: 'waiting',
+      slowBecause: 'rate-limit',
+      resumesAt: Date.now() + Math.max(1, sec) * 1000
+    })
     if (this.pauseTimer) clearTimeout(this.pauseTimer)
     this.pauseTimer = setTimeout(() => {
       this.pauseTimer = null

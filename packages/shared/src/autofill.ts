@@ -275,6 +275,13 @@ export const PORTAL_COMPLETION_MODES: ReadonlyArray<{ value: PortalCompletionMod
   { value: 'fill-and-submit', label: 'Auto-Fill & Submit', description: 'Fills in your answers and submits the assignment for you' }
 ]
 export type PortalPacingMode = 'human' | 'balanced' | 'express'
+
+/**
+ * The `itemType` of a checklist alert for a class or outside tool whose page failed to load twice
+ * during a check (portal/mission/course-due.ts `uncheckedClassAlert`): its work is missing from the
+ * list. The interface says which class and offers to check again (problem states, plan C9).
+ */
+export const PORTAL_UNCHECKED_ITEM_TYPE = 'Could not be checked'
 export type PortalItemStatus =
   | 'pending'
   | 'running'
@@ -438,6 +445,13 @@ export interface PortalMissionItem {
    * in plain words. The checklist row then asks the student for the question.
    */
   questionNeeded?: { where: string }
+  /**
+   * Set when the last run stopped because a page's own pop-up ("Leave site?", "Start the quiz?")
+   * froze the task's tab (browser/page-dialog.ts `PageDialogBlockedError`). `tab` is the tab's
+   * title; `answeredOn` says where the student answers it: in their own browser, or on the status
+   * bar (AutoFill Desk's browser). The app never answers it; cleared when the task runs again.
+   */
+  pagePopupBlocked?: { tab: string; answeredOn: 'browser' | 'status-bar' }
   dueLabel: string
   /** Optional ISO local datetime (e.g. "2026-12-09T23:59") for exact chronological sorting */
   dueAt?: string
@@ -527,7 +541,19 @@ export interface AutoFillOverlayState {
   pagePopup?: PagePopupPrompt | null
   /** Structured position for the status bar (see `AutoFillProgressWhere`, declared below) */
   where?: AutoFillProgressWhere
+  /**
+   * Checklist items that wait on the student (a class that could not be checked, a task that
+   * needs its question, a tab frozen by a pop-up), so the status bar says so with one button.
+   * Kept across progress updates; refreshed whenever the checklist changes.
+   */
+  attention?: AutoFillAttentionItem[]
 }
+
+/** What the status bar needs of a checklist item that waits on the student (problem states, plan C9). */
+export type AutoFillAttentionItem = Pick<
+  PortalMissionItem,
+  'id' | 'title' | 'course' | 'sourceName' | 'itemType' | 'status' | 'questionNeeded' | 'studentQuestion' | 'pagePopupBlocked'
+>
 
 /**
  * The step of a task in words a student can picture (principle 11): what the app is doing now.
@@ -574,6 +600,8 @@ export interface AutoFillProgressWhere {
   /** When the task began (ms since epoch) */
   taskStartedAt?: number
   slowBecause?: AutoFillSlowReason
+  /** A pause that ends by itself (a rate limit): when the work resumes (ms since epoch) */
+  resumesAt?: number
 }
 
 export interface AutoFillProgressPayload {

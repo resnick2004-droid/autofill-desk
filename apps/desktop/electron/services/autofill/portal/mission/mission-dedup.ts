@@ -1,10 +1,10 @@
-import type { PortalItemImportance, PortalMissionItem, PortalMissionPlan } from '@copilot/shared'
+import { PORTAL_UNCHECKED_ITEM_TYPE, type PortalItemImportance, type PortalMissionItem, type PortalMissionPlan } from '@copilot/shared'
 import type { DomPageSnapshot } from '../../browser/types'
 import type { PortalScoutSnapshot } from '../types'
 import { isSameItemAddress } from '../course/course-select'
 
 /** `itemType` of the checklist alert for a class that could not be checked (portal/mission/course-due.ts). */
-export const UNCHECKED_ITEM_TYPE = 'Could not be checked'
+export const UNCHECKED_ITEM_TYPE = PORTAL_UNCHECKED_ITEM_TYPE
 
 export function parsePortalDueTimestamp(
   dueAt?: string,

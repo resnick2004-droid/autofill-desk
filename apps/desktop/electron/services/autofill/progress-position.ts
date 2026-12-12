@@ -13,7 +13,7 @@ import type { AutoFillOverlayState, AutoFillProgressStep, AutoFillProgressWhere,
 import type { CourseReadProgress } from './portal/course/course-source'
 
 /** What a step update may set besides the step itself. Fields left out are cleared on a new step. */
-export type StepDetail = Pick<AutoFillProgressWhere, 'item' | 'itemIndex' | 'itemTotal' | 'page' | 'pageTotal' | 'slowBecause' | 'course'>
+export type StepDetail = Pick<AutoFillProgressWhere, 'item' | 'itemIndex' | 'itemTotal' | 'page' | 'pageTotal' | 'slowBecause' | 'course' | 'resumesAt'>
 
 export class ProgressPosition {
   private context: Pick<AutoFillProgressWhere, 'course' | 'task' | 'taskIndex' | 'taskTotal' | 'taskStartedAt'> | null = null
