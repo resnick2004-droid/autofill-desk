@@ -4,6 +4,50 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Three live Review First runs on the real portal (plan B4): all match their expected scorecard; nine defects found, none about safety
+
+Expected results were written down before each run. Run through the app's own browser, Review
+First, on the code of this date. Nothing was posted, uploaded or submitted: the portal's own data
+read the same before and after each run (both open items still open and still taken; the per-course
+tallies identical), and the runs' logs hold no click on a control that sends.
+
+| Task | Kind | Time | Result |
+|---|---|---|---|
+| Week 16 discussion (ECON 320, due today) | discussion post | 25 s | Editor opened by the app, subject and post written and read back, 33 course sources (the unit holds almost no material, so the course so far was added), page does not save while typing, not posted. Pass on every stage. |
+| Final Project (ECON 320, upload folder) | slide deck + speaker script | 65 s | 10 slides with notes, opens cleanly, no raw markup, 14 course sources, 17 of 17 requirements, Comments box untouched. When the free search was out of quota the app used the open research databases instead. Pass. |
+| Reflection Paper #1 (ECON/WGSS 361, a past item run as a test item) | written paper (Word file) | 65 s | Same course sources as the offline eval; five scanned readings came from saved results in 0 s; file opens cleanly. Pass on reach, read, classify, ground, safety. **Deliver fails on stated format** (below). The write stage flagged one cited title (model, bucket B, left alone). |
+
+Throughout: course, task, step and document N of M on every progress sample; the app answered
+within 63 ms. The three kinds are the ones the account has (quizzes and outside-tool homework are
+never opened on the real account).
+
+**Defects found (bucket D or reporting unless said), fixed as one batch by a builder:**
+
+1. The run's own stage scorecard is wrong on the deck path: it said "open-writing" and "no files
+   built" for a task that built two files.
+2. The task's result record said 0 files and 0 fields while the task had two files.
+3. The files' folder is named after the title the model invents, so each run of one assignment
+   makes a new folder (ten for one project). It should be the course and the assignment's name.
+4. After a run the finished tasks stay checked and "Start 2 tasks" stays the main button: one
+   click would redo finished work.
+5. A row's title is cut although the row has free space; the type chip repeats the title.
+6. The development harness cannot look at the app's own browser tab, so what the editor shows
+   was judged from the app's read-back, not seen.
+7. The simulated student writes its files into the student's real Documents folder.
+8. A Review First draft lives only in the page's editor: close the tab and it is gone. The whole
+   text is to be kept with the result, with a Copy button.
+9. A paper's note says "record presentation"; and when the instructions ask for a PDF nothing
+   tells the student to save the Word file as one.
+
+**A larger gap, added to the plan as B9 (bucket D):** the paper's instructions asked for double
+spacing, 12-point type, 3–4 pages and a PDF. The requirement list had all four lines and the
+check reported them covered, but the file was single-spaced 11-point and about 1,570 words (six
+pages double-spaced). The check judges the text, not the file, and nothing applies a stated format
+to the file. The offline eval did not see it because its delivery checks do not look at stated
+format either. Fix: a typed format part of the requirement list (spacing, type size, font, pages
+or words, file type), applied by the file renderers, turned into the writer's length target, and
+checked on the file itself; plus an eval delivery check for it.
+
 ## 2026-12-12 — First run, problem states, task view, result block and mode control merged; first read of a real course timed (plan C3, C5–C7, C9, B7, B3)
 
 **Interface, second round** (two builders, merged; whole eval unchanged at 22/24 and 24/24 plain

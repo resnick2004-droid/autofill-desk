@@ -16,7 +16,8 @@ Order asked for by the owner: D2L Brightspace fully working first, then Canvas, 
 | B1 | **Done on D2L course data** (2026-12-12): the checklist comes from the course's own data with the student's state; second live sweep lists exactly the two open items, 37 s. Left: an overdue item of unknown state is not shown; completed items are left off silently. |
 | B2 | **Done.** Course-first matches the offline eval on all four classes; the fallback lookup through the app's browser gives the same sources as through Chrome on 7 of 7 when replayed with the same code. |
 | B3 | **Merged and timed live:** a first whole-course read 11 min (was about 17), later tasks on the course 3–28 s, the app answering within 93 ms throughout. Follow-up at work: pages of one document on several processor cores. |
-| B4 | Next: one Review First run per kind of task, expected scorecard first. |
+| B4 | **Done for the kinds the account has:** discussion post, slide deck with script on an upload folder, written paper. Each matched its expected scorecard except the paper's stated format (B9); nothing saved on the portal. Nine smaller defects found, with a builder. |
+| B9 | New, from B4: a format the instructions state (spacing, type size, pages, file type) is applied to the file and checked on the file. Next for a builder. |
 | B6 | Proposed as an accepted gap: both failing cases are the click-navigation fallback on a whole-course task; their course-first twins pass, and course-first is the path on D2L and Canvas. Revisit with the first portal that has no connector. |
 | B7 | **Done on the mocks:** a saved default mode; the simulated student proves each mode (8 of 8 steps clean). Fill and Submit on a real item is D-2 (owner names the item). |
 | B8 | Builder at work. |
@@ -116,6 +117,7 @@ Live steps are read-only or Review First. Nothing is submitted. No quiz attempt 
 | B6 | The two eval cases that still fail on context (22 of 24 today). | 24 of 24, or the gap is written down and accepted by the owner. | M |
 | B7 | Modes as real gates: Prepare Only, Review First, Fill and Submit drive what the app may click (the safety floor stays). | Each mode behaves as named on the mock portals and saved pages. | M |
 | B8 | Take the last site-specific pieces out of the generic page reader (two portal-specific selectors, a few English word lists found during the script move) and replace them with structure. | The generic path names no site; the whole eval does not drop. | M |
+| B9 | Stated format (added 2026-12-12 from the B4 paper run): what the instructions say about the file — line spacing, type size, font, pages or words, file type — is read once as structure, applied when the file is built, turned into the writer's length target, and checked on the file itself; the result says what is left (for example saving as PDF). | A paper asked for double-spaced 12-point comes out so; the eval's delivery check reads the file's format and passes on the whole set. | M |
 
 ### Part C — Interface and workflow redesign
 
