@@ -13,7 +13,8 @@ filling online homework, and preparing non-form deliverables (`.pptx` decks, `.d
 scripts) grounded in that course's own materials. A floating status bar shows progress.
 
 Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` resolves to its `dist/`),
-`apps/api`, `apps/web`, `packages/db` (future hosted product; not the current focus).
+`apps/api`, `apps/web`, `packages/db` (future hosted product; not the current focus — `apps/api` is
+parked, see its README).
 
 **Product vision (owner, 2026-12-11 — locked):** an all-in-one academic **autopilot**, not a passive
 copilot. The student never copies prompts or materials into a chatbot: the app scans the portals,
