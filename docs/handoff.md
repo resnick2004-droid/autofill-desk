@@ -174,6 +174,9 @@ an activity is that activity's handout, not teaching material (`activityHandoutO
 default) and the execution-policy gates with Prepare Only, never-pay and no-submit-in-test-builds
 (`2cac961`); gate on the merged tree: tests, types, transport self-test 34/34, whole set 14/24
 and 23/24 plain and messy, synthetic 10/10 (decisions.md "Transport and mode gates merged").
+**Delivery 24/24 (2026-12-12, plain and messy):** the prepared-answers file now carries a
+choice as the option's text and a checkbox as its label with "Tick this box" (it wrote the app's
+option id, and nothing at all for a checkbox).
 **Update 2026-12-12: context pass 14/24, sources 95/113, noise 2%, delivery 23/24** after the
 package budget was set from the measured limit (the three cut-readings cases pass). Ten still
 fail: the six click-navigation cases, ECON 321 ×3, and paper 2. The list below is the earlier

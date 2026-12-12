@@ -26,8 +26,10 @@ add an entry here whenever a durable requirement is stated.
   submit modes (one cell to change, the owner's call); Step-by-Step's "no final submit" is still
   held only by the model prompt, the gate would pass a persisting click there (to tighten).
   New and stricter than before: a control that pays is blocked in the submit modes too.
-- **Found, not fixed yet:** the prepared-answers file writes a multiple-choice answer as the
-  option's internal id, not its text (bucket D; the scorer matches on the id).
+- **Found and fixed the same day (bucket D, `18f7289` and the commit after):** the
+  prepared-answers file wrote a multiple-choice answer as the option's internal id and wrote
+  nothing for a checkbox. It now carries the option's text, and a checkbox's label with "Tick
+  this box". Whole-set delivery 23/24 → 24/24.
 - **Process note:** the gates builder's shell refused the word "eval" in a command and it ran the
   same steps from a script. The orchestrator re-ran the gate on the merged tree itself; the
   figures above are from that run.

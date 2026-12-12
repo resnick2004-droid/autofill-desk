@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { solveDomSnapshot } from '../../electron/services/autofill/dom-solver'
 import { itemPageHtml } from '../../electron/services/autofill/eval/case-pages'
-import { fileLanding, keptParts, locateValue } from '../../electron/services/autofill/eval/delivery-observe'
+import { fileLanding, keptParts, locateValue, tickedInFile } from '../../electron/services/autofill/eval/delivery-observe'
 import { classifyLlmCall, createEvalTap, DEFAULT_RECORD_PURPOSES, requestHash } from '../../electron/services/autofill/eval/llm-tap'
 import { installFetchGuard } from '../../electron/services/autofill/eval/network-guard'
 import type { LlmCassette } from '../../electron/services/autofill/eval/types'
@@ -272,6 +272,11 @@ export const suite: TestSuite = {
       const value = 'EVM001002K is the eval stand in answer for this field written as one plain sentence'
       const norm = (s: string): string => normalizeForIntegrity(s)
       assert.equal(locateValue(value, 'EVM001002K', norm(`x ${value} y`)), 'intact')
+      // A checkbox in a prepared-answers file: its label, then the tick line; a symbol label is compared as written
+      assert.equal(tickedInFile('Sample mean', '1. Sample mean\n   Answer: Tick this box\n'), true)
+      assert.equal(tickedInFile('𝜇', '4. 𝜇\n   Answer: Tick this box\n\n5. 𝜎\n   Answer: 12\n'), true)
+      assert.equal(tickedInFile('𝜎', '4. 𝜇\n   Answer: Tick this box\n\n5. 𝜎\n   Answer: 12\n'), false)
+      assert.equal(tickedInFile('', '1. \n   Answer: Tick this box\n'), false)
       assert.equal(locateValue(value, 'EVM001002K', norm('EVM001002K is the eval stand in answer for this')), 'cut')
       assert.equal(locateValue(value, 'EVM001002K', norm('EVM001002K something else entirely')), 'altered')
       assert.equal(locateValue(value, 'EVM001002K', norm('nothing here')), null)

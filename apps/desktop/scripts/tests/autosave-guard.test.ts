@@ -81,6 +81,9 @@ function pureCases(): void {
   assert.equal(preparedAnswerText('42.5', opts), '42.5')
   assert.equal(preparedAnswerText('af_3_0, something else', opts), 'af_3_0, something else')
   assert.equal(preparedAnswerText('typed answer', undefined), 'typed answer')
+  // A checkbox the app would have ticked has no text of its own: the file says what to do
+  assert.equal(preparedAnswerText('', undefined, 'checkbox'), 'Tick this box')
+  assert.equal(preparedAnswerText('', undefined, 'text'), '')
 }
 
 function fileCase(): void {

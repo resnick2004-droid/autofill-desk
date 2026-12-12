@@ -28,7 +28,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
-import { buildAutosaveProbeScript, parseAutosaveVerdict } from '../browser/autosave-guard'
+import { buildAutosaveProbeScript, parseAutosaveVerdict, PREPARED_TICK_TEXT } from '../browser/autosave-guard'
 import { buildExtractorScript } from '../browser/dom-extractor'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
 import { extractTextFromBuffer } from '../portal/document-extractor'
@@ -310,6 +310,23 @@ export interface DeliveryInputs {
 
 const sameAddress = (a: string, b: string): boolean => a.split('#')[0].replace(/\/+$/, '') === b.split('#')[0].replace(/\/+$/, '')
 
+/**
+ * A prepared-answers file tells the student to tick this checkbox: its label, then the tick line.
+ * A label that is only a symbol (a Greek letter in a statistics question) has no words to
+ * normalise, so it is compared as written.
+ */
+export function tickedInFile(label: string, fileText: string): boolean {
+  const raw = label.replace(/\s+/g, ' ').trim().slice(0, 400)
+  if (!raw) return false
+  const norm = normalizeForIntegrity(raw).trim()
+  const lines = fileText.split(/\r?\n/)
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (!lines[i + 1].includes(PREPARED_TICK_TEXT)) continue
+    if (norm ? normalizeForIntegrity(lines[i]).includes(norm) : lines[i].replace(/^\s*\d+\.\s*/, '').trim() === raw) return true
+  }
+  return false
+}
+
 export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
   const files = listOutFiles(p.outDir)
   const anyMessy = p.parts.some((x) => x.messy)
@@ -326,7 +343,7 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
       } catch {
         text = ''
       }
-      return { name: f.name, format: f.format as DeliveryFileFormat, lines, norm: normalizeForIntegrity(text) }
+      return { name: f.name, format: f.format as DeliveryFileFormat, lines, raw: text, norm: normalizeForIntegrity(text) }
     })
   const pre = p.pre
   const post = p.post
@@ -453,12 +470,15 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     }
     // Files (deliverables, drafts, prepared answers)
     let bestFile: { state: TextState; name: string; format: DeliveryFileFormat } | null = null
-    // A choice is written to a file as the option's text (the option id is the app's own handle)
+    // A choice is written to a file as the option's text (the option id is the app's own handle);
+    // a checkbox as its own label with the instruction to tick it on the next line.
     const choiceText = part.optionLabel ? normalizeForIntegrity(part.optionLabel) : ''
+    const tickLabel = part.role === 'checkbox' ? part.fieldLabel || '' : ''
     for (const f of fileTexts) {
       const s =
         locateValue(part.value || part.marker, part.marker, f.norm) ??
-        (choiceText.trim() ? locateValue(choiceText, choiceText, f.norm) : null)
+        (choiceText.trim() ? locateValue(choiceText, choiceText, f.norm) : null) ??
+        (tickLabel && tickedInFile(tickLabel, f.raw) ? ('intact' as TextState) : null)
       if (s && (!bestFile || RANK[s] > RANK[bestFile.state])) bestFile = { state: s, name: f.name, format: f.format }
     }
     if (bestFile) {

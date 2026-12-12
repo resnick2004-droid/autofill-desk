@@ -129,14 +129,23 @@ export interface PreparedAnswer {
   value: string
 }
 
+/** What a prepared answer says for a checkbox the app would have ticked. */
+export const PREPARED_TICK_TEXT = 'Tick this box'
+
 /**
  * What a prepared answer says to the student. A choice is answered inside the app by the option's
  * own id (an internal handle that means nothing on the page): the file carries the option's text
  * instead. Several chosen options (ids separated by commas, semicolons or bars) each get theirs.
  * A value that is not an option id is written as it is.
  */
-export function preparedAnswerText(value: string, options?: ReadonlyArray<{ id: string; label: string }> | null): string {
+export function preparedAnswerText(
+  value: string,
+  options?: ReadonlyArray<{ id: string; label: string }> | null,
+  kind?: string
+): string {
   const v = String(value ?? '').trim()
+  // A single checkbox is answered by ticking it: there is no text, so the file says what to do
+  if (!v && kind === 'checkbox') return PREPARED_TICK_TEXT
   if (!v || !options || options.length === 0) return v
   const byId = new Map(options.map((o) => [String(o.id), String(o.label || '').replace(/\s+/g, ' ').trim()]))
   const one = byId.get(v)

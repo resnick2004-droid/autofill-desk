@@ -6038,7 +6038,7 @@ export class AutoFillController {
                   answerHold = verdict ? { cause: 'autosave', signals: verdict.signals } : null
                 }
                 if (answerHold) {
-                  preparedAnswers.push({ label: ans.label, value: preparedAnswerText(ans.value, origField?.options) })
+                  preparedAnswers.push({ label: ans.label, value: preparedAnswerText(ans.value, origField?.options, origField?.kind) })
                   taskItems.push({
                     label: ans.label,
                     value: ans.value,
@@ -7247,7 +7247,7 @@ export class AutoFillController {
             }
             if (autosaveHold) {
               totalSkipped += 1
-              preparedAnswers.push({ label: lbl, value: preparedAnswerText(item.value, activeSnapshot.fields.find((f) => f.id === item.id)?.options) })
+              preparedAnswers.push({ label: lbl, value: preparedAnswerText(item.value, activeSnapshot.fields.find((f) => f.id === item.id)?.options, activeSnapshot.fields.find((f) => f.id === item.id)?.kind) })
               runItems.push({ label: lbl, value: item.value, outcome: 'skipped', reason: 'Not entered — this page saves answers as they are typed' })
               continue
             }
