@@ -443,6 +443,14 @@ export interface PortalMissionItem {
   dueAt?: string
   summary: string
   url: string
+  /**
+   * Set when the item was listed from the course's own data (a connector), not read off a page by
+   * a model: the activity's stable id in the course tree (`<kind>:<portal id>`). Its title, kind and
+   * due date are the course data's and win when a page scout lists the same activity.
+   */
+  courseDataId?: string
+  /** Other addresses that open the same item (course data), for matching a scouted duplicate. */
+  altUrls?: string[]
   selected: boolean
   completionMode: PortalCompletionMode
   status: PortalItemStatus

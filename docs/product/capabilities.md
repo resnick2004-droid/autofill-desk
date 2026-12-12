@@ -18,6 +18,7 @@ Last reviewed: 2026-12-11 (eval baseline added; rows below not yet re-graded aga
 | Stage | Capability | Evidence | Known gaps |
 |---|---|---|---|
 | Find | Daily Sweep → dated checklist, dedupe, soonest-first | Live 2026-12-10 (D2L) | Email; other LMSs untested |
+| Find | Checklist from course data: for a class a connector serves, what is due comes from the course's own data (not a model reading pages) — the student's done / exempt / closed state from the portal where it gives it (D2L per-student list), overdue work only while the portal still takes it (14-day window), one model call annotates importance only, a scouted duplicate merges into the course-data item, a scouted self-tracking list is dropped; a class page that fails to load twice is an alert on the checklist, not "nothing due" | Unit (fake portal) 2026-12-12 | Not run live; the join of the per-student list to the tree by address is unverified on real data (`GET /bench/due-list` compares); Canvas gets dates only (no submission state read) |
 | Find | Tools embedded in frames (incl. inside shadow roots) are opened and swept | Replay 2026-12-10 (real D2L→Cengage pages: CH11 H.W. found with due date) | Needs live sweep; found items can lack a direct link |
 | Find | Due-date accuracy per item | Live (partial) | A to-do list item took the list's earliest due date, not the project's |
 | Classify | App / prepare / student-only lanes; proctored-exam guard | Live | — |

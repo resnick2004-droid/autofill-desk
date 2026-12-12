@@ -1,0 +1,541 @@
+/**
+ * The checklist from course data (portal/course/course-due-list.ts, portal/mission/course-due.ts,
+ * the D2L connector's `listDue`, mission-dedup.ts merge rules). An invented host and course served
+ * from an in-memory map: zero network, no model (the annotation call is a fake).
+ *
+ * Checks: the generic list from a tree; the D2L per-student refinement (done, exempt, closed,
+ * unknown, pagination, topic-id join, 403 and odd shapes → no information, GET-only request set);
+ * the selection window; self-tracking lists never listed and scouted ones dropped; the merge of a
+ * scouted and a course-data item; annotation that tries to drop, rename or re-date is ignored;
+ * a failed load is retried once and becomes an alert, never "nothing due".
+ */
+import assert from 'node:assert/strict'
+import type { PortalMissionItem, PortalMissionPlan } from '@copilot/shared'
+import { d2lCourseSource, applyD2lScheduledItems } from '../../electron/services/autofill/portal/course/connectors/d2l'
+import { courseDueState, dueItemsFromTree, listCourseDue } from '../../electron/services/autofill/portal/course/course-due-list'
+import type {
+  CourseDueItem,
+  CourseSource,
+  CourseSourceContext,
+  CourseTree,
+  PortalFetch,
+  PortalFetchResult
+} from '../../electron/services/autofill/portal/course/course-source'
+import {
+  annotateCourseDueItems,
+  applyCourseDueAnnotations,
+  buildAnnotationPrompt,
+  courseDuePlan,
+  courseDueToMissionItem,
+  dropSelfTrackingItems,
+  isListedOnChecklist,
+  loadWithOneRetry,
+  localDueAt,
+  OVERDUE_GRACE_MS,
+  readClassDue,
+  stopLoadFailed,
+  uncheckedClassAlert,
+  UNCHECKED_ITEM_TYPE
+} from '../../electron/services/autofill/portal/mission/course-due'
+import { deduplicatePortalItems, mergeMissionPlans } from '../../electron/services/autofill/portal/mission/mission-dedup'
+import type { PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
+import type { TestSuite } from './suites'
+
+const ORIGIN = 'https://lms.example.edu'
+const OU = '4242'
+const V = '1.82'
+const API = `${ORIGIN}/d2l/api/le/${V}/${OU}`
+const COURSE = { name: 'Invented Studies 101', courseUrl: `${ORIGIN}/d2l/home/${OU}` }
+const DAY = 24 * 60 * 60 * 1000
+
+type Answer = { status: number; body: unknown; mime?: string }
+
+function fakeFetch(routes: Record<string, Answer>): PortalFetch & { requested: string[] } {
+  const requested: string[] = []
+  return {
+    requested,
+    get: async (url: string): Promise<PortalFetchResult> => {
+      requested.push(url)
+      const a = routes[url]
+      if (!a) return { ok: false, status: 404, mime: 'text/html', bytes: Buffer.from('<html>Not found</html>') }
+      const isText = typeof a.body === 'string'
+      const bytes = Buffer.from(isText ? (a.body as string) : JSON.stringify(a.body))
+      return { ok: a.status >= 200 && a.status < 300, status: a.status, mime: a.mime ?? (isText ? 'text/html' : 'application/json'), bytes, finalUrl: url }
+    }
+  }
+}
+
+function ctxFor(fetch: PortalFetch, logs: string[] = []): CourseSourceContext {
+  return {
+    fetch,
+    readDocument: async () => {
+      throw new Error('no document is read for a due list')
+    },
+    signal: new AbortController().signal,
+    onLog: (level, msg) => logs.push(`${level} ${msg}`)
+  }
+}
+
+const iso = (offsetMs: number): string => new Date(Date.now() + offsetMs).toISOString()
+const ql = (type: string, topic: number): string => `/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${OU}&type=${type}&rcode=R-${topic}&srcou=${OU}`
+const folderUrl = (id: number): string => `${ORIGIN}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${id}&ou=${OU}`
+const viewUrl = (topic: number): string => `${ORIGIN}/d2l/le/content/${OU}/viewContent/${topic}/View`
+
+function toc(): unknown {
+  const t = (TopicId: number, Title: string, type: string, ToolItemId: number, SortOrder: number): unknown => ({
+    TopicId,
+    TypeIdentifier: 'Link',
+    Title,
+    Url: ql(type, TopicId),
+    ToolItemId,
+    SortOrder,
+    IsHidden: false,
+    Description: { Text: '', Html: '' }
+  })
+  return {
+    Modules: [
+      {
+        ModuleId: 10,
+        Title: 'Week 1',
+        SortOrder: 0,
+        IsHidden: false,
+        Description: { Text: '', Html: '' },
+        Modules: [],
+        Topics: [
+          t(102, 'Essay 1', 'dropbox', 501, 0),
+          t(110, 'Week 1 Discussion', 'discuss', 701, 1),
+          t(111, 'Week 1 Quiz', 'quiz', 801, 2),
+          t(113, 'Week 1 To-Do', 'checklist', 66, 3),
+          t(115, 'Lab Report', 'dropbox', 504, 4)
+        ]
+      }
+    ]
+  }
+}
+
+function routes(myItems: Record<string, Answer>): Record<string, Answer> {
+  const folder = (Id: number, Name: string, due: string | null, IsHidden = false): unknown => ({ Id, Name, DueDate: due, IsHidden, Attachments: [], LinkAttachments: [] })
+  return {
+    [`${ORIGIN}/d2l/api/versions/`]: { status: 200, body: [{ ProductCode: 'le', LatestVersion: V }] },
+    [`${API}/content/toc`]: { status: 200, body: toc() },
+    [`${API}/dropbox/folders/`]: {
+      status: 200,
+      body: [
+        folder(501, 'Essay 1', iso(2 * DAY)),
+        folder(502, 'Reflection', iso(3 * DAY)),
+        folder(503, 'Draft (hidden)', iso(3 * DAY), true),
+        folder(504, 'Lab Report', iso(1 * DAY)),
+        folder(505, 'Late Essay', iso(-3 * DAY)),
+        folder(506, 'Old Essay', iso(-20 * DAY)),
+        folder(507, 'Closed Late', iso(-2 * DAY)),
+        folder(508, 'Undated Folder', null)
+      ]
+    },
+    [`${API}/discussions/forums/`]: { status: 200, body: [{ ForumId: 61, Name: 'Discussions', IsHidden: false }] },
+    [`${API}/discussions/forums/61/topics/`]: {
+      status: 200,
+      body: [
+        { TopicId: 701, ForumId: 61, Name: 'Week 1 Discussion', DueDate: iso(4 * DAY), IsHidden: false },
+        { TopicId: 702, ForumId: 61, Name: 'Week 2 Discussion', DueDate: iso(5 * DAY), IsHidden: false }
+      ]
+    },
+    [`${API}/quizzes/`]: {
+      status: 200,
+      body: {
+        Objects: [
+          { QuizId: 801, Name: 'Week 1 Quiz', IsActive: true, DueDate: iso(6 * DAY) },
+          { QuizId: 802, Name: 'Week 2 Quiz', IsActive: true, DueDate: iso(6 * DAY) }
+        ],
+        Next: null
+      }
+    },
+    ...myItems
+  }
+}
+
+const MY_ITEMS = `${API}/content/myItems/`
+const MY_ITEMS_2 = `${API}/content/myItems/?bookmark=2`
+
+function fullMyItems(): Record<string, Answer> {
+  return {
+    [MY_ITEMS]: {
+      status: 200,
+      body: {
+        Objects: [
+          // address carries more parameters than the tree's: same item
+          { ItemId: 501, ItemName: 'Essay 1', ItemUrl: `/d2l/lms/dropbox/user/folder_submit_files.d2l?db=501&grpid=0&isprv=0&bp=0&ou=${OU}`, DateCompleted: null, EndDate: null, IsExempt: false, ItemType: 1, ActivityType: 3 },
+          // an address of no shape the tree knows: joined by the content topic id it was linked from
+          { ItemId: 115, ItemName: 'Lab Report', ItemUrl: '/d2l/le/somewhere/else?x=1', DateCompleted: null, EndDate: iso(10 * DAY), IsExempt: false },
+          { ItemId: 702, ItemName: 'Week 2 Discussion', ItemUrl: `/d2l/le/${OU}/discussions/topics/702/View`, DateCompleted: null, IsExempt: true },
+          // the undated folder gets its date from the per-student list
+          { ItemId: 508, ItemUrl: `/d2l/lms/dropbox/user/folder_submit_files.d2l?db=508&ou=${OU}`, DueDate: iso(8 * DAY), DateCompleted: null }
+        ],
+        Next: `/d2l/api/le/${V}/${OU}/content/myItems/?bookmark=2`
+      }
+    },
+    [MY_ITEMS_2]: {
+      status: 200,
+      body: {
+        Objects: [
+          { ItemId: 801, ItemUrl: `/d2l/le/content/${OU}/viewContent/111/View`, DateCompleted: iso(-1 * DAY), IsExempt: false },
+          { ItemId: 505, ItemUrl: `/d2l/lms/dropbox/user/folder_submit_files.d2l?db=505&ou=${OU}`, DateCompleted: null, EndDate: iso(5 * DAY) },
+          { ItemId: 507, ItemUrl: `/d2l/lms/dropbox/user/folder_submit_files.d2l?db=507&ou=${OU}`, DateCompleted: null, EndDate: iso(-1 * DAY) },
+          { ItemId: 506, ItemUrl: `/d2l/lms/dropbox/user/folder_submit_files.d2l?db=506&ou=${OU}`, DateCompleted: null, EndDate: null },
+          'junk',
+          null,
+          { ItemId: 99999, ItemUrl: 'javascript:alert(1)' }
+        ],
+        // a "next page" somewhere else is never followed
+        Next: 'https://elsewhere.example.com/steal'
+      }
+    }
+  }
+}
+
+function byId(items: CourseDueItem[], id: string): CourseDueItem {
+  const i = items.find((x) => x.id === id)
+  assert.ok(i, `item ${id} present (have: ${items.map((x) => x.id).join(', ')})`)
+  return i
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+async function genericListCases(): Promise<CourseTree> {
+  const tree = await d2lCourseSource.listCourse(COURSE, ctxFor(fakeFetch(routes({}))))
+  assert.ok(tree, 'tree read')
+  const items = dueItemsFromTree(tree)
+  // dated activities only; no module, file or self-tracking list
+  assert.ok(items.every((i) => i.dueAt), 'dated only')
+  assert.ok(!items.some((i) => i.kind === 'checklist'), 'a self-tracking list is never a due item')
+  assert.ok(!items.some((i) => i.id === 'assignment:508'), 'undated folder left out by default')
+  assert.equal(byId(items, 'assignment:503').hidden, true, 'hidden flagged')
+  assert.equal(courseDueState(byId(items, 'assignment:501')), 'unknown', 'generic list knows no state')
+  assert.ok(dueItemsFromTree(tree, { includeUndated: true }).some((i) => i.id === 'assignment:508'), 'undated kept on request')
+
+  // A tree whose hidden module hides what it holds
+  const t2: CourseTree = {
+    version: 1,
+    sourceId: 'x',
+    courseName: 'X',
+    courseUrl: 'https://x.example/c/1',
+    readAt: 0,
+    nodes: [
+      { id: 'module:1', parentId: null, kind: 'module', title: 'Later', order: 0, readable: false, hidden: true },
+      { id: 'assignment:9', parentId: 'module:1', kind: 'assignment', title: 'Inside', order: 0, readable: false, dueAt: iso(DAY) },
+      { id: 'checklist:2', parentId: null, kind: 'checklist', title: 'To-Do', order: 1, readable: false, dueAt: iso(DAY) },
+      { id: 'tool:3', parentId: null, kind: 'tool', title: 'Homework Tool', order: 2, readable: false, dueAt: iso(DAY) }
+    ]
+  }
+  const l2 = dueItemsFromTree(t2)
+  assert.deepEqual(l2.map((i) => i.id), ['assignment:9', 'tool:3'])
+  assert.equal(l2[0].hidden, true, 'inside a hidden module is hidden')
+  return tree
+}
+
+async function d2lRefinementCases(): Promise<void> {
+  const fetch = fakeFetch(routes(fullMyItems()))
+  const logs: string[] = []
+  const items = await d2lCourseSource.listDue!(COURSE, ctxFor(fetch, logs))
+  assert.ok(items, 'due list read')
+  assert.ok(!items.some((i) => i.kind === 'checklist'), 'listDue never returns a self-tracking list')
+  assert.equal(courseDueState(byId(items, 'assignment:501')), 'open')
+  assert.equal(byId(items, 'assignment:501').canSubmit, true, 'no end date: still taken')
+  assert.equal(courseDueState(byId(items, 'assignment:504')), 'open', 'joined by topic id')
+  assert.equal(byId(items, 'assignment:504').closesAt?.slice(0, 10), iso(10 * DAY).slice(0, 10))
+  assert.equal(courseDueState(byId(items, 'discussion:702')), 'exempt')
+  assert.equal(courseDueState(byId(items, 'quiz:801')), 'done', 'joined through the content address it was linked from')
+  assert.equal(byId(items, 'assignment:507').canSubmit, false, 'end date past: closed')
+  assert.equal(courseDueState(byId(items, 'assignment:502')), 'unknown', 'no entry: unknown')
+  assert.equal(courseDueState(byId(items, 'discussion:701')), 'unknown')
+  assert.equal(courseDueState(byId(items, 'quiz:802')), 'unknown')
+  assert.ok(byId(items, 'assignment:508').dueAt, 'dated by the per-student list')
+  assert.equal(byId(items, 'assignment:501').stateFrom, 'd2l')
+
+  // Requests: GET only (by construction), the course's own site, the documented paths, the second page,
+  // never the outside "next" page, never anything that opens a quiz or an attempt.
+  assert.ok(fetch.requested.includes(MY_ITEMS_2), 'second page followed')
+  assert.ok(fetch.requested.every((u) => u.startsWith(`${ORIGIN}/d2l/api/`)), `only the data interface: ${fetch.requested.join(', ')}`)
+  assert.ok(!fetch.requested.some((u) => /attempt|quiz_summary|elsewhere/i.test(u)))
+  assert.equal(fetch.requested.filter((u) => u.endsWith('/d2l/api/versions/')).length, 1, 'version read once')
+
+  // The selection window over this course
+  const now = Date.now()
+  const listed = items.filter((i) => isListedOnChecklist(i, now)).map((i) => i.id).sort()
+  assert.deepEqual(listed, ['assignment:501', 'assignment:502', 'assignment:504', 'assignment:505', 'assignment:508', 'discussion:701', 'quiz:802'].sort())
+
+  // 403 on the per-student list: no information (dates only), logged once, never a failure
+  const logs403: string[] = []
+  const r403 = await d2lCourseSource.listDue!(COURSE, ctxFor(fakeFetch(routes({ [MY_ITEMS]: { status: 403, body: '<html>Forbidden</html>' } })), logs403))
+  assert.ok(r403 && r403.length > 0, 'dates still listed')
+  assert.ok(r403.every((i) => courseDueState(i) === 'unknown' && i.stateFrom === undefined), 'no state')
+  assert.equal(logs403.filter((l) => /per-student items not available/.test(l)).length, 1, 'logged once')
+
+  // Odd shapes: Objects not a list; a bare object; a sign-in page instead of JSON
+  for (const body of [{ Objects: 'nope' }, { Items: [] }, '<html><form><input type="password"></form></html>']) {
+    const r = await d2lCourseSource.listDue!(COURSE, ctxFor(fakeFetch(routes({ [MY_ITEMS]: { status: 200, body } }))))
+    assert.ok(r && r.every((i) => courseDueState(i) === 'unknown'), `odd shape is no information: ${JSON.stringify(body).slice(0, 30)}`)
+  }
+
+  // A given tree is used as is (no second course read)
+  const tree = await d2lCourseSource.listCourse(COURSE, ctxFor(fakeFetch(routes({}))))
+  const f2 = fakeFetch(routes(fullMyItems()))
+  await d2lCourseSource.listDue!(COURSE, ctxFor(f2), tree!)
+  assert.ok(!f2.requested.some((u) => u.endsWith('/content/toc')), 'tree not read again')
+
+  // The pure join: an entry whose address names a non-activity item of the tree is not joined by id
+  const joined = applyD2lScheduledItems(dueItemsFromTree(tree!, { includeUndated: true }), [{ ItemId: 115, ItemUrl: `/d2l/le/content/${OU}/viewContent/113/View`, DateCompleted: iso(-DAY) }], tree!)
+  assert.equal(joined.joined, 0, 'an address naming the self-tracking list joins nothing, not even by id')
+}
+
+function windowCases(): void {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const base: CourseDueItem = { id: 'assignment:1', kind: 'assignment', title: 'A' }
+  const at = (ms: number): string => new Date(now + ms).toISOString()
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(DAY) }, now), true, 'future, unknown state')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(DAY), done: true }, now), false, 'done')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(DAY), exempt: true }, now), false, 'exempt')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(DAY), hidden: true }, now), false, 'hidden')
+  assert.equal(isListedOnChecklist({ ...base }, now), false, 'undated')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(-DAY) }, now), false, 'overdue with no state: not listed')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(-DAY), done: false, canSubmit: true }, now), true, 'overdue, open, still taken')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(-DAY), done: false, canSubmit: false }, now), false, 'overdue and closed')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(-OVERDUE_GRACE_MS + 60_000), done: false, canSubmit: true }, now), true, 'inside the grace window')
+  assert.equal(isListedOnChecklist({ ...base, dueAt: at(-OVERDUE_GRACE_MS - 60_000), done: false, canSubmit: true }, now), false, 'past the grace window')
+}
+
+async function selfTrackingCases(tree: CourseTree): Promise<void> {
+  // (1) whatever a connector returns, a self-tracking list is never listed
+  const leaky: CourseSource = {
+    id: 'leaky',
+    canServe: () => true,
+    listCourse: async () => tree,
+    readItem: async () => null,
+    listDue: async () => [{ id: 'checklist:113', kind: 'checklist', title: 'Week 1 To-Do', dueAt: iso(DAY), url: viewUrl(113) }]
+  }
+  const read = await listCourseDue(leaky, COURSE, ctxFor(fakeFetch({})))
+  assert.deepEqual(read.items, [], 'listCourseDue drops it')
+  const cls = await readClassDue(leaky, COURSE, ctxFor(fakeFetch({})))
+  assert.equal(cls.listed.length, 0)
+  assert.ok(cls.checklistAddresses.some((a) => a === viewUrl(113)), 'its addresses are known')
+
+  // (2) a scouted item that is the same item as the class's self-tracking list is dropped
+  const scouted = (title: string, url: string): PortalMissionItem => ({
+    id: `pm_${title}`,
+    title,
+    course: COURSE.name,
+    importance: 'standard',
+    importanceReason: '',
+    bucket: 'task',
+    itemType: 'Assignment',
+    dueLabel: 'Dec 14',
+    summary: '',
+    url,
+    selected: true,
+    completionMode: 'fill-and-review',
+    status: 'pending',
+    filledCount: 0,
+    totalFields: 0
+  })
+  const list = scouted(COURSE.name, `${ORIGIN}${ql('checklist', 113)}&extra=1`)
+  const other = scouted('Essay 1', folderUrl(501))
+  const { items, dropped } = dropSelfTrackingItems([list, other], cls.checklistAddresses)
+  assert.deepEqual(items.map((i) => i.title), ['Essay 1'])
+  assert.deepEqual(dropped.map((i) => i.title), [COURSE.name])
+  // a class with no connector has no addresses: nothing is dropped
+  assert.equal(dropSelfTrackingItems([list, other], []).items.length, 2)
+}
+
+function mergeCases(): void {
+  const now = Date.now()
+  const cdItem: CourseDueItem = {
+    id: 'assignment:501',
+    kind: 'assignment',
+    title: 'Essay 1',
+    url: folderUrl(501),
+    altUrls: [viewUrl(102), `${ORIGIN}/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${OU}&type=dropbox&rcode=R-102`],
+    dueAt: new Date(now + 5 * DAY).toISOString()
+  }
+  const cd = courseDueToMissionItem(cdItem, { courseName: COURSE.name, missionId: 7, index: 0, nowMs: now })
+  assert.equal(cd.courseDataId, 'assignment:501')
+  assert.equal(cd.dueAt, localDueAt(cdItem.dueAt))
+  assert.equal(cd.itemType, 'Assignment')
+  assert.equal(cd.bucket, 'task')
+  assert.equal(cd.selected, true)
+
+  // The scout read the class's name as the title and a wrong date, through the quick-link address
+  const scout: PortalMissionItem = {
+    id: 'pm_1_1',
+    title: COURSE.name,
+    course: COURSE.name,
+    importance: 'high',
+    importanceReason: 'Major paper · 20% of grade',
+    bucket: 'task',
+    itemType: 'Homework',
+    dueLabel: 'Tomorrow',
+    dueAt: '2026-01-01T23:59',
+    summary: 'Write the first essay.',
+    url: `${ORIGIN}/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${OU}&type=dropbox&rcode=R-102&srcou=${OU}`,
+    selected: true,
+    completionMode: 'fill-and-review',
+    status: 'pending',
+    filledCount: 0,
+    totalFields: 0
+  }
+  for (const order of [[scout, cd], [cd, scout]]) {
+    const merged = deduplicatePortalItems(order)
+    assert.equal(merged.length, 1, 'one activity, one item')
+    const m = merged[0]
+    assert.equal(m.title, 'Essay 1', 'course data title wins')
+    assert.equal(m.dueAt, cd.dueAt, 'course data date wins')
+    assert.equal(m.itemType, 'Assignment', 'course data kind wins')
+    assert.equal(m.url, folderUrl(501))
+    assert.equal(m.courseDataId, 'assignment:501')
+    assert.equal(m.importanceReason, 'Major paper · 20% of grade', 'scout judgement survives')
+    assert.ok(m.summary.includes('Write the first essay.'))
+  }
+
+  // Two course-data items with the same title in one class are two activities
+  const twin = courseDueToMissionItem({ ...cdItem, id: 'assignment:999', url: folderUrl(999), altUrls: [] }, { courseName: COURSE.name, missionId: 7, index: 1, nowMs: now })
+  assert.equal(deduplicatePortalItems([cd, twin]).length, 2)
+  // The same activity read twice (a new sweep over an old list) is one
+  assert.equal(deduplicatePortalItems([cd, { ...cd, id: 'cd_8_1' }]).length, 1)
+
+  // An alert never merges with work, even at the same address
+  const alert = uncheckedClassAlert({ courseName: COURSE.name, label: 'Invented Studies 101 (Course Page)', url: folderUrl(501), why: 'the page did not open', missionId: 7, index: 0 })
+  assert.equal(deduplicatePortalItems([cd, alert]).length, 2)
+  assert.equal(deduplicatePortalItems([alert, { ...alert, id: 'uc_9_1' }]).length, 1)
+}
+
+async function annotationCases(): Promise<void> {
+  const now = Date.now()
+  const mk = (id: string, title: string, days: number, index: number): PortalMissionItem =>
+    courseDueToMissionItem({ id, kind: 'assignment', title, url: folderUrl(600 + index), dueAt: new Date(now + days * DAY).toISOString() }, { courseName: COURSE.name, missionId: 3, index, nowMs: now })
+  const items = [mk('assignment:1', 'Reading Response', 10, 0), mk('assignment:2', 'Final Project', 12, 1), mk('assignment:3', 'Lab 4', 9, 2)]
+  const { promptText, keyToId } = buildAnnotationPrompt(items, now)
+  assert.ok(promptText.includes('D1') && promptText.includes('Final Project') && promptText.includes(COURSE.name))
+  assert.ok(!promptText.includes(ORIGIN), 'no addresses are sent')
+
+  const reply = {
+    items: [
+      { id: 'D1', importance: 'fyi', importanceReason: 'Short response', bucket: 'note', summary: 'Respond to the reading.', title: 'RENAMED', dueAt: '2099-01-01T00:00', course: 'Other' },
+      { id: 'D9', importance: 'critical', importanceReason: 'invented', bucket: 'task', title: 'Invented item' },
+      { id: 'D1', importance: 'critical', importanceReason: 'second entry' },
+      { id: 'D2', importance: 'critical', importanceReason: 'Final project · 30% of grade', bucket: 'upcoming', summary: 'Build and present the project.' }
+    ]
+  }
+  const { items: out, annotated } = applyCourseDueAnnotations(items, reply, keyToId, now)
+  assert.equal(annotated, 2)
+  assert.equal(out.length, 3, 'nothing added, nothing dropped')
+  assert.deepEqual(out.map((i) => i.title), ['Reading Response', 'Final Project', 'Lab 4'], 'nothing renamed')
+  assert.deepEqual(out.map((i) => i.dueAt), items.map((i) => i.dueAt), 'nothing re-dated')
+  assert.deepEqual(out.map((i) => i.course), items.map((i) => i.course))
+  assert.equal(out[0].importance, 'fyi')
+  assert.equal(out[0].bucket, 'task', 'a course-data item is never filed as a note')
+  assert.equal(out[0].importanceReason, 'Short response')
+  assert.equal(out[1].importance, 'critical')
+  assert.equal(out[1].bucket, 'upcoming')
+  assert.equal(out[2], items[2], 'a skipped item keeps its defaults')
+
+  // Through the call: the reply is applied; a failed call or a non-JSON reply keeps defaults
+  let req: { systemInstruction: string; promptText: string } | null = null
+  const ok = await annotateCourseDueItems(items, {
+    apiKey: 'AIza-test',
+    model: 'test-model',
+    signal: new AbortController().signal,
+    nowMs: now,
+    generate: async (r) => {
+      req = r
+      return { text: JSON.stringify(reply), provider: 'gemini', model: 'test-model', usedBackup: false }
+    }
+  })
+  assert.equal(ok.annotated, 2)
+  assert.ok(req && (req as { promptText: string }).promptText === promptText, 'one request with the listed facts only')
+  const failed = await annotateCourseDueItems(items, {
+    apiKey: 'AIza-test',
+    model: 'test-model',
+    signal: new AbortController().signal,
+    generate: async () => {
+      throw new Error('400 bad request')
+    }
+  })
+  assert.equal(failed.items, items, 'defaults kept')
+  assert.ok(failed.error)
+  const junk = await annotateCourseDueItems(items, {
+    apiKey: 'AIza-test',
+    model: 'test-model',
+    signal: new AbortController().signal,
+    generate: async () => ({ text: 'sorry, cannot help', provider: 'gemini', model: 'm', usedBackup: false })
+  })
+  assert.equal(junk.items.length, 3)
+  assert.equal(junk.annotated, 0)
+
+  // The plan: every listed item of a served class appears, annotation or not
+  const base: PortalMissionPlan = { id: 1, portalTitle: 'Portal', portalUrl: `${ORIGIN}/d2l/home`, scannedAt: 0, pacingMode: 'balanced', status: 'scanning', summary: '', currentItemId: null, items: [] }
+  const plan = await courseDuePlan(
+    [
+      { name: COURSE.name, courseUrl: COURSE.courseUrl, sourceId: 'd2l', read: { tree: null, items: [], activities: 2 }, served: true, checklistAddresses: [], listed: [{ id: 'quiz:5', kind: 'quiz', title: 'Quiz 5', dueAt: new Date(now + 2 * DAY).toISOString(), url: `${ORIGIN}/q/5` }] },
+      { name: 'Unserved', courseUrl: 'x', sourceId: 'd2l', read: { tree: null, items: null, activities: 0 }, served: false, checklistAddresses: [], listed: [] }
+    ],
+    base,
+    11,
+    { apiKey: 'k', model: 'm', signal: new AbortController().signal, generate: async () => { throw new Error('offline') } }
+  )
+  assert.ok(plan)
+  assert.equal(plan.portalUrl, base.portalUrl)
+  assert.deepEqual(plan.items.map((i) => [i.title, i.itemType, i.importance]), [['Quiz 5', 'Quiz', 'high']], 'defaults: importance by time left')
+}
+
+async function failedLoadCases(): Promise<void> {
+  const scout = (url: string, text: string, links = 1): PortalScoutSnapshot => ({
+    url,
+    title: 't',
+    pageText: text,
+    links: Array.from({ length: links }, (_, i) => ({ text: `l${i}`, href: `${ORIGIN}/x/${i}`, context: '' })),
+    formControlCount: 0
+  })
+  assert.equal(stopLoadFailed({ navigated: false, scout: null }).failed, true, 'no navigation')
+  assert.equal(stopLoadFailed({ navigated: true, scout: null }).failed, true, 'not readable')
+  assert.equal(stopLoadFailed({ navigated: true, scout: scout('chrome-error://chromewebdata/', 'This site cannot be reached') }).failed, true, 'the browser error page, by its address')
+  assert.equal(stopLoadFailed({ navigated: true, scout: scout(`${ORIGIN}/d2l/home/1`, '   ', 0) }).failed, true, 'empty document')
+  assert.equal(stopLoadFailed({ navigated: true, scout: scout(`${ORIGIN}/d2l/home/1`, 'Nothing due this week', 0) }).failed, false, 'a real page that lists nothing is a page')
+
+  // Retry once: failed then loaded → loaded; failed twice → failed (an alert)
+  let n = 0
+  const flaky = await loadWithOneRetry(async () => {
+    n++
+    const s = n === 1 ? scout('chrome-error://chromewebdata/', '') : scout(`${ORIGIN}/ok`, 'Homework 3 due Friday')
+    return { value: s, ...stopLoadFailed({ navigated: true, scout: s }) }
+  }, new AbortController().signal)
+  assert.equal(flaky.failed, false)
+  assert.equal(flaky.attempts, 2)
+  const dead = await loadWithOneRetry(async () => ({ value: null, ...stopLoadFailed({ navigated: false, scout: null }) }), new AbortController().signal)
+  assert.equal(dead.failed, true)
+  assert.equal(dead.attempts, 2)
+
+  // The alert is on the checklist (an alert, not a task, never selected), not "0 items"
+  const alert = uncheckedClassAlert({ courseName: 'Chem 161', label: 'Chem 161 (Homework Tool)', url: 'https://tool.example.org/c/1', why: dead.why, missionId: 4, index: 2 })
+  assert.equal(alert.itemType, UNCHECKED_ITEM_TYPE)
+  assert.equal(alert.bucket, 'action_needed')
+  assert.equal(alert.selected, false)
+  const base: PortalMissionPlan = { id: 4, portalTitle: 'Portal', portalUrl: ORIGIN, scannedAt: 0, pacingMode: 'balanced', status: 'scanning', summary: '', currentItemId: null, items: [] }
+  const withWork = mergeMissionPlans({ ...base, items: [] }, { ...base, items: [alert] })
+  assert.equal(withWork.items.length, 1)
+  const task = { ...alert, id: 'pm_1', title: 'Homework 3', itemType: 'Homework', bucket: 'task' as const, url: 'https://tool.example.org/hw/3' }
+  const merged = mergeMissionPlans({ ...base, items: [task] }, { ...base, items: [alert] })
+  assert.equal(merged.items.length, 2, 'the alert stands beside the work, never merged into it')
+  assert.match(merged.summary, /1 assignment · 1 alert/)
+}
+
+export const suite: TestSuite = {
+  name: 'Checklist from course data (due list, D2L state, window, merge, annotation, failed loads)',
+  run: async () => {
+    const tree = await genericListCases()
+    await d2lRefinementCases()
+    windowCases()
+    await selfTrackingCases(tree)
+    mergeCases()
+    await annotationCases()
+    await failedLoadCases()
+    console.log('  ✓ course due list: generic list, D2L per-student state (done/exempt/closed/unknown, paging, topic join, 403/odd shapes), window, self-tracking lists, merge, annotation-only judgement, failed load → alert')
+  }
+}

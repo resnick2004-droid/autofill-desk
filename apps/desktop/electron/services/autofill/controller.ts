@@ -31,6 +31,18 @@ import { isMockSolverEnabled } from './mock-solver'
 import { gatherReactiveCourseContext, type ReactiveGroundingResult } from './portal/fallback/reactive-grounding'
 import { CourseSnapshotStore } from './portal/course/course-snapshot-store'
 import { courseSourceFor, gatherCourseFirst, portalFetchForTab } from './portal/course/course-context'
+import {
+  courseDuePlan,
+  dropSelfTrackingItems,
+  isListedOnChecklist,
+  loadWithOneRetry,
+  readClassDue,
+  stopLoadFailed,
+  uncheckedClassAlert,
+  type ClassDueResult
+} from './portal/mission/course-due'
+import { courseDueState } from './portal/course/course-due-list'
+import type { CourseSourceContext } from './portal/course/course-source'
 import type { CourseFirstResult } from './portal/course/course-source'
 import { readPageFromScreen } from './portal/documents/screen-page-reader'
 import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/documents/scanned-document-reader'
@@ -1883,11 +1895,31 @@ export class AutoFillController {
   }
 
   /**
-   * Dev-only, read-only: what each mapped course's own data says is handed in, with its due date
-   * (the connector's course tree — no page opened, no model call). The reference a sweep's
-   * checklist is compared with. Titles are cut short; the file stays in the private data folder.
+   * Dev-only, read-only: what each mapped course's own data says is due (the connector's `listDue`
+   * through portal/mission/course-due.ts — no page opened, no model call), with the student's state
+   * of each item as the portal gives it (done / exempt / open / unknown) and whether the checklist
+   * would list it. The reference a sweep's checklist is compared with. Titles are cut short; the
+   * file stays in the private data folder.
    */
-  async listCoursesDue(): Promise<{ ok: boolean; error?: string; out?: string; courses?: Array<{ course: string; source: string; nodes: number; activities: number; dated: number; upcoming: number }> }> {
+  async listCoursesDue(): Promise<{
+    ok: boolean
+    error?: string
+    out?: string
+    courses?: Array<{
+      course: string
+      source: string
+      nodes: number
+      activities: number
+      dated: number
+      upcoming: number
+      listed: number
+      done: number
+      exempt: number
+      open: number
+      unknown: number
+      served: boolean
+    }>
+  }> {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     this.courseBenchRunning = true
     try {
@@ -1897,36 +1929,45 @@ export class AutoFillController {
       const tab = appStart ? appStart.tab : await detectActiveBrowserTab()
       if (!tab) return { ok: false, error: 'no browser tab to read through' }
       const now = Date.now()
-      const handedIn = new Set(['assignment', 'discussion', 'quiz', 'tool', 'checklist'])
-      const detail: Array<{ course: string; source: string; nodes: number; items: Array<{ kind: string; title: string; dueAt: string | null; hidden: boolean }> }> = []
+      const detail: Array<{
+        course: string
+        source: string
+        nodes: number
+        activities: number
+        served: boolean
+        items: Array<{ kind: string; title: string; dueAt: string | null; hidden: boolean; state: string; canSubmit: boolean | null; closesAt: string | null; listed: boolean }>
+      }> = []
       for (const c of this.courseMap.list()) {
         if (!c.enabled || !c.courseUrl) continue
         const source = courseSourceFor(c.courseUrl)
         if (!source) {
-          detail.push({ course: c.name, source: 'none', nodes: 0, items: [] })
+          detail.push({ course: c.name, source: 'none', nodes: 0, activities: 0, served: false, items: [] })
           continue
         }
-        const tree = await source.listCourse(
-          { name: c.name, courseUrl: c.courseUrl },
-          {
-            fetch: portalFetchForTab(tab, (js) => liveGroundingBrowser.read(tab, js), c.courseUrl),
-            readDocument: async (bytes) => ({ text: '', quality: 'empty', kind: 'unknown', byteLength: bytes.length }),
-            signal: ctl.signal
-          }
-        )
+        const due = await readClassDue(source, { name: c.name, courseUrl: c.courseUrl }, this.courseDueContext(tab, c.courseUrl, ctl.signal), now)
         detail.push({
           course: c.name,
-          source: tree ? source.id : `${source.id}: not read`,
-          nodes: tree?.nodes.length ?? 0,
-          items: (tree?.nodes ?? [])
-            .filter((n) => handedIn.has(n.kind))
-            .map((n) => ({ kind: n.kind, title: n.title.slice(0, 60), dueAt: n.dueAt ?? null, hidden: Boolean(n.hidden) }))
+          source: due.read.items ? source.id : `${source.id}: not read`,
+          nodes: due.read.tree?.nodes.length ?? 0,
+          activities: due.read.activities,
+          served: due.served,
+          items: (due.read.items ?? []).map((n) => ({
+            kind: n.kind,
+            title: n.title.slice(0, 60),
+            dueAt: n.dueAt ?? null,
+            hidden: Boolean(n.hidden),
+            state: courseDueState(n),
+            canSubmit: n.canSubmit ?? null,
+            closesAt: n.closesAt ?? null,
+            listed: isListedOnChecklist(n, now)
+          }))
         })
       }
       const outDir = join(app.getPath('userData'), 'benchmark', 'course-first-live')
       const out = join(outDir, 'due-list.json')
       mkdirSync(outDir, { recursive: true, mode: 0o700 })
       writeFileSync(out, JSON.stringify({ at: new Date(now).toISOString(), courses: detail }, null, 1), { mode: 0o600 })
+      const count = (items: (typeof detail)[number]['items'], state: string): number => items.filter((i) => i.state === state).length
       return {
         ok: true,
         out,
@@ -1934,9 +1975,15 @@ export class AutoFillController {
           course: d.course,
           source: d.source,
           nodes: d.nodes,
-          activities: d.items.length,
+          activities: d.activities,
           dated: d.items.filter((i) => i.dueAt).length,
-          upcoming: d.items.filter((i) => i.dueAt && !i.hidden && Date.parse(i.dueAt) >= now).length
+          upcoming: d.items.filter((i) => i.dueAt && !i.hidden && Date.parse(i.dueAt) >= now).length,
+          listed: d.items.filter((i) => i.listed).length,
+          done: count(d.items, 'done'),
+          exempt: count(d.items, 'exempt'),
+          open: count(d.items, 'open'),
+          unknown: count(d.items, 'unknown'),
+          served: d.served
         }))
       }
     } catch (err) {
@@ -1944,6 +1991,64 @@ export class AutoFillController {
     } finally {
       this.courseBenchRunning = false
     }
+  }
+
+  /** Reading one class's course data through the student's tab or session (GET only, no file read). */
+  private courseDueContext(tab: BrowserTabTarget, courseUrl: string, signal: AbortSignal): CourseSourceContext {
+    return {
+      // The course's own site, wherever the tab is at the moment (session reads go by this origin)
+      fetch: portalFetchForTab({ ...tab, url: courseUrl }, (js) => liveGroundingBrowser.read(tab, js), courseUrl),
+      readDocument: async (bytes) => ({ text: '', quality: 'empty', kind: 'unknown', byteLength: bytes.length }),
+      signal,
+      onLog: (level, msg) => this.log(level, `[Course data] ${msg}`)
+    }
+  }
+
+  /** What one class's own data says is due (portal/mission/course-due.ts); null when no connector serves it. */
+  private async readClassDueFor(tab: BrowserTabTarget, name: string, courseUrl: string, signal: AbortSignal): Promise<ClassDueResult | null> {
+    const source = courseSourceFor(courseUrl)
+    if (!source || signal.aborted) return null
+    const due = await readClassDue(source, { name, courseUrl }, this.courseDueContext(tab, courseUrl, signal))
+    this.log(
+      'info',
+      `[Course data] ${name}: ${
+        due.read.items === null
+          ? 'course data not read — its pages are read instead'
+          : due.served
+            ? `${due.listed.length} due of ${due.read.activities} activit${due.read.activities === 1 ? 'y' : 'ies'}`
+            : 'no activities in the course data — its pages are read instead'
+      }`
+    )
+    return due
+  }
+
+  /** The course-data part of the checklist for these classes: one annotation call for all of them. */
+  private courseDuePlanFor(classes: ClassDueResult[], base: PortalMissionPlan, apiKey: string, model: string, signal: AbortSignal, label: string): Promise<PortalMissionPlan | null> {
+    return courseDuePlan(
+      classes,
+      base,
+      this.nextMissionId++,
+      {
+        apiKey,
+        backupApiKey: this.getBackupKey(),
+        model,
+        signal,
+        onRateLimitWait: (sec) => {
+          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.emitOverlay('retrying', `${label} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+        }
+      },
+      (level, msg) => this.log(level, `[Course data] ${msg}`)
+    )
+  }
+
+  /** Scouted items that are a class's own self-tracking list (tree kind `checklist`) are not work. */
+  private dropSelfTrackingFrom(plan: PortalMissionPlan, classes: ClassDueResult[]): void {
+    const { items, dropped } = dropSelfTrackingItems(plan.items, classes.flatMap((c) => c.checklistAddresses))
+    for (const d of dropped) {
+      this.log('info', `[Course data] dropped "${d.title.slice(0, 60)}" (${d.course}): the class's own self-tracking list, not work to do`)
+    }
+    plan.items = items
   }
 
   /**
@@ -3094,6 +3199,8 @@ export class AutoFillController {
     reachedUrl: string
     loginNeeded: boolean
     fromOpenTab: boolean
+    /** The stop ended on a failed load (judged from outcomes, portal/mission/course-due.ts `stopLoadFailed`). */
+    loadFailed?: boolean
   }> {
     // 1) Check if the student ALREADY has this external platform open in another Chrome/Safari tab
     const openMatch = await findMatchingOpenBrowserTab(params.baseTab, {
@@ -3150,7 +3257,7 @@ export class AutoFillController {
     if (params.startUrl && baseTab.url.split('#')[0] !== params.startUrl.split('#')[0]) {
       const nav = await navigateBrowserTabAndWait(baseTab, params.startUrl, params.signal, 10_000)
       if (!nav || params.signal.aborted) {
-        return { baseTab, plan: null, reachedUrl: params.startUrl, loginNeeded: false, fromOpenTab: false }
+        return { baseTab, plan: null, reachedUrl: params.startUrl, loginNeeded: false, fromOpenTab: false, loadFailed: !nav }
       }
       baseTab = nav
     }
@@ -3213,6 +3320,8 @@ export class AutoFillController {
       }
       activeExternalTab = cap.target
       finalScout = cap.scout
+      // The browser's own error page or an empty document: nothing to decide on, nothing to scout
+      if (stopLoadFailed({ navigated: true, scout: cap.scout }).failed) break
 
       if (isLoginWallSnapshot(cap.scout)) {
         this.log(
@@ -3326,7 +3435,11 @@ export class AutoFillController {
     }
 
     let plan: PortalMissionPlan | null = null
-    if (finalScout && !loginNeeded && !params.signal.aborted) {
+    const loadFailed = !loginNeeded && !params.signal.aborted && stopLoadFailed({ navigated: true, scout: finalScout }).failed
+    if (loadFailed) {
+      this.log('warn', `[External] ${params.courseName}: the page did not load (${redactUrlForTrace(finalScout?.url || activeExternalTab.url)})`)
+    }
+    if (finalScout && !loginNeeded && !loadFailed && !params.signal.aborted) {
       plan = await scoutPortalDashboard({
         apiKey: params.apiKey,
         backupApiKey: this.getBackupKey(),
@@ -3393,7 +3506,8 @@ export class AutoFillController {
       plan,
       reachedUrl: finalScout?.url || params.startUrl,
       loginNeeded,
-      fromOpenTab: false
+      fromOpenTab: false,
+      loadFailed
     }
   }
 
@@ -4120,6 +4234,7 @@ export class AutoFillController {
 
       // Inspect every confirmed class (up to 10)
       const maxCourses = Math.min(toInspect.length, 10)
+      const mapDue: ClassDueResult[] = []
       for (let i = 0; i < maxCourses; i++) {
         if (run.signal.aborted) break
         const course = toInspect[i]
@@ -4172,11 +4287,24 @@ export class AutoFillController {
           progressLabel: `Map ${i + 1}/${maxCourses} · ${course.name}`
         })
         activeTab = result.tabTarget
-        if (result.plan && result.plan.items.length > 0) {
+        // Course data first (portal/mission/course-due.ts): a class its data answers for keeps only
+        // what an outside tool lists from the page reading; its own items come from the data
+        const due = resolvedCourseUrl ? await this.readClassDueFor(activeTab, course.name, resolvedCourseUrl, run.signal) : null
+        if (due) mapDue.push(due)
+        const keepScouted = !due?.served || result.entry.location === 'external'
+        if (result.plan && result.plan.items.length > 0 && keepScouted) {
           combined = mergeMissionPlans(combined, result.plan)
           this.mission = { ...combined, status: 'scanning', silentCourses: [] }
           this.broadcastMission()
         }
+      }
+
+      // The course-data items of every class its data answers for, annotated by one call
+      const mapDuePlan = run.signal.aborted ? null : await this.courseDuePlanFor(mapDue, combined, apiKey, settings.model, run.signal, 'Map My Classes')
+      if (mapDuePlan) {
+        combined = mergeMissionPlans(combined, mapDuePlan)
+        this.mission = { ...combined, status: 'scanning', silentCourses: [] }
+        this.broadcastMission()
       }
 
       // If the home portal exposes a dedicated "Work To Do" / "Upcoming" rollup page, check it once too
@@ -4247,6 +4375,7 @@ export class AutoFillController {
         await navigateBrowserTabAndWait(activeTab, portalUrl, run.signal, 9000, 'skip')
       }
 
+      this.dropSelfTrackingFrom(combined, mapDue)
       const finalTasks = combined.items.filter((i) => i.bucket === 'task').length
       const finalAlerts = combined.items.filter((i) => i.bucket !== 'task').length
       combined.summary = `${finalTasks} assignment${finalTasks === 1 ? '' : 's'} · ${finalAlerts} alert${
@@ -4575,6 +4704,22 @@ export class AutoFillController {
         destinations.push({ label: src.name, url: src.url })
       }
 
+      // Course data first (portal/mission/course-due.ts): for every mapped class a connector serves,
+      // what is due comes from the course's own data, and its course pages are not read by a model
+      const dueClasses: ClassDueResult[] = []
+      const dueServed = new Map<string, ClassDueResult>()
+      for (const c of this.courseMap.list()) {
+        if (run.signal.aborted) break
+        if (!c.enabled || !c.courseUrl || !courseSourceFor(c.courseUrl)) continue
+        this.emitOverlay('reading', 'Daily Sweep · Reading course lists', `Reading what ${c.name} lists as due…`, 0, 1, true)
+        const due = await this.readClassDueFor(activeTab, c.name, c.courseUrl, run.signal)
+        if (!due) continue
+        dueClasses.push(due)
+        if (due.served) dueServed.set(c.id, due)
+      }
+      const duePlan = await this.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Daily Sweep')
+      if (duePlan) combined = mergeMissionPlans(combined, duePlan)
+
       const totalSteps = destinations.length + 1
       this.mission = { ...combined, status: destinations.length > 0 ? 'scanning' : 'awaiting-approval' }
       this.broadcastMission()
@@ -4595,7 +4740,30 @@ export class AutoFillController {
           { step: 'finding-work', item: dest.label, itemIndex: i + 2, itemTotal: totalSteps, ...(dest.courseName ? { course: dest.courseName } : {}) }
         )
 
+        // A class its course data answers for: its course page is not read (an outside tool still is)
+        const dueFor = dest.courseId ? dueServed.get(dest.courseId) : undefined
+        if (dueFor && !dest.isExternal) {
+          this.log('info', `[Daily Sweep] ${dest.label}: ${dueFor.listed.length} item(s) from the course data — page not read`)
+          this.courseMap.upsert({
+            name: dest.courseName || dest.label,
+            portalDomain: this.getHostname(startUrl),
+            location: this.courseMap.findById(dest.courseId!)?.location ?? 'course-page',
+            needsSignIn: false,
+            lastCheckedAt: Date.now(),
+            lastFoundCount: dueFor.listed.length
+          })
+          continue
+        }
+
         let subPlan: PortalMissionPlan | null = null
+        // A stop that ended on a failed load twice: an alert on the checklist, never "nothing due"
+        const recordUnchecked = (why: string): void => {
+          this.log('warn', `[Daily Sweep] ${dest.label}: could not be checked (${why}, tried twice) — shown as an alert, not as "nothing due"`)
+          const alert = uncheckedClassAlert({ courseName: dest.courseName || dest.label, label: dest.label, url: dest.url, why, missionId: combined.id, index: i })
+          combined = mergeMissionPlans(combined, { ...combined, items: [alert] })
+          this.mission = { ...combined, status: 'scanning' }
+          this.broadcastMission()
+        }
         if (dest.isExternal) {
           // For external platforms (e.g. WebAssign Cengage), check already-open tabs first,
           // then follow LTI launch + newly opened tabs automatically!
@@ -4640,6 +4808,27 @@ export class AutoFillController {
             activeTab = extRes.baseTab
           }
 
+          if (extRes.loadFailed && !extRes.loginNeeded && !run.signal.aborted) {
+            this.log('warn', `[Daily Sweep] ${dest.label}: the page did not load — trying once more…`)
+            extRes = await this.reachAndScoutExternalPlatform({
+              baseTab: activeTab,
+              portalDomain: this.getHostname(startUrl),
+              courseName: dest.courseName || dest.label,
+              expectedPlatform: dest.workLabel || dest.label,
+              startUrl: dest.url,
+              apiKey,
+              model: settings.model,
+              pacingMode: combined.pacingMode,
+              signal: run.signal,
+              progressLabel: `Daily Sweep (${i + 2}/${totalSteps})`
+            })
+            activeTab = extRes.baseTab
+            if (extRes.loadFailed && !extRes.loginNeeded && !run.signal.aborted) {
+              recordUnchecked('the page did not load')
+              continue
+            }
+          }
+
           subPlan = extRes.plan
           if (extRes.loginNeeded) {
             this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — left tab open for you.`)
@@ -4669,12 +4858,18 @@ export class AutoFillController {
             })
           }
         } else {
-          const nav = await navigateBrowserTabAndWait(activeTab, dest.url, run.signal)
-          if (!nav || run.signal.aborted) continue
-          activeTab = nav
-
-          let subCap = await captureExternalPortalScout(activeTab)
-          if (!subCap || run.signal.aborted) continue
+          const load = await loadWithOneRetry(async () => {
+            const nav = await navigateBrowserTabAndWait(activeTab, dest.url, run.signal)
+            if (nav) activeTab = nav
+            const cap = nav && !run.signal.aborted ? await captureExternalPortalScout(activeTab) : null
+            return { value: cap, ...stopLoadFailed({ navigated: Boolean(nav), scout: cap?.scout ?? null }) }
+          }, run.signal)
+          if (run.signal.aborted) continue
+          let subCap = load.failed ? null : load.value
+          if (!subCap) {
+            recordUnchecked(load.why || 'the page could not be read')
+            continue
+          }
           activeTab = subCap.target
           // Page only wraps an embedded external tool: scout the tool in its own tab instead.
           const viaTool = await scoutThroughEmbeddedTool(subCap, run.signal, new Set<string>())
@@ -4745,6 +4940,7 @@ export class AutoFillController {
           (item) => !pausedCourses.some((pc) => this.courseNameMatchesItem(pc.name, item.course))
         )
       }
+      this.dropSelfTrackingFrom(combined, dueClasses)
 
       const finalTasks = combined.items.filter((i) => i.bucket === 'task').length
       const finalAlerts = combined.items.filter((i) => i.bucket !== 'task').length

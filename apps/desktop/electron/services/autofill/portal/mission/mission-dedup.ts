@@ -1,6 +1,10 @@
 import type { PortalItemImportance, PortalMissionItem, PortalMissionPlan } from '@copilot/shared'
 import type { DomPageSnapshot } from '../../browser/types'
 import type { PortalScoutSnapshot } from '../types'
+import { isSameItemAddress } from '../course/course-select'
+
+/** `itemType` of the checklist alert for a class that could not be checked (portal/mission/course-due.ts). */
+export const UNCHECKED_ITEM_TYPE = 'Could not be checked'
 
 export function parsePortalDueTimestamp(
   dueAt?: string,
@@ -175,7 +179,25 @@ function extractSemanticTokens(title: string, course: string): string[] {
   )
 }
 
-function itemsReferToSameWork(a: PortalMissionItem, b: PortalMissionItem): boolean {
+/** Whether a scouted item's address opens the course-data item (the contract's "same item" rule). */
+function courseItemHasAddress(cd: PortalMissionItem, url: string | undefined): boolean {
+  if (!url) return false
+  return [cd.url, ...(cd.altUrls ?? [])].some((addr) => isSameItemAddress(addr, url))
+}
+
+export function itemsReferToSameWork(a: PortalMissionItem, b: PortalMissionItem): boolean {
+  // A "could not be checked" alert is one per class: it merges only with the same alert.
+  const alertA = a.itemType === UNCHECKED_ITEM_TYPE
+  const alertB = b.itemType === UNCHECKED_ITEM_TYPE
+  if (alertA || alertB) return alertA && alertB && normalizeCourseId(a.course) === normalizeCourseId(b.course)
+  // Two items from course data are the same only when they are the same activity of the same class.
+  if (a.courseDataId && b.courseDataId) {
+    return a.courseDataId === b.courseDataId && normalizeCourseId(a.course) === normalizeCourseId(b.course)
+  }
+  // A scouted item and a course-data item: the address first, then the title logic below.
+  const cd = a.courseDataId ? a : b.courseDataId ? b : null
+  if (cd && courseItemHasAddress(cd, (cd === a ? b : a).url)) return true
+
   // Same exact non-generic direct assignment URL ALWAYS refers to the same work item
   // (prevents duplicate tasks when a course page and home feed/to-do widget share the same link
   // under slightly different course labels).
@@ -305,6 +327,40 @@ function mergeTwoDuplicateItems(a: PortalMissionItem, b: PortalMissionItem): Por
   }
 }
 
+/**
+ * When a course-data item and a scouted item are one activity: the course data's facts (title,
+ * kind, due date, address, class) win; the scout's judgement fields (importance reason, bucket,
+ * lane, hints, summary, suggested action) survive. Two course-data items: the newer facts win.
+ */
+function mergeWithCourseData(a: PortalMissionItem, b: PortalMissionItem, merged: PortalMissionItem): PortalMissionItem {
+  const facts = b.courseDataId ? b : a
+  const scouted = !a.courseDataId ? a : !b.courseDataId ? b : null
+  const altUrls = [...new Set([...(a.altUrls ?? []), ...(b.altUrls ?? []), a.url, b.url].filter((u): u is string => Boolean(u) && u !== (facts.url || merged.url)))]
+  const out: PortalMissionItem = {
+    ...merged,
+    title: facts.title,
+    course: facts.course,
+    itemType: facts.itemType,
+    dueAt: facts.dueAt,
+    dueLabel: facts.dueLabel,
+    url: facts.url || merged.url,
+    courseDataId: facts.courseDataId,
+    ...(altUrls.length ? { altUrls } : {})
+  }
+  if (scouted) {
+    if (scouted.importanceReason) out.importanceReason = scouted.importanceReason
+    // An announcement about the activity does not turn the activity into a note
+    if (scouted.bucket !== 'note') out.bucket = scouted.bucket
+    if (scouted.workLane) {
+      out.workLane = scouted.workLane
+      out.appPartHint = scouted.appPartHint
+      out.studentPartHint = scouted.studentPartHint
+    }
+    if (scouted.suggestedAction) out.suggestedAction = scouted.suggestedAction
+  }
+  return out
+}
+
 /** Semantic deduplicator: merges announcement reminders + duplicate scans for the same assignment/project */
 export function deduplicatePortalItems(items: PortalMissionItem[]): PortalMissionItem[] {
   const out: PortalMissionItem[] = []
@@ -313,7 +369,8 @@ export function deduplicatePortalItems(items: PortalMissionItem[]): PortalMissio
     if (matchIdx === -1) {
       out.push(item)
     } else {
-      out[matchIdx] = mergeTwoDuplicateItems(out[matchIdx], item)
+      const merged = mergeTwoDuplicateItems(out[matchIdx], item)
+      out[matchIdx] = out[matchIdx].courseDataId || item.courseDataId ? mergeWithCourseData(out[matchIdx], item, merged) : merged
     }
   }
   return out.sort(comparePortalItemsByDueDate)
