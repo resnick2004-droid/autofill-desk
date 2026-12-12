@@ -4,6 +4,30 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — The result block says each thing once; "to do" means one thing everywhere
+
+**What.** Three follow-ups from the Review First run, seen live after the first batch merged:
+
+- *A file type the app does not build.* The stated-format check's `convert-file` steps are carried
+  into the task's result record and said in "Left for you" and in the status note, in words built
+  from the step's structure for any from/to pair ("The instructions ask for a PDF: save the Word
+  file as PDF before you upload it."), never from the requirement's text.
+- *The result block repeated itself.* Under "Left for you" the whole status note was shown again.
+  The record now carries the requirement check (covered, total, the missing ones, bounded) and a
+  written post's other check findings; the block shows them as their own short lines ("Covers 17 of
+  17 things the instructions ask for", or which are missing) and drops the note when a record
+  exists. A task that stopped short (needs you, didn't finish) keeps its note there: it says why.
+  The status bar and rows without a record keep the note as it was.
+- *Counts that disagreed.* After a run the line read "Finished. 2 ready for you to check" while the
+  tab said "To do 2" and the badge "2". One meaning is chosen: **to do = the tasks the student still
+  has to act on** (every task not done or skipped). They split into **waiting for you** (the app
+  did its part) and **still to start**. The header ("2 to do, all waiting for you · …"), the To do
+  tab, the sidebar badge, the footer ("2 waiting for you") and the line after a run ("2 to do, all
+  waiting for you — 2 ready for you to check") use the same counts (`today-model.ts` `toDoCountsOf`).
+
+**Why.** Principle 11 (every state readable at a glance) and the UX Simplicity Gate: a number that
+means two things on one screen, or a sentence said twice, makes the student read the screen twice.
+
 ## 2026-12-12 — The generic page reader names no site (plan B8): merged, whole eval unchanged
 
 Seven site-specific or English-only pieces of the generic path were replaced by structure or moved
