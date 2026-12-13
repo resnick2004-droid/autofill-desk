@@ -11,11 +11,17 @@
  *    three documents read at once (same hash of page texts, page count and mean confidence);
  *  - progress counts up by one per page (1, 2, … N) whatever page ends first;
  *  - a short document started after a long one ends first (engines interleave documents);
+ *  - a document whose recognition is saved is served at once while a long scan holds every engine
+ *    and the picture thread (live, such documents were logged at 101 s: the log measured the wait
+ *    for their turn in the reading order, not the read; course-read-again.test.ts);
  *  - a cancel stops every engine working for the document and the next read works.
  * Scans are built from the fixture's page pictures (scan-fixture.ts); zero network, zero model calls.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   chooseEngineCount,
   configureSavedRecognition,
@@ -123,6 +129,42 @@ async function run(step: (name: string) => void): Promise<void> {
     ])
   )
   assert.ok(ends.short < ends.long, 'the short document ended first')
+
+  step('a document whose recognition is saved is read at once while a long scan holds every engine')
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'af-ocr-beside-'))
+    try {
+      configureSavedRecognition({ dir })
+      const savedDoc = buildLongScan(4, 'beside-saved')
+      const first = await withEngines(many, () => recognizePdfPages(savedDoc, range(4)))
+      const longScan = buildLongScan(16, 'beside-long', { heavy: true })
+      let savedMs = -1
+      let longMs = -1
+      const w0 = textRecognitionStats()
+      const t = Date.now()
+      await withEngines(many, () =>
+        Promise.all([
+          recognizePdfPages(longScan, range(16)).then(() => (longMs = Date.now() - t)),
+          // Asked once the long scan's pages fill every engine and the picture look-ahead
+          new Promise((r) => setTimeout(r, 400)).then(async () => {
+            const t1 = Date.now()
+            const again = await recognizePdfPages(savedDoc, range(4))
+            savedMs = Date.now() - t1
+            assert.equal(hashOf(again), hashOf(first))
+            assert.ok(again?.fromSaved)
+          })
+        ])
+      )
+      const w1 = textRecognitionStats()
+      console.log(
+        `    beside a 16-page 300 dpi scan (${longMs} ms): saved document ${savedMs} ms; engines waited ${w1.pictureWaitMs - w0.pictureWaitMs} ms for pictures, made in ${w1.pictureMs - w0.pictureMs} ms`
+      )
+      assert.ok(savedMs >= 0 && savedMs < 500, `the saved document took ${savedMs} ms`)
+    } finally {
+      configureSavedRecognition({ dir: null })
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
 
   step('a cancel stops the document on every engine; the next read works')
   const ctl = new AbortController()

@@ -107,19 +107,44 @@ function heavyFixtureImage(): FixtureImage {
   return heavyImage
 }
 
+let colourImage: FixtureImage | null = null
+
+/** The heavy page as a colour picture (RGB, 300 dpi, a slightly warm paper): three times the data to decode. */
+function colourFixtureImage(): FixtureImage {
+  if (colourImage) return colourImage
+  const grey = heavyFixtureImage()
+  const W = Number(/\/Width (\d+)/.exec(grey.dict)?.[1])
+  const H = Number(/\/Height (\d+)/.exec(grey.dict)?.[1])
+  const g = inflateSync(grey.data)
+  const out = Buffer.alloc(W * H * 3)
+  for (let i = 0; i < W * H; i++) {
+    const v = g[i]
+    out[i * 3] = v
+    out[i * 3 + 1] = Math.max(0, v - 6)
+    out[i * 3 + 2] = Math.max(0, v - 18)
+  }
+  colourImage = {
+    dict: `<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`,
+    data: deflateSync(out)
+  }
+  return colourImage
+}
+
 /**
  * An N-page scan (pictures only, no text layer): page p shows fixture page ((p - 1) mod 4) + 1.
- * `heavy`: every page is the 300 dpi grey picture of fixture page 2 instead.
+ * `heavy`: every page is the 300 dpi grey picture of fixture page 2 instead; `colour`: the same
+ * page as a 300 dpi colour picture (the slowest picture to make).
  */
-export function buildLongScan(pages: number, salt = 'scan', opts: { heavy?: boolean } = {}): Buffer {
-  const imgs = opts.heavy ? [heavyFixtureImage(), heavyFixtureImage(), heavyFixtureImage(), heavyFixtureImage()] : fixtureImages()
+export function buildLongScan(pages: number, salt = 'scan', opts: { heavy?: boolean; colour?: boolean } = {}): Buffer {
+  const big = opts.colour ? colourFixtureImage() : opts.heavy ? heavyFixtureImage() : null
+  const imgs = big ? [big, big, big, big] : fixtureImages()
   const objects: PdfObj[] = ['<< /Type /Catalog /Pages 2 0 R >>', '']
   const kids: string[] = []
   for (let p = 0; p < pages; p++) {
     const style = p % 4
     objects.push({ dict: imgs[style].dict, data: imgs[style].data })
     const img = objects.length
-    const sideways = style === 2 && !opts.heavy
+    const sideways = style === 2 && !big
     objects.push({ dict: '<<', data: Buffer.from(sideways ? '0 g q 792 0 0 612 0 0 cm /Im0 Do Q\n' : 'q 612 0 0 792 0 0 cm /Im0 Do Q\n', 'latin1') })
     const contents = objects.length
     objects.push(

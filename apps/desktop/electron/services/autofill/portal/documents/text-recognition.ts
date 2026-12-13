@@ -83,6 +83,8 @@ export interface RecognizedPdf {
   /** Mean of the recogniser's own confidence (0–100) over pages that had ink. */
   meanConfidence?: number
   ms: number
+  /** Served from the results saved on this computer by an earlier read (nothing recognised now). */
+  fromSaved?: boolean
 }
 
 /**
@@ -97,8 +99,10 @@ export const OCR_LIMITS = {
   /** Pages recognised per document at most (a long book chapter; a whole scanned book is cut here). */
   maxPages: 60,
   /**
-   * Engine time for one document: opening it and each of its pages from the moment an engine took
-   * it, added up (so the same cut as one engine reading the pages in order; waiting is not counted).
+   * Engine time for one document: opening it, then for each page the time its own picture took to
+   * make and its time on an engine, added up (so the same cut as one engine reading the pages in
+   * order). Waiting is not counted: for an engine, or for a picture while the picture thread made
+   * another document's.
    */
   budgetMs: 180_000,
   /**
@@ -159,31 +163,67 @@ interface Slot {
   current: Engine | null
   starting: Promise<Engine | null> | null
   busy: boolean
+  /** The document whose page is on it (while busy). */
+  run?: DocRun | null
 }
 const slots: Slot[] = []
 
+/** A page's picture and the time the picture took to make (its own work, not time spent queued). */
+interface MadePicture {
+  pic: PagePicture | null
+  ms: number
+}
+
 /**
- * A document being recognised. Its pages wait in page order; a free engine takes the next page of
- * the next document in turn (round robin), so a short document is never held behind a long one and
- * one document alone keeps every engine busy. Results are put back by page number.
+ * A document being recognised. Its pages wait in page order. Pages are given out document by
+ * document in turn (round robin), so a short document is never held behind a long one and one
+ * document alone keeps every engine busy. Results are put back by page number.
  */
 interface DocRun {
-  /** Pages not yet given to an engine, in page order. */
+  /** Pages not yet given out, in page order. */
   pending: number[]
-  /** Pages on an engine now. */
+  /** Pages given out: their picture asked for, or on an engine. */
   inflight: number
   /** Set once: no page of this document is started after it. */
   stop: RecognizedPdf['stoppedBy'] | 'no-start' | null
-  runPage: (slot: Slot, n: number) => Promise<void>
+  /** Asks for page n's picture now (page-picture thread); null when it is made on the engine's turn. */
+  ask: (n: number) => Promise<MadePicture> | null
+  runPage: (slot: Slot, job: PageJob) => Promise<void>
   /** A page ended or the document was stopped: the document checks whether it is finished. */
   wake: () => void
 }
 const runs: DocRun[] = []
 let nextTurn = 0
+
+/** A page given out: its picture is being made (or made) and it waits for a free engine. */
+interface PageJob {
+  run: DocRun
+  n: number
+  picture: Promise<MadePicture> | null
+}
+/**
+ * Pages whose pictures are asked for, in the order engines will take them: one per engine. The
+ * single page-picture thread makes them in that order while the engines recognise, so an engine
+ * that frees up finds its next picture made or nearly made, whichever document it belongs to,
+ * and no document's picture waits behind another document's pages read further ahead. At most
+ * (engines × 2) page pictures are held at once (≈ 8.4 MB each at 300 dpi).
+ */
+const queued: PageJob[] = []
 let idleTimer: ReturnType<typeof setTimeout> | null = null
 
 /** Counters for tests and timing runs: what recognition has cost so far in this process. */
-const counters = { documents: 0, engineStarts: 0, enginePages: 0, savedHits: 0, threadPictures: 0, mostAtOnce: 0, mostPagesAtOnce: 0 }
+const counters = {
+  documents: 0,
+  engineStarts: 0,
+  enginePages: 0,
+  savedHits: 0,
+  threadPictures: 0,
+  mostAtOnce: 0,
+  mostPagesAtOnce: 0,
+  pictureWaitMs: 0,
+  recognizeMs: 0,
+  pictureMs: 0
+}
 export function textRecognitionStats(): {
   documents: number
   engineStarts: number
@@ -195,6 +235,12 @@ export function textRecognitionStats(): {
   mostAtOnce: number
   /** Most pages on engines at the same moment so far. */
   mostPagesAtOnce: number
+  /** Time engines held a page while its picture was still being made, added up. */
+  pictureWaitMs: number
+  /** Time engines spent recognising, added up. */
+  recognizeMs: number
+  /** Time the page-picture thread spent making pictures, added up. */
+  pictureMs: number
 } {
   return { ...counters }
 }
@@ -226,26 +272,50 @@ function nextRun(): DocRun | null {
   return null
 }
 
-/** Gives free engines the next pages, document by document in turn. */
-function pump(): void {
-  for (;;) {
-    if (!runs.some((r) => r.stop === null && r.pending.length > 0)) return
-    const slot = freeSlot()
-    if (!slot) return
+/** Pages of stopped documents leave the queue (their pictures are dropped). */
+function dropStopped(): void {
+  for (let i = queued.length - 1; i >= 0; i--) {
+    const job = queued[i]
+    if (job.run.stop === null) continue
+    queued.splice(i, 1)
+    job.run.inflight--
+    job.run.wake()
+  }
+}
+
+/** Keeps one picture asked for per engine, the next pages document by document in turn. */
+function fillQueue(): void {
+  while (queued.length < engineSlots()) {
     const run = nextRun()
     if (!run) return
     const n = run.pending.shift() as number
-    slot.busy = true
     run.inflight++
+    queued.push({ run, n, picture: run.ask(n) })
+  }
+}
+
+/** Gives free engines the queued pages in order, and asks for the next pictures. */
+function pump(): void {
+  for (;;) {
+    dropStopped()
+    fillQueue()
+    if (queued.length === 0) return
+    const slot = freeSlot()
+    if (!slot) return
+    const job = queued.shift() as PageJob
+    const run = job.run
+    slot.busy = true
+    slot.run = run
     counters.mostPagesAtOnce = Math.max(counters.mostPagesAtOnce, slots.filter((s) => s.busy).length)
-    counters.mostAtOnce = Math.max(counters.mostAtOnce, runs.filter((r) => r.inflight > 0).length)
+    counters.mostAtOnce = Math.max(counters.mostAtOnce, new Set(slots.filter((s) => s.busy).map((s) => s.run)).size)
     void run
-      .runPage(slot, n)
+      .runPage(slot, job)
       .catch(() => {
         if (run.stop === null) run.stop = 'engine'
       })
       .finally(() => {
         slot.busy = false
+        slot.run = null
         run.inflight--
         // A slot beyond the current limit (lowered since it was made) is retired with its engine
         const i = slots.indexOf(slot)
@@ -447,7 +517,7 @@ function holdProcess(engine: Engine, hold: boolean): void {
 
 function scheduleIdleStop(): void {
   if (idleTimer) clearTimeout(idleTimer)
-  if (slots.some((s) => s.busy) || runs.length > 0) {
+  if (slots.some((s) => s.busy) || runs.length > 0 || queued.length > 0) {
     idleTimer = null
     return
   }
@@ -622,8 +692,11 @@ interface PictureDoc {
   pages: number
   /** True when the pictures are made in the page-picture thread (then the next page can be asked early). */
   offThread: boolean
-  /** The page's picture; null when it has none, is damaged, or took longer than `ms`. */
-  picture(n: number, ms: number): Promise<PagePicture | null>
+  /**
+   * The page's picture (null when it has none, is damaged, or took longer than `ms`) and the time
+   * it took to make: the thread's own work for it, or this thread's time making it.
+   */
+  picture(n: number, ms: number): Promise<MadePicture>
   close(): Promise<void>
 }
 
@@ -686,16 +759,19 @@ async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | nul
     offThread: true,
     picture: async (n, pageMs) => {
       const started = Date.now()
-      if ((await ensureOpen(Math.min(OCR_LIMITS.openMs, pageMs))) !== 'ok' || !thread) return null
+      if ((await ensureOpen(Math.min(OCR_LIMITS.openMs, pageMs))) !== 'ok' || !thread) return { pic: null, ms: Date.now() - started }
       const req = ++nextRequestId
       const r = await within(thread.request({ op: 'picture', id, req, n, limits: pictureLimits() }, `p:${id}:${req}`), Math.max(1, pageMs - (Date.now() - started)))
       if (r === 'timeout') {
+        // A picture that holds the thread this long is this document's cost
         thread.stop()
-        return null
+        return { pic: null, ms: Date.now() - started }
       }
-      if (r === 'gone' || r.op !== 'picture' || !r.pic) return null
+      if (r === 'gone' || r.op !== 'picture') return { pic: null, ms: 0 }
+      counters.pictureMs += r.ms || 0
+      if (!r.pic) return { pic: null, ms: r.ms || 0 }
       counters.threadPictures++
-      return r.pic
+      return { pic: r.pic, ms: r.ms || 0 }
     },
     close: async () => {
       if (thread && id) thread.post({ op: 'close', id })
@@ -723,14 +799,15 @@ async function openHere(bytes: Buffer, ms: number): Promise<PictureDoc | null> {
     pages: doc.numPages,
     offThread: false,
     picture: async (n, pageMs) => {
+      const started = Date.now()
       try {
         const page = await settleWithin(doc.getPage(n), pageMs)
-        if (!page) return null
+        if (!page) return { pic: null, ms: Date.now() - started }
         const pic = await settleWithin(pagePicture(page, pdfjs, pictureLimits()), pageMs)
         page.cleanup()
-        return pic
+        return { pic, ms: Date.now() - started }
       } catch {
-        return null // one damaged page does not lose the rest
+        return { pic: null, ms: Date.now() - started } // one damaged page does not lose the rest
       }
     },
     close: destroy
@@ -765,7 +842,7 @@ export async function recognizePdfPages(bytes: Buffer, pageNumbers: number[], op
     if (hit) {
       counters.savedHits++
       if (saved.capBytes !== null) touch(saved.path)
-      return { ...hit, ms: 0 }
+      return { ...hit, ms: 0, fromSaved: true }
     }
   }
   const fresh = await recognizeNow(bytes, pageNumbers, opts)
@@ -905,10 +982,10 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
   }
   if (signal?.aborted) return finish({ ...result, stoppedBy: 'cancel' })
 
-  // The budget is the engine time this document has used: opening it, then each of its pages from
-  // the moment an engine took it, added up (pages on several engines at once each count). A
-  // document read on four engines is cut where a one-engine read would be, and time spent waiting
-  // while engines work on other documents is never counted.
+  // The budget is the work this document has cost: opening it, each page's picture (the thread's
+  // own time making it) and each page's time on an engine, added up (pages on several engines at
+  // once each count). A document read on four engines is cut where a one-engine read would be, and
+  // time spent queued behind other documents' pictures or pages is never counted.
   let spent = 0
   const onEngine = new Map<number, number>()
   const left = (): number => {
@@ -950,35 +1027,36 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
     if (of > 0) opts.onStart?.(of)
 
     const confidence = new Map<number, number>()
-    /** In the thread, a page's picture is asked for before an engine is free for it. */
-    const ahead = new Map<number, Promise<PagePicture | null>>()
     let done = 0
     const setStop = (why: NonNullable<DocRun['stop']>): void => {
       if (r.stop === null) r.stop = why
     }
 
-    const runPage = async (slot: Slot, n: number): Promise<void> => {
-      const pageStarted = Date.now()
-      onEngine.set(n, pageStarted)
+    const runPage = async (slot: Slot, job: PageJob): Promise<void> => {
+      const n = job.n
+      let engineFrom = 0
       try {
         await new Promise<void>((resolve) => setImmediate(resolve))
         if (signal?.aborted) return setStop('cancel')
         const pageLeft = Math.min(OCR_LIMITS.pageMs, left())
         if (pageLeft <= 0) return setStop('time')
-        const asked = ahead.get(n) ?? pdf.picture(n, pageLeft)
-        ahead.delete(n)
-        const next = r.pending[0]
-        if (pdf.offThread && next !== undefined && !ahead.has(next)) {
-          ahead.set(next, pdf.picture(next, Math.min(OCR_LIMITS.pageMs, Math.max(1, left()))))
-        }
-        let pic = await settleWithin(asked, pageLeft)
+        const waitStarted = Date.now()
+        const made = await settleWithin(job.picture ?? pdf.picture(n, pageLeft), pageLeft + 1_000)
+        counters.pictureWaitMs += Date.now() - waitStarted
+        const pictureMs = made ? made.ms : Date.now() - waitStarted
+        spent += pictureMs
+        let pic = made?.pic ?? null
         if (signal?.aborted) return setStop('cancel')
+        engineFrom = Date.now()
+        onEngine.set(n, engineFrom)
         if (pic && pic.ink >= OCR_LIMITS.minInkShare) {
           const engine = await settleWithin(getEngine(slot), Math.min(OCR_LIMITS.startMs, Math.max(1, left())))
           if (!engine) return setStop(signal?.aborted ? 'cancel' : left() <= 0 ? 'time' : 'no-start')
-          const ms = Math.min(OCR_LIMITS.pageMs - (Date.now() - pageStarted), left())
+          const ms = Math.min(OCR_LIMITS.pageMs - pictureMs - (Date.now() - engineFrom), left())
           if (ms <= 0) return setStop('time')
+          const recStarted = Date.now()
           const outcome = await recognizePicture(engine, pic, ms, signal)
+          counters.recognizeMs += Date.now() - recStarted
           pic = null
           if (outcome.kind !== 'done') return setStop(outcome.kind)
           confidence.set(n, outcome.confidence)
@@ -990,12 +1068,16 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
         opts.onPage?.(done, of)
       } finally {
         onEngine.delete(n)
-        spent += Date.now() - pageStarted
+        if (engineFrom) spent += Date.now() - engineFrom
       }
     }
 
+    // In the thread, a page's picture is asked for when the page is given out, before an engine
+    // is free for it; made here, it is made on the engine's turn
+    const ask = (n: number): Promise<MadePicture> | null => (pdf.offThread ? pdf.picture(n, Math.min(OCR_LIMITS.pageMs, Math.max(1, left()))) : null)
+
     let wakeUp: () => void = () => {}
-    const r: DocRun = { pending: [...work], inflight: 0, stop: null, runPage, wake: () => wakeUp() }
+    const r: DocRun = { pending: [...work], inflight: 0, stop: null, ask, runPage, wake: () => wakeUp() }
     run = r
     const finished = new Promise<void>((resolve) => {
       wakeUp = () => {
@@ -1004,6 +1086,7 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
     })
     onAbort = () => {
       setStop('cancel')
+      pump()
       r.wake()
     }
     signal?.addEventListener('abort', onAbort, { once: true })
@@ -1011,7 +1094,6 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
     pump()
     r.wake()
     await finished
-    ahead.clear()
 
     // The mean confidence is added up in page order, as a one-engine read in order adds it
     let confSum = 0

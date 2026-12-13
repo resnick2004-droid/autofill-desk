@@ -7,7 +7,7 @@
  *
  * Messages (one document may be open per id; requests of one id are answered in order):
  *   in  { op: 'open', id, bytes }                 → { op: 'opened', id, pages } | { op: 'failed', id }
- *   in  { op: 'picture', id, req, n, limits }     → { op: 'picture', id, req, pic: PagePicture | null }
+ *   in  { op: 'picture', id, req, n, limits }     → { op: 'picture', id, req, pic: PagePicture | null, ms }
  *   in  { op: 'close', id }                       → nothing
  * A picture's pixels are transferred, not copied. Never logs document content.
  */
@@ -26,7 +26,7 @@ export type PictureRequest =
 export type PictureReply =
   | { op: 'opened'; id: number; pages: number }
   | { op: 'failed'; id: number }
-  | { op: 'picture'; id: number; req: number; pic: PagePicture | null }
+  | { op: 'picture'; id: number; req: number; pic: PagePicture | null; ms: number }
 
 const port = parentPort
 if (port) {
@@ -65,6 +65,7 @@ if (port) {
       return
     }
     let pic: PagePicture | null = null
+    const started = Date.now()
     try {
       const d = pdfjs ? await docs.get(m.id)?.doc : null
       if (d && pdfjs) {
@@ -76,7 +77,7 @@ if (port) {
       pic = null // one damaged page does not lose the rest
     }
     const transfer = pic && pic.data.byteOffset === 0 && pic.data.byteLength === pic.data.buffer.byteLength ? [pic.data.buffer as ArrayBuffer] : []
-    reply({ op: 'picture', id: m.id, req: m.req, pic }, transfer)
+    reply({ op: 'picture', id: m.id, req: m.req, pic, ms: Date.now() - started }, transfer)
   }
 
   port.on('message', (m: PictureRequest) => {
