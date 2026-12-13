@@ -275,6 +275,55 @@ SYLLABUS = ('<h2>HIST 210 Maritime Trade</h2><p>Instructor: Dr. Imani Vale (inve
             'Lindqvist (5 pp)</li></ul><h3>Grading</h3><p>Responses 30%, discussions 20%, quiz 10%, final paper 40%.</p>')
 
 
+def save_student_token(user_id, home, file_name):
+    """A token for one test student, saved (mode 600) beside the instance. A token an admin makes for
+    another user through the API starts "pending" and is refused, so it is made inside the web
+    container, the way setup.sh makes the admin's."""
+    token_path = os.path.join(home, file_name)
+    compose_dir = os.path.join(home, 'canvas-lms')
+    inside = '/usr/src/app/tmp/student-token.txt'
+    ruby = (f'File.write("{inside}", User.find({int(user_id)}).access_tokens'
+            '.create!(purpose: "testbed student read").full_token)')
+    token = ''
+    try:
+        subprocess.run(['docker-compose', 'exec', '-T', 'web', 'bundle', 'exec', 'rails', 'runner', ruby],
+                       cwd=compose_dir, check=True, capture_output=True, timeout=300)
+        token = subprocess.run(['docker-compose', 'exec', '-T', 'web', 'cat', inside], cwd=compose_dir,
+                               check=True, capture_output=True, timeout=60).stdout.decode().strip()
+        subprocess.run(['docker-compose', 'exec', '-T', 'web', 'rm', '-f', inside], cwd=compose_dir,
+                       capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        token = ''
+    if token:
+        with open(os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+            f.write(token)
+    else:
+        print(f'Could not make the student token in {compose_dir}. Make one for user {user_id} '
+              f'in the web container and save it as {token_path}')
+    return bool(token)
+
+
+def add_student(out_path, label, locale):
+    """One more test student in the seeded course, with nothing handed in and no quiz attempt: a clean
+    state for a run that may start something. `locale` sets the language Canvas shows them."""
+    home = os.path.dirname(os.path.expanduser(out_path))
+    seeded = json.load(open(os.path.expanduser(out_path)))
+    course = seeded['course']['id']
+    accounts = [a for a in api('GET', '/accounts') if (a.get('name') or '') != 'Site Admin']
+    account = sorted(accounts, key=lambda a: a['id'])[0]['id']
+    user = {'name': f'Test Student {label.title()}', 'skip_registration': True}
+    if locale:
+        user['locale'] = locale
+    student = api('POST', f'/accounts/{account}/users', {
+        'user': user,
+        'pseudonym': {'unique_id': f'student{secrets.token_hex(3)}@canvas.test', 'password': secrets.token_urlsafe(12), 'send_confirmation': False},
+        'communication_channel': {'skip_confirmation': True}
+    })
+    api('POST', f'/courses/{course}/enrollments', {'enrollment': {'user_id': student['id'], 'type': 'StudentEnrollment', 'enrollment_state': 'active', 'notify': False}})
+    if save_student_token(student['id'], home, f'student-token-{label}.txt'):
+        print(f'added test student "{label}" (user {student["id"]}, language {locale or "the instance default"})')
+
+
 def seed(out_path):
     result = {'base': BASE}
     # The school's own account, not Site Admin (courses cannot live there)
@@ -451,31 +500,8 @@ def seed(out_path):
     api('DELETE', f'/courses/{old["id"]}', {'event': 'conclude'})
     result['past_course'] = old['id']
 
-    # A read token for the test student (what probe.ts reads the course with), kept beside the result.
-    # A token an admin makes for another user through the API starts "pending" and is refused, so it
-    # is made inside the web container, the way setup.sh makes the admin's.
-    home = os.path.dirname(os.path.expanduser(out_path))
-    token_path = os.path.join(home, 'student-token.txt')
-    compose_dir = os.path.join(home, 'canvas-lms')
-    inside = '/usr/src/app/tmp/student-token.txt'
-    ruby = (f'File.write("{inside}", User.find({int(student["id"])}).access_tokens'
-            '.create!(purpose: "testbed student read").full_token)')
-    student_token = ''
-    try:
-        subprocess.run(['docker-compose', 'exec', '-T', 'web', 'bundle', 'exec', 'rails', 'runner', ruby],
-                       cwd=compose_dir, check=True, capture_output=True, timeout=300)
-        student_token = subprocess.run(['docker-compose', 'exec', '-T', 'web', 'cat', inside], cwd=compose_dir,
-                                       check=True, capture_output=True, timeout=60).stdout.decode().strip()
-        subprocess.run(['docker-compose', 'exec', '-T', 'web', 'rm', '-f', inside], cwd=compose_dir,
-                       capture_output=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        student_token = ''
-    if student_token:
-        with open(os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
-            f.write(student_token)
-    else:
-        print(f'Could not make the student read token in {compose_dir}. Make one for user {student["id"]} '
-              f'in the web container and save it as {token_path}')
+    # A read token for the test student (what probe.ts reads the course with), kept beside the result
+    save_student_token(student['id'], os.path.dirname(os.path.expanduser(out_path)), 'student-token.txt')
 
     with open(os.open(os.path.expanduser(out_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
         json.dump(result, f, indent=2)
@@ -487,10 +513,17 @@ if __name__ == '__main__':
     ap.add_argument('--base', default='http://localhost:3000')
     ap.add_argument('--token-file', default='~/canvas-lms-testbed/seed-token.txt')
     ap.add_argument('--out', default='~/canvas-lms-testbed/seed-result.json')
+    ap.add_argument('--add-student', metavar='LABEL', help='add one more test student to the seeded course (letters and digits)')
+    ap.add_argument('--locale', default='', help='with --add-student: the language Canvas shows them, e.g. en')
     a = ap.parse_args()
     BASE = a.base.rstrip('/')
     host = urllib.parse.urlparse(BASE).hostname or ''
     if host not in ('localhost', '127.0.0.1'):
         sys.exit('This seeds a LOCAL test instance only: --base must be on localhost.')
     TOKEN = open(os.path.expanduser(a.token_file)).read().strip()
-    seed(a.out)
+    if a.add_student:
+        if not a.add_student.isalnum():
+            sys.exit('--add-student takes letters and digits only')
+        add_student(a.out, a.add_student.lower(), a.locale)
+    else:
+        seed(a.out)

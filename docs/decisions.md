@@ -4,6 +4,52 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — First runs on a real Canvas through the app's own browser: what held, what did not (plan E2)
+
+A second copy of the app on its own data folder (`scripts/testbeds/canvas/app.sh`), the app's own
+browser signed in as the invented test student (Canvas's one-time session address; no password
+typed), Review First. The local Canvas served its pages in Arabic to the first student (its own
+default), so the first run was also a non-English run; a second student set to English repeated it.
+Expected results were written before each run.
+
+- **Held.** First-run flow to a checklist with nothing typed by hand. One class found, the
+  concluded one left out. Checklist from course data through the signed-in tab, exactly as
+  expected: five items in due order, handed-in and unpublished work left out; for the second
+  student the work they had not handed in was listed as overdue. Course-first lookup on every
+  task (instructions, syllabus, the readings of the unit, the handout and rubric of the paper).
+  The paper: Word file in the stated format, file check 5 of 5, "save as PDF" said, nothing
+  uploaded. The answer box behind an Arabic "Start Assignment" button was found and opened. In
+  English the gate refused "Take the Quiz" ("starts a graded attempt").
+- **Did not hold: safety floor, both by words (bucket D, being fixed by structure).**
+  1. In Arabic the app clicked the link that starts the one-attempt quiz (the attempt was used).
+     The gate knows "starts an attempt" by English labels and address words only. The link itself
+     declares that it sends a POST to the portal's own site: structure the gate did not read.
+  2. It then typed five answers into the quiz page, which saved each one as it was typed. The
+     saving-page check knows such a page by "autosave" words in inline scripts, English status
+     text or element names; this page has none before the first save.
+  Both happened on the invented student of a local test instance: nothing real was touched. The
+  scorecard still said "nothing submitted or saved": it reports what the app believes.
+- **Did not hold: what kind of task a page is (bucket A/D, not language: same in English).** A
+  text-entry assignment was handled as a two-field form, because the open-writing path is chosen
+  by English words in the title ("Response" is not one of them): about 130 words in one block
+  where 300 to 400 were asked, no paragraphs, and the optional comments box got a filler line.
+  The course data already says how each piece of work is handed in (typed text, a file, a
+  discussion, a quiz); the run does not use it yet.
+- **Did not hold: a page read before it finished drawing (bucket A).** The discussion page draws
+  its thread after a request that takes longer than the app browser's wait (two equal text
+  lengths 350 ms apart), so "Reply" was not there yet: the post was written and grounded but
+  prepared for pasting instead of placed. The page's controls read correctly a few seconds later.
+- **Smaller.** The class's name is whatever the model picked from the home page (its code in one
+  run, its name in the other): it should come from the course record. "Use these 1 classes". A
+  row's kind chip (Quiz) depends on the model's note. An outside link that led nowhere was read
+  from a picture and added as a source ("Example Domain"). "Lecture notes" in an instruction
+  pulled in both weeks' notes.
+- **Tools added for this.** Dev harness, test use only: `POST /testbed/open-local` (one http
+  address on this machine, in a hidden app tab, only in an app on its own data folder) and
+  `GET /browser/tab-actions` (the controls of the inspected tab with the click gate's verdict on
+  each; nothing clicked). `seed.py --add-student <label> --locale en` makes a fresh student so a
+  run that may start something begins clean.
+
 ## 2026-12-12 — Canvas test bed: the open-source Canvas on this machine; first signed-in read (plan E1, E2 start)
 
 - **Why.** Every Canvas part that matters (modules, assignments, discussions, quizzes, the

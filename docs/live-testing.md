@@ -206,6 +206,19 @@ npm run testbed:canvas                                    # the app's Canvas rea
   token and prints one line per check (25 on 2026-12-12). It reads through the reader's own fetch
   seam, not through the app's browser tab.
 - The seed is not repeatable on one instance (a second run makes a second course).
+- A fresh student, for a run that may start something (a quiz attempt cannot be taken back):
+  `python3 apps/desktop/scripts/testbeds/canvas/seed.py --add-student en --locale en`. The local
+  Canvas shows its pages in Arabic to a student with no language set: keep one of each.
+- **The app against it:** `bash apps/desktop/scripts/testbeds/canvas/app.sh` (first student) or
+  `CANVAS_TESTBED_STUDENT=en bash …/app.sh` starts a second AutoFill Desk on its own data folder
+  (`~/canvas-lms-testbed/app-data[-label]`), harness on port 17971, the app's own browser pointed
+  at the local Canvas and signed in as that student from Canvas's one-time session address
+  (`POST /testbed/open-local`; no password typed). The first-run flow starts by itself. Nothing of
+  the student's real app is read or changed, and submitting stays off as in any agent run. Stop
+  it with `kill $(lsof -ti tcp:17971 -sTCP:LISTEN)`.
+- `curl -s http://127.0.0.1:17971/browser/tab-actions` lists the controls of the tab the last task
+  worked in with the click gate's verdict on each (effect, reason, whether Review First may click);
+  it works on port 17923 too. Nothing is clicked.
 - Stop it: `(cd ~/canvas-lms-testbed/canvas-lms && docker-compose stop); colima stop`. Start it
   again: `colima start && (cd ~/canvas-lms-testbed/canvas-lms && docker-compose up -d web jobs)`.
   Remove it for good: `colima delete; rm -rf ~/canvas-lms-testbed`.

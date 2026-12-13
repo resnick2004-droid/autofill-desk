@@ -8,16 +8,19 @@ import {
   appBrowserTabHasPopup,
   appBrowserTabToInspect,
   captureAppBrowserTabPage,
+  captureBrowserUniversalActionMap,
   executeInLockedTab,
   openPortalSignInWindow
 } from './browser/transport'
 import { buildTabFieldsScript, parseTabFieldsReport } from './browser/tab-fields'
+import { createAppBrowserStartHost } from './browser/app-browser-start-host'
+import { localTestbedAddress } from './bench/local-testbed'
 import type { AutoFillController } from './controller'
 import { redactUrlForTrace } from './flight-recorder'
 import { getEvalStatus, startEvalRun, type EvalRunRequest } from './eval/runner'
 import { evalIsolationProblem } from './eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from './mock-browser'
-import { agentRunMode } from './portal/safety/persist-gate'
+import { agentRunMode, classifyControl, gateControlClick, navControlDescription } from './portal/safety/persist-gate'
 import { isTestBuild } from './policy/execution-policy'
 import type { AssignmentOverlayManager } from './overlay-window'
 import type { AutoFillWindowManager } from './window'
@@ -314,6 +317,24 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }
 
+      // Test bed only (bench/local-testbed.ts): loads one address of a portal running on THIS
+      // machine in an app-browser tab never shown, then closes the tab. Refused unless the app is
+      // on its own data folder and the address is plain http on localhost / 127.0.0.1.
+      if (req.method === 'POST' && urlPath === '/testbed/open-local') {
+        const payload = await readJsonBody<{ url?: string }>(req)
+        const url = localTestbedAddress(payload.url, app.isPackaged ? undefined : process.env.AUTOFILL_DEV_USER_DATA)
+        if (!url) {
+          return sendJson(400, { ok: false, error: 'only an http address on this machine, in an app started on its own data folder' })
+        }
+        const host = createAppBrowserStartHost()
+        const ctl = new AbortController()
+        const tab = await host.openHidden(url, ctl.signal)
+        if (!tab) return sendJson(400, { ok: false, error: 'the address could not be loaded' })
+        const settledOn = redactUrlForTrace(tab.url)
+        await host.closeTab(tab).catch(() => undefined)
+        return sendJson(200, { ok: true, settledOn })
+      }
+
       // The shape (never the values) of a read-only GET on the portal's own site
       if (req.method === 'POST' && urlPath === '/bench/portal-get-shape') {
         const payload = await readJsonBody<{ path?: string }>(req)
@@ -357,6 +378,41 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           tab: { tabId: tab.tabId, title: tab.title, url: redactUrlForTrace(report.url || tab.url) },
           stamped: report.stamped,
           fields: report.fields
+        })
+      }
+
+      // The controls the app sees in that same tab and what the click gate makes of each: label (60
+      // characters at most), role, where a link goes (no query), the structure flags, the effect the
+      // gate reads and whether Review First may click it. Nothing is clicked, typed or shown; the
+      // page's controls get the app's own marker attribute, as on any read before a click.
+      if (req.method === 'GET' && urlPath === '/browser/tab-actions') {
+        const tab = await appBrowserTabToInspect(autofill.getLastTaskTab())
+        if (!tab) return sendJson(404, { ok: false, error: 'No tab of the app browser is open on a web address' })
+        if (appBrowserTabHasPopup(tab)) {
+          return sendJson(409, { ok: false, error: 'A page pop-up is waiting for the student in that tab; nothing runs there until they answer it.' })
+        }
+        const map = await captureBrowserUniversalActionMap(tab)
+        if (!map) return sendJson(500, { ok: false, error: 'The page did not answer with its controls' })
+        return sendJson(200, {
+          ok: true,
+          tab: { tabId: tab.tabId, title: tab.title, url: redactUrlForTrace(map.url || tab.url) },
+          controls: map.elements.map((el) => {
+            const d = navControlDescription(el)
+            const c = classifyControl(d)
+            return {
+              id: el.id,
+              role: el.role,
+              label: (el.label || '').slice(0, 60),
+              href: el.href ? redactUrlForTrace(el.href) : '',
+              ...(el.postsAnswers ? { postsAnswers: true } : {}),
+              ...(el.paymentForm ? { paymentForm: true } : {}),
+              ...(el.scope ? { scope: el.scope } : {}),
+              ...(el.evidence ? { evidence: el.evidence } : {}),
+              effect: c.effect,
+              reason: c.reason,
+              reviewFirstMayClick: gateControlClick(d, 'fill-and-review').allowed
+            }
+          })
         })
       }
 

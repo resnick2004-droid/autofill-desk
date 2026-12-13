@@ -22,6 +22,7 @@ import {
   type BrowserTransportBackend
 } from '../../electron/services/autofill/browser/transport'
 import * as routed from '../../electron/services/autofill/browser/transport'
+import { localTestbedAddress } from '../../electron/services/autofill/bench/local-testbed'
 import {
   decideWindowOpen,
   isLoadableAddress,
@@ -258,6 +259,20 @@ function windowOpenRuleCases(): void {
   assert.equal(isLoadableAddress('https://x.invalid/'), true)
   assert.equal(isLoadableAddress('about:blank'), false)
   assert.equal(isLoadableAddress('javascript:1'), false)
+
+  // Test bed: one local address may be loaded through the dev harness, only on an isolated data
+  // folder and only plain http on this machine (bench/local-testbed.ts)
+  const bed = '/tmp/af-testbed-data'
+  assert.equal(localTestbedAddress('http://localhost:3000/login/session_token?token=x', bed), 'http://localhost:3000/login/session_token?token=x')
+  assert.equal(localTestbedAddress('http://127.0.0.1:3000/', bed), 'http://127.0.0.1:3000/')
+  assert.equal(localTestbedAddress('http://localhost:3000/', undefined), null, 'the student\'s own data folder')
+  assert.equal(localTestbedAddress('http://localhost:3000/', '  '), null)
+  assert.equal(localTestbedAddress('https://school.invalid/', bed), null, 'a real site')
+  assert.equal(localTestbedAddress('http://school.invalid/', bed), null)
+  assert.equal(localTestbedAddress('http://localhost.school.invalid/', bed), null)
+  assert.equal(localTestbedAddress('http://user:pw@localhost:3000/', bed), null)
+  assert.equal(localTestbedAddress('file:///etc/hosts', bed), null)
+  assert.equal(localTestbedAddress(undefined, bed), null)
   assert.equal(scriptResultText('  text \n'), 'text', 'trimmed, as AppleScript output')
   assert.equal(scriptResultText(undefined), '')
   assert.equal(scriptResultText(null), '')
