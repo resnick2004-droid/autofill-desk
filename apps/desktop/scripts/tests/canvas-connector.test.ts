@@ -7,11 +7,12 @@
  * (GET only, never an address that marks progress, posts or starts an attempt).
  */
 import assert from 'node:assert/strict'
-import { canvasCourseFromUrl, canvasCourseSource } from '../../electron/services/autofill/portal/course/connectors/canvas'
+import { applyCanvasSubmissions, canvasCourseFromUrl, canvasCourseSource } from '../../electron/services/autofill/portal/course/connectors/canvas'
 import { d2lCourseSource } from '../../electron/services/autofill/portal/course/connectors/d2l'
 import { courseSourceFor } from '../../electron/services/autofill/portal/course/course-context'
 import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
 import type {
+  CourseDueItem,
   CourseNode,
   CourseSourceContext,
   CourseTree,
@@ -532,6 +533,76 @@ async function readItemCases(tree: CourseTree): Promise<void> {
   assert.ok(!logs.some((l) => l.includes('?') || l.includes('Log in')), `no query strings or bodies in logs: ${logs.join(' | ')}`)
 }
 
+/**
+ * What is due with the student's own state: the assignment list read with the student's hand-ins
+ * speaks for assignments, graded discussions and quizzes alike. Done, excused, locked, not yet open,
+ * the last date for hand-ins; an activity with no record keeps what the tree says.
+ */
+async function dueCases(tree: CourseTree): Promise<void> {
+  const NOW = Date.parse('2027-01-10T00:00:00Z')
+  const item = (id: string, kind: CourseDueItem['kind'], dueAt?: string): CourseDueItem => ({ id, kind, title: id, ...(dueAt ? { dueAt } : {}) })
+  const activities = [
+    item('assignment:1', 'assignment', '2027-01-05T00:00:00.000Z'),
+    item('assignment:2', 'assignment', '2027-01-12T00:00:00.000Z'),
+    item('discussion:40', 'discussion', '2027-01-13T00:00:00.000Z'),
+    item('quiz:60', 'quiz', '2027-01-14T00:00:00.000Z'),
+    item('assignment:5', 'assignment', '2027-01-15T00:00:00.000Z'),
+    item('assignment:6', 'assignment', '2027-01-02T00:00:00.000Z'),
+    item('assignment:7', 'assignment', '2027-03-01T00:00:00.000Z'),
+    item('assignment:8', 'assignment'),
+    item('assignment:9', 'assignment', '2027-01-20T00:00:00.000Z')
+  ]
+  const { items, joined } = applyCanvasSubmissions(
+    activities,
+    [
+      { id: 1, submission: { workflow_state: 'submitted', submitted_at: '2027-01-04T10:00:00Z' } },
+      { id: 2, lock_at: '2027-01-14T00:00:00Z', submission: { workflow_state: 'unsubmitted', submitted_at: null } },
+      { id: 30, submission_types: ['discussion_topic'], discussion_topic: { id: 40 }, submission: { workflow_state: 'graded', submitted_at: '2027-01-09T08:00:00Z' } },
+      { id: 31, quiz_id: 60, submission: { workflow_state: 'graded', submitted_at: null, missing: true } },
+      { id: 5, submission: { workflow_state: 'unsubmitted', excused: true } },
+      { id: 6, lock_at: '2027-01-03T00:00:00Z', locked_for_user: true, submission: { workflow_state: 'unsubmitted' } },
+      { id: 7, unlock_at: '2027-02-20T00:00:00Z', submission: { workflow_state: 'unsubmitted' } },
+      { id: 8, due_at: '2027-01-18T05:00:00Z', submission: { workflow_state: 'pending_review' } }
+    ],
+    NOW
+  )
+  const of = (id: string): CourseDueItem => items.find((i) => i.id === id)!
+  assert.equal(joined, 8, 'eight activities have a record; the ninth keeps what the tree says')
+  assert.deepEqual([of('assignment:1').done, of('assignment:1').canSubmit, of('assignment:1').stateFrom], [true, true, 'canvas'], 'handed in')
+  assert.deepEqual([of('assignment:2').done, of('assignment:2').canSubmit, of('assignment:2').closesAt], [false, true, '2027-01-14T00:00:00.000Z'], 'open, with its last date')
+  assert.equal(of('discussion:40').done, true, 'a graded discussion is found by its topic')
+  assert.equal(of('quiz:60').done, false, 'graded as missing is not done: the work was never handed in')
+  assert.deepEqual([of('assignment:5').exempt, of('assignment:5').done], [true, undefined], 'excused')
+  assert.deepEqual([of('assignment:6').done, of('assignment:6').canSubmit], [false, false], 'locked for this student: no longer taken')
+  assert.equal(of('assignment:7').hidden, true, 'not open yet')
+  assert.deepEqual([of('assignment:8').done, of('assignment:8').dueAt], [true, '2027-01-18T05:00:00.000Z'], 'a date the tree lacked comes from the record')
+  assert.deepEqual(of('assignment:9'), activities[8], 'no record: untouched, no state')
+  assert.equal(applyCanvasSubmissions(activities, [{ id: 1 }], NOW).items[0].done, undefined, 'a record without the student’s hand-in says nothing about done')
+
+  // Through the reader: one more GET of the assignment list, nothing that marks or starts anything
+  const routes = fullRoutes()
+  routes[`${API}/assignments?include[]=submission&${P1}`] = {
+    status: 200,
+    body: [
+      { id: 301, due_at: '2027-02-01T05:59:00Z', submission: { workflow_state: 'submitted', submitted_at: '2027-01-30T01:00:00Z' } },
+      { id: 302, due_at: '2027-05-10T23:59:00Z', submission: { workflow_state: 'unsubmitted' } }
+    ]
+  }
+  const fetch = fakeFetch(routes)
+  const logs: string[] = []
+  const due = await canvasCourseSource.listDue!(COURSE, ctxFor(fetch, logs), tree)
+  assert.ok(due, 'the due list is read')
+  assert.equal(due!.find((d) => d.id === 'assignment:301')?.done, true)
+  assert.equal(due!.find((d) => d.id === 'assignment:302')?.done, false)
+  assert.ok(due!.every((d) => d.dueAt), 'only dated activities are listed')
+  assert.deepEqual(fetch.requested, [`${API}/assignments?include[]=submission&${P1}`], 'with a tree in hand: one request')
+  assertReadOnly(fetch.requested)
+
+  // The list not available (turned off, signed out): dates only, no state, no failure
+  const bare = await canvasCourseSource.listDue!(COURSE, ctxFor(fakeFetch({}), logs), tree)
+  assert.ok(bare && bare.length > 0 && bare.every((d) => d.done === undefined && d.stateFrom === undefined), 'dates only when the hand-ins cannot be read')
+}
+
 export const suite: TestSuite = {
   name: 'Canvas course connector (read-only tree + items)',
   run: async () => {
@@ -540,6 +611,7 @@ export const suite: TestSuite = {
     await pagingCases()
     await notCanvasCases()
     await readItemCases(tree)
+    await dueCases(tree)
     console.log('  ✓ canvas connector: course probe (+ while(1); prefix), ordered modules, item kinds, list merges, groups outside modules, descriptions + rubric + links, due dates, hidden, paging + cap, not-Canvas → null, readItem file/page/syllabus, read-only request set')
   }
 }

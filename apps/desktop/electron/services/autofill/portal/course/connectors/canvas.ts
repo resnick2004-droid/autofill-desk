@@ -19,6 +19,8 @@
  *   GET /api/v1/courses/{c}/pages/{page url}                               → one page's body
  *   GET /api/v1/courses/{c}?include[]=syllabus_body                        → the syllabus body
  *   GET /courses/{c}/files/{f}/download?download_frd=1&preview=1           → one file's bytes
+ *   listDue:
+ *   GET /api/v1/courses/{c}/assignments?include[]=submission               → the student's own state of each (handed in, excused, locked)
  *
  * Read-only, also for module progress: `preview=1` makes Canvas serve a file without recording it as
  * viewed (files_controller `send_stored_file`: no `context_module_action(:read)` when `preview` is
@@ -28,6 +30,7 @@
  * course appears here.
  */
 import type {
+  CourseDueItem,
   CourseItemContent,
   CourseLink,
   CourseNode,
@@ -38,6 +41,7 @@ import type {
   PortalFetchResult
 } from '../course-source'
 import { redactUrlForTrace } from '../../../flight-recorder'
+import { dueItemsFromTree } from '../course-due-list'
 import { extractHtmlLinks, htmlToPlainText, isMediaFileName, parsePortalJson } from './d2l'
 
 export const CANVAS_SOURCE_ID = 'canvas'
@@ -104,14 +108,28 @@ export interface CanvasRubricCriterion {
   ratings?: CanvasRubricRating[] | null
 }
 
+/** The student's own hand-in of an assignment, as the Assignments list gives it with `include[]=submission`. */
+export interface CanvasSubmission {
+  workflow_state?: string | null
+  submitted_at?: string | null
+  excused?: boolean | null
+  missing?: boolean | null
+}
+
 export interface CanvasAssignment {
   id?: number | string
   name?: string
   description?: string | null
   due_at?: string | null
+  /** The last moment Canvas takes a hand-in; null when there is none. */
+  lock_at?: string | null
+  /** Before this the assignment is not yet open to students. */
+  unlock_at?: string | null
   html_url?: string
   published?: boolean
   locked_for_user?: boolean
+  /** Present only when asked for (`include[]=submission`): the signed-in student's own. */
+  submission?: CanvasSubmission | null
   submission_types?: string[] | null
   quiz_id?: number | string | null
   is_quiz_lti_assignment?: boolean
@@ -814,9 +832,93 @@ async function readItem(tree: CourseTree, node: CourseNode, ctx: CourseSourceCon
   }
 }
 
+// ────────────────────────────────────────────────────────────────────────
+// What is due, with the student's own state
+// ────────────────────────────────────────────────────────────────────────
+
+/** Hand-in states that mean the student's work is in (Submissions API `workflow_state`). */
+const HANDED_IN_STATES = new Set(['submitted', 'pending_review', 'complete'])
+
+const timeOf = (iso: string | null | undefined): number => {
+  const t = iso ? Date.parse(iso) : NaN
+  return Number.isFinite(t) ? t : NaN
+}
+
+/**
+ * Lays the student's own state over the tree's activities, from the assignment list read with
+ * `include[]=submission` (Canvas keeps a graded discussion and a quiz as assignments too, so one
+ * list speaks for all three kinds). Pure.
+ *
+ *   done      the hand-in is in (`submitted_at`, or a state that means so), or it is graded and
+ *             Canvas does not call it missing (the instructor has settled it)
+ *   exempt    `excused`
+ *   canSubmit false when Canvas has locked it for this student; else true while `lock_at` is ahead
+ *             or there is none
+ *   hidden    also when it has not opened yet (`unlock_at` ahead)
+ *
+ * An activity with no assignment record keeps what the tree says and gets no state.
+ */
+export function applyCanvasSubmissions(
+  activities: CourseDueItem[],
+  assignments: CanvasAssignment[],
+  now = Date.now()
+): { items: CourseDueItem[]; joined: number } {
+  const byNode = new Map<string, CanvasAssignment>()
+  for (const a of assignments) {
+    const identity = a && typeof a === 'object' ? assignmentIdentity(a, new Map()) : null
+    if (identity && !byNode.has(identity.id)) byNode.set(identity.id, a)
+  }
+  let joined = 0
+  const items = activities.map((item) => {
+    const a = byNode.get(item.id)
+    if (!a) return item
+    joined++
+    const out: CourseDueItem = { ...item, stateFrom: CANVAS_SOURCE_ID }
+    const sub = a.submission && typeof a.submission === 'object' ? a.submission : null
+    if (sub) {
+      const state = str(sub.workflow_state)
+      if (sub.excused === true) out.exempt = true
+      else out.done = Boolean(str(sub.submitted_at)) || HANDED_IN_STATES.has(state) || (state === 'graded' && sub.missing !== true)
+    }
+    const opens = timeOf(a.unlock_at)
+    if (Number.isFinite(opens) && opens > now) out.hidden = true
+    const closes = timeOf(a.lock_at)
+    if (Number.isFinite(closes)) out.closesAt = new Date(closes).toISOString()
+    if (a.locked_for_user === true) out.canSubmit = false
+    else out.canSubmit = Number.isFinite(closes) ? closes > now : true
+    if (!out.dueAt) {
+      const due = timeOf(a.due_at)
+      if (Number.isFinite(due)) out.dueAt = new Date(due).toISOString()
+    }
+    return out
+  })
+  return { items, joined }
+}
+
+async function listDue(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, given?: CourseTree): Promise<CourseDueItem[] | null> {
+  const where = canvasCourseFromUrl(given?.courseUrl || course.courseUrl)
+  if (!where || ctx.signal.aborted) return null
+  const r = makeReader(ctx)
+  try {
+    const tree = given ?? (await listCourse(course, ctx))
+    if (!tree || ctx.signal.aborted) return null
+    const activities = dueItemsFromTree(tree, { includeUndated: true })
+    const assignments = await readPaged<CanvasAssignment>(`${apiBase(where.origin, where.courseId)}/assignments?include[]=submission`, 'assignments with the student’s hand-ins', r)
+    if (ctx.signal.aborted) return null
+    if (!assignments.length) return activities.filter((i) => i.dueAt) // no information: dates only
+    const { items, joined } = applyCanvasSubmissions(activities, assignments)
+    r.log('info', `due list "${course.name}": ${items.filter((i) => i.dueAt).length} dated activities, state for ${joined}`)
+    return items.filter((i) => i.dueAt)
+  } catch (e) {
+    if (!ctx.signal.aborted) r.log('warn', `due list failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 60)}`)
+    return null
+  }
+}
+
 export const canvasCourseSource: CourseSource = {
   id: CANVAS_SOURCE_ID,
   canServe: (courseUrl: string) => canvasCourseFromUrl(courseUrl) !== null,
   listCourse,
-  readItem
+  readItem,
+  listDue
 }
