@@ -169,6 +169,17 @@ export function findWritingEditor(fields: DomFieldDescriptor[]): WritingEditor |
 }
 
 /**
+ * Whether a one-piece writing task's page is ready to be written on: its editor is on the page.
+ * Fields that are no place to write a piece (a board's search box, a sort list, a page number) do
+ * not make it ready, in any language: the editor is still closed and has to be opened first. Null
+ * when the task is not one written piece (the caller's own rule decides). Pure.
+ */
+export function writingPageReady(task: OpenWritingTask, fields: DomFieldDescriptor[] | null | undefined): boolean | null {
+  if (!task.isWriting || task.kind === 'short-answer') return null
+  return Boolean(findWritingEditor(fields ?? []))
+}
+
+/**
  * Whether a click opened a place to write, judged by its outcome: the page now shows more
  * multi-line boxes than before (field ids are given anew on every read, so boxes are counted). Pure.
  */

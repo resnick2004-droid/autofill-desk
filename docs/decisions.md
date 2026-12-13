@@ -4,6 +4,42 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Canvas recheck after the three fixes: what was seen live, and two more gaps closed (plan E2)
+
+No owner decision. The structural safety floor, hand-in from course data and the network-quiet
+ready rule were merged and rechecked on the local Canvas with a fresh invented student (pages in
+Arabic), Review First, expected results written first. Nothing touched the real portal.
+
+| Run | Expected | Seen |
+|---|---|---|
+| Quiz not started | start link held by structure; no attempt | Held: "sends a request that changes something on this site"; 0 attempts in Canvas's record. "Resume" is a POST on Canvas too and is held the same way |
+| Quiz attempt open (opened through Canvas's API as test setup; its page opened in a kept tab as the student's own step) | the page's own save request held; field put back; answers in a file | Canvas's backup request with the first typed answer held; 1 field put back; 5 answers prepared; no answer in Canvas's record |
+| Typed-text assignment | one piece in the editor only; nothing handed in | One piece in the rich-text editor, comments box untouched; no submission |
+| Discussion | read with its thread; reply control opened; post typed; nothing posted | **First run: flagged "no fillable questions".** After the two fixes below: reply control opened by the chooser, post in the editor, no entry in Canvas's record |
+
+Two gaps the discussion run showed, both one pattern — **a page of a writing task counted as "has
+questions" because it holds some input** (the board's search box), decided by English words
+("search", "filter") that an Arabic page does not carry:
+
+- **Ready to write = the editor is on the page** (`writingPageReady`, `portal/writing/open-writing.ts`):
+  for one written piece, a search box, a sort list or a page number does not make the page ready;
+  the editor is opened first. The same test decides "no place to write" → the piece is drafted for
+  pasting with a plain note, instead of "no fillable questions".
+- **The chooser is told what the click is for** (`decideUniversalTaskStep` `goal`): when no control
+  is known to open the editor, it is asked for the one control that opens the place to write the
+  student's own piece, and inputs already on the page no longer answer "questions already visible"
+  for it. The click still goes through the gate and is judged by the editor appearing.
+
+Also seen, not changed: a reused open tab is not refreshed (it showed the page from before the
+attempt until the app was restarted); the checklist chip says "Assignment" where the course data
+says typed text; the scorecard's classify line calls a quiz's prepared answers file a "paper"; the
+cheap model wrote 110 and 250 words where 150 and 300–400 were asked (bucket B, reported in the
+note). Test-bed tooling: `POST /testbed/open-local` takes `keep: true` (a page the student opened
+themselves); the test-bed app needs a second stop signal while a tab holds unsent text.
+
+Measure: whole set unchanged in all three modes after each merge (context 24/26, delivery 26/26;
+26 cases with the two Canvas ones); synthetic 18/18; transport self-test 72/72 + 3/3.
+
 ## 2026-12-12 — How the work is handed in comes from the course data; a written piece goes into its editor only
 
 The first Canvas runs (entry below) handled a typed-text assignment as a two-field form: the

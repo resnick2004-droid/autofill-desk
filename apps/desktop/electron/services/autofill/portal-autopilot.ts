@@ -728,6 +728,13 @@ export async function decideUniversalTaskStep(params: {
   completionMode: PortalCompletionMode
   stage: 'before-solve' | 'after-solve'
   unansweredCount: number
+  /**
+   * What the click is for, when the caller knows it: `open-writing-editor` — the task is one written
+   * piece (`writingNoun`: "discussion post", "response"…) and no place to write is open yet. The
+   * chooser is then asked for the control that opens it; inputs already on the page (a board's
+   * search box) are not "questions already visible".
+   */
+  goal?: { kind: 'open-writing-editor'; writingNoun: string }
   signal: AbortSignal
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
 }): Promise<UniversalTaskDecision> {
@@ -742,7 +749,7 @@ export async function decideUniversalTaskStep(params: {
   }
 
   // Deterministic zero-cost fast-path 1 (before-solve): questions already visible on page
-  if (params.stage === 'before-solve' && params.unansweredCount > 0) {
+  if (params.stage === 'before-solve' && params.unansweredCount > 0 && !params.goal) {
     return { action: 'done', reason: 'Questions already visible on page.' }
   }
 
@@ -781,8 +788,14 @@ export async function decideUniversalTaskStep(params: {
     )
     .join('\n')
 
-  const modeRules =
-    params.stage === 'before-solve'
+  const modeRules = params.goal
+    ? [
+        `STAGE: This task is one written piece: the student's own ${params.goal.writingNoun}. The page shows NO place to write it yet (no multi-line text box or rich-text editor is open).`,
+        `- Return action="click" with the ONE control that opens the place where the student writes their own ${params.goal.writingNoun} answering the page's main prompt (it may be labelled in any language).`,
+        '- Do NOT pick a control that replies to another student\'s entry, a search, sort, filter, subscribe, like, rate or settings control, a link that leaves this page, or anything that submits, posts or saves.',
+        '- If no control on the page opens such a place, return action="done".'
+      ]
+    : params.stage === 'before-solve'
       ? [
           'STAGE: Just opened this task page. Currently unanswered inputs visible: ' + params.unansweredCount,
           '- If unanswered questions are ALREADY visible (>0), return action="done" immediately so the solver fills them.',

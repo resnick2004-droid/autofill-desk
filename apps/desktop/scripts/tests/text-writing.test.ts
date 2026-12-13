@@ -31,7 +31,8 @@ import {
   saveWritingDraft,
   withoutLeftAloneBoxes,
   writingFilledNote,
-  writingNoEditorNote
+  writingNoEditorNote,
+  writingPageReady
 } from '../../electron/services/autofill/portal/writing/open-writing'
 import { buildClickNavElementScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
 import { agentRunMode, classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/safety/persist-gate'
@@ -241,6 +242,17 @@ function onePieceUnits(): void {
   // A short-answer set keeps its own rule: every text box, and choice questions when no editor
   const short = detectOpenWritingTask({ title: 'Short answer set 2' })
   assert.equal(short.kind, 'short-answer')
+  // Ready to write = the editor is on the page. A board's search box (labelled in any language), a
+  // sort list and a page number are no place to write: the editor still has to be opened.
+  const post = detectOpenWritingTask({ title: 'Week 1', handIn: ['post'] })
+  const search: DomFieldDescriptor = { id: 'q', kind: 'text', label: 'البحث في الإدخالات أو المؤلف', placeholder: 'البحث...' }
+  const sort: DomFieldDescriptor = { id: 'o', kind: 'select', label: 'فرز حسب' }
+  assert.equal(writingPageReady(post, [search]), false, 'a search box alone: the editor is still closed')
+  assert.equal(writingPageReady(post, [search, sort, anon]), false)
+  assert.equal(writingPageReady(post, [search, editor]), true)
+  assert.equal(writingPageReady(post, []), false)
+  assert.equal(writingPageReady(short, [search]), null, 'a set of questions keeps the caller\'s own rule')
+  assert.equal(writingPageReady(detectOpenWritingTask({ title: 'Week 2 Quiz', handIn: ['quiz'] }), [search]), null, 'not a writing task')
   assert.deepEqual(restrictToWritingFields(short, [comments, editor, anon]).map((f) => f.id), ['c', 'e'])
   // The writer never sees the box left alone
   const snap = {

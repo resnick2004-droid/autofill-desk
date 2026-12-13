@@ -72,6 +72,7 @@ import {
   findWritingEditor,
   openedWritingBox,
   restrictToWritingFields,
+  writingPageReady,
   withoutLeftAloneBoxes,
   revealWritingEditor,
   saveWritingDraft,
@@ -6057,12 +6058,23 @@ export class AutoFillController {
                 (f) => !/\b(search|filter|find)\b/i.test(`${f.label} ${f.placeholder || ''}`)
               )
             )
+            // Open writing: the editor sits behind a compose / new-thread / reply control. Reveal it
+            // (that click persists nothing) instead of asking the model what to click.
+            const writingHere = writingTask.isWriting
+              ? writingTask
+              : detectOpenWritingTask({ title: item.title, itemType: item.itemType, pageText: initialSnap?.documentText, handIn: item.handIn })
+            // One written piece: the page is ready when its editor is on it. A search box, a sort
+            // list or a page number is no place to write (told by structure, in any language), so
+            // such a page still has its editor to open.
+            const pieceReady = initialSnap ? writingPageReady(writingHere, initialSnap.fields) : null
             const hasRealQuestionPage =
               Boolean(initialSnap) &&
-              ((initialSnap!.stepSubmitGroups?.length ?? 0) > 0 ||
-                initialSnap!.fields.length >= 2 ||
-                hasAnswerableField ||
-                initialSnap!.alreadyAnsweredCount >= 2)
+              (pieceReady !== null
+                ? pieceReady
+                : (initialSnap!.stepSubmitGroups?.length ?? 0) > 0 ||
+                  initialSnap!.fields.length >= 2 ||
+                  hasAnswerableField ||
+                  initialSnap!.alreadyAnsweredCount >= 2)
             if (hasRealQuestionPage) {
               // Logged so an early exit is visible (a discussion page once looked "answered" because of
               // a search box with text, a sort dropdown and a page number).
@@ -6074,11 +6086,6 @@ export class AutoFillController {
               break
             }
 
-            // Open writing: the editor sits behind a compose / new-thread / reply control. Reveal it
-            // (that click persists nothing) instead of asking the model what to click.
-            const writingHere = writingTask.isWriting
-              ? writingTask
-              : detectOpenWritingTask({ title: item.title, itemType: item.itemType, pageText: initialSnap?.documentText, handIn: item.handIn })
             if (writingHere.isWriting && !writingRevealTried && !policy.clickEditorReveal) {
               // Prepare Only: the editor is left closed; the post is drafted into a file instead
               writingRevealTried = true
@@ -6121,6 +6128,7 @@ export class AutoFillController {
               completionMode: policy.mode,
               stage: 'before-solve',
               unansweredCount: initialSnap?.fields.length ?? 0,
+              ...(chooserOpensEditor && writingHere.isWriting ? { goal: { kind: 'open-writing-editor' as const, writingNoun: writingNoun(writingHere) } } : {}),
               signal: taskSignal,
               onRateLimitWait: (sec) => {
                 item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
@@ -6209,6 +6217,8 @@ export class AutoFillController {
                 continue
               }
             }
+            // The chooser found nothing to open the editor with: the piece is drafted for pasting
+            if (chooserOpensEditor && writingHere.isWriting) writingTask = writingHere
             break
           }
           if (item.status === 'flagged') {
@@ -6549,7 +6559,11 @@ export class AutoFillController {
               }
 
               // Open writing with no editor reachable: still draft it, save it, and say where it goes.
-              if (writingTask.isWriting && snapshot.fields.length === 0 && !todoChecklist) {
+              // "No editor" for one written piece is "no place to write on the page": a search box or
+              // a sort list left on it is not one (writingPageReady), and nothing was written yet.
+              const noPlaceToWrite =
+                snapshot.fields.length === 0 || (writingWritten.length === 0 && writingPageReady(writingTask, snapshot.fields) === false)
+              if (writingTask.isWriting && noPlaceToWrite && !todoChecklist) {
                 const drafted = await this.draftOpenWritingWithoutEditor({
                   item,
                   task: writingTask,
