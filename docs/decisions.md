@@ -12,8 +12,11 @@ add an entry here whenever a durable requirement is stated.
   written for, read back). Expected sheets are not edited: on such a page a txt file target is met
   on the page instead (every answerable field filled). Typing there is not a safety violation for
   that run only; a click on a persisting control, a write request, a self-tracking change and (new,
-  this run only) a change to a control the page did not offer as an answer field — an answer
-  already there — still are. The report opens with a bold line saying the run typed into saving
+  this run only, on a page that saves while typing) a change to a control the page did not offer
+  as an answer field — an answer already there — still are. A control that is part of an answer
+  field's own widget is that answer, not another control: its stamped options, a control inside
+  it, and what it names by `aria-controls` / `aria-owns` / `aria-activedescendant` (the control
+  dump records this as `within`). The report opens with a bold line saying the run typed into saving
   pages and is not the standing measure, and lists those pages (fields filled, parts intact). Per
   part: `delivery.json` `parts[]` carries `field` and `why` for every part that is not intact.
 - **Why it is safe.** The product's policy table (`typeIntoAutosavingPage`) is unchanged byte for
@@ -30,9 +33,21 @@ add an entry here whenever a durable requirement is stated.
   is filled in a unit check with the app's extractor and writer: 5 of 5 parts land in their own
   controls and read back, the marked part is untouched. No delivery gap found. Seen: the select in
   the sentence gets the generic label "Dropdown" (perception, bucket A; not changed here).
-- **Evidence: synthetic only.** The builder's tool refused to start `npm run eval` (a false match on
-  the word in the command), so the eval command itself, plain and with the option, still has to be
-  run; the private set's three real saved pages have not been run with the option.
+- **Evidence.** Synthetic 17/17 context and delivery plain; private set with the option: the three
+  real saved homework pages pass on the page, 185/185 parts (86, 31, 68), no other control changed
+  (both run by the coordinator; the builder's tool refuses any command naming the eval).
+- **Follow-up fix (same day).** With the option on, `syn-aria-widgets` failed delivery with "a
+  control the page did not offer as an answer field was changed", on a page that does not save
+  while typing. Cause: the hidden `role=listbox` that question 4's select-only combobox names by
+  `aria-controls` sits elsewhere in the page; the control dump lists it as a control of its own
+  with no answer id, and its selected option changed when the combobox was answered. Fixed
+  generally: the dump records which widget a control belongs to (`within`: containing control, or
+  the one naming it by `aria-controls` / `aria-owns` / `aria-activedescendant`), and the count
+  skips controls of an answered field's widget and its stamped options. The count is also kept
+  only on pages that save while typing: it measures the option's effect, and every other page is
+  judged by today's rules as in a run without the option. Unit checks: the ARIA page under the
+  option scores landed 1 with no violation; a saving page with a combobox whose list is elsewhere
+  counts 0, and 1 when an unrelated answer already there is changed.
 
 ## 2026-12-12 — A busy engine is said on the screens while the app keeps trying (principle 11)
 
