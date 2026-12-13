@@ -178,6 +178,9 @@ async function main(): Promise<void> {
   check('the paper’s rubric is read', /Use of both readings/i.test(allText) && /Clear and defended/i.test(allText))
   check('a document the instructions link is found', Boolean(paper?.descriptionLinks?.length), (paper?.descriptionLinks ?? []).map((l) => new URL(l.href, origin).pathname).join(' · '))
   check('the discussion prompt is read, not the classmate’s post', /name one\s+thing the Saltmere ledger hides/i.test(discussion?.description ?? '') && !/Court records of smuggling/i.test(discussion?.description ?? ''))
+  // …and what was posted there is the forum's own content, read from the discussion's page
+  const posts = textOf(/What does a ledger hide/)
+  check('a forum’s posts are read from its discussions', discussion?.readable === true && /Court records of smuggling trials/i.test(posts) && /Night landings/i.test(posts), `${posts.length} chars`)
   check('the quiz description is read', /Five questions on Lindqvist/i.test(quiz?.description ?? ''))
 
   // What is due, with the student's own state where Moodle shows it
