@@ -1,7 +1,9 @@
 /**
  * What the app sees as answer fields on a page, for the dev harness's `GET /browser/tab-fields`
  * (electron/.../dev-harness.ts): the controls the app's own last read stamped (`data-af-id`, light
- * DOM, open shadow roots, same-origin frames). Reads only: nothing is stamped, typed or clicked.
+ * DOM, open shadow roots, same-origin frames) and the ones it wrote into (`data-af-written`). A read
+ * made after a fill takes the stamp off a box that now holds text (it is no longer a field to
+ * fill), so the written mark is what still names it. Reads only: nothing is stamped, typed or clicked.
  *
  * Per field: its label (the extractor's own label rule), its kind, whether it is a rich-text box,
  * the length of its text, the first 60 characters (never more), and for a rich-text box the counts of
@@ -70,17 +72,21 @@ export function readTabFields(): string {
   const fields: TabField[] = []
   const seen: { [id: string]: boolean } = {}
   const roots = collectOpenRoots()
+  let stamped = false
+  let unstamped = 0
   for (let r = 0; r < roots.length; r++) {
     let els: ArrayLike<Element> = []
     try {
-      els = roots[r].querySelectorAll('[' + AF_ID_ATTR + ']')
+      els = roots[r].querySelectorAll('[' + AF_ID_ATTR + '], [' + AF_WRITTEN_ATTR + ']')
     } catch (e) {}
     for (let i = 0; i < els.length; i++) {
       const el = els[i]
       const stamp = String(el.getAttribute(AF_ID_ATTR) || '')
+      if (stamp) stamped = true
       const kind = kindOf(el)
-      // The radios (and listbox options) of one group are stamped `<id>_<i>`: the group is one field
-      const id = kind === 'radio-group' || roleOf(el) === 'option' ? stamp.replace(/_\d+$/, '') : stamp
+      // The radios (and listbox options) of one group are stamped `<id>_<i>`: the group is one field.
+      // A box the app wrote into that a later read no longer stamps is named by its place among those
+      const id = !stamp ? 'written_' + ++unstamped : kind === 'radio-group' || roleOf(el) === 'option' ? stamp.replace(/_\d+$/, '') : stamp
       if (!id || seen[id]) continue
       seen[id] = true
       const rich = kind === 'contenteditable'
@@ -109,5 +115,5 @@ export function readTabFields(): string {
       fields.push(field)
     }
   }
-  return JSON.stringify({ url: location.href, title: document.title || '', stamped: fields.length > 0, fields })
+  return JSON.stringify({ url: location.href, title: document.title || '', stamped, fields })
 }

@@ -382,6 +382,21 @@ async function devHarnessTabReaders(A: string, otherTab: BrowserTabTarget): Prom
   )
   const after = await routed.executeInLockedTab(reply, 'document.documentElement.outerHTML')
   check('reading the tab changed nothing on the page', before === after, `${before.length} → ${after.length} chars`)
+
+  // The app writes the subject, then reads the page again: a box that now holds text is no longer a
+  // field to fill and loses its stamp, and the report still names it by the mark the writer left
+  await routed.executeInLockedTab(
+    reply,
+    `(function(){var s=document.getElementById('subj');s.value='Week 16 takeaway';s.setAttribute('data-af-written','1');return 'ok'})()`
+  )
+  await routed.executeInLockedTab(reply, buildExtractorScript())
+  const later = parseTabFieldsReport(await routed.executeInLockedTab(reply, buildTabFieldsScript()))
+  const subject = later?.fields.find((f) => f.label === 'Subject')
+  check(
+    'tab-fields: a box the app wrote into is still reported after a later read took its stamp off',
+    Boolean(subject && subject.writtenByApp && subject.textLength === 16 && subject.kind === 'text'),
+    subject ? JSON.stringify({ id: subject.id, len: subject.textLength, written: subject.writtenByApp }) : 'no Subject field'
+  )
   destroy(reply)
 }
 
