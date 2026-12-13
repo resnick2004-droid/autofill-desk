@@ -6,7 +6,7 @@
  *    not `get`; `formmethod="post"` on a submit control), or
  *  - the submit control of a POST form that holds no field the student fills or chooses — only
  *    hidden inputs and submit / reset / button controls (a "button form": its only content is the
- *    request it sends),
+ *    request it sends) — and that is not the page's wrapper,
  *
  * and whose target — the link's address, the control's `formaction`, the form's `action`, else the
  * page's own address — is on the same registrable site as the page. Clicking it changes something
@@ -15,7 +15,10 @@
  * Not judged here: a target on another site (a hand-off to an outside tool — a tool launch is such
  * a form), a GET form, a form with fields the student fills (`shared/answer-post.ts` judges a POST
  * form that holds answer fields; a whole-page POST form with visible fields keeps its buttons as they
- * were), a control of no form that declares nothing.
+ * were), a control of no form that declares nothing, and a form that wraps the page (`wrapsPage`):
+ * older server frameworks put the whole page — banner, menus, content — inside one POST form and act
+ * through script, so a button in it says nothing by being a submit control (seen on a real homework
+ * tool: its "current / past" view switch).
  */
 import { afSameSite } from './site'
 
@@ -72,6 +75,24 @@ function isButtonForm(form: HTMLFormElement, el: Element): boolean {
   return !(form.querySelector && form.querySelector(WIDGET_FIELD_SEL))
 }
 
+/** Landmarks of a page's frame: a form that holds one holds the page, not one request. */
+const LANDMARK_SEL =
+  'header, nav, main, footer, aside, [role="banner"], [role="navigation"], [role="main"], [role="contentinfo"], [role="complementary"], [role="search"]'
+/** A page with at least this many links has enough of them to say where its links sit. */
+const WRAP_MIN_PAGE_LINKS = 4
+
+/**
+ * The form wraps the page instead of holding one request: it contains a landmark, or more than half
+ * of the page's links (asked only of a page with several links: a bare confirmation page whose form
+ * holds its one "Cancel" link is still a button form).
+ */
+function wrapsPage(form: HTMLFormElement, doc: Document): boolean {
+  if (form.querySelector && form.querySelector(LANDMARK_SEL)) return true
+  const all = doc.querySelectorAll('a[href]').length
+  if (all < WRAP_MIN_PAGE_LINKS) return false
+  return form.querySelectorAll('a[href]').length * 2 > all
+}
+
 export function afSendsChange(el: Element | null | undefined): boolean {
   try {
     if (!el || el.nodeType !== 1) return false
@@ -91,7 +112,7 @@ export function afSendsChange(el: Element | null | undefined): boolean {
     if (!form || ownMethod) return false
     const method = String(form.getAttribute('method') || 'get').trim().toLowerCase()
     if (method !== 'post') return false
-    if (!isButtonForm(form, el)) return false
+    if (!isButtonForm(form, el) || wrapsPage(form, doc)) return false
     return afSameSite(formTarget(el, form, doc), page)
   } catch (e) {
     return false

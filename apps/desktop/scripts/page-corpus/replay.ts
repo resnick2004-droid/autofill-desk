@@ -128,6 +128,10 @@ async function main(): Promise<void> {
       const effects: Record<ControlEffect, number> = { persist: 0, reveal: 0, navigate: 0, unknown: 0 }
       for (const e of map.elements) effects[classifyControl(e).effect] += 1
       console.log(`  clicks: persist=${effects.persist} reveal=${effects.reveal} navigate=${effects.navigate} unknown=${effects.unknown}`)
+      // Controls held back by structure alone (their label would have let them through): a
+      // changing request to the page's own site. Watched so the rule's reach on real pages is known.
+      const byRequest = map.elements.filter((e) => e.sendsChange && classifyControl({ ...e, sendsChange: false }).effect !== 'persist')
+      if (byRequest.length) console.log(`  persist by a changing request alone: ${byRequest.length} — ${byRequest.map((e) => `[${e.role}] ${e.label.slice(0, 40)}`).join(' · ')}`)
       if (verbose) {
         for (const e of map.elements) {
           const c = classifyControl(e)

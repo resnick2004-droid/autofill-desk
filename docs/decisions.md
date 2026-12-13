@@ -45,6 +45,16 @@ add an entry here whenever a durable requirement is stated.
   shorter than 12 characters sent while it is still being typed is not recognisable. Evidence so
   far: unit checks and the app-browser self-test on local pages; not yet seen on a real page.
 
+**Narrowed the same day, after the saved real pages were replayed (coordinator).** The corpus
+replay now prints the controls held back by this rule alone. On 2 of 75 saved real pages it held
+two: the "current / past assignments" view switch of the outside homework tool, whose whole page —
+banner, menus, content, all 16 links — sits inside one POST form with hidden fields and acts
+through script. A form that wraps the page says nothing about its buttons, so a button form must
+not be the page's wrapper: it holds no landmark and not more than half of the page's links
+(`wrapsPage`, `page-scripts/src/shared/change-request.ts`; a page with fewer than four links is
+not asked, so a bare confirmation page still counts). After: 0 of 75 pages; a small form beside a
+wrapper is still held (unit pages, with and without landmarks). Whole set unchanged.
+
 ## 2026-12-12 — First runs on a real Canvas through the app's own browser: what held, what did not (plan E2)
 
 A second copy of the app on its own data folder (`scripts/testbeds/canvas/app.sh`), the app's own

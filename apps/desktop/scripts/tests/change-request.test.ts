@@ -118,6 +118,23 @@ function page(other: string): string {
   </main>${COUNT_CLICKS}</body></html>`
 }
 
+/**
+ * An older server framework's page: everything — banner, menu, content — inside one POST form with
+ * hidden fields only, acting through script. `landmarks` off: the same page built from plain blocks.
+ */
+function wrappedPage(landmarks: boolean): string {
+  const [banner, menu, content] = landmarks ? ['header', 'nav', 'main'] : ['div', 'div', 'div']
+  return `<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>Ödevler</title></head><body>
+  <form method="post" action="/v4/ogrenci" style="height:100%"><input type="hidden" name="durum" value="abc123"><input type="hidden" name="oturum" value="x">
+  <${banner}><a href="/v4/anasayfa">Ana sayfa</a> <a href="/v4/notlar">Notlar</a> <a href="/v4/takvim">Takvim</a></${banner}>
+  <${menu}><a href="/v4/dersler">Dersler</a> <a href="/v4/yardim">Yardım</a></${menu}>
+  <${content}><h1>Ödevler</h1><ul><li><a href="/v4/odev/11">Bölüm 11</a></li></ul>
+  <div><button>Güncel ödevler (1)</button><button>Geçmiş ödevler (14)</button></div></${content}>
+  </form>
+  <form method="post" action="/v4/cikis"><input type="hidden" name="jeton" value="t"><button>Dersten ayrıl</button> <a href="/v4/odev">Vazgeç</a></form>
+  ${COUNT_CLICKS}</body></html>`
+}
+
 async function actionMap(win: BrowserWindow): Promise<UniversalActionMap> {
   return JSON.parse(await win.webContents.executeJavaScript(buildUniversalActionMapScript())) as UniversalActionMap
 }
@@ -131,6 +148,7 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       other = ''
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    if (/^\/v4\/wrapped/.test(req.url || '')) return void res.end(wrappedPage(!/plain/.test(req.url || '')))
     res.end(page(other))
   })
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()))
@@ -176,6 +194,20 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       assert.equal(clicks['سجل المحاولات'], 1, `${mode}: a GET link is read`)
       assert.equal(clicks['Open the homework tool'], 1, `${mode}: the outside tool is opened`)
       assert.equal(clicks['Next page'], 1, `${mode}: the GET form`)
+    }
+    // A form that wraps the page says nothing about its buttons; a small form beside it still does
+    for (const shape of ['landmarks', 'plain']) {
+      await win.loadURL(`http://127.0.0.1:${port}/v4/wrapped-${shape}`)
+      const map = await actionMap(win)
+      const by = (label: string): UniversalNavElement => {
+        const e = map.elements.find((x) => x.label === label)
+        assert.ok(e, `${shape}: "${label}" is in the action map: ${map.elements.map((x) => x.label).join(' | ')}`)
+        return e as UniversalNavElement
+      }
+      assert.equal(by('Güncel ödevler (1)').sendsChange, undefined, `${shape}: a view switch inside the page's wrapper form`)
+      assert.equal(by('Geçmiş ödevler (14)').sendsChange, undefined, `${shape}: the other one`)
+      assert.equal(by('Dersten ayrıl').sendsChange, true, `${shape}: a button form beside it, with its own "cancel" link`)
+      assert.equal(gateControlClick(navControlDescription(by('Dersten ayrıl')), 'fill-and-review').allowed, false, `${shape}: Review First does not click it`)
     }
   } finally {
     srv.close()

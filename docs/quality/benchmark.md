@@ -554,6 +554,39 @@ course-first twin that passes (`econ361-cf-final-project`, `econ320-cf-pm-13-1`)
 app takes on this portal. They stay in the set as the fallback's regression cases; passing them
 needs a new read-only capture of those two lookups.
 
+### First Canvas cases (2026-12-12, 26 cases)
+
+Two cases from the local open-source Canvas (invented course, docs/live-testing.md "Canvas test
+bed"): a paper handed in as a file (`canvas-hist210-paper`: handout, rubric, two readings, stated
+format) and a discussion with a classmate's post (`canvas-hist210-discussion`). Pages were captured
+through the app's own signed-in tab, the course's data saved once with the read-only probe, helper
+calls recorded once with the free key. Sheets drafted from the seed, before any run was scored.
+
+| | Context | Delivery |
+|---|---|---|
+| Paper, first run | 5/5 sources, 9/9 lines | 12/13 parts: one stand-in citation dropped |
+| Discussion, first run | 3/3 sources, 4/4 lines | 0: "clicked Reply but no text editor appeared" |
+| Both, after the two fixes below | pass | pass |
+
+Both misses were the eval's own (the saved state and the stand-in), not the product's. The live
+discussion run has its own, different gap — the page read before its thread was drawn — which a
+saved page cannot show and which is fixed and checked in the transport self-test instead:
+
+- **A frame its page's script wrote** (a rich-text editor's) is reported under its page's own
+  address by a browser that reports frame addresses. The capture saved it as a frame to fetch, so
+  the replayed after-click page had no editor. Such a frame now has no address and goes back by
+  its place (`frameOwnAddress`, `bench/course-capture.ts`); states saved earlier are read the same
+  way.
+- **The stand-in cited a listed title of two own words** ("Final Paper Handout": "final" is a
+  version word). The reference check traces such a title only in the shapes a real reference takes,
+  not in the stand-in's line. The stand-in now asks the product's own check which listed titles it
+  can cite (`eval/stand-in.ts`).
+
+Whole set, tree `20c9bba` (the structural safety floor merged): **context 24/26, delivery 26/26**
+in all three modes (plain, messy, typing on saved saving pages); sources 113/121, requirement lines
+232/234. The two context failures are the same two as before (`econ320-pm-13-1`,
+`econ361-final-project`). The 24 earlier cases are unchanged by the safety floor.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one
