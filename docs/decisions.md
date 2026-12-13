@@ -4,6 +4,27 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Typed-text Canvas case in the eval set; open pattern: a dialog the page opens over itself
+
+- **Case.** `canvas-hist210-response` (local Canvas, invented course): typed text, the editor behind a
+  button no word rule knows, a comments box beside it. Captured with the chooser path
+  (`"ai": true`), replayed from the saved pick. Passes context and delivery; whole set 25/27 context,
+  27/27 delivery in all three modes (27 cases).
+- **Found while capturing (bucket D, not fixed yet).** A Review First fill that is never sent leaves
+  the portal editor's own auto-save entry in the browser profile. The next time the editor is opened
+  the portal shows a dialog over it ("restore auto-saved content?"), the editor behind it is not
+  shown, and the app sees no place to write: the piece is prepared for pasting instead. Safe, but a
+  second run of the same task is a normal student flow.
+- **The pattern, stated generally:** a page opens a dialog over itself (`role="dialog"` /
+  `alertdialog` with `aria-modal`, a modal `<dialog>`) and everything behind it is inert. The app
+  does not perceive this today (only pop-ups of the browser itself, `browser/page-dialog.ts`).
+- **Proposed floor (to build):** perceive the open dialog by structure and say so in the task's note
+  ("the page is asking a question before it shows the place to write — answer it in the tab, then
+  run again"), keeping the prepared file. Whether the app may answer such a dialog itself (one answer
+  discards the student's unsent text) is a product decision for the owner; until then it never does.
+- For test beds: an app data folder that has typed into a portal editor carries such entries; set
+  the portal partition's local storage aside before a capture (done for the "en" test student).
+
 ## 2026-12-12 — The eval replays an editor the task chooser opened
 
 No owner decision. On the local Canvas a typed-text assignment ("Week 1 Response", handed in as

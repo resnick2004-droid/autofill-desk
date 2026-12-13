@@ -587,6 +587,29 @@ in all three modes (plain, messy, typing on saved saving pages); sources 113/121
 232/234. The two context failures are the same two as before (`econ320-pm-13-1`,
 `econ361-final-project`). The 24 earlier cases are unchanged by the safety floor.
 
+### A typed-text Canvas case (2026-12-12, 27 cases)
+
+`canvas-hist210-response`: an assignment the course data says is handed in as typed text, 300 to
+400 words, whose editor opens only after a button no word rule knows ("Start Assignment"), with a
+comments box beside the editor. The capture asked the task chooser for that control as a run does,
+clicked it through the Review First gate and saved the editor state as the chooser's pick
+(`ItemAct.by`); the eval answers the chooser's request from that saved pick
+(docs/quality/process.md §0 "An editor the task chooser opens"). Sheet drafted from the seed before
+the run: three sources (the assignment, the ledger, the week's lecture notes), four requirement
+lines, one rich-text field written and the comments box left empty.
+
+First run: context 3/3 sources and 4/4 lines, delivery 1/1 landed in the editor, comments box empty.
+Whole set, tree `03638bd`: **context 25/27, delivery 27/27** in all three modes; sources 116/124,
+requirement lines 236/238; the two context failures are the same two (`econ320-pm-13-1`,
+`econ361-final-project`). The 26 earlier cases are unchanged.
+
+One capture of this task failed first, and the reason is a product gap, not the eval's: an earlier
+test fill had left the editor's own auto-save entry in the browser profile, so the portal opened a
+"restore auto-saved content?" dialog over the editor and no place to write was seen. A second run
+of a Review First task the student did not send meets the same dialog; today the piece is then
+prepared for pasting (safe, but not in the editor). Recorded in docs/decisions.md as an open
+pattern: a dialog the page opens over itself.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

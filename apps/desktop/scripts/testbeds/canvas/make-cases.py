@@ -93,6 +93,29 @@ CASES = [
             'targets': [{'kind': 'page-fields', 'id': 'post', 'requiredKinds': ['rich-text']}],
             'notes': 'The classmate\'s post is expected because the task ends with a reply to a classmate.'}
     },
+    {
+        'id': 'canvas-hist210-response', 'title': 'Week 1 Response', 'taskType': 'open-writing', 'itemType': 'Assignment',
+        'notes': 'Canvas test bed (invented course). An assignment the course data says is handed in as typed text: 300 to 400 words. '
+                 'Its editor opens only after a button no word rule knows ("Start Assignment"); the state after that click was saved '
+                 'once as the task chooser\'s pick, nothing typed. A comments box sits beside the editor.',
+        'expected': {
+            'sources': [
+                {'id': 'page', 'label': 'Week 1 Response (the assignment)', 'role': 'assignment-page', 'titlePattern': '^Week 1 Response$',
+                 'anchors': ['why did waiting time matter more than distance',
+                             'Use at least one detail from the ledger and one from the lecture notes']},
+                LEDGER,
+                {**NOTES_1, 'anchors': ['A port is a place where a cargo changes hands and a price is set', 'Berths and waiting time']}],
+            'acceptable': [SYLLABUS],
+            'requirements': [
+                {'id': 'r1', 'text': '300 to 400 words', 'anchors': ['300 to 400 words']},
+                {'id': 'r2', 'text': 'Answers why waiting time mattered more than distance for the price of pepper at Saltmere',
+                 'anchors': ['why did waiting time matter more than distance']},
+                {'id': 'r3', 'text': 'Uses at least one detail from the ledger', 'anchors': ['at least one detail from the ledger']},
+                {'id': 'r4', 'text': 'Uses one detail from the lecture notes', 'anchors': ['one from the lecture notes']}],
+            # The piece in the rich-text editor only; the comments box beside it stays empty
+            'targets': [{'kind': 'page-fields', 'id': 'response', 'expectedCount': 1, 'requiredKinds': ['rich-text'], 'leaveEmpty': ['^comments']}],
+            'notes': 'The lecture notes are expected because the instructions ask for a detail from them.'}
+    },
 ]
 
 
