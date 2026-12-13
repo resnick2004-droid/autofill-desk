@@ -325,8 +325,10 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
       // Test bed only (bench/local-testbed.ts): loads one address of a portal running on THIS
       // machine in an app-browser tab never shown, then closes the tab. Refused unless the app is
       // on its own data folder and the address is plain http on localhost / 127.0.0.1.
+      // `keep: true` leaves the tab open: the stand-in for a page the student opened themselves
+      // (an attempt they started), so a run can be watched on it. A GET like any other.
       if (req.method === 'POST' && urlPath === '/testbed/open-local') {
-        const payload = await readJsonBody<{ url?: string }>(req)
+        const payload = await readJsonBody<{ url?: string; keep?: boolean }>(req)
         const url = localTestbedAddress(payload.url, app.isPackaged ? undefined : process.env.AUTOFILL_DEV_USER_DATA)
         if (!url) {
           return sendJson(400, { ok: false, error: 'only an http address on this machine, in an app started on its own data folder' })
@@ -336,8 +338,8 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         const tab = await host.openHidden(url, ctl.signal)
         if (!tab) return sendJson(400, { ok: false, error: 'the address could not be loaded' })
         const settledOn = redactUrlForTrace(tab.url)
-        await host.closeTab(tab).catch(() => undefined)
-        return sendJson(200, { ok: true, settledOn })
+        if (payload.keep !== true) await host.closeTab(tab).catch(() => undefined)
+        return sendJson(200, { ok: true, settledOn, kept: payload.keep === true })
       }
 
       // The shape (never the values) of a read-only GET on the portal's own site
@@ -410,6 +412,7 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
               label: (el.label || '').slice(0, 60),
               href: el.href ? redactUrlForTrace(el.href) : '',
               ...(el.postsAnswers ? { postsAnswers: true } : {}),
+              ...(el.sendsChange ? { sendsChange: true } : {}),
               ...(el.paymentForm ? { paymentForm: true } : {}),
               ...(el.scope ? { scope: el.scope } : {}),
               ...(el.evidence ? { evidence: el.evidence } : {}),
