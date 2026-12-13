@@ -361,6 +361,9 @@ function courseFirstFromEvent(e: FlightEventLike): CourseFirstGroundEvidence | u
 /** Candidate task types (goals.md §3) the classify evidence supports. */
 export function deriveTaskTypes(c: NonNullable<StageEvidence['classify']>): TaskType[] {
   if (c.proctored || c.deliverableKind === 'study-guide') return ['proctored-exam']
+  // The course data says it is a quiz: a quiz whatever the page showed (its start page has nothing
+  // to fill) and whatever file the run made (answers prepared for the student are no paper)
+  if (c.handInRoute === 'quiz') return ['auto-graded']
   if (c.isDeliverable) {
     switch (c.deliverableKind) {
       case 'presentation':
@@ -420,7 +423,7 @@ function scoreClassify(e: StageEvidence, exp?: CaseExpectations['classify']): Sc
   const types = deriveTaskTypes(c)
   const what = [
     types.length ? `task type ${types.join(' / ')}` : 'no task type',
-    c.isDeliverable && c.deliverableKind ? `deliverable ${c.deliverableKind}` : '',
+    c.isDeliverable && c.deliverableKind && c.handInRoute !== 'quiz' ? `deliverable ${c.deliverableKind}` : '',
     c.todoList ? 'entry page is a to-do list' : '',
     c.handIn?.length ? `handed in as ${c.handIn.join(' or ')} (course data)` : ''
   ]

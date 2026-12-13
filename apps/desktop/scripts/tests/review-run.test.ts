@@ -406,6 +406,11 @@ function chipCases(): void {
   assert.equal(workKindOf(item({ id: 'pp', workLane: 'copilot-prep', deliverable: { kind: 'paper', folderPath: '/x', files: [], humanSteps: [] } })), 'paper')
   assert.equal(typeChipOf(item({ id: 'h', title: 'Homework 4', itemType: 'Quiz' })), 'Quiz', 'a type that adds something stays')
   assert.equal(typeChipOf(item({ id: 'n', title: 'Quiz', itemType: 'Quiz' })), null, 'nothing to add: no chip')
+  // The course data's hand-in says more than the portal's own word for the item
+  assert.equal(typeChipOf(item({ id: 'w', title: 'Week 1 Response', itemType: 'Assignment', handIn: ['text'] })), 'Written answer')
+  assert.equal(typeChipOf(item({ id: 'x', title: 'Week 1 Response', itemType: 'Assignment' })), 'Assignment', 'no hand-in stated: the item\'s own type')
+  assert.equal(typeChipOf(item({ id: 'y', title: 'Week 2 Quiz: Ships', itemType: 'Quiz', handIn: ['quiz'] })), null, 'the kind repeats the title and so does the type')
+  assert.equal(typeChipOf(item({ id: 'z', title: 'Week 1 Discussion', itemType: 'Assignment', handIn: ['post'] })), 'Discussion post')
   const high = item({ id: 'i', title: 'Essay 2', itemType: 'Assignment', importance: 'high', importanceReason: 'Worth 30%' })
   assert.deepEqual(importanceChipOf(high, typeChipOf(high)), { label: 'Worth 30%', tone: 'warn' })
   assert.equal(importanceChipOf(item({ id: 's' }), null), null)

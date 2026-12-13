@@ -10,6 +10,7 @@ import { fileKindOfTypes, handInList, handInOfKind, handInRoute, normalizeFileTy
 import { classifyWorkLaneFromMetadata, detectDeliverablePage } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import { withHandInFileTypes } from '../../electron/services/autofill/portal/deliver/stated-format'
 import { detectOpenWritingTask, writingNoun } from '../../electron/services/autofill/portal/writing/open-writing'
+import { deriveTaskTypes } from '../../electron/services/autofill/quality/scorecard'
 import { workKindOf } from '../../src/autofill/today-model'
 import type { TestSuite } from './suites'
 
@@ -132,10 +133,20 @@ function chipKind(): void {
   assert.equal(workKindOf(item({ courseDataId: 'assignment:1', handIn: ['text', 'file'] })), 'file')
 }
 
+/** The scorecard's task type: a quiz by course data is a quiz, whatever the page showed or the run prepared. */
+function scorecardType(): void {
+  const base = { isDeliverable: false, todoList: false }
+  assert.deepEqual(deriveTaskTypes({ ...base, handIn: ['quiz'], handInRoute: 'quiz' }), ['auto-graded'], 'a start page with nothing to fill')
+  assert.deepEqual(deriveTaskTypes({ ...base, isDeliverable: true, deliverableKind: 'paper', handIn: ['quiz'], handInRoute: 'quiz' }), ['auto-graded'], 'prepared answers are no paper')
+  assert.deepEqual(deriveTaskTypes({ ...base, isDeliverable: true, deliverableKind: 'paper' }), ['file-deliverable'], 'no course data: as before')
+  assert.deepEqual(deriveTaskTypes({ ...base, proctored: true, handIn: ['quiz'], handInRoute: 'quiz' }), ['proctored-exam'], 'a proctored exam stays one')
+}
+
 export const suite: TestSuite = {
   name: 'How work is handed in (course data → writing path, file, quiz, or the word rules)',
   run: async () => {
     routeCases()
+    scorecardType()
     writingDecision()
     deliverableDecision()
     laneDecision()

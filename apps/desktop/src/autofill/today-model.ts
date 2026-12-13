@@ -281,15 +281,19 @@ function repeatsTitle(text: string, title: string): boolean {
 }
 
 /**
- * The type chip: the item's own type, unless it repeats the title ("Final Project" on a row titled
- * "Final Project"), then the kind of work; none when that repeats the title too.
+ * The type chip. When the course's own data says how the work is handed in, the kind of work it
+ * gives comes first ("Written answer" says more than the portal's "Assignment"); else the item's
+ * own type, unless it repeats the title ("Final Project" on a row titled "Final Project"), then the
+ * kind of work; none when everything repeats the title.
  */
 export function typeChipOf(item: PortalMissionItem): string | null {
-  const own = String(item.itemType || '').trim()
-  if (own && !repeatsTitle(own, item.title)) return own
   const kind = workKindOf(item)
   const words = kind ? WORK_KIND_WORDS[kind] : ''
-  return words && !repeatsTitle(words, item.title) ? words : null
+  const kindSaysMore = Boolean(words) && !repeatsTitle(words, item.title)
+  if (kindSaysMore && (item.handIn?.length ?? 0) > 0) return words
+  const own = String(item.itemType || '').trim()
+  if (own && !repeatsTitle(own, item.title)) return own
+  return kindSaysMore ? words : null
 }
 
 /**
