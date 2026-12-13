@@ -108,8 +108,9 @@ export default function OverlayApp(): React.JSX.Element {
   // Where the run is (course, task, step, document N of M, page N of M), when the app reports it
   const w = state.where && !(state.stage === 'idle' && !state.running) ? describeWhere(state.where) : null
   const title = w?.heading || state.title || 'AutoFill Desk'
-  // The bar is narrow: the counts come first, the reason it is slow is in the tooltip and the desk
-  const whereLine = w ? (w.counts.length ? w.counts.join(', ') : w.step) : ''
+  // The bar is narrow: the counts come first, then the short reason it is slow (the whole sentence
+  // is in the tooltip and on the desk)
+  const whereLine = w ? [w.counts.length ? w.counts.join(', ') : w.step, w.slowShort].filter(Boolean).join(' · ') : ''
   const detail = w ? whereLine.charAt(0).toUpperCase() + whereLine.slice(1) : state.detail
   const taskCountShort =
     state.where?.taskIndex && state.where?.taskTotal ? `${state.where.taskIndex}/${state.where.taskTotal}` : ''

@@ -38,7 +38,9 @@ export const SLOW_WORDS: Record<AutoFillSlowReason, string> = {
   'many-documents': 'This course has many documents. Each is read once and saved for next time.',
   'large-document': 'This is a long document, so reading it takes a while.',
   'rate-limit': 'The free engine asked the app to slow down. It carries on by itself.',
-  'slow-site': 'Your school’s site is answering slowly.'
+  'slow-site': 'Your school’s site is answering slowly.',
+  'engine-busy': 'The free engine is busy right now. The app keeps trying by itself.',
+  'connection-lost': 'The connection dropped. The app keeps trying by itself.'
 }
 
 /** Shorter forms for the status bar, which has one line */
@@ -47,7 +49,9 @@ export const SLOW_WORDS_SHORT: Record<AutoFillSlowReason, string> = {
   'many-documents': 'many documents',
   'large-document': 'long document',
   'rate-limit': 'engine asked to slow down',
-  'slow-site': 'school site is slow'
+  'slow-site': 'school site is slow',
+  'engine-busy': 'engine is busy, trying again',
+  'connection-lost': 'connection dropped, trying again'
 }
 
 export interface WhereWords {

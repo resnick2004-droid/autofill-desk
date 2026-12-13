@@ -359,6 +359,8 @@ export class AutoFillController {
   private beforePause: { where: AutoFillProgressWhere; emit: [AutoFillOverlayState['stage'], string, string, number, number] } | null = null
   private pauseTimer: ReturnType<typeof setTimeout> | null = null
   private lastWorkEmit: [AutoFillOverlayState['stage'], string, string, number, number] | null = null
+  /** True while `resendProgress` sends the last update again: the position is not touched */
+  private resending = false
   private lastDeliverable: QuickDeliverableRecord | null = null
   private readonly voiceStore = new WritingVoiceStore()
   private readonly campusMemory = new CampusMemoryStore()
@@ -436,6 +438,11 @@ export class AutoFillController {
   private onLlmAttempt(e: LlmAttemptEvent): void {
     // A skip costs no time, so it never explains a pause; everything else is the latest cause.
     if (e.kind !== 'skipped-daily-cap') this.lastAiWait = { kind: e.kind, at: Date.now() }
+    // Principle 11: a call that is being tried again (busy engine, dropped connection) is said on
+    // the screens at once, on the step in hand, whichever of the many call sites is waiting
+    if ((e.kind === 'busy' || e.kind === 'network') && this.position.markSlow(e.kind === 'busy' ? 'engine-busy' : 'connection-lost')) {
+      this.resendProgress()
+    }
     // One log line per model/key/cause per minute: enough to diagnose, never a flood.
     const sig = `${e.keyRole}|${e.model}|${e.kind}`
     const now = Date.now()
@@ -8635,7 +8642,7 @@ export class AutoFillController {
     action?: { label: string; path: string },
     where?: { step?: AutoFillProgressStep } & StepDetail
   ): void {
-    if (running && this.position.active) {
+    if (running && this.position.active && !this.resending) {
       const step = where?.step ?? this.position.stepForStage(stage)
       if (step) {
         const { step: _named, ...known } = where ?? {}
@@ -8643,6 +8650,8 @@ export class AutoFillController {
         if (where || step !== this.position.stepNow) this.position.step(step, known)
       }
       if (stage !== 'retrying' && step !== 'waiting') {
+        // The work moved on: "the engine is busy" (set by a failed call) no longer holds
+        this.position.workMoved()
         this.lastWorkEmit = [stage, title, detail, completed, total]
         this.endPause()
       }
@@ -8683,6 +8692,18 @@ export class AutoFillController {
       },
       !running
     )
+  }
+
+  /** Sends the last work update again with the position as it is now (a slow reason was just set on it). */
+  private resendProgress(): void {
+    const last = this.lastWorkEmit
+    if (!last || !this.position.active) return
+    this.resending = true
+    try {
+      this.emitOverlay(last[0], last[1], last[2], last[3], last[4], true)
+    } finally {
+      this.resending = false
+    }
   }
 
   /**

@@ -4,6 +4,21 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — A busy engine is said on the screens while the app keeps trying (principle 11)
+
+On the live recheck a discussion task took 5.5 minutes because the free model answered 503
+("high demand") and the call was tried again. The task finished (pause and resume held), but
+nothing told the student why: about fifteen call sites wait out a busy engine or a dropped
+connection on their own, and only a rate-limit pause was shown. Fixed at the one place every
+failed attempt already passes (the router's attempt observer in the controller): a `busy` or
+`network` attempt marks the step in hand slow for that reason (`engine-busy`, `connection-lost`
+in `AutoFillSlowReason`; `ProgressPosition.markSlow`) and the last update is sent again; the mark
+goes when the work moves on, a reason the step gave itself (pictures of pages) stays, a pause
+already shown is left alone. The task view and the desk show the sentence ("The free engine is
+busy right now. The app keeps trying by itself."); the status bar now shows the short reason after
+the counts (it was in the tooltip only). Unit checks; not yet seen live (a busy engine cannot be
+called up).
+
 ## 2026-12-12 — Cold read after the recognition follow-up; a task's scorecard holds only its own events; live recheck of the result block
 
 - **Cold read (process.md §4).** With the saved recognitions set aside, the real scan-heavy course

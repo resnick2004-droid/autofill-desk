@@ -725,7 +725,16 @@ export type AutoFillProgressStep =
   | 'waiting'
 
 /** Why a step is taking long. The interface turns the code into a sentence; no prose travels here. */
-export type AutoFillSlowReason = 'scanned-pages' | 'many-documents' | 'large-document' | 'rate-limit' | 'slow-site'
+export type AutoFillSlowReason =
+  | 'scanned-pages'
+  | 'many-documents'
+  | 'large-document'
+  | 'rate-limit'
+  | 'slow-site'
+  /** The engine answered "busy" (or not at all) and the call is being tried again */
+  | 'engine-busy'
+  /** The connection to the engine dropped and the call is being tried again */
+  | 'connection-lost'
 
 /**
  * Where the app is, for the student: which course and task, which step of how many, which item

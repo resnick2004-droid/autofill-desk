@@ -18,6 +18,8 @@ export type StepDetail = Pick<AutoFillProgressWhere, 'item' | 'itemIndex' | 'ite
 export class ProgressPosition {
   private context: Pick<AutoFillProgressWhere, 'course' | 'task' | 'taskIndex' | 'taskTotal' | 'taskStartedAt'> | null = null
   private where: AutoFillProgressWhere | null = null
+  /** A slow reason set from outside the step (`markSlow`), until the work moves on */
+  private marked: AutoFillSlowReason | null = null
   private readonly now: () => number
 
   constructor(now: () => number = Date.now) {
@@ -72,12 +74,36 @@ export class ProgressPosition {
       if (v !== undefined && v !== null && v !== '') (next as unknown as Record<string, unknown>)[k] = v
     }
     this.where = next
+    this.marked = null
+  }
+
+  /**
+   * The step in hand is slow for a reason the step itself cannot know (the engine answered "busy",
+   * the connection dropped, and the call is being tried again). Everything else about the step
+   * stays: its item, its counts, its start time. False when nothing changed (nothing is running, a
+   * pause is already shown, or the step is already marked so), so the caller sends nothing.
+   */
+  markSlow(reason: AutoFillSlowReason): boolean {
+    if (!this.where || this.where.step === 'waiting' || this.where.slowBecause === reason) return false
+    this.where = { ...this.where, slowBecause: reason }
+    this.marked = reason
+    return true
+  }
+
+  /** The work moved on (an update of the step arrived): a reason set by `markSlow` goes; the step's own stays. */
+  workMoved(): void {
+    if (this.marked && this.where && this.where.slowBecause === this.marked) {
+      const { slowBecause: _gone, ...rest } = this.where
+      this.where = rest
+    }
+    this.marked = null
   }
 
   /** Puts back a position taken by `current()` (the work a pause interrupted), start times included. */
   restore(where: AutoFillProgressWhere): void {
     if (!this.context) return
     this.where = { ...where }
+    this.marked = null
   }
 
   /** The position now (a copy), or undefined when nothing is running. */

@@ -25,6 +25,7 @@ import { CourseSnapshotStore } from '../../electron/services/autofill/portal/cou
 import { readDocument } from '../../electron/services/autofill/portal/documents/document-reader'
 import { configureSavedRecognition, shutdownTextRecognition } from '../../electron/services/autofill/portal/documents/text-recognition'
 import { courseReadSummary, ProgressPosition, ProgressThrottle, stepOfCourseRead } from '../../electron/services/autofill/progress-position'
+import { describeWhere } from '../../src/autofill/progress-words'
 import { buildLongScan } from './scan-fixture'
 import type { TestSuite } from './suites'
 
@@ -278,11 +279,58 @@ function positionCase(step: (name: string) => void): void {
   assert.equal(pos.current(), undefined)
 }
 
+/**
+ * A call that is being tried again (the engine answered "busy", the connection dropped) is said on
+ * the step in hand, which keeps its item, counts and start time; the reason goes when the work
+ * moves on, a reason the step gave itself stays, and a pause already shown is not touched.
+ */
+function engineBusyCase(step: (name: string) => void): void {
+  step('a busy engine is said on the step in hand and goes when the work moves on')
+  let t = 0
+  const pos = new ProgressPosition(() => (t += 5))
+  assert.equal(pos.markSlow('engine-busy'), false, 'nothing running: nothing to mark')
+  pos.startTask({ course: 'MARS 140', task: 'Week 4 Response', taskIndex: 1, taskTotal: 2 })
+  pos.step('checking', { item: 'Question 3', itemIndex: 3, itemTotal: 10 })
+  const before = pos.current()!
+  assert.equal(pos.markSlow('engine-busy'), true)
+  assert.deepEqual(pos.current(), { ...before, slowBecause: 'engine-busy' }, 'only the reason is added')
+  assert.equal(pos.markSlow('engine-busy'), false, 'already said: nothing is sent again')
+  assert.equal(pos.markSlow('connection-lost'), true, 'another cause replaces it')
+  pos.workMoved()
+  assert.deepEqual(pos.current(), before, 'the work moved on: the reason is gone, the rest is as it was')
+
+  // The step's own reason (pictures of pages) is not taken away by work moving on
+  pos.step('reading-document', { item: 'A scan', page: 2, pageTotal: 9, slowBecause: 'scanned-pages' })
+  pos.workMoved()
+  assert.equal(pos.current()!.slowBecause, 'scanned-pages')
+  // …and a busy engine during it is replaced by the step's own next update
+  assert.equal(pos.markSlow('engine-busy'), true)
+  pos.step('reading-document', { item: 'A scan', page: 3, pageTotal: 9, slowBecause: 'scanned-pages' })
+  assert.equal(pos.current()!.slowBecause, 'scanned-pages')
+  pos.workMoved()
+  assert.equal(pos.current()!.slowBecause, 'scanned-pages')
+
+  // A pause already on screen says why by itself
+  pos.step('waiting', { slowBecause: 'rate-limit' })
+  assert.equal(pos.markSlow('engine-busy'), false)
+  assert.equal(pos.current()!.slowBecause, 'rate-limit')
+
+  // The words the screens build from it
+  pos.step('writing')
+  pos.markSlow('engine-busy')
+  const words = describeWhere(pos.current()!)
+  assert.equal(words.slow, 'The free engine is busy right now. The app keeps trying by itself.')
+  assert.equal(words.slowShort, 'engine is busy, trying again')
+  pos.markSlow('connection-lost')
+  assert.equal(describeWhere(pos.current()!).slowShort, 'connection dropped, trying again')
+}
+
 export const suite: TestSuite = {
   name: 'progress: where the harness is (course, task, step, document and page N of M, why slow)',
   run: async (ctx) => {
     const step = ctx.step ?? (() => {})
     positionCase(step)
+    engineBusyCase(step)
     throttleCase(step)
     await sequenceCase(step)
   }
