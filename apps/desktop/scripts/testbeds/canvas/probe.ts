@@ -14,13 +14,14 @@
  * offline eval case reads instead of the network. The course is invented, so nothing in it is
  * private.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { canvasCourseSource } from '../../../electron/services/autofill/portal/course/connectors/canvas'
 import type { CourseNode, CourseSourceContext, PortalFetch, PortalFetchResult } from '../../../electron/services/autofill/portal/course/course-source'
 import { readDocument } from '../../../electron/services/autofill/portal/documents/document-reader'
 import { shutdownTextRecognition } from '../../../electron/services/autofill/portal/documents/text-recognition'
+import { createSnapshotRecorder } from '../snapshot-recorder'
 
 const DIR = process.env.CANVAS_TESTBED_DIR || join(homedir(), 'canvas-lms-testbed')
 const seeded = JSON.parse(readFileSync(join(DIR, 'seed-result.json'), 'utf8')) as {
@@ -39,46 +40,8 @@ if (!['localhost', '127.0.0.1'].includes(new URL(origin).hostname)) {
 
 const requests: Array<{ path: string; status: number; mime: string; bytes: number }> = []
 
-/** Snapshot mode: every answered request, as asked (decoded path, its query, the body). */
-const SNAPSHOT_DIR = process.env.CANVAS_TESTBED_SNAPSHOT_DIR || ''
-const saved: Array<{ path: string; query: Record<string, string>; mime: string; status: number; body: Buffer }> = []
-function remember(u: URL, status: number, mime: string, body: Buffer): void {
-  if (!SNAPSHOT_DIR) return
-  const query: Record<string, string> = {}
-  u.searchParams.forEach((v, k) => {
-    query[k] = v
-  })
-  const path = decodeURIComponent(u.pathname)
-  if (!saved.some((x) => x.path === path && JSON.stringify(x.query) === JSON.stringify(query))) saved.push({ path, query, mime, status, body })
-}
-
-/**
- * Writes what was remembered as a snapshot folder. One path asked with several queries (the pages
- * of a list) gets one entry per query, told apart by the parameters whose values differ; a path
- * asked once is matched by its path alone.
- */
-function writeSnapshot(): void {
-  if (!SNAPSHOT_DIR || !saved.length) return
-  mkdirSync(SNAPSHOT_DIR, { recursive: true })
-  const byPath = new Map<string, typeof saved>()
-  for (const r of saved) byPath.set(r.path, [...(byPath.get(r.path) ?? []), r])
-  const ext = (mime: string): string => (/json/.test(mime) ? 'json' : /html/.test(mime) ? 'html' : /pdf/.test(mime) ? 'pdf' : /wordprocessingml/.test(mime) ? 'docx' : /presentationml/.test(mime) ? 'pptx' : 'bin')
-  const responses: Array<{ path: string; query?: Record<string, string>; file: string; mime: string; status?: number }> = []
-  let n = 0
-  for (const [path, group] of byPath) {
-    const keys = new Set<string>()
-    for (const r of group) for (const k of Object.keys(r.query)) keys.add(k)
-    const differing = [...keys].filter((k) => new Set(group.map((r) => r.query[k] ?? '')).size > 1)
-    for (const r of group) {
-      const file = `r${String(++n).padStart(3, '0')}.${ext(r.mime)}`
-      writeFileSync(join(SNAPSHOT_DIR, file), r.body)
-      const query = Object.fromEntries(differing.filter((k) => r.query[k] !== undefined).map((k) => [k, r.query[k]]))
-      responses.push({ path, ...(group.length > 1 && Object.keys(query).length ? { query } : {}), file, mime: r.mime, ...(r.status !== 200 ? { status: r.status } : {}) })
-    }
-  }
-  writeFileSync(join(SNAPSHOT_DIR, 'snapshot.json'), JSON.stringify({ version: 1, sourceId: 'canvas', origin, responses }, null, 2))
-  console.log(`      snapshot: ${responses.length} answers saved`)
-}
+/** Snapshot mode: every answered request is also kept (testbeds/snapshot-recorder.ts). */
+const snapshot = createSnapshotRecorder(process.env.CANVAS_TESTBED_SNAPSHOT_DIR || '', 'canvas', origin)
 
 /** GET only, this instance only, as the test student. */
 const fetchAsStudent: PortalFetch = {
@@ -93,7 +56,7 @@ const fetchAsStudent: PortalFetch = {
       const bytes = Buffer.from(await res.arrayBuffer())
       const mime = (res.headers.get('content-type') || '').split(';')[0].trim()
       requests.push({ path: u.pathname + (u.search ? '?…' : ''), status: res.status, mime, bytes: bytes.length })
-      remember(u, res.status, mime, bytes)
+      snapshot.remember(u, res.status, mime, bytes)
       return { ok: res.ok, status: res.status, mime, bytes, finalUrl: res.url }
     } catch (e) {
       requests.push({ path: u.pathname, status: 0, mime: '', bytes: 0 })
@@ -202,7 +165,8 @@ main()
   })
   .finally(async () => {
     await shutdownTextRecognition().catch(() => {})
-    writeSnapshot()
+    const kept = snapshot.write()
+    if (kept) console.log(`      snapshot: ${kept} answers saved`)
     const failed = results.filter((r) => !r.ok)
     console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
     process.exit(failed.length ? 1 : 0)

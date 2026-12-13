@@ -251,8 +251,11 @@ bash apps/desktop/scripts/testbeds/moodle/setup.sh        # once, about ten minu
                                                           # http://localhost:8080 (this machine only)
 python3 apps/desktop/scripts/testbeds/moodle/seed.py      # the invented course and two students;
                                                           # repeatable (a new run makes it again)
+npm run testbed:moodle                                    # the app's Moodle reader against it, GET only
 bash apps/desktop/scripts/testbeds/moodle/app.sh          # a second AutoFill Desk signed in as the
                                                           # test student, harness on port 17972
+bash apps/desktop/scripts/testbeds/moodle/state.sh        # what Moodle has on record for the invented
+                                                          # students (hand-ins, attempts, posts, drafts)
 ```
 
 - Everything the instance needs (the compose file, the throwaway passwords, the one-time sign-in
@@ -269,6 +272,12 @@ bash apps/desktop/scripts/testbeds/moodle/app.sh          # a second AutoFill De
   (`testbed-login.php`) into the local Moodle: it signs an invented student in for the instance's
   one-time key and refuses a site administrator. `app.sh` opens it once through
   `POST /testbed/open-local`; the key is never printed.
+- `npm run testbed:moodle` signs the test student in through that page, reads the course, every
+  readable item and the due list through the reader's own fetch seam, and prints one line per check
+  (32 on 2026-12-12). With `MOODLE_TESTBED_SNAPSHOT_DIR=<folder>` it also saves every answer as a
+  course snapshot for an offline eval case.
+- `state.sh` is the check after any run of the app here: the record must equal what it was before
+  (nothing saved, sent or started).
 - Stop it: `(cd ~/moodle-testbed && docker-compose stop)`. Start it again: `colima start &&
   (cd ~/moodle-testbed && docker-compose up -d)`. Remove it for good:
   `(cd ~/moodle-testbed && docker-compose down -v); rm -rf ~/moodle-testbed`. Stop its app with

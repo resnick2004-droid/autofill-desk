@@ -19,6 +19,7 @@
     "build:web": "npm run build --workspace=@copilot/web",
     "build:page-scripts": "node apps/desktop/scripts/page-scripts/build.mjs",
     "testbed:canvas": "npx esbuild apps/desktop/scripts/testbeds/canvas/probe.ts --bundle --platform=node --external:electron --log-level=warning --outfile=apps/desktop/out/canvas-probe.cjs && node apps/desktop/out/canvas-probe.cjs",
+    "testbed:moodle": "npx esbuild apps/desktop/scripts/testbeds/moodle/probe.ts --bundle --platform=node --external:electron --log-level=warning --outfile=apps/desktop/out/moodle-probe.cjs && node apps/desktop/out/moodle-probe.cjs",
     "build:ocr-worker": "npx esbuild apps/desktop/electron/services/autofill/portal/documents/page-picture-worker.ts --bundle --platform=node --external:electron --log-level=warning --outfile=apps/desktop/out/ocr-pictures-worker.js",
     "check:page-scripts": "node apps/desktop/scripts/page-scripts/build.mjs --check",
     "typecheck": "npm run typecheck --workspace=@copilot/shared && npm run typecheck --workspace=@copilot/desktop && npm run typecheck --workspace=@copilot/api && npm run typecheck --workspace=@copilot/web",
