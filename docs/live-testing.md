@@ -179,6 +179,37 @@ curl -s -X POST http://127.0.0.1:17923/bench/portal-get-shape -H 'Content-Type: 
   only the shape of the answer, never its values: for working out what a portal's data interface
   offers before a connector reads it.
 
+### Canvas test bed (the open-source Canvas, run on this machine)
+
+A real Canvas with an invented course and a test student, for everything the Canvas work needs a
+signed-in student for. It is the software schools run, not their site: nothing here touches a real
+account. Free; needs about 15 GB of disk and 8 GB of memory while it runs.
+
+```bash
+bash apps/desktop/scripts/testbeds/canvas/setup.sh        # once, about an hour: Homebrew colima +
+                                                          # docker, Canvas's stable branch, built and
+                                                          # started at http://localhost:3000
+python3 apps/desktop/scripts/testbeds/canvas/seed.py      # once: the invented course, a test student
+                                                          # and classmate, the student's read token
+npm run testbed:canvas                                    # the app's Canvas reader against it, GET only
+```
+
+- Everything the instance needs (the clone, the throwaway admin password and tokens, the seed
+  result) lives in `~/canvas-lms-testbed/`, outside the repo. The seed and the probe refuse any
+  address that is not this machine.
+- The course ("HIST 210 Maritime Trade") holds what a reader has to cope with: a syllabus with
+  format rules, a module of twelve items, more than ten pages, PDF / DOCX / PPTX readings, an
+  unpublished module and assignment, a paper with a rubric, a graded discussion with a classmate's
+  entry, a quiz (never started), one piece of work already handed in and one overdue. A concluded
+  course from a past term sits beside it.
+- `npm run testbed:canvas` reads the course, single items and the due list with the test student's
+  token and prints one line per check (25 on 2026-12-12). It reads through the reader's own fetch
+  seam, not through the app's browser tab.
+- The seed is not repeatable on one instance (a second run makes a second course).
+- Stop it: `(cd ~/canvas-lms-testbed/canvas-lms && docker-compose stop); colima stop`. Start it
+  again: `colima start && (cd ~/canvas-lms-testbed/canvas-lms && docker-compose up -d web jobs)`.
+  Remove it for good: `colima delete; rm -rf ~/canvas-lms-testbed`.
+
 ### Course grounding benchmark (whole course, offline)
 
 Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:

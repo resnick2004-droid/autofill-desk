@@ -147,7 +147,7 @@ Can run beside Part B: it needs no portal. The order below is the build order.
 
 | # | Task | Notes |
 |---|---|---|
-| E1 | A place to test. The free teacher account needs a biometric check the owner declined. Options: run the open-source Canvas locally (free, needs Docker installed), or saved pages from someone with a Canvas account. | Owner decision when Part B is done. |
+| E1 | A place to test. The free teacher account needs a biometric check the owner declined. Options: run the open-source Canvas locally (free, needs Docker installed), or saved pages from someone with a Canvas account. | **Done 2026-12-12:** the open-source Canvas runs on this machine with an invented course and a test student (docs/live-testing.md "Canvas test bed"). Taken under the owner's standing approval; free, removable with two commands. |
 | E2 | Verify the Canvas course reader, add Canvas cases to the eval set, then sweep, grounding and filling on Canvas pages to the same scorecards as D2L. | L |
 
 ### Part F — Blackboard (16%), then Moodle (13%) and outside tools

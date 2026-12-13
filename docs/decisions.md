@@ -4,6 +4,35 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Canvas test bed: the open-source Canvas on this machine; first signed-in read (plan E1, E2 start)
+
+- **Why.** Every Canvas part that matters (modules, assignments, discussions, quizzes, the
+  student's own state) needs a signed-in student, and the free teacher account needs a biometric
+  check the owner declined. The plan listed two ways out; the free one that needs nobody else was
+  taken under the owner's standing approval: Canvas is open source, so the real software runs
+  locally (Homebrew colima + docker, Canvas's stable branch) with an invented course and a test
+  student. No real account, no payment, removable with two commands (docs/live-testing.md "Canvas
+  test bed"). Scripts: `apps/desktop/scripts/testbeds/canvas/` (`setup.sh`, `seed.py`, `probe.ts`),
+  `npm run testbed:canvas`.
+- **What the first signed-in read showed.** The reader built from the documentation alone read the
+  course as written: 7 modules, 47 nodes, the twelve-item module whole, pages past the first ten,
+  the paper's rubric, the discussion prompt, the quiz without starting it, PDF / DOCX / PPTX
+  readings whole, unpublished items absent, 26 requests, GET only (25/25 checks).
+- **The gap it showed, fixed.** The Canvas reader had no due list of its own, so the checklist could
+  not know what the student had already handed in. It now reads the course's assignment list with
+  the student's submission (one more GET) and sets each activity's state from it: done when handed
+  in or graded without the portal's "missing" mark, exempt when excused, not yet open before its
+  opening date, closed after its closing date. The state is data, never page words. Without that
+  list the dated activities are still returned, state unknown (`connectors/canvas.ts` `listDue`,
+  `applyCanvasSubmissions`).
+- **What is not shown yet.** The read went through the reader's fetch seam with the student's
+  token, not through the app's own browser tab; no sweep, grounding or filling has run on Canvas
+  pages; a hosted Canvas sends file downloads to another origin and the local one does not.
+- **Two things about the bed itself.** The stable branch's asset build names a public package its
+  package list leaves out (`@instructure/platform-alerts`); setup adds it. A token an admin makes
+  for another user through the API starts pending and is refused, so the seed makes the student's
+  inside the container.
+
 ## 2026-12-12 — Eval option: type into saved pages that save while typing (plan B5, eval half)
 
 - **What it is.** `npm run eval -- --type-on-saving-pages` runs the eval with one difference: on a

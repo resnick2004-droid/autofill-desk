@@ -334,6 +334,8 @@ npm run sim:student          # simulated-student end-to-end run against the mock
 npm run bench:models         # wrapper audit / same-payload model comparison
 npm run quality:replay       # per-stage scorecard for saved real cases, offline (0 API calls)
 npm run corpus:replay        # replay captured real portal pages through the extractors, offline
+npm run testbed:canvas       # the Canvas reader against the local open-source Canvas (GET only; needs the
+                             # test bed running, docs/live-testing.md "Canvas test bed")
 npm run eval                 # THE MEASURE: context + delivery scores on the whole private eval set,
                              # offline (saved pages, stand-in answers, 0 network). Options after `--`:
                              # --synthetic (built-in set, ~10 s, part of the gate) · --case <id> ·
