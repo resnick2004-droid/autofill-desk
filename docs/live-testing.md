@@ -239,6 +239,41 @@ npm run testbed:canvas                                    # the app's Canvas rea
   again: `colima start && (cd ~/canvas-lms-testbed/canvas-lms && docker-compose up -d web jobs)`.
   Remove it for good: `colima delete; rm -rf ~/canvas-lms-testbed`.
 
+### Moodle test bed (the open-source Moodle, run on this machine)
+
+The same invented course on a real Moodle (5.0, the stable branch), for the Moodle work. It is the
+software schools run, not their site: nothing here touches a real account. Free; about 2 GB of
+disk. It runs in the same colima VM as the Canvas test bed and can run beside it.
+
+```bash
+bash apps/desktop/scripts/testbeds/moodle/setup.sh        # once, about ten minutes: Moodle and its
+                                                          # database in two containers, started at
+                                                          # http://localhost:8080 (this machine only)
+python3 apps/desktop/scripts/testbeds/moodle/seed.py      # the invented course and two students;
+                                                          # repeatable (a new run makes it again)
+bash apps/desktop/scripts/testbeds/moodle/app.sh          # a second AutoFill Desk signed in as the
+                                                          # test student, harness on port 17972
+```
+
+- Everything the instance needs (the compose file, the throwaway passwords, the one-time sign-in
+  key, the seed result) lives in `~/moodle-testbed/`, outside the repo. No folder of this computer
+  is shared with the containers.
+- The course ("HIST 210 Maritime Trade", made by Moodle's own data generator, no page driven) holds
+  what a reader has to cope with: a syllabus page with format rules, lecture-note pages, PDF / DOCX /
+  PPTX files, a folder of two files, a note set into a week, a link to an outside site, typed-text
+  assignments (one handed in, one overdue and still open, one due soon), a paper handed in as a PDF
+  with a rubric and a handout, a hidden assignment, a forum with a due date and a classmate's
+  discussion, a quiz the student has finished and one never started. A course from a past term sits
+  beside it.
+- The test student has no usable password. `seed.py` puts a sign-in page of the test bed's own
+  (`testbed-login.php`) into the local Moodle: it signs an invented student in for the instance's
+  one-time key and refuses a site administrator. `app.sh` opens it once through
+  `POST /testbed/open-local`; the key is never printed.
+- Stop it: `(cd ~/moodle-testbed && docker-compose stop)`. Start it again: `colima start &&
+  (cd ~/moodle-testbed && docker-compose up -d)`. Remove it for good:
+  `(cd ~/moodle-testbed && docker-compose down -v); rm -rf ~/moodle-testbed`. Stop its app with
+  `kill $(lsof -ti tcp:17972 -sTCP:LISTEN)`.
+
 ### Course grounding benchmark (whole course, offline)
 
 Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:
