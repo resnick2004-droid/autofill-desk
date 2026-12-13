@@ -22,6 +22,13 @@
  *                                          and delivery adds the formatting checks. Combines with
  *                                          --synthetic and --case; replay only (refused with --record:
  *                                          the same cassette serves both modes, record in plain mode)
+ *   npm run eval -- --type-on-saving-pages
+ *                                          the app types into SAVED pages that save while typing (in the
+ *                                          product it prepares a file there), so delivery is measured on
+ *                                          the page: each part in its own control, read back. The report
+ *                                          opens with a warning; not the standing measure. Replay only;
+ *                                          the app refuses it unless eval mode, isolated app data and the
+ *                                          sealed network hold (eval/saving-page-typing.ts)
  *
  * Output carries case ids, counts and short labels only — never page text, student text, keys or
  * URL query strings. The app's own log goes to <runs>/<run-id>/app.log (private).
@@ -50,10 +57,11 @@ interface Args {
   synthetic: boolean
   keep: boolean
   messy: boolean
+  typeOnSavingPages: boolean
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { cases: [], record: null, synthetic: false, keep: false, messy: false }
+  const a: Args = { cases: [], record: null, synthetic: false, keep: false, messy: false, typeOnSavingPages: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const next = (): string => {
@@ -67,6 +75,7 @@ function parseArgs(argv: string[]): Args {
     else if (arg === '--synthetic') a.synthetic = true
     else if (arg === '--keep') a.keep = true
     else if (arg === '--messy') a.messy = true
+    else if (arg === '--type-on-saving-pages') a.typeOnSavingPages = true
     else if (arg === '--record') a.record = [...RECORD_DEFAULT]
     else if (arg.startsWith('--record=')) {
       const list = arg.slice('--record='.length).split(',').map((s) => s.trim()).filter(Boolean)
@@ -76,6 +85,7 @@ function parseArgs(argv: string[]): Args {
     } else throw new Error(`unknown argument ${arg}`)
   }
   if (a.messy && a.record) throw new Error('--messy runs in replay only: record helper answers without it')
+  if (a.typeOnSavingPages && a.record) throw new Error('--type-on-saving-pages runs in replay only: record helper answers without it')
   return a
 }
 
@@ -207,7 +217,8 @@ async function main(): Promise<number> {
       recordPurposes: args.record ?? undefined,
       runId,
       codeRev: codeRev(),
-      ...(args.messy ? { standInStyle: 'messy' } : {})
+      ...(args.messy ? { standInStyle: 'messy' } : {}),
+      ...(args.typeOnSavingPages ? { typeOnSavingPages: true } : {})
     })
     if (!startRes.ok) throw new Error(startRes.error || 'the app refused the run')
     let last = ''

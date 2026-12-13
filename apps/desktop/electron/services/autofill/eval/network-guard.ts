@@ -26,6 +26,7 @@ export const MODEL_PROVIDER_HOSTS = [
  */
 export function installFetchGuard(opts: { allowHosts: string[] | (() => string[]); onBlocked: (url: string) => void }): () => void {
   const real = globalThis.fetch
+  const allowedNow = (): string[] => (typeof opts.allowHosts === 'function' ? opts.allowHosts() : opts.allowHosts)
   const guarded = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url
     let host = ''
@@ -34,13 +35,34 @@ export function installFetchGuard(opts: { allowHosts: string[] | (() => string[]
     } catch {
       host = ''
     }
-    const allowed = typeof opts.allowHosts === 'function' ? opts.allowHosts() : opts.allowHosts
+    const allowed = allowedNow()
     if (host && allowed.includes(host)) return real(input, init)
     opts.onBlocked(url)
     throw new TypeError('network is off during an offline eval run (not in the saved pages)')
   }) as typeof fetch
   globalThis.fetch = guarded
+  const mine = { guarded, allowedNow }
+  installed = mine
   return () => {
     if (globalThis.fetch === guarded) globalThis.fetch = real
+    if (installed === mine) installed = null
+  }
+}
+
+/** The guard installed last (null once removed). */
+let installed: { guarded: typeof fetch; allowedNow: () => string[] } | null = null
+
+/**
+ * The fetch guard is in force and lets nothing through right now: it is the process's `fetch` and
+ * its allow list is empty (replay; record mode lets the model providers through during a case). Read
+ * by the eval option that types into saved pages that save while typing (eval/saving-page-typing.ts).
+ */
+export function fetchGuardBlocksAll(): boolean {
+  const g = installed
+  if (!g || globalThis.fetch !== g.guarded) return false
+  try {
+    return g.allowedNow().length === 0
+  } catch {
+    return false
   }
 }

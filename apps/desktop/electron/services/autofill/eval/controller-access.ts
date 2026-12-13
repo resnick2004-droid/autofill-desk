@@ -28,6 +28,12 @@ export interface EvalOverrides {
    * e.g. "address: module 3"), the sources it packed in order, and the picks it left out and why.
    */
   onCourseFirst?: (r: CourseFirstReport) => void
+  /**
+   * The eval option `--type-on-saving-pages` (eval/saving-page-typing.ts): true when this run asked
+   * for it AND every condition of the option holds right now. Read only by the autosave hold
+   * (`detectAutosaveHold`) once a page is known to save while typing; absent in every other run.
+   */
+  typeOnSavingPages?: () => boolean
 }
 
 /** What `EvalOverrides.onCourseFirst` receives (titles, roles, counts; no body text). */

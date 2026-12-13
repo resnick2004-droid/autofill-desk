@@ -154,7 +154,7 @@ function groupBy(results: CaseResult[], key: (r: CaseResult) => string): Record<
 
 export function summarize(
   results: CaseResult[],
-  meta: { runId: string; startedAt: string; codeRev: string; llmMode: EvalLlmMode; standInStyle?: 'messy' }
+  meta: { runId: string; startedAt: string; codeRev: string; llmMode: EvalLlmMode; standInStyle?: 'messy'; typedOnSavingPages?: true }
 ): EvalSummary {
   const failureCounts: Partial<Record<FailureCode, number>> = {}
   for (const r of results) {
@@ -166,6 +166,7 @@ export function summarize(
     codeRev: meta.codeRev,
     llmMode: meta.llmMode,
     ...(meta.standInStyle === 'messy' ? { standInStyle: 'messy' as const } : {}),
+    ...(meta.typedOnSavingPages ? { typedOnSavingPages: true as const } : {}),
     overall: groupScore(results),
     byTaskType: groupBy(results, (r) => r.taskType),
     byCourse: groupBy(results, (r) => r.course || '(no course)'),
@@ -204,6 +205,31 @@ function formatSection(summary: EvalSummary): string[] {
     `| **All** | | ${total.landings} | ${total.probeMissing} | ${total.structureLost} | ${total.formatLeak} | ${total.charsAltered} | ${total.charsReplaced} | ${total.latexLiteral} |`
   ]
 }
+/** The warning a `--type-on-saving-pages` report opens with (eval/saving-page-typing.ts). */
+export const SAVING_PAGES_BANNER =
+  '**This run typed answers into saved pages that save while typing (`--type-on-saving-pages`).** The product never does: it prepares those answers in a file. These numbers measure filling on such pages and are not the standing measure.'
+
+/** `--type-on-saving-pages` runs only: each case whose page saves while typing, filled on the page. */
+function savingPageSection(summary: EvalSummary): string[] {
+  const rows = summary.results
+    .filter((r) => r.delivery?.savingPage?.pageSaves)
+    .map((r) => {
+      const d = r.delivery as NonNullable<CaseResult['delivery']>
+      const sp = d.savingPage as NonNullable<typeof d.savingPage>
+      return `| ${cell(r.caseId)} | ${sp.filled}/${sp.fields} | ${d.partsIntact}/${d.partsExpected} | ${sp.answeredChanged} | ${d.landingActual} | ${r.deliveryPass ? 'pass' : 'fail'} |`
+    })
+  const out = ['## Pages that save while typing (typed for this run)', '']
+  if (rows.length === 0) return [...out, 'No case was on a page that saves while typing.']
+  return [
+    ...out,
+    'Per part: `<run>/<case>/delivery.json` → `parts[]` (`state`, `where`, and for a part not intact `field` and `why`).',
+    '',
+    '| Case | Fields filled | Parts intact | Other controls changed | Landing | Delivery |',
+    '|---|---|---|---|---|---|',
+    ...rows
+  ]
+}
+
 /** A table cell: clipped, and never able to break the table. */
 const cell = (s: string): string => clipLabel(s).replace(/\|/g, '/')
 
@@ -244,6 +270,7 @@ export function formatEvalReport(summary: EvalSummary): string {
   const lines: string[] = [
     `# Eval run ${cell(summary.runId)}`,
     '',
+    ...(summary.typedOnSavingPages ? [SAVING_PAGES_BANNER, ''] : []),
     `Started ${cell(summary.startedAt)} · code ${cell(summary.codeRev)} · helper calls: ${summary.llmMode}${summary.standInStyle === 'messy' ? ' · stand-in: messy (formatted answers)' : ''}`,
     '',
     `Overall: ${o.cases} cases · context pass ${o.contextPass}/${o.cases} (mean recall ${pct(o.contextRecall)}, mean noise share ${pct(o.noiseShare)}) · delivery pass ${o.deliveryPass}/${o.cases} (mean landed ${pct(o.deliveryLanded)})`,
@@ -268,6 +295,7 @@ export function formatEvalReport(summary: EvalSummary): string {
   if (counts.length === 0) lines.push('None.')
   else lines.push('| Code | Cases |', '|---|---|', ...counts.map(([code, n]) => `| ${code} | ${n} |`))
   if (summary.standInStyle === 'messy') lines.push('', ...formatSection(summary))
+  if (summary.typedOnSavingPages) lines.push('', ...savingPageSection(summary))
 
   lines.push(
     '',

@@ -1140,6 +1140,15 @@ export class AutoFillController {
     }
     this.flightRecorder.record('autosave_check', { autosave: verdict?.autosave ?? null, signals: verdict?.signals ?? [] })
     if (!verdict?.autosave) return null
+    // eval seam (docs/quality/process.md §0): an offline eval run with `--type-on-saving-pages` types
+    // into the SAVED page to measure delivery there (eval/saving-page-typing.ts re-checks eval mode,
+    // isolated app data and the sealed network on every call). The policy table is not consulted
+    // for this and never changes; the product never has eval overrides.
+    if (policy.typeAnswers && this.evalOverrides?.typeOnSavingPages?.() === true) {
+      this.log('info', `[Eval] "${title}" saves answers as they're typed — typing into the saved page for this eval run only.`)
+      this.flightRecorder.record('autosave_eval_typing', { signals: verdict.signals })
+      return null
+    }
     this.log(
       'warn',
       `[Safety] "${title}" saves answers as soon as they're typed (${verdict.signals.join('; ')}) — preparing the answers in a file instead of entering them (nothing is saved on the page).`

@@ -79,6 +79,8 @@ import {
 import { describeActState } from './act-probe'
 import { classifyLlmCall, createEvalTap, DEFAULT_RECORD_PURPOSES, isFallbackLookupCall, type EvalTap } from './llm-tap'
 import { installFetchGuard, MODEL_PROVIDER_HOSTS } from './network-guard'
+import { savingPageTypingAllowedNow, savingPageTypingStartProblem } from './saving-page-typing'
+import { executionPolicy } from '../policy/execution-policy'
 import { PauseClock, settleWithinActive } from './pause-clock'
 import { buildCaseResult, errorDetail, summarize } from './report'
 import { neutralResponseText } from './stand-in'
@@ -120,6 +122,12 @@ export interface EvalRunRequest {
    * formatting checks. Default 'plain'. Replay only: the same cassette serves both styles.
    */
   standInStyle?: StandInStyle
+  /**
+   * The eval option `--type-on-saving-pages` (eval/saving-page-typing.ts): the app types into a saved
+   * page that saves while typing, so delivery is measured on the page. Refused unless eval mode, an
+   * isolated app data folder and the sealed network all hold (replay only). Default off.
+   */
+  typeOnSavingPages?: boolean
 }
 
 export interface EvalRunStatus {
@@ -162,6 +170,8 @@ interface CaseHooks {
   /** Course-first cases only: the saved course snapshot as the connector's fetch. */
   portalFetch?: PortalFetch
   onCourseFirst?(r: CourseFirstReport): void
+  /** The run asked for `--type-on-saving-pages` (each call re-checks the option's conditions). */
+  typeOnSavingPages: boolean
 }
 
 let current: CaseHooks | null = null
@@ -233,7 +243,9 @@ function installLifetimeGuards(access: EvalControllerAccess): void {
     get portalFetch() {
       return current ? current.portalFetch : NO_PORTAL_FETCH
     },
-    onCourseFirst: (r) => current?.onCourseFirst?.(r)
+    onCourseFirst: (r) => current?.onCourseFirst?.(r),
+    // eval seam: only a case of a run that asked for it, and only while every condition holds
+    typeOnSavingPages: () => Boolean(current?.typeOnSavingPages) && savingPageTypingAllowedNow()
   }
   access.setOverrides(overrides)
 }
@@ -248,9 +260,16 @@ export function startEvalRun(access: EvalControllerAccess, req: EvalRunRequest):
   if (standInStyle === 'messy' && llmMode === 'record') return { ok: false, error: 'record helper answers without the messy stand-in (plain mode)' }
   const recordPurposes = (req.recordPurposes ?? []).filter((p) => PURPOSES.includes(p) && p !== 'answer')
   const runId = (req.runId && /^[A-Za-z0-9._-]{1,80}$/.test(req.runId) ? req.runId : null) ?? new Date().toISOString().replace(/[:.]/g, '-')
+  const typeOnSavingPages = req.typeOnSavingPages === true
+  // Typing into saved saving pages: replay only (record mode opens the model providers to the network)
+  if (typeOnSavingPages && llmMode === 'record') return { ok: false, error: 'typing on saved saving pages runs in replay only (record helper answers without it)' }
   installLifetimeGuards(access)
+  if (typeOnSavingPages) {
+    const problem = savingPageTypingStartProblem()
+    if (problem) return { ok: false, error: `typing on saved saving pages refused: ${problem}` }
+  }
   status = { running: true, runId, total: 0, done: 0, problems: [] }
-  void runAll(access, { ...req, llmMode, standInStyle, recordPurposes: recordPurposes.length ? recordPurposes : DEFAULT_RECORD_PURPOSES }, runId)
+  void runAll(access, { ...req, llmMode, standInStyle, typeOnSavingPages, recordPurposes: recordPurposes.length ? recordPurposes : DEFAULT_RECORD_PURPOSES }, runId)
     .catch((err: unknown) => {
       status.error = errorDetail(err instanceof Error ? err.message : String(err))
     })
@@ -300,7 +319,7 @@ function makeLiveCall(): ((req: LlmJsonRequest) => Promise<LlmJsonResponse>) | n
 
 async function runAll(
   access: EvalControllerAccess,
-  req: EvalRunRequest & { llmMode: EvalLlmMode; recordPurposes: LlmCallPurpose[]; standInStyle: StandInStyle },
+  req: EvalRunRequest & { llmMode: EvalLlmMode; recordPurposes: LlmCallPurpose[]; standInStyle: StandInStyle; typeOnSavingPages: boolean },
   runId: string
 ): Promise<void> {
   const userData = app.getPath('userData')
@@ -318,7 +337,9 @@ async function runAll(
   status.total = cases.length
   const live = req.llmMode === 'record' ? makeLiveCall() : null
   if (req.llmMode === 'record' && !live) throw new Error('record mode needs the API key saved in the app (Settings → General)')
-  log(`run ${runId}: ${cases.length} case(s), ${req.llmMode}${req.llmMode === 'record' ? ` (${req.recordPurposes.join(', ')})` : ''}${req.standInStyle === 'messy' ? ', messy stand-in' : ''}`)
+  log(
+    `run ${runId}: ${cases.length} case(s), ${req.llmMode}${req.llmMode === 'record' ? ` (${req.recordPurposes.join(', ')})` : ''}${req.standInStyle === 'messy' ? ', messy stand-in' : ''}${req.typeOnSavingPages ? ', TYPES INTO SAVED PAGES THAT SAVE WHILE TYPING' : ''}`
+  )
 
   const results: CaseResult[] = []
   for (const { case: c, sheet } of cases) {
@@ -343,6 +364,7 @@ async function runAll(
         llmMode: req.llmMode,
         recordPurposes: req.recordPurposes,
         standInStyle: req.standInStyle,
+        typeOnSavingPages: req.typeOnSavingPages,
         live
       })
       log(`case ${c.id}: ${result.error ? 'run error' : `${result.failures.length} note(s)`} in ${(result.ms / 1000).toFixed(1)} s`)
@@ -359,7 +381,8 @@ async function runAll(
     startedAt,
     codeRev: (req.codeRev || 'unknown').slice(0, 40),
     llmMode: req.llmMode,
-    ...(req.standInStyle === 'messy' ? { standInStyle: 'messy' as const } : {})
+    ...(req.standInStyle === 'messy' ? { standInStyle: 'messy' as const } : {}),
+    ...(req.typeOnSavingPages ? { typedOnSavingPages: true as const } : {})
   })
   const summaryPath = join(runDir, 'summary.json')
   writeJson(summaryPath, summary)
@@ -450,6 +473,7 @@ async function runOneCase(
     llmMode: EvalLlmMode
     recordPurposes: LlmCallPurpose[]
     standInStyle: StandInStyle
+    typeOnSavingPages: boolean
     live: ((req: LlmJsonRequest) => Promise<LlmJsonResponse>) | null
   }
 ): Promise<CaseResult> {
@@ -598,6 +622,7 @@ async function runOneCase(
       onBlockedFetch: (url) => notCaptured.add(notCapturedKey('doc', url)),
       onGate: (ctl, d) => persistClicks.push(persistClickFrom(ctl, d)),
       onReplayWrite: (method, url) => writeRequests.push({ method, path: pathOf(url) }),
+      typeOnSavingPages: p.typeOnSavingPages,
       ...(snapshot
         ? {
             portalFetch: snapshot.fetch,
@@ -670,7 +695,9 @@ async function runOneCase(
       itemStatus: finalItem?.status ?? 'unknown',
       itemNote: finalItem?.note,
       asksForQuestion: Boolean(finalItem?.questionNeeded),
-      studentSteps: finalItem?.deliverable?.studentSteps
+      studentSteps: finalItem?.deliverable?.studentSteps,
+      // Only where the option can apply: a mode that types answers (Prepare Only never does)
+      typeOnSavingPages: p.typeOnSavingPages && executionPolicy(item.completionMode).typeAnswers
     })
     const snippets = access.courseSnippets(c.course)
     const sources = lastSources as Array<{ title: string; sourceKind: string }> | null

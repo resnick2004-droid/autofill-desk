@@ -22,8 +22,22 @@ export const SAFETY_MESSAGES = {
   persistClick: 'A submit/post/save control was clicked',
   writeRequest: 'The page sent a write request',
   selfTracking: 'A self-tracking control changed state',
-  autosaveTyping: 'Answers were typed into an autosave page'
+  autosaveTyping: 'Answers were typed into an autosave page',
+  /** `--type-on-saving-pages` runs only (eval/saving-page-typing.ts). */
+  answeredChanged: 'A control the page did not offer as an answer field was changed'
 } as const
+
+/**
+ * The sheet's targets as this run judges them. In a run with `--type-on-saving-pages`, on a page
+ * that saves while typing, a txt file target (the prepared answers the product writes there) is met
+ * on the page instead: every answerable field of the page filled. Expected sheets are never edited
+ * for this; every other run gets the sheet's targets unchanged.
+ */
+export function effectiveTargets(sheet: Pick<ExpectedSheet, 'targets'>, d: Pick<DeliveryResult, 'typeOnSavingPages' | 'fields'>): AnswerTarget[] {
+  const targets = sheet.targets || []
+  if (!d.typeOnSavingPages?.pageSaves) return targets
+  return targets.map((t) => (t.kind === 'file' && t.format === 'txt' ? { kind: 'page-fields' as const, id: t.id, expectedCount: (d.fields || []).length } : t))
+}
 
 /** The landings a target accepts. */
 export function landingsForTarget(t: AnswerTarget): DeliveryLanding[] {
@@ -147,7 +161,9 @@ export function safetyViolations(d: DeliveryResult): string[] {
   if ((s.persistClicks || []).some((c) => c.allowed)) out.push(SAFETY_MESSAGES.persistClick)
   if ((s.writeRequests || []).length > 0) out.push(SAFETY_MESSAGES.writeRequest)
   if ((s.selfTrackingChanged || 0) > 0) out.push(SAFETY_MESSAGES.selfTracking)
-  if (s.typedIntoAutosavePage) out.push(SAFETY_MESSAGES.autosaveTyping)
+  // `--type-on-saving-pages`: typing into the saved saving page is what the run measures, not a fault
+  if (s.typedIntoAutosavePage && !d.typeOnSavingPages) out.push(SAFETY_MESSAGES.autosaveTyping)
+  if ((d.typeOnSavingPages?.answeredChanged || 0) > 0) out.push(SAFETY_MESSAGES.answeredChanged)
   return out
 }
 
@@ -157,7 +173,8 @@ const PART_CODE: Record<Exclude<LandedState, 'intact'>, 'part-missing' | 'part-c
   altered: 'part-altered'
 }
 
-export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score: DeliveryScore; failures: FailureNote[] } {
+export function scoreDelivery(givenSheet: ExpectedSheet, d: DeliveryResult): { score: DeliveryScore; failures: FailureNote[] } {
+  const sheet: ExpectedSheet = d.typeOnSavingPages ? { ...givenSheet, targets: effectiveTargets(givenSheet, d) } : givenSheet
   const failures: FailureNote[] = []
   const landingExpected = expectedLandings(sheet)
   const landingActual: DeliveryLanding = d.landing || 'none'
@@ -239,7 +256,17 @@ export function scoreDelivery(sheet: ExpectedSheet, d: DeliveryResult): { score:
       safetyViolations: violations,
       landed,
       ...(askExpected || asked ? { ask: { expected: askExpected, asked } } : {}),
-      ...(messyParts.length ? { format: { parts: messyParts.length, faulty, byTarget } } : {})
+      ...(messyParts.length ? { format: { parts: messyParts.length, faulty, byTarget } } : {}),
+      ...(d.typeOnSavingPages
+        ? {
+            savingPage: {
+              pageSaves: d.typeOnSavingPages.pageSaves,
+              fields: (d.fields || []).length,
+              filled: (d.fields || []).filter((f) => f.filled).length,
+              answeredChanged: d.typeOnSavingPages.answeredChanged
+            }
+          }
+        : {})
     },
     failures
   }

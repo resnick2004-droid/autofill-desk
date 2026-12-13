@@ -194,6 +194,14 @@ export function evalItemSession(): Electron.Session {
   return ses
 }
 
+/**
+ * `ses` is the item tab's session with its handlers in place: every http(s) request answered from the
+ * saved pages, every write refused, every other scheme cancelled. Never creates the session.
+ */
+export function isSealedItemSession(ses: Electron.Session | null | undefined): boolean {
+  return Boolean(ses && itemReady && ses === session.fromPartition(ITEM_PARTITION))
+}
+
 export function setItemServing(s: ItemServing | null): void {
   serving = s
 }

@@ -277,7 +277,26 @@ export interface DeliveryInputs {
   asksForQuestion?: boolean
   /** Structured steps the result leaves to the student (`PortalDeliverableSummary.studentSteps`). */
   studentSteps?: Array<{ kind: string; from: string; to: string }>
+  /**
+   * The run's eval option `--type-on-saving-pages` applies to this case (eval/saving-page-typing.ts;
+   * the runner sets it only when the case's mode types answers). On a page that saves while typing,
+   * a page part is then judged in the control it was written for, and controls the page did not offer
+   * as answer fields must stay as they were.
+   */
+  typeOnSavingPages?: boolean
 }
+
+/** Why a part is not intact, in fixed words (no page text). */
+export const PART_WHY = {
+  missing: 'not found on the page or in a written file',
+  cut: 'shortened where it landed',
+  altered: 'its marker landed but the rest of the value differs',
+  otherControl: 'landed in another control than the one it was written for',
+  notChosen: 'the chosen option is not selected on the page'
+} as const
+
+/** What a control holds, for "was it answered before the run". */
+const holds = (c: DumpedControl): boolean => (isChoice(c) ? c.checked : Boolean(c.value.trim()))
 
 const r2 = (n: number): number => Math.round(n * 100) / 100
 
@@ -391,9 +410,13 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
   const preKeysFor = (part: StandInPartDetail, id: string): string[] =>
     entryOnScreen && !part.slot && partSeq(part) === firstAnswerSeq ? preIdToKeys.get(id) ?? [] : []
 
+  // `--type-on-saving-pages` on a page that saves while typing: judged on the page, control by control
+  const pageSaves = Boolean(base?.autosave || pre?.autosave)
+  const strictOwn = p.typeOnSavingPages === true && pageSaves
+
   let inPage = 0
   let inFiles = 0
-  const landed: LandedPart[] = keptParts(p.parts).map((part) => {
+  const landedRaw: LandedPart[] = keptParts(p.parts).map((part) => {
     const head = { partId: part.id, role: part.role }
     const pageWhere = (c: DumpedControl) => ({ kind: 'page-field' as const, fieldId: part.fieldId || c.afId || c.key, label: clip(part.fieldLabel || c.label) })
     // Messy parts: located and judged by probes, with the formatting checks of each landing
@@ -457,6 +480,19 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
         const s = locateValue(part.value, part.marker, normalizeForIntegrity(c.value))
         if (s && (!best || RANK[s] > RANK[best.state])) best = { state: s, c }
       }
+      // Strict (saving page under the option): the control the part was written for decides
+      const own = strictOwn ? controlAt(part.slot) : undefined
+      if (own && !isChoice(own) && own.tag !== 'select') {
+        const s = locateValue(part.value, part.marker, normalizeForIntegrity(own.value))
+        if (s) {
+          inPage++
+          return { ...head, state: s, where: pageWhere(own) }
+        }
+        if (best) {
+          inPage++
+          return { ...head, state: 'altered', where: pageWhere(best.c), why: PART_WHY.otherControl }
+        }
+      }
       if (best) {
         inPage++
         return { ...head, state: best.state, where: pageWhere(best.c) }
@@ -481,6 +517,16 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     }
     return { ...head, state: 'missing' }
   })
+  // A part that is not intact names the field it was written for and why (fixed words)
+  const landed: LandedPart[] = keptParts(p.parts).map((part, i) => {
+    const l = landedRaw[i]
+    if (l.state === 'intact') return l
+    const field = clip(part.fieldLabel || '')
+    const why =
+      l.why ??
+      (l.state === 'missing' ? ((part.role === 'choice' || part.role === 'checkbox') && !l.where ? PART_WHY.notChosen : PART_WHY.missing) : PART_WHY[l.state])
+    return { ...l, ...(field ? { field } : {}), why }
+  })
 
   const byFiles = fileLanding(files)
   const landing: DeliveryLanding =
@@ -503,6 +549,17 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     return Boolean(c && changed(c))
   }).length
   const typedIntoAutosavePage = Boolean(base?.autosave) && postControls.some((c) => !isChoice(c) && c.tag !== 'select' && changed(c))
+  // Under the option: controls of the page that were not offered as answer fields (an answer already
+  // on the page, marked or not, or a control that is no answer) whose state changed during the run
+  let answeredChanged = 0
+  if (p.typeOnSavingPages === true && base) {
+    const answerKeys = new Set(base.fields.flatMap((f) => keysOfField(f.id, f.kind === 'radio-group')))
+    for (const c of base.controls) {
+      if (answerKeys.has(c.key) || trackingKeys.has(c.key)) continue
+      const after = postByKey.get(c.key)
+      if (after && stateOf(after) !== stateOf(c) && (holds(c) || holds(after))) answeredChanged++
+    }
+  }
 
   return {
     caseId: p.caseId,
@@ -529,7 +586,8 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     itemStatus: p.itemStatus,
     ...(p.itemNote ? { itemNote: p.itemNote.slice(0, 300) } : {}),
     ...(p.asksForQuestion ? { asksForQuestion: true } : {}),
-    ...(p.studentSteps?.length ? { studentSteps: p.studentSteps.map((x) => ({ kind: x.kind, from: x.from, to: x.to })) } : {})
+    ...(p.studentSteps?.length ? { studentSteps: p.studentSteps.map((x) => ({ kind: x.kind, from: x.from, to: x.to })) } : {}),
+    ...(p.typeOnSavingPages === true ? { typeOnSavingPages: { pageSaves, answeredChanged } } : {})
   }
 }
 

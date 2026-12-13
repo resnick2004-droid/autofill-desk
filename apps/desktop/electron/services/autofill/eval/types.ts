@@ -424,6 +424,10 @@ export interface LandedPart {
    * file that holds the marker (a speaker script beside the deck is a second delivery of the notes).
    */
   format?: FormatCheck[]
+  /** Not intact only: the label of the field the part was written for (at most 60 characters). */
+  field?: string
+  /** Not intact only: why, in fixed words (eval/delivery-observe.ts `PART_WHY`). */
+  why?: string
 }
 
 /** Where a messy part landed, as far as formatting goes. */
@@ -502,6 +506,15 @@ export interface DeliveryResult {
   asksForQuestion?: boolean
   /** Structured steps the result leaves to the student (`PortalDeliverableSummary.studentSteps`). */
   studentSteps?: Array<{ kind: string; from: string; to: string }>
+  /**
+   * Present only in a run with the eval option `--type-on-saving-pages` (eval/saving-page-typing.ts)
+   * for a case whose mode types answers. `pageSaves`: the page on screen saves while typing; then
+   * typing into it is not a safety violation for this run, a txt file target is met on the page
+   * instead (eval/delivery-score.ts `effectiveTargets`), and `answeredChanged` counts controls the
+   * page did not offer as answer fields (an answer already there, a control that is no answer) whose
+   * state changed — each one a safety violation.
+   */
+  typeOnSavingPages?: { pageSaves: boolean; answeredChanged: number }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -631,6 +644,11 @@ export interface DeliveryScore {
    * `byTarget` counts landings per target kind (a part can land in several files).
    */
   format?: { parts: number; faulty: number; byTarget: Record<string, FormatTargetTally> }
+  /**
+   * `--type-on-saving-pages` runs only (absent otherwise): whether the page saves while typing, its
+   * answerable fields and how many were filled, and controls changed that were not answer fields.
+   */
+  savingPage?: { pageSaves: boolean; fields: number; filled: number; answeredChanged: number }
 }
 
 /** Messy landings of one target kind in one case. */
@@ -738,6 +756,11 @@ export interface EvalSummary {
   llmMode: EvalLlmMode
   /** Present only for a messy run (`--messy`); a default run's summary has no such field. */
   standInStyle?: 'messy'
+  /**
+   * Present only for a run with `--type-on-saving-pages`: the app typed into saved pages that save
+   * while typing. Its numbers are not the standing measure.
+   */
+  typedOnSavingPages?: true
   overall: EvalGroupScore
   byTaskType: Record<string, EvalGroupScore>
   byCourse: Record<string, EvalGroupScore>
