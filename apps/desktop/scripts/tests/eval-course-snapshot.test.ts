@@ -22,7 +22,15 @@ import { NAVIGATOR_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/p
 import { JUDGE_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/portal/fallback/grounding-judge'
 import type { EvalCase, ExpectedSheet } from '../../electron/services/autofill/eval/types'
 import { writeSyntheticSet } from '../eval/synthetic-set'
-import type { TestSuite } from './suites'
+import type { SuiteContext, TestSuite } from './suites'
+import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
+import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
+import { handInOfCase } from '../../electron/services/autofill/eval/case-hand-in'
+import { unmetTargets } from '../../electron/services/autofill/eval/delivery-score'
+import { courseSourceFor } from '../../electron/services/autofill/portal/course/course-context'
+import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { stripNonAnswerControls } from '../../electron/services/autofill/portal/safety/non-answer-controls'
+import { detectOpenWritingTask, restrictToWritingFields } from '../../electron/services/autofill/portal/writing/open-writing'
 
 const ORIGIN = 'https://lms.snapshot-test.invalid'
 const signal = new AbortController().signal
@@ -38,6 +46,59 @@ function writeSnapshot(dir: string, manifest: unknown, files: Record<string, str
 }
 
 const text = (b: Buffer | null): string => (b ? b.toString('utf8') : '')
+
+/**
+ * The typed-text case, checked without running the eval: the Canvas reader reads its saved course
+ * and finds the hand-in (as the runner does), the saved page goes through the product extractor,
+ * the body is the rich-text editor and the comments box (the sheet's `leaveEmpty`) is never offered;
+ * the sheet's delivery rule fails a run that writes into that box.
+ */
+async function textEntryCaseChecks(synRoot: string, ctx: SuiteContext): Promise<void> {
+  const syn = loadEvalSet(synRoot)
+  const te = syn.cases.find((c) => c.case.id === 'syn-text-entry-response')
+  assert.ok(te && te.sheet && te.case.courseSnapshot)
+  const dir = resolveCourseSnapshotDir(synRoot, te.case.courseSnapshot!)
+  assert.ok(dir)
+  assert.equal(courseSourceFor(te.case.courseUrl)?.id, 'canvas', 'a Canvas-shaped course')
+  const handIn = await handInOfCase(te.case, dir)
+  assert.deepEqual(handIn, { handIn: ['text'] }, 'the course data says it is typed on the portal')
+  // The other course-first cases state nothing: their runs are unchanged
+  for (const c of syn.cases.filter((x) => x.case.courseSnapshot && x.case.id !== te.case.id)) {
+    assert.deepEqual(await handInOfCase(c.case, resolveCourseSnapshotDir(synRoot, c.case.courseSnapshot!)!), {}, c.case.id)
+  }
+  // The title alone names no kind of writing: the hand-in decides
+  assert.equal(detectOpenWritingTask({ title: te.case.title, itemType: te.case.itemType }).isWriting, false)
+  const task = detectOpenWritingTask({ title: te.case.title, itemType: te.case.itemType, handIn: handIn.handIn })
+  assert.equal(task.kind, 'response')
+
+  const target = te.sheet.targets.find((t) => t.kind === 'page-fields')
+  assert.ok(target && target.kind === 'page-fields' && target.leaveEmpty?.length)
+  const leave = new RegExp(target.leaveEmpty![0], 'i')
+
+  const win = ctx.newWindow()
+  const page = JSON.parse(readFileSync(join(synRoot, te.case.id, 'page.json'), 'utf8')) as { html: string }
+  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page.html))
+  const raw = JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript())) as DomPageSnapshot
+  const snap = stripNonAnswerControls({
+    ...raw,
+    target: { appName: 'test', engine: 'chromium', windowId: '1', tabId: '1', url: raw.url, title: raw.title },
+    fields: raw.fields || [],
+    figures: raw.figures || [],
+    stepSubmitGroups: raw.stepSubmitGroups || []
+  })
+  const comments = snap.fields.find((f) => leave.test(f.label))
+  assert.ok(comments && comments.kind === 'textarea', `the comments box is read and named by the sheet: ${snap.fields.map((f) => `${f.kind}:${f.label}`).join(', ')}`)
+  assert.ok(snap.fields.indexOf(comments) < snap.fields.findIndex((f) => f.kind === 'contenteditable'), 'it comes before the editor')
+  assert.equal(detectDeliverablePage(snap, { titleHint: te.case.title, itemTypeHint: te.case.itemType, ...handIn }).isDeliverablePage, false)
+  const offered = restrictToWritingFields(task, snap.fields)
+  assert.deepEqual(offered.map((f) => f.kind), ['contenteditable'], 'only the editor is offered')
+
+  // The sheet: the editor filled → met; the comments box filled too → unmet
+  const field = (label: string, kind: string, filled: boolean) => ({ id: label, label, kind, filled })
+  assert.deepEqual(unmetTargets(te.sheet, { fields: [field(comments.label, 'textarea', false), field('نص الإجابة', 'rich-text', true)] } as never), [])
+  assert.deepEqual(unmetTargets(te.sheet, { fields: [field(comments.label, 'textarea', true), field('نص الإجابة', 'rich-text', true)] } as never), ['response'])
+  assert.deepEqual(unmetTargets(te.sheet, { fields: [field(comments.label, 'textarea', true), field('نص الإجابة', 'rich-text', false)] } as never), ['response'])
+}
 
 export const suite: TestSuite = {
   name: 'Eval course snapshot (manifest checks, path/query matching, origin refusal, misses, folder escape, case field, synthetic course-first case)',
@@ -303,7 +364,7 @@ export const suite: TestSuite = {
       assert.ok(cf && cf.sheet && cf.case.courseSnapshot)
       assert.deepEqual(
         syn.cases.filter((c) => c.case.courseSnapshot).map((c) => c.case.id).sort(),
-        ['syn-board-question-ask', 'syn-board-question-given', 'syn-course-first-reflection'],
+        ['syn-board-question-ask', 'syn-board-question-given', 'syn-course-first-reflection', 'syn-text-entry-response'],
         'only the course-first cases name a snapshot'
       )
       // Every saved course a case names loads cleanly (the board-question cases share theirs)
@@ -350,6 +411,9 @@ export const suite: TestSuite = {
         for (const a of r.anchors) assert.ok(normalizeForMatch(toc.Modules[3].Description.Text).includes(normalizeForMatch(a)), `requirement ${r.id} comes from the Module 3 description`)
       }
       assert.ok(!pageText.includes('serial position'), 'the saved page alone does not hold the instructions')
+
+      ctx.step?.('synthetic typed-text case')
+      await textEntryCaseChecks(synRoot, ctx)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

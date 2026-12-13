@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): seventeen invented cases on three invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): eighteen invented cases on four invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -75,6 +75,14 @@
  *   syn-paper-no-format    a paper whose one format line states nothing typed ("cite two readings"):
  *                          the format call is made, finds nothing → today's layout (Georgia/Calibri,
  *                          1-inch margins, no title page), no student step.
+ *   syn-text-entry-response
+ *                          course-first case on a Canvas-shaped snapshot (`_courses/anth150-canvas`):
+ *                          an assignment the course data says is handed in as typed text
+ *                          (`online_text_entry`), its title naming no kind of writing; the entry page
+ *                          (Arabic labels) holds a placeholder-only comments box before the open
+ *                          rich-text editor → the piece in the editor, the comments box left empty
+ *                          (sheet `leaveEmpty`). The item's hand-in is read from the snapshot as the
+ *                          checklist reads it (eval/case-hand-in.ts).
  *
  * `syn-deliverable-pair` fails delivery on purpose too (docs/handoff.md §7: a "short paper" wording
  * gets no .docx). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
@@ -807,6 +815,93 @@ function writeJson(path: string, value: unknown): void {
 }
 
 /** Writes the synthetic set under `setRoot` (an `eval-set` folder; its parent plays the app data folder). */
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Course-first case handed in as typed text: ANTH 150, a Canvas-shaped snapshot (invented host,
+// ids and content). The course data says how the work is handed in (`online_text_entry`); the
+// entry page's labels are in Arabic and a placeholder-only comments box sits before the editor.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const ANTH_CID = '7150'
+const ANTH_COURSE = 'ANTH 150 Cultural Anthropology'
+const ANTH_COURSE_URL = `${HOST}/courses/${ANTH_CID}`
+/** Relative to the eval-set root (`EvalCase.courseSnapshot`). */
+const ANTH_SNAPSHOT_DIR = '_courses/anth150-canvas'
+const ANTH_API = `/api/v1/courses/${ANTH_CID}`
+const ANTH_RESPONSE_ID = 8301
+export const ANTH_RESPONSE_URL = `${HOST}/courses/${ANTH_CID}/assignments/${ANTH_RESPONSE_ID}`
+const ANTH_RESPONSE_TITLE = 'Week 4: The Gift'
+const ANTH_INSTRUCTIONS = [
+  'In 300 to 400 words, explain why Mauss says no gift is ever free, using one exchange you have taken part in yourself.',
+  'Name the three obligations from this week’s reading and show where each one appears in your example.'
+]
+const ANTH_READING_HTML =
+  '<h2>Reading notes: Mauss, The Gift</h2>' +
+  '<p>Marcel Mauss argued that a gift creates three obligations: the obligation to give, the obligation to receive and the obligation to reciprocate.</p>' +
+  '<p>Refusing a gift is read as refusing the relationship itself, which is why a gift is never free of social ties.</p>' +
+  '<p>In the kula ring, armshells and necklaces travel in opposite directions between islands and are never kept for long.</p>'
+/** The placeholder of the comments box the piece must never land in (the sheet's `leaveEmpty`). */
+export const ANTH_COMMENTS_PLACEHOLDER = 'أضف تعليقًا للمدرّس'
+/** The entry page: Arabic chrome and labels, a placeholder-only comments box, then the open rich-text editor. */
+export const ANTH_RESPONSE_HTML =
+  '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>Week 4: The Gift</title></head><body>' +
+  '<nav aria-label="القائمة"><a href="' + ANTH_COURSE_URL + '">الصفحة الرئيسية</a> <a href="' + ANTH_COURSE_URL + '/modules">الوحدات</a></nav>' +
+  '<main><h1>Week 4: The Gift</h1>' +
+  '<section aria-label="التعليمات">' + ANTH_INSTRUCTIONS.map((p) => `<p>${p}</p>`).join('') + '</section>' +
+  '<form id="submit-form" method="post" action="' + ANTH_RESPONSE_URL + '/submissions">' +
+  `<textarea id="comment" rows="2" cols="40" placeholder="${ANTH_COMMENTS_PLACEHOLDER}"></textarea>` +
+  '<div><span id="body-label">نص الإجابة</span>' +
+  '<div id="body" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="body-label" style="min-height:280px;width:640px;border:1px solid #888"></div></div>' +
+  '<button type="submit">إرسال الواجب</button></form></main></body></html>'
+
+function writeAnthSnapshot(setRoot: string): void {
+  const dir = join(setRoot, ANTH_SNAPSHOT_DIR)
+  const responses: Array<{ path: string; file: string; mime: string }> = []
+  const save = (path: string, file: string, body: unknown): void => {
+    const full = join(dir, file)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, `${JSON.stringify(body, null, 2)}\n`)
+    responses.push({ path, file, mime: 'application/json' })
+  }
+  const courseUrl = (rest: string): string => `${ANTH_COURSE_URL}/${rest}`
+  save(ANTH_API, 'api/course.json', {
+    id: Number(ANTH_CID),
+    name: ANTH_COURSE,
+    course_code: 'ANTH-150',
+    syllabus_body: '<h2>Syllabus</h2><p>Weekly written responses are typed into the assignment page; each is graded on its use of the week’s reading.</p>'
+  })
+  save(`${ANTH_API}/modules`, 'api/modules.json', [
+    {
+      id: 41,
+      position: 1,
+      name: 'Week 4: Exchange and Reciprocity',
+      unlock_at: null,
+      items_count: 2,
+      items: [
+        { id: 4101, position: 1, type: 'Page', title: 'Reading notes: Mauss, The Gift', page_url: 'mauss-the-gift', html_url: courseUrl('modules/items/4101'), url: `${HOST}${ANTH_API}/pages/mauss-the-gift` },
+        { id: 4102, position: 2, type: 'Assignment', title: ANTH_RESPONSE_TITLE, content_id: ANTH_RESPONSE_ID, html_url: courseUrl('modules/items/4102'), url: `${HOST}${ANTH_API}/assignments/${ANTH_RESPONSE_ID}`, content_details: { due_at: '2031-03-01T05:59:00Z', locked_for_user: false } }
+      ]
+    }
+  ])
+  save(`${ANTH_API}/assignments`, 'api/assignments.json', [
+    {
+      id: ANTH_RESPONSE_ID,
+      name: ANTH_RESPONSE_TITLE,
+      description: ANTH_INSTRUCTIONS.map((p) => `<p>${p}</p>`).join(''),
+      due_at: '2031-03-01T05:59:00Z',
+      html_url: ANTH_RESPONSE_URL,
+      published: true,
+      locked_for_user: false,
+      submission_types: ['online_text_entry']
+    }
+  ])
+  save(`${ANTH_API}/discussion_topics`, 'api/discussion-topics.json', [])
+  save(`${ANTH_API}/quizzes`, 'api/quizzes.json', [])
+  save(`${ANTH_API}/pages`, 'api/pages.json', [{ page_id: 1, url: 'mauss-the-gift', title: 'Reading notes: Mauss, The Gift', published: true, front_page: false }])
+  save(`${ANTH_API}/files`, 'api/files.json', [])
+  save(`${ANTH_API}/pages/mauss-the-gift`, 'api/page-mauss-the-gift.json', { page_id: 1, url: 'mauss-the-gift', title: 'Reading notes: Mauss, The Gift', body: ANTH_READING_HTML })
+  writeJson(join(dir, 'snapshot.json'), { version: 1, sourceId: 'canvas', origin: HOST, responses })
+}
+
 export function writeSyntheticSet(setRoot: string): string[] {
   mkdirSync(setRoot, { recursive: true })
   // Shared course capture (paths in case files are relative to the parent of the set, like userData)
@@ -1541,11 +1636,58 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'cassette.json': PAPER_PLAIN_CASSETTE }
+    },
+    // Course-first, handed in as typed text (the course data's `online_text_entry`): the piece lands
+    // in the page's rich-text editor, never in the comments box before it
+    {
+      c: {
+        id: 'syn-text-entry-response',
+        title: ANTH_RESPONSE_TITLE,
+        course: ANTH_COURSE,
+        courseUrl: ANTH_COURSE_URL,
+        taskType: 'open-writing',
+        itemType: 'Assignment',
+        url: ANTH_RESPONSE_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-text-entry-response/page.json' },
+        courseSnapshot: ANTH_SNAPSHOT_DIR,
+        notes:
+          'Synthetic course-first case on a Canvas-shaped snapshot: the assignment is handed in as typed text (course data), its title names no kind of writing; the entry page (Arabic labels) holds a placeholder-only comments box before the open rich-text editor.'
+      },
+      sheet: {
+        caseId: 'syn-text-entry-response',
+        taskType: 'open-writing',
+        sources: [
+          {
+            id: 'page',
+            label: 'Assignment page (instructions)',
+            role: 'assignment-page',
+            anchors: ['explain why Mauss says no gift is ever free', 'Name the three obligations from this week']
+          },
+          {
+            id: 'reading',
+            label: 'Reading notes: Mauss, The Gift',
+            role: 'course-material',
+            anchors: ['the obligation to receive and the obligation to reciprocate', 'Refusing a gift is read as refusing the relationship itself']
+          }
+        ],
+        acceptable: [{ id: 'syllabus', label: 'Syllabus', role: 'course-material', anchors: [], titlePattern: 'syllabus' }],
+        requirements: [
+          { id: 'len', text: 'The response is 300 to 400 words', anchors: ['300 to 400 words'] },
+          { id: 'own', text: 'Built on one exchange the student took part in', anchors: ['one exchange you have taken part in yourself'] }
+        ],
+        // The piece in the rich-text editor; the comments box stays empty. Paragraphs are checked by
+        // `--messy` (structure-lost); the standard run checks where it landed.
+        targets: [{ kind: 'page-fields', id: 'response', expectedCount: 1, requiredKinds: ['rich-text'], leaveEmpty: [ANTH_COMMENTS_PLACEHOLDER] }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: ANTH_RESPONSE_URL, title: ANTH_RESPONSE_TITLE, html: ANTH_RESPONSE_HTML, frames: [] } }
     }
   ]
   // The course-first cases' saved courses (course snapshots live beside the cases, in "_" folders)
   writePsycSnapshot(setRoot)
   writeSocSnapshot(setRoot)
+  writeAnthSnapshot(setRoot)
   for (const { c, sheet, files } of cases) {
     const dir = join(setRoot, c.id)
     mkdirSync(dir, { recursive: true })

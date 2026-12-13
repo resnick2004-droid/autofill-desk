@@ -109,7 +109,12 @@ export function unmetTargets(sheet: Pick<ExpectedSheet, 'targets'>, d: DeliveryR
     })
     // A kind the target needs (e.g. the post editor's 'rich-text') with no filled field of that kind
     const kindMiss = (t.requiredKinds || []).some((k) => !filled.some((f) => f.kind === k))
-    if (tooFew || labelMiss || kindMiss) unmet.push(t.id)
+    // A box the piece must never land in (the sheet's `leaveEmpty`) was written into
+    const leftAloneFilled = (t.leaveEmpty || []).some((p) => {
+      const re = compile(p)
+      return Boolean(re && filled.some((f) => re.test(f.label || '')))
+    })
+    if (tooFew || labelMiss || kindMiss || leftAloneFilled) unmet.push(t.id)
   }
   return unmet
 }

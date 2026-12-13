@@ -179,6 +179,12 @@ export type AnswerTarget =
        * e.g. ['rich-text'] so a post editor case can't pass on its Subject box alone.
        */
       requiredKinds?: string[]
+      /**
+       * Case-insensitive regex sources naming fields of the page that must stay as they are (a
+       * submission comments box beside the editor): a filled field whose label matches one leaves
+       * the target unmet.
+       */
+      leaveEmpty?: string[]
     }
   /** A file the app writes for the student (deck, paper, script, draft, prepared answers). */
   | { kind: 'file'; id: string; format: DeliveryFileFormat; description?: string; statedFormat?: ExpectedStatedFormat }

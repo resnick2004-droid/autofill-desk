@@ -269,6 +269,10 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
           if (!isStrArr(t.labelPatterns)) errors.push(`${at}.labelPatterns must be a list of patterns`)
           else t.labelPatterns.forEach((p, j) => checkRegex(p, `${at}.labelPatterns[${j}]`, errors))
         }
+        if (t.leaveEmpty !== undefined) {
+          if (!isStrArr(t.leaveEmpty)) errors.push(`${at}.leaveEmpty must be a list of patterns`)
+          else t.leaveEmpty.forEach((p, j) => checkRegex(p, `${at}.leaveEmpty[${j}]`, errors))
+        }
         if (t.requiredKinds !== undefined) {
           const known: readonly string[] = DELIVERY_FIELD_KINDS
           if (!isStrArr(t.requiredKinds) || t.requiredKinds.some((k) => !known.includes(k))) {

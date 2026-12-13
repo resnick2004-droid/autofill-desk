@@ -65,6 +65,7 @@ import {
   type ActServing
 } from './case-pages'
 import type { CourseFirstReport, EvalControllerAccess, EvalOverrides } from './controller-access'
+import { handInOfCase } from './case-hand-in'
 import { createSnapshotPortalFetch, resolveCourseSnapshotDir } from './course-snapshot-fetch'
 import {
   buildDeliveryResult,
@@ -542,10 +543,13 @@ async function runOneCase(
     if (access.isRunning()) throw new Error('a previous run is still active')
     store = loadCaseStore(c, p.roots, pagesTmp)
     const caseStore = store
+    // How the work is handed in, from the saved course as the checklist reads it (eval/case-hand-in.ts)
+    let handIn: Pick<PortalMissionItem, 'handIn' | 'handInFileTypes'> = {}
     if (c.courseSnapshot) {
       const dir = resolveCourseSnapshotDir(p.roots.setRoot, c.courseSnapshot)
       if (!dir) throw new Error('the course snapshot folder is not inside the eval set')
       snapshot = createSnapshotPortalFetch(dir)
+      handIn = await handInOfCase(c, dir)
     }
     access.resetForCase()
     access.seedCourse({ name: c.course, courseUrl: c.courseUrl })
@@ -593,6 +597,7 @@ async function runOneCase(
       completionMode: c.completionMode === 'prepare-only' ? 'prepare-only' : 'fill-and-review',
       // The question the student gave in the task's ask box, kept on the item as the app keeps it
       ...(c.studentQuestion ? { studentQuestion: c.studentQuestion } : {}),
+      ...handIn,
       status: 'pending',
       filledCount: 0,
       totalFields: 0
