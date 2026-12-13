@@ -11,7 +11,8 @@
 import {
   DOCUMENT_READER_VERSION,
   INSTRUCTION_TYPE_ROLES,
-  isStaleRead,
+  readAgainReason,
+  RECOGNITION_READ_AGAIN_MAX,
   COURSE_PACKAGE_CHAR_BUDGET,
   COURSE_PACKAGE_MIN_SOURCE_CHARS,
   COURSE_READ_AHEAD_MAX,
@@ -378,6 +379,67 @@ function errText(e: unknown): string {
   return oneLine(e instanceof Error ? e.message : String(e)).slice(0, 60)
 }
 
+/**
+ * What is saved after an item was read: the new read, counted as a read again when the saved copy's
+ * text recognition had stopped early (`again: 'stopped-early'`). A read again that recognised fewer
+ * pages than the saved copy, or failed, keeps the saved copy (`earlier`), counted all the same, so
+ * the bound holds. Whether this read came from the saved recognition results is not saved.
+ */
+export function keepAfterRead(
+  saved: CourseItemContent | null,
+  fresh: CourseItemContent | null,
+  again: ReturnType<typeof readAgainReason>
+): { item: CourseItemContent | null; earlier: boolean } {
+  const count = again === 'stopped-early' ? { readAgain: (saved?.readAgain ?? 0) + 1 } : saved?.readAgain ? { readAgain: saved.readAgain } : {}
+  const recognised = (x: CourseItemContent | null): number => x?.doc?.recognizedPages ?? 0
+  if (again === 'stopped-early' && saved && (!fresh || (fresh.doc?.recognitionStopped && recognised(fresh) < recognised(saved)))) {
+    return { item: { ...saved, ...count }, earlier: true }
+  }
+  if (!fresh) return { item: null, earlier: false }
+  const doc = fresh.doc ? (({ recognizedEarlier: _e, ...rest }) => rest)(fresh.doc) : undefined
+  return { item: { ...fresh, ...(doc ? { doc } : {}), ...count }, earlier: false }
+}
+
+/**
+ * The log line for a scan read by text recognition, in plain words: read whole, stopped at the page
+ * limit, or stopped early and read again next time (or already read again and kept as it is).
+ * `ownMs` is the read's own time, from its start to its end, never the time it waited for its turn
+ * in the reading order. Null for an item that is not a recognised scan.
+ */
+export function scanReadLine(
+  title: string,
+  item: CourseItemContent,
+  o: { ownMs: number; again: ReturnType<typeof readAgainReason>; keptEarlier?: boolean; fromSaved?: boolean }
+): string | null {
+  const doc = item.doc
+  if (!doc?.recognizedPages) return null
+  const done = doc.recognizedPages
+  const of = doc.imagePages ?? done
+  const secs = `${Math.round(o.ownMs / 1000)} s`
+  const why = o.again === 'stopped-early' ? ', read again because it stopped early last time' : o.again === 'older-reader' ? ', read again because an older version could not read it' : ''
+  const head = `“${title}” is a scan${why}`
+  if (o.keptEarlier) {
+    return `${head}: this read got no further, so the earlier ${done} of ${of} page(s) are kept as they are (${secs})`
+  }
+  if (o.fromSaved) {
+    const limit = doc.recognitionStopped === 'pages' ? `, stopped at the page limit (${done} of ${of} pages)` : ''
+    return `${head}: its text was recognised earlier on this computer and taken from there${limit} (${secs}); saved, so it is not done again`
+  }
+  const stop = doc.recognitionStopped
+  if (stop === 'pages') {
+    return `${head}: stopped at the page limit (${done} of ${of} pages) by text recognition on this computer (${secs}); saved, so it is not done again`
+  }
+  if (stop === 'time' || stop === 'engine') {
+    const cause = stop === 'time' ? 'ran out of time' : 'the text recognition engine failed'
+    const next =
+      (item.readAgain ?? 0) < RECOGNITION_READ_AGAIN_MAX
+        ? 'saved for now and will be read again next time'
+        : 'already read again, so it is kept as it is'
+    return `${head}: stopped early (${cause}) after ${done} of ${of} pages (${secs}); ${next}`
+  }
+  return `${head}: read whole, ${done} page(s) by text recognition on this computer (${secs}); saved, so it is not done again`
+}
+
 export async function gatherCourseFirstContext(p: {
   course: { name: string; courseUrl: string }
   assignment: AssignmentRef
@@ -483,7 +545,7 @@ async function gather(
    * whatever runs, so it never waits behind reads of later items. A read started early and never
    * used is stopped and its result dropped, unsaved.
    */
-  type Started = { promise: Promise<{ item: CourseItemContent | null; error?: unknown }>; stop: () => void; startedAt: number }
+  type Started = { promise: Promise<{ item: CourseItemContent | null; error?: unknown }>; stop: () => void; startedAt: number; endedAt?: number }
   const inflight = new Map<string, Started>()
   /** Reads not yet ended. */
   let running = 0
@@ -491,23 +553,29 @@ async function gather(
   let plan: Array<{ nodes: Array<CourseNode | undefined>; mayStart: number }> = []
   let closed = false
   const needsRead = new Map<string, boolean>()
-  /** Whether the item has to be fetched (nothing saved, or a scan an older reader saved unread). */
+  /** Items read in this run: kept as read until the next run, whatever their text recognition did. */
+  const readHere = new Set<string>()
+  /**
+   * Whether the item has to be fetched: nothing saved, a scan an older reader saved unread, or a scan
+   * whose text recognition stopped early here and has not been read again yet (`readAgainReason`).
+   */
   const mustFetch = (node: CourseNode): boolean => {
     let v = needsRead.get(node.id)
     if (v === undefined) {
       const saved = p.store.loadItem(courseName, node.id)
-      v = !saved || isStaleRead(saved)
+      v = !saved || (!readHere.has(node.id) && readAgainReason(saved) !== null)
       needsRead.set(node.id, v)
     }
     return v
   }
   /** The item the student's progress line follows: the one the reading order is waiting for. */
-  let following: { nodeId: string; title: string; index: number; total: number } | null = null
+  let following: { nodeId: string; title: string; index: number; total: number; again?: 'stopped-early' | 'older-reader' } | null = null
   const lastPages = new Map<string, { page: number; pageTotal: number }>()
   const reportPages = (nodeId: string): void => {
     const pg = lastPages.get(nodeId)
     if (pg && following && following.nodeId === nodeId) {
-      progress({ kind: 'pages', title: following.title, index: following.index, total: following.total, page: pg.page, pageTotal: pg.pageTotal })
+      const again = following.again ? { again: following.again } : {}
+      progress({ kind: 'pages', title: following.title, index: following.index, total: following.total, page: pg.page, pageTotal: pg.pageTotal, ...again })
     }
   }
   const startRead = (node: CourseNode): Started => {
@@ -538,6 +606,7 @@ async function gather(
     }
     inflight.set(node.id, started)
     void started.promise.then(() => {
+      started.endedAt = now()
       running--
       fillSlots()
     })
@@ -572,29 +641,37 @@ async function gather(
     fillSlots()
   }
   /** One item's content: the saved copy, else fetched now and saved whatever its quality. */
-  const readContent = async (node: CourseNode, title: string, at?: { index: number; total: number }): Promise<CourseItemContent | null> => {
+  const readContent = async (
+    node: CourseNode,
+    title: string,
+    at?: { index: number; total: number },
+    o?: { keepSaved?: boolean }
+  ): Promise<CourseItemContent | null> => {
+    const saved: CourseItemContent | null = p.store.loadItem(courseName, node.id)
+    // A scan an older reader saved unread, or whose text recognition stopped early on this computer,
+    // is read again (the second bounded by RECOGNITION_READ_AGAIN_MAX); never twice in one run, and
+    // not once the run may read nothing new (`keepSaved`)
+    const again = saved && !o?.keepSaved && !readHere.has(node.id) ? readAgainReason(saved) : null
+    const againPart = again ? { again } : {}
     if (at) {
-      following = { nodeId: node.id, title, index: at.index, total: at.total }
-      progress({ kind: 'document', title, index: at.index, total: at.total })
+      following = { nodeId: node.id, title, index: at.index, total: at.total, ...againPart }
+      progress({ kind: 'document', title, index: at.index, total: at.total, ...againPart })
     }
-    let item: CourseItemContent | null = p.store.loadItem(courseName, node.id)
-    // A scan saved unread (or barely read) by an older reader is read again, once
-    const staleScan = Boolean(item && isStaleRead(item))
-    if ((item && !staleScan) || p.ctx.signal.aborted) return item
+    if ((saved && !again) || p.ctx.signal.aborted) return saved
     const read = inflight.get(node.id) ?? startRead(node)
     reportPages(node.id)
     const got = await read.promise
     inflight.delete(node.id)
     needsRead.delete(node.id)
+    readHere.add(node.id)
     if (got.error !== undefined) log('warn', `reading “${title}” failed (${errText(got.error)})`)
-    item = got.item
+    const { item, earlier } = keepAfterRead(saved, got.item, again)
     if (item) {
-      fetchedCount++
+      if (got.item) fetchedCount++
       // Saved whatever its quality, so an unreadable item is not fetched again while this tree is in use
       if (!p.store.saveItem(courseName, { ...item, nodeId: node.id, readerVersion: DOCUMENT_READER_VERSION })) log('warn', `“${title}” could not be saved on this computer`)
-      if (item.doc?.recognizedPages) {
-        log('info', `“${title}” is a scan: read ${item.doc.recognizedPages} of ${item.doc.imagePages ?? item.doc.recognizedPages} page(s) by text recognition on this computer (${Math.round((now() - read.startedAt) / 1000)} s); saved, so it is not done again`)
-      }
+      const line = scanReadLine(title, item, { ownMs: (read.endedAt ?? now()) - read.startedAt, again, keptEarlier: earlier, fromSaved: Boolean(got.item?.doc?.recognizedEarlier) })
+      if (line) log('info', line)
     }
     return item
   }
@@ -963,7 +1040,12 @@ async function gather(
       const before = fetchedCount
       // Reads started early stay within what may still be read anew
       readAhead({ nodes: soFarNodes.slice(i), mayStart: Math.max(0, COURSE_SO_FAR_MAX_NEW_READS - newReads - inflight.size) })
-      const item = await readContent(node, title, { index: picksRead + i + 1, total: picksRead + soFar.nodeIds.length })
+      const item = await readContent(
+        node,
+        title,
+        { index: picksRead + i + 1, total: picksRead + soFar.nodeIds.length },
+        { keepSaved: p.ctx.signal.aborted || newReads >= COURSE_SO_FAR_MAX_NEW_READS }
+      )
       if (fetchedCount > before) newReads++
       if (!item?.doc || qualityProblem(item.doc)) continue
       const text = sanitizeBody(item.doc.text)

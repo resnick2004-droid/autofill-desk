@@ -437,6 +437,8 @@ interface PdfReadResult {
   pages?: number
   imagePages?: number
   recognizedPages?: number
+  recognitionStopped?: DocumentText['recognitionStopped']
+  recognizedEarlier?: boolean
 }
 
 /**
@@ -485,7 +487,14 @@ async function recognizeImagePages(
   })
   const text = joinHyphenatedLineEnds(merged.join('\n\n'))
   if (qualityOfText(text) !== 'text') return null
-  return { text, quality: 'text', recognizedPages: rec.pagesRecognized }
+  const stopped = rec.stoppedBy === 'pages' || rec.stoppedBy === 'time' || rec.stoppedBy === 'engine' ? rec.stoppedBy : undefined
+  return {
+    text,
+    quality: 'text',
+    recognizedPages: rec.pagesRecognized,
+    ...(stopped ? { recognitionStopped: stopped } : {}),
+    ...(rec.fromSaved ? { recognizedEarlier: true } : {})
+  }
 }
 
 /** The text layer, then (for a scan, unless turned off) text recognition with the text layer closed. */

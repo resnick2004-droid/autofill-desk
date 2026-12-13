@@ -139,6 +139,15 @@ export interface DocumentText {
    * (`quality: 'text'`). Fewer than `imagePages` when a page or time limit stopped it early.
    */
   recognizedPages?: number
+  /**
+   * Why text recognition stopped before every image page was read; absent when it read them all.
+   * `pages`: the page limit (OCR_LIMITS.maxPages), the same on every computer, so the text is what
+   * any read gives. `time` / `engine`: this computer ran out of time or its engine failed, so the
+   * text is short of what the document holds and a later read may give more (`readAgainReason`).
+   */
+  recognitionStopped?: 'pages' | 'time' | 'engine'
+  /** The recognised text came from this computer's saved results (nothing was recognised now). Not saved with the item. */
+  recognizedEarlier?: boolean
   byteLength: number
   /** Addresses found in an HTML document's markup. */
   links?: CourseLink[]
@@ -166,8 +175,8 @@ export type DocumentReader = (
  */
 export type CourseReadProgress =
   | { kind: 'tree' }
-  | { kind: 'document'; title: string; index: number; total: number }
-  | { kind: 'pages'; title: string; index: number; total: number; page: number; pageTotal: number }
+  | { kind: 'document'; title: string; index: number; total: number; again?: 'stopped-early' | 'older-reader' }
+  | { kind: 'pages'; title: string; index: number; total: number; page: number; pageTotal: number; again?: 'stopped-early' | 'older-reader' }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The connector interface
@@ -208,6 +217,27 @@ export interface CourseItemContent {
    * newer one may read it.
    */
   readerVersion?: number
+  /**
+   * Times this item was read again because its text recognition stopped early (`time` / `engine`).
+   * At most RECOGNITION_READ_AGAIN_MAX: a computer too slow for the document keeps what it read.
+   */
+  readAgain?: number
+}
+
+/** Reads again of a document whose text recognition stopped early, at most (then it is kept as it is). */
+export const RECOGNITION_READ_AGAIN_MAX = 1
+
+/**
+ * Why a saved item is read again, or null when it is kept: an older reader could not read it
+ * (`isStaleRead`), or its text recognition stopped early on this computer and it has not yet been
+ * read again RECOGNITION_READ_AGAIN_MAX times. The page limit (`pages`) is not a reason: every read
+ * stops there.
+ */
+export function readAgainReason(item: CourseItemContent): 'older-reader' | 'stopped-early' | null {
+  if (isStaleRead(item)) return 'older-reader'
+  const stopped = item.doc?.recognitionStopped
+  if ((stopped === 'time' || stopped === 'engine') && (item.readAgain ?? 0) < RECOGNITION_READ_AGAIN_MAX) return 'stopped-early'
+  return null
 }
 
 /**

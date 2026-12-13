@@ -122,6 +122,13 @@ export function stepOfCourseRead(p: CourseReadProgress): { step: AutoFillProgres
 }
 
 /** The one-line summary of a course-first read, in the student's words (title and detail). */
+/** Why a document saved earlier is being read again, in the student's words (empty when it is not). */
+function againWords(again: 'stopped-early' | 'older-reader' | undefined): string {
+  if (again === 'stopped-early') return ' · reading it again: last time it stopped before the end'
+  if (again === 'older-reader') return ' · reading it again: an older version of the app could not read it'
+  return ''
+}
+
 export function courseReadSummary(p: CourseReadProgress, course: string, taskLabel: string): { title: string; detail: string } {
   const where = course ? `Reading ${course}` : 'Reading the course'
   const title = taskLabel ? `${taskLabel} · ${where}` : where
@@ -129,14 +136,14 @@ export function courseReadSummary(p: CourseReadProgress, course: string, taskLab
     case 'tree':
       return { title, detail: 'Looking through the list of everything the course holds' }
     case 'document':
-      return { title, detail: `Document ${p.index} of ${p.total}: ${p.title}` }
+      return { title, detail: `Document ${p.index} of ${p.total}: ${p.title}${againWords(p.again)}` }
     case 'pages':
       return {
         title,
         detail:
-          p.page === 0
+          (p.page === 0
             ? `“${p.title}” is a scan: reading its ${p.pageTotal} page picture${p.pageTotal === 1 ? '' : 's'} (slower than text)`
-            : `“${p.title}” is a scan: page ${p.page} of ${p.pageTotal} read (pictures of pages take longer)`
+            : `“${p.title}” is a scan: page ${p.page} of ${p.pageTotal} read (pictures of pages take longer)`) + againWords(p.again)
       }
   }
 }

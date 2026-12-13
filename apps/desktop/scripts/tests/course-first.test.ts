@@ -997,7 +997,7 @@ async function staleScanCase(dir: string): Promise<void> {
   assert.ok(r)
   assert.ok(calls.read.includes('file:m8a'), 'the stale scan was read again')
   assert.ok(r.packed.some((x) => x.title === 'Labor Supply Notes'), 'and its text is now in the package')
-  assert.ok(logs.some((l) => /is a scan: read 9 of 9 page\(s\) by text recognition/.test(l)))
+  assert.ok(logs.some((l) => /is a scan, read again because an older version could not read it: read whole, 9 page\(s\) by text recognition/.test(l)), logs.join('\n'))
   assert.equal(store.loadItem(COURSE, 'file:m8a')?.readerVersion, DOCUMENT_READER_VERSION)
   // A scan this reader could not read is saved with its version and not tried again
   store.saveItem(COURSE, { nodeId: 'file:m8a', doc: scanned, readerVersion: DOCUMENT_READER_VERSION })
