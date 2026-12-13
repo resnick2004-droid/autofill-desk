@@ -8,7 +8,9 @@
  * Checks:
  *  - (c) while a 20-page 300 dpi scan is recognised, the main event loop's p99 delay stays under
  *    100 ms (the pictures are made in the page-picture thread), and the text is byte for byte the
- *    text the same pages give when the pictures are made in the calling thread;
+ *    text the same pages give when the pictures are made in the calling thread; and with four
+ *    engines reading three documents at once (p99 and max printed; one live sample of 485 ms was
+ *    not reproduced here, docs/decisions.md 2026-12-12);
  *  - two documents at once give the same texts as one after the other;
  *  - (b) a recognised scan is served from the saved results on a second read after the engines and
  *    threads are stopped (nothing kept in memory), the size cap removes the results used least
@@ -77,6 +79,40 @@ async function run(step: (name: string) => void): Promise<void> {
   assert.equal(doc.recognizedPages, 20)
   assert.equal(after.threadPictures - before.threadPictures, 20)
   assert.ok(h.percentile(99) < 100e6, `p99 event-loop delay ${ms(h.percentile(99))} ms (bound 100 ms)`)
+
+  step('(c) four engines reading three documents at once: the main event loop stays responsive')
+  {
+    // Everything the main thread does per page (handing pages to four engines, putting texts back,
+    // the look-ahead of pictures) and per document (hash, saved result): measured, p99 and max kept
+    const engines = OCR_LIMITS.engines
+    const h3 = monitorEventLoopDelay({ resolution: 10 })
+    let longest = 0
+    let last = 0
+    let gapTimer: ReturnType<typeof setInterval> | undefined
+    try {
+      OCR_LIMITS.engines = 4
+      const trio = [buildLongScan(12, 'resp-heavy', { heavy: true }), buildLongScan(8, 'resp-colour', { colour: true }), buildLongScan(6, 'resp-light')]
+      last = performance.now()
+      gapTimer = setInterval(() => {
+        const t = performance.now()
+        longest = Math.max(longest, t - last)
+        last = t
+      }, 2)
+      h3.enable()
+      const t3 = Date.now()
+      const read = await Promise.all(trio.map((d, i) => readDocument(d, `resp-${i}.pdf`)))
+      h3.disable()
+      clearInterval(gapTimer)
+      console.log(
+        `    4 engines, 3 documents (26 pages): ${Date.now() - t3} ms; main event loop delay p99 ${ms(h3.percentile(99))} ms, max ${ms(h3.max)} ms; longest gap between 2 ms ticks ${Math.round(longest)} ms`
+      )
+      assert.ok(read.every((d) => d.quality === 'text' && !d.recognitionStopped))
+      assert.ok(h3.percentile(99) < 100e6, `p99 event-loop delay ${ms(h3.percentile(99))} ms (bound 100 ms)`)
+    } finally {
+      if (gapTimer) clearInterval(gapTimer)
+      OCR_LIMITS.engines = engines
+    }
+  }
 
   step('two documents at once give the texts of one after the other')
   const savedEngines = OCR_LIMITS.engines

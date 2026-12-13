@@ -4,6 +4,43 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — A scan cut short is read again once; saved documents were never waiting; one slow answer not reproduced (plan B3, design record)
+
+After the four-engine live read (399 s, was 673 s) three things were looked at.
+
+- **A reading cut short by this computer is read again, once.** Recognition stopped by the time
+  budget or by a failed engine was saved with the course like a whole reading, so the cut text was
+  used for good. Why it stopped now travels with the document (`recognitionStopped`: `pages`,
+  `time`, `engine`). A saved item stopped for `time` or `engine` is read again the next time the
+  course is read (never twice in one run, never once the course so far may read nothing new), at
+  most once (`readAgain` on the saved item, `RECOGNITION_READ_AGAIN_MAX`); a read again that gets
+  no further keeps the earlier text. Stopped at the page limit stays saved: every read stops
+  there. The log says in plain words "read whole", "stopped at the page limit (N of M pages)",
+  "stopped early (ran out of time) … will be read again next time" or "already read again, so it
+  is kept as it is"; the status bar says "reading it again: last time it stopped before the end".
+- **The saved documents were never waiting for anything (2(b)).** Live they were logged at
+  101–102 s, on the course fixture at 21 s. Measured: a document whose recognition was saved is
+  served in about 0.1 s while a long scan holds every engine and the picture thread. Neither the
+  picture thread nor the read slots held them; the log measured from the read's start to the moment
+  the reading order reached it, behind the long scan at its head. The log now gives the read's own
+  time and says "recognised earlier on this computer". A test fails on the old measure.
+- **Pictures and engine time.** The picture thread was about half busy at four engines; engines
+  waited 1.6–2.4 s for pictures in 70–110 s of recognition on the fixture. Chosen: one picture
+  asked ahead per engine, in the order pages are given out (a second picture thread would cost
+  memory for little). Engine time for the budget is now each page's own picture time plus its time
+  on an engine, never a wait for a picture another document's pages delayed. Text byte-identical
+  (same hashes at one and four engines), same course package; wall time unchanged within the
+  machine's load noise (18.6–29.5 s after, 23.5–30.2 s before, other agents' runs on the
+  machine); peak memory of the process about 0.87–0.89 GB (was 0.79–0.86 GB), at most one extra
+  picture (≈ 8 MB) per engine.
+- **The one 485 ms answer was not reproduced.** Every step the main thread does in a read was
+  timed: handing pages to four engines and putting texts back (event-loop delay p99 12–14 ms, max
+  17–23 ms, no gap over 13 ms with three documents on four engines), the per-document hash of the
+  file (33 ms per 100 MB), a pass over 1,500 saved results (6 ms), garbage collection (longest
+  pause 2 ms). Nothing grew. The responsiveness test now prints p99 and max for four engines
+  reading three documents. The live sample was an answer from the dev harness on a machine with
+  four performance cores and the app using 4.2 cores; it is left recorded, not explained.
+
 ## 2026-12-12 — The result block says each thing once; "to do" means one thing everywhere
 
 **What.** Three follow-ups from the Review First run, seen live after the first batch merged:

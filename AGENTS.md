@@ -377,6 +377,11 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
 - Scanned pages are decoded in a worker thread built as its own file (`ocr-pictures-worker.js`,
   next to the main bundle; `npm run build:ocr-worker` for the test bundle). Without the file the
   pictures are made in the calling thread: slower to respond, same text.
+- A scan's time budget (`OCR_LIMITS`, `documentBudgetMs`) counts each page's own picture time and
+  its time on an engine, never waiting. A reading cut by that budget or a failed engine is saved
+  with the course and read again once, the next time the course is read (`readAgainReason`,
+  `readAgain` on the saved item); stopped at the page limit is kept. Read the log's own seconds per
+  document, not the time a document waited for its turn in the reading order.
 - Saved course material lives in `~/Library/Application Support/@copilot/desktop/course-context.json`;
   generated deliverables in `~/Documents/AutoFill Deliverables/`.
 
