@@ -141,7 +141,10 @@ synthetic regression case so no other platform with that pattern can hit it agai
   a page still on its way is read from its structure — `aria-busy`, `role=progressbar`, a timed
   redirect, a page whose only text is a status or live region, an endless animation that is shown —
   never from loading words; a short page whose POST form holds only hidden fields is a hand-off
-  and is let through — `page-scripts/src/browser/page-state.ts`)
+  and is let through — `page-scripts/src/browser/page-state.ts`; in the app's own browser a page
+  is ready only once no request that can change what it shows — document, frame, data request,
+  script — is in flight, a request open over 4 s excepted and waited for at most 6 s past stable
+  text — `browser/request-hub.ts`)
 - Self-tracking controls (to-do lists, "mark as done"/progress checkboxes — never fill; they can save
   on click, and a page made only of them is a to-do list, not a form)
 - Script-driven navigation (content trees/collapsible modules whose entries are `javascript:`/onclick

@@ -4,6 +4,42 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — A page is ready when its data has arrived (network quiet in the app's own browser)
+
+- **Evidence.** On the local Canvas test bed a discussion page was read before its thread and its
+  "Reply" control were drawn. The ready rule of the app's own browser (`waitForOwnedReady`: not
+  loading, document complete, no busy marker, address and text length the same on consecutive reads
+  350 ms apart) was met by the page shell — plenty of stable text, the course menu — while the data
+  request that fills the thread was still in flight. Text stability cannot see a request; the busy
+  marker rule counts only on near-empty pages, by design. Bucket A.
+- **What changed (HTTP semantics, no words, no addresses).** `browser/request-hub.ts` owns the
+  portal session's one listener per request event (`onBeforeRequest`, `onCompleted`,
+  `onErrorOccurred`; Electron allows one each per session), installed with the session's first tab
+  and kept while it has tabs. Per tab it keeps the requests in flight that can change what the page
+  shows — resource types document, frame, data request (fetch/XHR) and script; never images, fonts,
+  media, style sheets, pings, web sockets or requests no tab made. A redirect continues its entry; a
+  new main-frame request or the tab closing forgets the tab's entries. A tab is quiet when none of
+  them started less than 4 s ago (`LONG_REQUEST_MS`: a request open longer is a long poll or a
+  stream). The ready wait now also needs the tab quiet, with the text stable again on reads taken
+  while quiet (the response has to be drawn). Bounded: once the text rule alone is met, the network
+  may hold the return at most 6 s more (`NETWORK_QUIET_MAX_MS`: a page that polls back to back is
+  never quiet); then the text rule decides. The save watch became a delegate of the hub's
+  `onBeforeRequest` (same decisions, same surface); a request it holds back leaves the in-flight set.
+  Eval and replay sessions are separate partitions with their own handlers and never meet the hub.
+- **Measured (app-browser self-test, local pages).** A page whose shell carries 512 characters of
+  stable text and whose list and button are drawn after a data request the server answers after
+  1.5 s: with the text rule alone the wait returned at 864 ms with the list and button missing (a
+  new tab and a navigation alike); with network quiet at 1,915 ms with both on the page. A page
+  holding a request the server never answers: ready at 4.7 s (the long-request limit). A page that
+  polls every 200 ms with quick answers: ready at 0.87 s, as before. A save watch started and
+  stopped leaves the counting on; with the counting on the watch still held back the request
+  carrying the typed value, and that request left the in-flight set. Self-test 65 → 72 checks
+  (phase 1), all pass; save-watch checks unchanged.
+- **Not covered.** A data request that starts after the page's text has already been stable for two
+  reads (a timer of a second or more before the fetch) is not waited for; a request open over 4 s
+  that is real data (a very slow server) is not waited for past that; the student's browser cannot
+  see requests (today's rule there). Not yet seen on a real page.
+
 ## 2026-12-12 — Two safety-floor guards no longer rest on English words: a request that is not a read, and a page that sends an answer by itself
 
 - **Evidence.** A Review First run on the local Canvas test bed (the open-source software, invented

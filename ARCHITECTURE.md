@@ -44,7 +44,10 @@ Everything that drives a browser calls `browser/transport.ts` (directly or throu
 call: a tab with `engine: 'app'` goes to **the app's own browser** (`browser/transport-owned.ts`:
 Electron windows, not shown, on the persistent session `persist:portal`; the student signs in once by
 hand in a visible window; session-only sign-in cookies kept two weeks; page pop-ups arrive as debugger
-events and are reported through `browser/page-dialog.ts`, never answered); any other tab goes to
+events and are reported through `browser/page-dialog.ts`, never answered; `browser/request-hub.ts`
+owns the session's one listener per request event — it counts each tab's requests in flight that can
+change what its page shows, so a page is ready only once they have answered (bounded), and the save
+watch is its `onBeforeRequest` delegate); any other tab goes to
 **the student's own browser** through AppleScript (`browser/transport-applescript.ts`, unchanged).
 Calls that name no tab follow the `browserTransport` setting (`config.json`, default
 `'student-browser'`; Settings → General → *Your School*); the mock browser and offline eval runs always
