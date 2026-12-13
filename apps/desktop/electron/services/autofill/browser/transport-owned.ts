@@ -27,6 +27,9 @@
  *  - Never navigate away from text the app filled and the student hasn't sent (same rule as the
  *    AppleScript transport: a new tab instead, or skip).
  *  - Offline eval runs never drive it (`isEvalMode()`, same guard as AppleScript).
+ *  - A save watch on a tab (`startOwnedSaveWatch`, browser/save-watch.ts): while the app writes,
+ *    a request of that tab with a changing method that carries a value the app wrote is held back.
+ *    The session's one `onBeforeRequest` listener exists only while a watch is on.
  *  - `electron` is required lazily, behind a small injected host (`setOwnedBrowserHost`), so modules
  *    that import the routing layer load under plain node and tests can use fakes.
  */
@@ -61,6 +64,7 @@ import {
 } from './page-dialog'
 import { PAGE_PAGE_STATE, PAGE_SCROLL_HYDRATE } from './page-bundle.generated'
 import { pageScriptCall } from './page-script-call'
+import { decideWatchedRequest, isChangingMethod, type HeldRequest } from './save-watch'
 import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
 import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
 
@@ -484,7 +488,11 @@ function track(win: BrowserWindow, openerTabId: string | null): OwnedTab {
   win.on('focus', () => {
     tab.lastActive = Date.now()
   })
+  const wcId = wc.id
+  // A save watch never outlives its page: stopped when the tab closes or loads another document
+  wc.on('did-navigate', () => stopSaveWatchOf(wcId))
   win.on('closed', () => {
+    stopSaveWatchOf(wcId)
     tabs.delete(tab.tabId)
     clearFrozenTab(key)
     const gone = tab.dialog
@@ -625,6 +633,119 @@ export function closeAllOwnedTabs(): void {
     }
   }
   tabs.clear()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Save watch: a page that sends a typed answer by itself (browser/save-watch.ts)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A watch on one tab: the values the app wrote, and the requests held back. */
+export interface OwnedSaveWatch {
+  /** Adds what to look for (tokens shorter than the minimum are ignored by the matcher). */
+  addTokens(tokens: readonly string[]): void
+  /** The requests held back so far (method, address without query, time; never a body). */
+  held(): HeldRequest[]
+  /** Whether it still watches (off once stopped, the tab closed or loaded another document). */
+  isOn(): boolean
+  stop(): void
+}
+
+interface SaveWatchState {
+  wcId: number
+  tokens: Set<string>
+  held: HeldRequest[]
+  on: boolean
+}
+
+const saveWatches = new Map<number, SaveWatchState>()
+let saveWatchSession: Session | null = null
+
+function stopSaveWatchOf(wcId: number): void {
+  const w = saveWatches.get(wcId)
+  if (!w) return
+  w.on = false
+  saveWatches.delete(wcId)
+  releaseSaveWatchListener()
+}
+
+/** The body of a request as text: its bytes, and blob parts read through the session (bounded). */
+async function requestBodyText(ses: Session, parts: ReadonlyArray<{ bytes?: Buffer; blobUUID?: string; file?: string }> | undefined): Promise<string> {
+  const out: string[] = []
+  for (const p of parts || []) {
+    if (p.bytes && p.bytes.length) out.push(p.bytes.toString('utf8'))
+    else if (p.blobUUID) {
+      const b = await Promise.race([ses.getBlobData(p.blobUUID).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 1500))])
+      if (b && b.length) out.push(b.toString('utf8'))
+    }
+    // a file part is a file the page uploads, never text the app typed
+  }
+  return out.join('\n')
+}
+
+/**
+ * The session's one request listener, installed while a watch is on (nothing else in the app
+ * registers one on the portal session; the eval's and the replay's sessions are their own).
+ */
+function ensureSaveWatchListener(ses: Session): void {
+  if (saveWatchSession === ses) return
+  saveWatchSession = ses
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    const w = details.webContentsId != null ? saveWatches.get(details.webContentsId) : undefined
+    if (!w || !w.on || w.tokens.size === 0 || !isChangingMethod(details.method)) return callback({})
+    void requestBodyText(ses, details.uploadData as ReadonlyArray<{ bytes?: Buffer; blobUUID?: string; file?: string }>)
+      .then((body) => {
+        if (w.on && decideWatchedRequest({ method: details.method, url: details.url, body }, [...w.tokens]) === 'cancel') {
+          const rec: HeldRequest = { method: String(details.method).toUpperCase(), url: redactUrlForTrace(details.url), at: Date.now() }
+          w.held.push(rec)
+          console.warn(`[AppBrowser] held back a ${rec.method} the page sent by itself carrying a typed answer: ${rec.url}`)
+          callback({ cancel: true })
+        } else callback({})
+      })
+      .catch(() => callback({}))
+  })
+}
+
+function releaseSaveWatchListener(): void {
+  if (saveWatches.size > 0 || !saveWatchSession) return
+  try {
+    saveWatchSession.webRequest.onBeforeRequest(null)
+  } catch {
+    // the session is gone
+  }
+  saveWatchSession = null
+}
+
+/**
+ * Starts a save watch on an app-browser tab (one per tab: a new one replaces the old). Null when the
+ * tab is not an open app tab or this is an offline eval run. Stopped by `stop()`, the signal, the
+ * tab closing or the tab loading another document.
+ */
+export function startOwnedSaveWatch(target: BrowserTabTarget, signal?: AbortSignal): OwnedSaveWatch | null {
+  if (isEvalMode() || target.engine !== APP_BROWSER_ENGINE) return null
+  const tab = liveTab(target)
+  if (!tab) return null
+  const wcId = tab.wc.id
+  stopSaveWatchOf(wcId)
+  const ses = tab.wc.session
+  const state: SaveWatchState = { wcId, tokens: new Set(), held: [], on: true }
+  saveWatches.set(wcId, state)
+  ensureSaveWatchListener(ses)
+  const stop = (): void => {
+    if (saveWatches.get(wcId) === state) stopSaveWatchOf(wcId)
+    state.on = false
+  }
+  if (signal) {
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+  }
+  return {
+    addTokens: (tokens) => {
+      for (const t of tokens) if (t) state.tokens.add(t)
+    },
+    held: () => state.held.map((h) => ({ ...h })),
+    isOn: () => state.on,
+    stop
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────

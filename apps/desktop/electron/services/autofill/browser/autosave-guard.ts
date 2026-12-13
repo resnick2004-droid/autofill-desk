@@ -164,6 +164,23 @@ export function autosaveHoldNote(count: number, isWriting: boolean): string {
   return `This page saves answers as soon as they're typed, so the app didn't enter anything. It prepared ${what} in a file for you to check and enter yourself.`
 }
 
+/**
+ * The status line when the page was caught sending an answer by itself while the app typed
+ * (browser/typing-save-watch.ts): the request was held back and the page put back. Fields that
+ * could not be put back are named, so a typed answer is never left on such a page unsaid.
+ */
+export function runtimeHoldNote(count: number, isWriting: boolean, notRestored: readonly string[] = []): string {
+  const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
+  const base = `This page sent an answer by itself while the app was typing it. The app held that request back, put the page back as it was and prepared ${what} in a file for you to check and enter yourself.`
+  if (notRestored.length === 0) return base
+  const names = notRestored
+    .map((l) => `"${String(l).replace(/\s+/g, ' ').trim().slice(0, 60)}"`)
+    .slice(0, 3)
+    .join(', ')
+  const more = notRestored.length > 3 ? ` and ${notRestored.length - 3} more` : ''
+  return `${base} It could not put back ${notRestored.length === 1 ? 'one field' : `${notRestored.length} fields`} (${names}${more}): ${notRestored.length === 1 ? 'it still holds' : 'they still hold'} what the app typed — clear ${notRestored.length === 1 ? 'it' : 'them'} before you leave the page.`
+}
+
 /** The status line for a Prepare Only task (same style as the autosave hold). */
 export function prepareOnlyNote(count: number, isWriting: boolean): string {
   const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
@@ -171,6 +188,13 @@ export function prepareOnlyNote(count: number, isWriting: boolean): string {
 }
 
 /** The note for whichever reason held the answers back. */
-export function preparedHoldNote(cause: PreparedCause, count: number, isWriting: boolean): string {
-  return cause === 'prepare-only' ? prepareOnlyNote(count, isWriting) : autosaveHoldNote(count, isWriting)
+export function preparedHoldNote(
+  cause: PreparedCause,
+  count: number,
+  isWriting: boolean,
+  /** Caught while typing (browser/typing-save-watch.ts): the fields that could not be put back */
+  runtime?: { notRestored: readonly string[] } | null
+): string {
+  if (cause === 'prepare-only') return prepareOnlyNote(count, isWriting)
+  return runtime ? runtimeHoldNote(count, isWriting, runtime.notRestored) : autosaveHoldNote(count, isWriting)
 }

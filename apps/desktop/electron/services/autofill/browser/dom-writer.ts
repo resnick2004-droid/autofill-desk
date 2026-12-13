@@ -36,6 +36,17 @@ function withRich(answer: DomAnswerAction): RichAnswer {
   return { ...answer, rich: blocks, plain: markupPlainText(blocks) }
 }
 
+/**
+ * The texts a write puts on the page for a text answer: the value as written (a plain box takes it
+ * as it is) and, when it has formatting, what a rich-text box shows. Empty for choices. (The save
+ * watch looks for these in the page's own requests: browser/save-watch.ts.)
+ */
+export function writtenTexts(answer: DomAnswerAction): string[] {
+  if (answer.action !== 'fill' || typeof answer.value !== 'string' || !answer.value) return []
+  const rich = withRich(answer)
+  return rich.plain && rich.plain !== answer.value ? [answer.value, rich.plain] : [answer.value]
+}
+
 /** The visual settings as the page reads them (page-scripts/src/writer/visual.ts VisualArgs). */
 function visualArgs(visual: DomVisualConfig = DEFAULT_VISUAL): { speed: string; showGlow: boolean; scrollToField: boolean; rgb: string } {
   const rgb = ACCENT_RGB[visual.accent] || ACCENT_RGB.blue

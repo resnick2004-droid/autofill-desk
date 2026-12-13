@@ -194,9 +194,11 @@ import {
   savePreparedAnswers,
   type AutosaveVerdict,
   preparedAnswerText,
+  runtimeHoldNote,
   type PreparedAnswer,
   type PreparedCause
 } from './browser/autosave-guard'
+import { runtimeAutosaveVerdict, TypingSaveWatch } from './browser/typing-save-watch'
 import {
   executionPolicy,
   finalSubmitLeftNote,
@@ -5811,6 +5813,8 @@ export class AutoFillController {
         // What this task did, for its result block on Today (task-outcome.ts buildTaskResult)
         const outcome: Pick<TaskOutcomeFacts, 'prepared' | 'submitted' | 'sources' | 'draft' | 'written'> = { prepared: 0, submitted: false, sources: [], draft: '' }
         this.taskChecks.delete(item.id)
+        // The save watch over this task's writes (browser/typing-save-watch.ts): always stopped below
+        let typingWatch = null as TypingSaveWatch | null
 
         try {
           // 1) Resolve destination URL — if this task belongs to an external courseware platform
@@ -6185,6 +6189,50 @@ export class AutoFillController {
             ? undefined
             : { cause: 'prepare-only', signals: [] }
           const preparedAnswers: PreparedAnswer[] = []
+          // A page that looked like no saving page but SENT a typed answer by itself while the app
+          // wrote (caught by the save watch in the app's own browser): what was written under the
+          // current watch, so a held request turns every one of them into a prepared answer
+          const watchedWrites: Array<{ row: AutoFillRunItem; label: string; prepared: string; ok: boolean; written: { label: string; value: string; kind?: string } | null }> = []
+          let runtimeHold = null as { notRestored: string[] } | null
+          const holdOnRuntimeSave = async (): Promise<void> => {
+            if (!typingWatch || answerHold) return
+            const res = await typingWatch.restoreAndStop()
+            const verdict = runtimeAutosaveVerdict(res)
+            const notRestored = res.notRestored.map((n) => n.label)
+            this.flightRecorder.record('autosave_check', {
+              autosave: true,
+              signals: verdict.signals,
+              runtime: true,
+              held: res.held.map((h) => `${h.method} ${h.url}`),
+              restored: res.restored.length,
+              notRestored: res.notRestored.length
+            })
+            this.log(
+              'warn',
+              `[Safety] "${item.title}": ${verdict.signals.join('; ')} (${res.held.map((h) => `${h.method} ${h.url}`).join(', ')}) — put back ${res.restored.length} field(s); preparing the answers in a file instead (nothing is saved on the page).`
+            )
+            for (const n of res.notRestored) this.log('warn', `[Safety] Could not put back "${n.label}": ${n.reason}. It still holds what the app typed.`)
+            for (const w of watchedWrites) {
+              preparedAnswers.push({ label: w.label, value: w.prepared })
+              const left = notRestored.includes(w.label)
+              w.row.outcome = 'skipped'
+              w.row.reason = left
+                ? 'Typed, then the page tried to save it by itself — the request was held back, but the field could not be put back: clear it yourself'
+                : 'Not entered — the page tried to save it as it was typed; the request was held back and the field put back'
+              if (w.ok) taskFilled -= 1
+              else taskFailed -= 1
+              taskSkipped += 1
+              if (w.written) {
+                const at = writingWritten.indexOf(w.written)
+                if (at >= 0) writingWritten.splice(at, 1)
+              }
+            }
+            watchedWrites.length = 0
+            item.filledCount = taskFilled
+            answerHold = { cause: 'autosave', signals: verdict.signals }
+            runtimeHold = { notRestored }
+            this.broadcastMission()
+          }
           let sawStepGroupsBefore = false
           const groupSubmitAttempts = new Map<string, number>()
           const groupRetryCounts = new Map<string, number>()
@@ -6917,6 +6965,18 @@ export class AutoFillController {
                   const verdict = await this.detectAutosaveHold(activeTab, item.title, policy)
                   answerHold = verdict ? { cause: 'autosave', signals: verdict.signals } : null
                 }
+                if (answerHold === null) {
+                  // Not a saving page by its look: in the app's own browser the save watch sees what the
+                  // page sends while the app writes (one watch per tab; Review First only)
+                  if (typingWatch && !typingWatch.isFor(activeTab)) {
+                    typingWatch.stop()
+                    typingWatch = null
+                    watchedWrites.length = 0
+                  }
+                  if (!typingWatch) typingWatch = TypingSaveWatch.forFill(policy, activeTab, taskSignal)
+                  // The page already sent a written value by itself: stop writing, put it back, prepare the rest
+                  if (typingWatch && typingWatch.heldCount() > 0) await holdOnRuntimeSave()
+                }
                 if (answerHold) {
                   preparedAnswers.push({ label: ans.label, value: preparedAnswerText(ans.value, origField?.options, origField?.kind) })
                   taskItems.push({
@@ -6944,6 +7004,7 @@ export class AutoFillController {
                   undefined,
                   { step: 'filling', ...(ans.label ? { item: ans.label } : {}), ...(taskTotal > 0 ? { itemIndex: Math.min(taskFilled + 1, taskTotal), itemTotal: taskTotal } : {}) }
                 )
+                if (typingWatch) await typingWatch.beforeWrite(ans, ans.label)
                 const res = await applyBrowserDomAnswerAnimated(activeTab, ans, taskSignal, visual)
                 this.flightRecorder.record('field_fill', {
                   step,
@@ -6954,23 +7015,33 @@ export class AutoFillController {
                   value: res.value.slice(0, 80),
                   reason: res.reason ?? null
                 })
+                const row: AutoFillRunItem = res.ok
+                  ? { label: ans.label, value: res.value, outcome: 'verified' }
+                  : { label: ans.label, value: res.value, outcome: 'unverified', reason: res.reason }
+                taskItems.push(row)
+                let written: { label: string; value: string; kind?: string } | null = null
                 if (res.ok) {
                   taskFilled += 1
                   filledThisStep += 1
                   item.filledCount = taskFilled
-                  taskItems.push({ label: ans.label, value: res.value, outcome: 'verified' })
-                  if (writingTask.isWriting) writingWritten.push({ label: ans.label, value: ans.value, kind: origField?.kind })
+                  if (writingTask.isWriting) {
+                    written = { label: ans.label, value: ans.value, kind: origField?.kind }
+                    writingWritten.push(written)
+                  }
                 } else {
                   taskFailed += 1
-                  taskItems.push({
-                    label: ans.label,
-                    value: res.value,
-                    outcome: 'unverified',
-                    reason: res.reason
-                  })
+                }
+                if (typingWatch) {
+                  watchedWrites.push({ row, label: ans.label, prepared: preparedAnswerText(ans.value, origField?.options, origField?.kind), ok: res.ok, written })
                 }
               }
               this.broadcastMission()
+              // After the last write the watch stays on a moment: a page that sends an answer when it
+              // changes (or a moment after) shows now. Nothing sent: the watch stops, the fill stands.
+              if (!answerHold && typingWatch && typingWatch.hasUnsettledWrites() && !taskSignal.aborted) {
+                if (await typingWatch.settle()) await holdOnRuntimeSave()
+                else this.flightRecorder.record('autosave_check', { autosave: false, signals: [], runtime: true, watched: watchedWrites.length })
+              }
             }
 
             // Held answers (Prepare Only, or a page that saves as you type): the page is never typed
@@ -7232,9 +7303,13 @@ export class AutoFillController {
               })
             }
             item.status = 'flagged'
-            item.note = preparedHoldNote(answerHold.cause, preparedAnswers.length, writingTask.isWriting)
+            item.note = preparedHoldNote(answerHold.cause, preparedAnswers.length, writingTask.isWriting, runtimeHold)
             this.emitHud(
-              answerHold.cause === 'prepare-only' ? 'Answers prepared — nothing entered on the page' : 'Answers prepared — page saves as you type',
+              answerHold.cause === 'prepare-only'
+                ? 'Answers prepared — nothing entered on the page'
+                : runtimeHold
+                  ? 'Answers prepared — the page tried to save while typing'
+                  : 'Answers prepared — page saves as you type',
               'warn'
             )
           } else if (item.deliverable && item.deliverable.files.length > 0 && item.status !== 'flagged') {
@@ -7359,6 +7434,9 @@ export class AutoFillController {
           }
           this.broadcastMission()
         } finally {
+          // The save watch never outlives its task (stop, skip, error or done)
+          typingWatch?.stop()
+          typingWatch = null
           this.currentTaskAbort = null
           // A task held below the student's choice by the test-build floor says so in its note
           if (runMode.downgraded && !(item.note || '').startsWith(TEST_BUILD_DOWNGRADE_NOTE)) {
@@ -8124,6 +8202,8 @@ export class AutoFillController {
       scrollToField: settings.autoScrollToField,
       accent: settings.accent
     }
+    // The save watch over this fill's writes (browser/typing-save-watch.ts): always stopped below
+    let typingWatch = null as TypingSaveWatch | null
 
     try {
       const figNote =
@@ -8158,6 +8238,41 @@ export class AutoFillController {
       let autosaveHold: AutosaveVerdict | null | undefined
       const preparedAnswers: PreparedAnswer[] = []
       const maxDomPasses = 2
+      // A page that looked like no saving page but SENT a typed answer by itself while the app wrote
+      // (the save watch, app browser only): what was written, so a held request turns it into prepared answers
+      const watchedWrites: Array<{ row: AutoFillRunItem; label: string; prepared: string; ok: boolean }> = []
+      let runtimeNotRestored = null as string[] | null
+      const holdOnRuntimeSave = async (): Promise<void> => {
+        if (!typingWatch || autosaveHold) return
+        const res = await typingWatch.restoreAndStop()
+        const verdict = runtimeAutosaveVerdict(res)
+        runtimeNotRestored = res.notRestored.map((n) => n.label)
+        this.flightRecorder.record('autosave_check', {
+          autosave: true,
+          signals: verdict.signals,
+          runtime: true,
+          held: res.held.map((h) => `${h.method} ${h.url}`),
+          restored: res.restored.length,
+          notRestored: res.notRestored.length
+        })
+        this.log(
+          'warn',
+          `[Safety] "${snapshot.title || snapshot.url}": ${verdict.signals.join('; ')} (${res.held.map((h) => `${h.method} ${h.url}`).join(', ')}) — put back ${res.restored.length} field(s); preparing the answers in a file instead (nothing is saved on the page).`
+        )
+        for (const n of res.notRestored) this.log('warn', `[Safety] Could not put back "${n.label}": ${n.reason}. It still holds what the app typed.`)
+        for (const w of watchedWrites) {
+          preparedAnswers.push({ label: w.label, value: w.prepared })
+          w.row.outcome = 'skipped'
+          w.row.reason = runtimeNotRestored.includes(w.label)
+            ? 'Typed, then the page tried to save it by itself — the request was held back, but the field could not be put back: clear it yourself'
+            : 'Not entered — the page tried to save it as it was typed; the request was held back and the field put back'
+          if (w.ok) totalFilled -= 1
+          else totalFailed -= 1
+          totalSkipped += 1
+        }
+        watchedWrites.length = 0
+        autosaveHold = verdict
+      }
 
       for (let domPass = 1; domPass <= maxDomPasses; domPass++) {
         if (run.signal.aborted) return
@@ -8193,7 +8308,11 @@ export class AutoFillController {
             if (autosaveHold === undefined) {
               // The fill-this-page hotkey fills and never submits: it runs under the Review First policy
               autosaveHold = await this.detectAutosaveHold(activeSnapshot.target, snapshot.title || snapshot.url, executionPolicy('fill-and-review'))
+              // Not a saving page by its look: in the app's own browser the save watch sees what the page sends
+              if (autosaveHold === null) typingWatch = TypingSaveWatch.forFill(executionPolicy('fill-and-review'), activeSnapshot.target, run.signal)
             }
+            // The page already sent a written value by itself: stop writing, put it back, prepare the rest
+            if (!autosaveHold && typingWatch && typingWatch.heldCount() > 0) await holdOnRuntimeSave()
             if (autosaveHold) {
               totalSkipped += 1
               preparedAnswers.push({ label: lbl, value: preparedAnswerText(item.value, activeSnapshot.fields.find((f) => f.id === item.id)?.options, activeSnapshot.fields.find((f) => f.id === item.id)?.kind) })
@@ -8211,6 +8330,7 @@ export class AutoFillController {
               true
             )
 
+            if (typingWatch) await typingWatch.beforeWrite(item, lbl)
             const result = await applyBrowserDomAnswerAnimated(
               activeSnapshot.target,
               item,
@@ -8219,19 +8339,20 @@ export class AutoFillController {
             )
             if (run.signal.aborted) return
 
+            const row: AutoFillRunItem = result.ok
+              ? { label: lbl, value: result.value, outcome: 'verified' }
+              : { label: lbl, value: '', outcome: 'unverified', reason: result.reason || 'Failed' }
+            runItems.push(row)
+            if (typingWatch) {
+              const f = activeSnapshot.fields.find((x) => x.id === item.id)
+              watchedWrites.push({ row, label: lbl, prepared: preparedAnswerText(item.value, f?.options, f?.kind), ok: result.ok })
+            }
             if (result.ok) {
               totalFilled += 1
               filledThisPass += 1
-              runItems.push({ label: lbl, value: result.value, outcome: 'verified' })
               this.log('success', `Verified "${lbl}" → ${preview(result.value)}`)
             } else {
               totalFailed += 1
-              runItems.push({
-                label: lbl,
-                value: '',
-                outcome: 'unverified',
-                reason: result.reason || 'Failed'
-              })
               this.log('warn', `Unverified "${lbl}" — ${result.reason || 'Failed'}`)
             }
             this.emitHud(`Filled ${totalFilled}/${totalTarget}`, 'working')
@@ -8325,6 +8446,14 @@ export class AutoFillController {
 
         await drainPromise
 
+        // After the last write the watch stays on a moment: a page that sends an answer when it
+        // changes (or a moment after) shows now. Nothing sent: the watch stops, the fill stands.
+        if (!run.signal.aborted && !autosaveHold && typingWatch && typingWatch.hasUnsettledWrites()) {
+          if (await typingWatch.settle()) await holdOnRuntimeSave()
+          else this.flightRecorder.record('autosave_check', { autosave: false, signals: [], runtime: true, watched: watchedWrites.length })
+        }
+        if (autosaveHold) break
+
         if (run.signal.aborted || domPass >= maxDomPasses || filledThisPass === 0) break
 
         // Quick re-scan on the locked tab to catch any dynamically revealed or missed fields
@@ -8378,8 +8507,9 @@ export class AutoFillController {
           answers: preparedAnswers,
           signals: autosaveHold.signals
         })
-        this.log('warn', `[Safety] ${autosaveHoldNote(preparedAnswers.length, false)} Saved to "${saved.files[0]?.path ?? saved.folderPath}".`)
-        this.emitHud('Answers prepared — page saves as you type', 'warn', 6000)
+        const holdNote = runtimeNotRestored ? runtimeHoldNote(preparedAnswers.length, false, runtimeNotRestored) : autosaveHoldNote(preparedAnswers.length, false)
+        this.log('warn', `[Safety] ${holdNote} Saved to "${saved.files[0]?.path ?? saved.folderPath}".`)
+        this.emitHud(runtimeNotRestored ? 'Answers prepared — the page tried to save while typing' : 'Answers prepared — page saves as you type', 'warn', 6000)
       }
 
       if (totalFilled > 0) {
@@ -8426,6 +8556,8 @@ export class AutoFillController {
       })
       this.fail(errMsg, shortHudError(error))
     } finally {
+      // The save watch never outlives this fill (stop, error or done)
+      typingWatch?.stop()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')

@@ -17,6 +17,13 @@
  * is decided signed in; a sweep-style start opens a tab, not shown, at the portal address; a
  * connector-style GET reads through the session with the cookie and no tab; a confirm() is shown,
  * stays unanswered until the test calls the status bar's own handler, and the page then sees that answer.
+ *
+ * The save watch (browser/typing-save-watch.ts, after the sign-in checks): a local page whose own
+ * script sends a field's value a moment after it changes (no "save" word anywhere in it) and a
+ * neutral heartbeat. Written through the app's real writer under the watch: no request carrying the
+ * typed value reaches the server, the heartbeat still does, the watch reports the held request, and
+ * after the put-back the field holds its earlier value; a choice the same; a page that sends nothing
+ * keeps the fill; after stop a request is no longer held; a tab that loads another page stops it.
  */
 import { app, BrowserWindow, webContents } from 'electron'
 import http from 'node:http'
@@ -47,6 +54,11 @@ import { onOwnedPageDialogClosed } from '../../electron/services/autofill/browse
 import { portalFetchForTab } from '../../electron/services/autofill/portal/course/course-context'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildTabFieldsScript, parseTabFieldsReport } from '../../electron/services/autofill/browser/tab-fields'
+import { applyBrowserDomAnswerAnimated } from '../../electron/services/autofill/browser/step-submit'
+import { startOwnedSaveWatch } from '../../electron/services/autofill/browser/transport-owned'
+import { TypingSaveWatch } from '../../electron/services/autofill/browser/typing-save-watch'
+import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
+import type { DomAnswerAction } from '../../electron/services/autofill/browser/types'
 
 const args = process.argv.slice(2)
 const value = (name: string): string | undefined => {
@@ -343,6 +355,103 @@ async function phase1(A: string, B: string): Promise<void> {
   check('a late session-only cookie is set (kept only by the quit hook)', Boolean(late && late.session))
 
   await schoolSignInAndPopups(A)
+  await saveWatchChecks(A)
+}
+
+/** What the local "course" server received from the page that sends by itself (bodies only, local). */
+const received: Array<{ path: string; query: string; body: string }> = []
+let beats = 0
+
+function decoded(s: string): string {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '))
+  } catch {
+    return s
+  }
+}
+
+/**
+ * The save watch on a page that sends a field's value by itself (browser/typing-save-watch.ts), driven
+ * through the app's real writer (step-submit `applyBrowserDomAnswerAnimated`) and real session listener.
+ */
+async function saveWatchChecks(A: string): Promise<void> {
+  const INSTANT = { speed: 'instant' as const, showGlow: false, scrollToField: false, accent: 'blue' as const }
+  const review = executionPolicy('fill-and-review')
+  const typed = 'Hücre zarı seçici geçirgendir ve madde alışverişini düzenler.'
+  const carriesTyped = (): boolean => received.some((r) => decoded(r.body + ' ' + r.query).includes('Hücre zarı'))
+  const value = async (tab: BrowserTabTarget, js: string): Promise<string> => routed.executeInLockedTab(tab, js)
+
+  // 24. the page sends the text box's value by itself a moment after it changes
+  const tab = await open(`${A}/sinav`)
+  received.length = 0
+  const watch = TypingSaveWatch.forFill(review, tab, live())
+  check('the save watch is used for Review First in the app browser', Boolean(watch) && TypingSaveWatch.forFill(executionPolicy('fill-and-submit'), tab, live()) === null)
+  const ans: DomAnswerAction = { id: 'cevap1', action: 'fill', value: typed }
+  const beatsBefore = beats
+  await watch!.beforeWrite(ans, 'Soru 1')
+  const wrote = await applyBrowserDomAnswerAnimated(tab, ans, live(), INSTANT)
+  const sent = await watch!.settle()
+  const held = watch!.held()
+  check('the typed value was written by the app’s writer', wrote.ok, wrote.reason || '')
+  check(
+    'the watch held back the request the page sent by itself (method, address without its query)',
+    sent && held.length >= 1 && held[0].method === 'POST' && held[0].url === `${A}/kayit`,
+    held.map((h) => `${h.method} ${h.url}`).join(', ') || 'nothing held'
+  )
+  const restored = await watch!.restoreAndStop()
+  const after = await value(tab, `document.getElementById('cevap1').value`)
+  check('after the put-back the field holds its earlier value', restored.restored.length === 1 && restored.notRestored.length === 0 && after === 'ilk taslak notları', after)
+  await sleep(700)
+  check('no request carrying the typed value reached the server', !carriesTyped(), `${received.filter((r) => r.path === '/kayit').length} requests from the page, none with the typed value`)
+  check('the heartbeat (no answer in it) still arrived while watching', beats > beatsBefore, `${beats - beatsBefore} beats`)
+  check('the page did send its earlier value when it was put back (it carries no typed value)', received.some((r) => r.path === '/kayit' && decoded(r.body).includes('ilk taslak')))
+  destroy(tab)
+
+  // 25. a choice: the page sends the chosen option's own value at once
+  const tab2 = await open(`${A}/sinav`)
+  received.length = 0
+  const w2 = TypingSaveWatch.forFill(review, tab2, live())!
+  const pick: DomAnswerAction = { id: 'af_9', action: 'check', value: 'af_9_1' }
+  await w2.beforeWrite(pick, 'Soru 2')
+  const picked = await applyBrowserDomAnswerAnimated(tab2, pick, live(), INSTANT)
+  const sent2 = await w2.settle()
+  const back2 = await w2.restoreAndStop()
+  const radios = await value(tab2, `[].map.call(document.querySelectorAll('input[name=secim]'),function(r){return r.checked}).join()`)
+  await sleep(500)
+  check(
+    'a chosen option sent by the page is held back and the earlier choice put back',
+    picked.ok && sent2 && back2.held.length >= 1 && radios === 'true,false' && !received.some((r) => r.body.includes('secenek-beta')),
+    `held ${back2.held.length}, radios ${radios}`
+  )
+  destroy(tab2)
+
+  // 26. a page that sends nothing by itself: the watch stops after the settle time and the fill stands
+  const tab3 = await open(`${A}/sinav?sessiz=1`)
+  received.length = 0
+  const beats3 = beats
+  const w3 = TypingSaveWatch.forFill(review, tab3, live())!
+  await w3.beforeWrite(ans, 'Soru 1')
+  await applyBrowserDomAnswerAnimated(tab3, ans, live(), INSTANT)
+  const sent3 = await w3.settle()
+  const kept = await value(tab3, `document.getElementById('cevap1').value`)
+  check('a page that sends nothing by itself keeps the fill; the heartbeat passes', !sent3 && w3.heldCount() === 0 && kept === typed && beats > beats3, `sent ${sent3}, beats ${beats - beats3}`)
+  // …and once the watch is stopped, nothing is held any more (the request reaches the server)
+  received.length = 0
+  await value(tab3, `(function(){fetch('/kayit',{method:'POST',body:new URLSearchParams({cevap1:document.getElementById('cevap1').value}).toString(),headers:{'content-type':'application/x-www-form-urlencoded'}});return 'ok'})()`)
+  await sleep(600)
+  check('after stop the watch holds nothing (its listener is gone)', carriesTyped())
+  destroy(tab3)
+
+  // 27. a tab that loads another page stops its watch; a closed tab too
+  const tab4 = await open(`${A}/sinav?sessiz=1`)
+  const w4 = startOwnedSaveWatch(tab4)
+  const onBefore = Boolean(w4?.isOn())
+  await routed.navigateBrowserTabAndWait(tab4, `${A}/form`, live(), 8000)
+  const offAfterNav = w4 ? !w4.isOn() : false
+  const w5 = startOwnedSaveWatch(tab4)
+  destroy(tab4)
+  await sleep(200)
+  check('a watch stops when its tab loads another page, and when the tab closes', onBefore && offAfterNav && Boolean(w5) && !w5!.isOn(), `before ${onBefore}, after navigation ${offAfterNav ? 'off' : 'on'}, after close ${w5?.isOn() ? 'on' : 'off'}`)
 }
 
 /**
@@ -656,6 +765,47 @@ app.whenReady().then(async () => {
       `${FILLER}<p id="s">before</p><script>setTimeout(function(){var r=confirm('Submit the practice set?');document.getElementById('s').textContent='answered:'+r},50)</script>`,
       'Practice set'
     ),
+    // The save watch: a page whose own script sends a field's value a moment after it changes, and a
+    // neutral heartbeat. Neutral, non-English names; no "save" word anywhere in it.
+    '/sinav': html(
+      `<h1>Sınav 1</h1>${FILLER}<form onsubmit="return false">
+       <label for="cevap1">Soru 1</label><textarea id="cevap1" name="cevap1" data-af-id="cevap1">ilk taslak notları</textarea>
+       <fieldset data-af-id="af_9"><legend>Soru 2</legend>
+         <label><input type="radio" name="secim" value="secenek-alfa" data-af-id="af_9_0" checked> Alfa</label>
+         <label><input type="radio" name="secim" value="secenek-beta" data-af-id="af_9_1"> Beta</label></fieldset></form>
+       <script>
+       var sessiz = location.search.indexOf('sessiz') >= 0, bekle = null, say = 0;
+       function gonder(govde, tur) { fetch('/kayit?oturum=42', { method: 'POST', headers: { 'content-type': tur }, body: govde }).catch(function () {}) }
+       document.addEventListener('input', function (e) {
+         if (sessiz || e.target.tagName !== 'TEXTAREA') return;
+         var t = e.target; clearTimeout(bekle);
+         bekle = setTimeout(function () { var v = {}; v[t.name] = t.value; gonder(new URLSearchParams(v).toString(), 'application/x-www-form-urlencoded') }, 300);
+       }, true);
+       document.addEventListener('change', function (e) {
+         if (sessiz || e.target.type !== 'radio' || !e.target.checked) return;
+         gonder(JSON.stringify({ secim: e.target.value }), 'application/json');
+       }, true);
+       setInterval(function () { fetch('/nabiz', { method: 'POST', body: 'n=' + (++say) }).catch(function () {}) }, 250);
+       </script>`,
+      'Sınav 1'
+    ),
+    '/kayit': (req, res, u) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        received.push({ path: '/kayit', query: u.search, body: Buffer.concat(chunks).toString('utf8') })
+        res.writeHead(204)
+        res.end()
+      })
+    },
+    '/nabiz': (req, res) => {
+      req.resume()
+      req.on('end', () => {
+        beats++
+        res.writeHead(204)
+        res.end()
+      })
+    },
     '/hascookie': (req, res) => {
       const c = req.headers.cookie || ''
       res.writeHead(200, { 'content-type': 'text/html' })
