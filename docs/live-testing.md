@@ -216,6 +216,16 @@ npm run testbed:canvas                                    # the app's Canvas rea
   (`POST /testbed/open-local`; no password typed). The first-run flow starts by itself. Nothing of
   the student's real app is read or changed, and submitting stays off as in any agent run. Stop
   it with `kill $(lsof -ti tcp:17971 -sTCP:LISTEN)`.
+- **Canvas cases for the offline eval** (the course is invented, so nothing here is private):
+  1. the course as the reader saw it:
+     `CANVAS_TESTBED_SNAPSHOT_DIR=~/canvas-lms-testbed/snapshot npm run testbed:canvas`;
+  2. the task pages, saved read-only by the test-bed app: `POST /bench/course` on port 17971 with
+     `{"mode":"capture","course":"…","ai":false,"assignments":[{id,title,url,itemType,isDeliverable}]}`
+     (the ids, titles and addresses of its checklist items; the route takes an http address on this
+     machine only in an app on its own data folder);
+  3. `python3 apps/desktop/scripts/testbeds/canvas/make-cases.py` copies both into the eval set
+     and writes each case's `case.json` and `expected.json` (the sheets are in that script);
+  4. once per new case: `npm run eval -- --case <id> --record`, then `npm run eval -- --case <id>`.
 - `curl -s http://127.0.0.1:17971/browser/tab-actions` lists the controls of the tab the last task
   worked in with the click gate's verdict on each (effect, reason, whether Review First may click);
   it works on port 17923 too. Nothing is clicked.

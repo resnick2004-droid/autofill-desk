@@ -423,7 +423,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
                 disabled={chosen === 0}
                 onClick={() => void useClasses(classCandidates!)}
               >
-                Use these {chosen} classes
+                {chosen === 1 ? 'Use this class' : `Use these ${chosen} classes`}
               </button>
             </div>
           ) : (

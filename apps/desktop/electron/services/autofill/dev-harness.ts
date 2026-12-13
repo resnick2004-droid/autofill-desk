@@ -81,6 +81,11 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
     }
   }
 
+  // A bench request reads an https address, or — in an app on its own data folder — a portal that
+  // runs on this machine (the local test bed, bench/local-testbed.ts)
+  const benchAddress = (url: string | undefined): boolean =>
+    /^https:\/\//i.test(url || '') || localTestbedAddress(url, app.isPackaged ? undefined : process.env.AUTOFILL_DEV_USER_DATA) !== null
+
   const server = createServer(async (req, res) => {
     const sendJson = (code: number, body: unknown): void => {
       res.writeHead(code, { 'Content-Type': 'application/json' })
@@ -286,7 +291,7 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         if (payload.mode !== 'capture' && payload.mode !== 'replay') return sendJson(400, { ok: false, error: 'mode must be capture or replay' })
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
         const assignments = (payload.assignments || [])
-          .filter((a) => a && a.id && a.title && /^https:\/\//i.test(a.url || ''))
+          .filter((a) => a && a.id && a.title && benchAddress(a.url))
           .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable) }))
         const res = autofill.startCourseGroundingBench({
           mode: payload.mode,
@@ -311,7 +316,7 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         }>(req)
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
         const assignments = (payload.assignments || [])
-          .filter((a) => a && a.id && a.title && /^https:\/\//i.test(a.url || ''))
+          .filter((a) => a && a.id && a.title && benchAddress(a.url))
           .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable) }))
         const res = autofill.startCourseFirstProbe({ course: payload.course, courseUrl: payload.courseUrl, assignments })
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })

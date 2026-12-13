@@ -335,7 +335,7 @@ async function run(): Promise<void> {
         issues.push(`Expected >=7 active Fall 2026 courses (including Shadow DOM cards), got ${activeChecked.length}`)
       }
 
-      await clickButtonByText('Use these')
+      await clickButtonByText('Use th')
       const stAfter = await waitForIdle(60_000)
       // The setup hands over to Today with a real list, still without Settings
       const landed = await waitFor(

@@ -1274,7 +1274,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
               disabled={portalScanning || classCandidates.filter((c) => c.selected).length === 0}
               onClick={() => void confirmClasses(classCandidates)}
             >
-              {portalScanning ? 'Finding what is due…' : `Use these ${classCandidates.filter((c) => c.selected).length} classes`}
+              {portalScanning ? 'Finding what is due…' : classCandidates.filter((c) => c.selected).length === 1 ? 'Use this class' : `Use these ${classCandidates.filter((c) => c.selected).length} classes`}
             </button>
           </div>
         </section>
