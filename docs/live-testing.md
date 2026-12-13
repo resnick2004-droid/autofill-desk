@@ -220,9 +220,15 @@ npm run testbed:canvas                                    # the app's Canvas rea
   1. the course as the reader saw it:
      `CANVAS_TESTBED_SNAPSHOT_DIR=~/canvas-lms-testbed/snapshot npm run testbed:canvas`;
   2. the task pages, saved read-only by the test-bed app: `POST /bench/course` on port 17971 with
-     `{"mode":"capture","course":"…","ai":false,"assignments":[{id,title,url,itemType,isDeliverable}]}`
-     (the ids, titles and addresses of its checklist items; the route takes an http address on this
-     machine only in an app on its own data folder);
+     `{"mode":"capture","course":"…","ai":false,"assignments":[{id,title,url,itemType,isDeliverable,handIn,handInFileTypes}]}`
+     (the ids, titles and addresses of its checklist items, and how each is handed in as the item
+     carries it — `"handIn":["text"]` for a typed-text assignment — so the capture judges the page
+     as the run does; the route takes an http address on this machine only in an app on its own
+     data folder). A typed-text page whose editor sits behind a control no word rule knows ("Start
+     Assignment" in the page's own language) needs `"ai":true`: the capture then asks the task
+     chooser for that control as the run does, clicks it only through the Review First gate, and
+     saves the editor state marked as the chooser's pick (docs/quality/process.md §0). With
+     `"ai":false` it logs "no compose / new-post control" and saves no editor state;
   3. `python3 apps/desktop/scripts/testbeds/canvas/make-cases.py` copies both into the eval set
      and writes each case's `case.json` and `expected.json` (the sheets are in that script);
   4. once per new case: `npm run eval -- --case <id> --record`, then `npm run eval -- --case <id>`.

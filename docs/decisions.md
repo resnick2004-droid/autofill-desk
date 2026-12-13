@@ -4,6 +4,30 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — The eval replays an editor the task chooser opened
+
+No owner decision. On the local Canvas a typed-text assignment ("Week 1 Response", handed in as
+text, its editor behind a "Start Assignment"-style control no word rule knows) was logged by the
+capture as "not open writing — skipped": the capture judged the page without the item's hand-in,
+and it only mirrored the word-rule way of opening an editor. The run itself opens such an editor
+through the task chooser (`goal: open-writing-editor`), so the eval could only ever score that case
+as a draft file. Closed as one pattern — **the capture and the eval must open the editor the way
+the run does**:
+
+- The capture request carries each assignment's hand-in (`handIn`, `handInFileTypes`); the capture
+  calls `detectOpenWritingTask` with it, and a case on the capture gives it to its item when there
+  is no course snapshot to read it from (`eval/case-hand-in.ts` `handInOfCapture`).
+- With `ai: true`, when no word rule knows a control, the capture asks the same chooser with the
+  same goal, clicks its pick only through the Review First gate (never a control the gate classes
+  as saving) and only keeps it when a new place to write appeared; the act is saved marked
+  `by: "task-chooser"` (`bench/item-act-chooser.ts`; goal and outcome judge shared with the run:
+  `openWritingEditorGoal`, `waitForOpenedWritingBox`). Old captures read unchanged.
+- In the eval, the chooser's stand-in answers `click` on the saved control (found in the request's
+  own action map by the control's visible label, as a saved click is found) only when the capture
+  holds such a marked act for the page; otherwise its neutral answer is unchanged, byte for byte.
+  Stand-ins stay built from the request and the saved capture only. Synthetic regression case:
+  `syn-chooser-opens-editor` (Spanish labels, hand-in `text`, lands in the rich-text box).
+
 ## 2026-12-12 — Canvas recheck after the three fixes: what was seen live, and two more gaps closed (plan E2)
 
 No owner decision. The structural safety floor, hand-in from course data and the network-quiet

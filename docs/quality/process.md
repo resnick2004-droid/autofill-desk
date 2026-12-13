@@ -84,6 +84,24 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   (they guard the fallback). *Course-first* cases are the assignment's own saved page plus the saved
   course snapshot. A writing case also needs the page state after the "new post" control was
   clicked (saved once, live, nothing typed: `"only":"item-acts"` on the capture request).
+- **An editor the task chooser opens.** The run opens a writing task's editor in one of two ways:
+  a word rule knows the compose or reply control, or — when none is known — the task chooser is
+  asked for the control that opens the place to write (`goal: open-writing-editor`) and its click
+  counts only if a new multi-line box appeared (`openedWritingBox`). The capture mirrors both. It
+  decides whether the page is a writing task with the item's hand-in, as the run does (the capture
+  request carries `handIn` / `handInFileTypes` per assignment; the capture keeps them on its
+  assignment entry, and a case on that capture gives them to its item when it has no course
+  snapshot to read them from). When no word rule knows a control and the request has `ai: true`
+  (the default) with a saved key, the capture asks the same chooser with the same goal; its pick is
+  clicked only if the Review First gate allows it and the gate does not class it as saving, and
+  only if a box appeared; the state after the click is saved as an item act marked
+  `by: "task-chooser"` (`bench/item-act-chooser.ts`). With `ai: false` nothing changes. In the eval
+  the chooser call keeps its neutral answer ("done") — except when it asks for the editor control
+  on a page whose capture holds such a marked act: then the stand-in answers `click` on the element
+  of the request's own action map that is the saved control, found the way a saved click is found
+  (the control's visible label read from the page, equal after normalisation; role and tag break
+  ties). The run clicks it through its own gate, the saved after-click state is served and delivery
+  is scored on the page. The stand-in is built from the request and the saved capture only.
 - **Reading the report.** Failure codes are observations, not failure types: read the failing cases,
   then name the types (step 3). `not-captured`, `cassette-miss` and `snapshot-miss` (a request the saved course
   snapshot could not answer) are gaps in the saved data, not product failures. A file target is met
