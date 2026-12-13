@@ -29,6 +29,7 @@ import {
   WRITTEN_TEXT_MAX_CHARS
 } from '../../electron/services/autofill/portal/mission/task-outcome'
 import { saveWritingDraft } from '../../electron/services/autofill/portal/writing/open-writing'
+import { eventsOfThisTask } from '../../electron/services/autofill/quality/live-scorecard'
 import { buildTaskScorecard, type TaskRunEvidence } from '../../electron/services/autofill/quality/scorecard'
 import {
   copyAllText,
@@ -113,6 +114,30 @@ function scorecardCases(): void {
     deliverable: { kind: 'paper', files: [{ label: 'Draft post (.txt)', kind: 'docx' }], humanSteps: [] }
   })
   assert.ok(/open-writing/.test(draft.lines.find((l) => l.stage === 'classify')!.reason))
+}
+
+/** Tasks run back to back: the task before's last events are not this task's (seen live: a post scored as the paper before it). */
+function taskEventCases(): void {
+  const t0 = Date.parse('2026-12-12T10:00:00.000Z')
+  const at = (ms: number): string => new Date(t0 + ms).toISOString()
+  const events = [
+    { ts: at(-60_000), event: 'task_open', title: 'Paper' },
+    { ts: at(-400), event: 'deliverable_integrity', checked: 19, findings: [] },
+    { ts: at(-300), event: 'deliverable_built', kind: 'paper', files: ['Paper Draft (.docx)'] },
+    { ts: at(-200), event: 'scorecard', title: 'Paper' },
+    { ts: at(50), event: 'task_open', title: 'Discussion' },
+    { ts: at(900), event: 'writing_reveal', outcome: 'revealed' },
+    { ts: at(2000), event: 'field_fill', ok: true }
+  ]
+  const mine = eventsOfThisTask(events, t0)
+  assert.deepEqual(mine.map((e) => e.event), ['task_open', 'writing_reveal', 'field_fill'], 'nothing of the task before')
+  const card = buildTaskScorecard({ title: 'Discussion', course: 'ECON 320', events: mine, finalStatus: 'ready-review', filledCount: 2, totalFields: 2 } as TaskRunEvidence)
+  const render = card.lines.find((l) => l.stage === 'render')
+  assert.ok(render && !/Paper Draft/.test(render.reason), 'the post is not scored with the paper’s file')
+  // A first task (no scorecard before it) keeps everything since its start
+  assert.equal(eventsOfThisTask(events.slice(4), t0).length, 3)
+  // The second of slack still holds for a task whose own first event is stamped just before its start
+  assert.equal(eventsOfThisTask([{ ts: at(-500), event: 'task_open', title: 'Only' }], t0).length, 1)
 }
 
 function resultRecordCases(): void {
@@ -402,6 +427,7 @@ export const suite: TestSuite = {
   name: 'Review First run fixes (scorecard type, result record, folders, Start, chips, deliverables root)',
   run: async () => {
     scorecardCases()
+    taskEventCases()
     resultRecordCases()
     folderCases()
     rootCases()
