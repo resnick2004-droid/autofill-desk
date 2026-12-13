@@ -366,8 +366,8 @@ const SHORT_RESPONSE_HTML = page(
 )
 
 /** Every question is a custom widget with an ARIA role; no native form control on the page. */
-const ARIA_URL = `${HOST}/course/econ210/tool/homework-9`
-const ARIA_HTML = page(
+export const ARIA_URL = `${HOST}/course/econ210/tool/homework-9`
+export const ARIA_HTML = page(
   'Homework 9: Taxes and Incidence',
   '<p>Answer every question by choosing from the lists. Question 5 takes one sentence.</p>' +
     '<p id="aq1">1. Who bears more of a tax when demand is inelastic?</p>' +

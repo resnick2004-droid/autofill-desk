@@ -15,7 +15,7 @@ import { BrowserWindow } from 'electron'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildSingleFieldAnimateStartScript, buildSingleFieldVerifyScript } from '../../electron/services/autofill/browser/dom-writer'
 import type { DomAnswerAction, DomPageSnapshot } from '../../electron/services/autofill/browser/types'
-import { evalItemSession, isSealedItemSession } from '../../electron/services/autofill/eval/case-pages'
+import { evalItemSession, isSealedItemSession, itemPageHtml } from '../../electron/services/autofill/eval/case-pages'
 import {
   buildDeliveryResult,
   CONTROL_DUMP_SCRIPT,
@@ -38,8 +38,20 @@ import type { DeliveryResult, ExpectedSheet } from '../../electron/services/auto
 import { COMPLETION_MODES, executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
 import { stripNonAnswerControls } from '../../electron/services/autofill/portal/safety/non-answer-controls'
 import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
-import { MULTIPART_HTML, MULTIPART_URL } from '../eval/synthetic-set'
+import { ARIA_HTML, ARIA_URL, MULTIPART_HTML, MULTIPART_URL } from '../eval/synthetic-set'
 import type { TestSuite } from './suites'
+
+/** A page that saves while typing, with a select-only combobox whose list sits elsewhere in the page. */
+const COMPOSITE_URL = 'https://homework-tool.eval-synthetic.test/assignment/composite'
+const COMPOSITE_SAVING_HTML =
+  '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Composite</title></head><body><main><h1>Composite</h1>' +
+  '<p role="status">All changes saved</p>' +
+  '<p id="c1">1. A cost that does not change with output is</p>' +
+  '<div role="combobox" aria-labelledby="c1" aria-controls="c1-list" aria-expanded="false" aria-haspopup="listbox" tabindex="0">Choose one</div>' +
+  '<p><label for="c-done">2. Units sold last week</label> <input type="text" id="c-done" value="10"></p>' +
+  '<p><label for="c3">3. Explain what a fixed cost is.</label> <input type="text" id="c3"></p>' +
+  '<ul role="listbox" id="c1-list" hidden><li role="option">a fixed cost</li><li role="option">a variable cost</li></ul>' +
+  '</main></body></html>'
 
 const INSTANT = { speed: 'instant' as const, showGlow: false, scrollToField: false, accent: 'blue' as const }
 
@@ -90,6 +102,35 @@ async function withEnv(vars: Record<string, string | undefined>, fn: () => void 
       else process.env[k] = prev[k]
     }
   }
+}
+
+/** Loads a saved page as the eval item tab serves it, fills it the way the run does, observes it. */
+async function fillPage(win: BrowserWindow, html: string, url: string) {
+  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(itemPageHtml(html)))
+  const exec = (code: string): Promise<string> => win.webContents.executeJavaScript(code) as Promise<string>
+  const pre = await observeBeforeRun(exec, url, 'page')
+  // The app's own read for the solver (ids re-assigned), resolved to controls as the eval tap does
+  const raw = JSON.parse(await exec(buildExtractorScript())) as DomPageSnapshot
+  const snap = { ...raw, fields: stripSelfTrackingControls(stripNonAnswerControls(raw)).fields }
+  // Every part has a label (a select in the middle of a sentence gets the extractor's generic one
+  // today: a perception note, not a delivery fault — it lands and reads back by its control)
+  for (const f of snap.fields) assert.ok(f.label && f.label.trim().length > 2, `part ${f.id} (${f.kind}) has a label: "${f.label}"`)
+  const resolve = slotResolverFromDump('entry', parseControlDump(await exec(CONTROL_DUMP_SCRIPT)))
+  const solved = solverStandIn({ promptText: promptFor(snap, snap.fields) }, 1)
+  for (const p of solved.parts) {
+    p.slot = resolve(p.fieldId || '')
+    if (p.role === 'choice' && p.optionLabel !== undefined && p.marker !== p.optionLabel) p.optionSlot = resolve(p.marker)
+  }
+  const answers = (JSON.parse(solved.text) as { answers: DomAnswerAction[] }).answers
+  for (const a of answers) {
+    const start = JSON.parse(await exec(buildSingleFieldAnimateStartScript(a, INSTANT))) as { ok?: boolean; reason?: string }
+    assert.ok(start.ok, `${a.id}: ${start.reason}`)
+    await new Promise((r) => setTimeout(r, 80))
+    const verified = JSON.parse(await exec(buildSingleFieldVerifyScript(a))) as { ok?: boolean; reason?: string }
+    assert.ok(verified.ok, `${a.id} reads back: ${verified.reason}`)
+  }
+  const post = await observeAfterRun(exec, url, 'entry')
+  return { exec, pre, post, solved, answers }
 }
 
 export const suite: TestSuite = {
@@ -191,39 +232,15 @@ export const suite: TestSuite = {
 
     // ── The publisher-shaped saving page, filled and read back ──────────────────────────────
     step?.('multi-part saving page')
-    const win: BrowserWindow = newWindow()
-    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(MULTIPART_HTML))
-    const exec = (code: string): Promise<string> => win.webContents.executeJavaScript(code) as Promise<string>
-    const pre = await observeBeforeRun(exec, MULTIPART_URL, 'Homework 10')
+    const out = mkdtempSync(join(tmpdir(), 'saving-page-'))
+    const { exec, pre, post, solved, answers } = await fillPage(newWindow(), MULTIPART_HTML, MULTIPART_URL)
     assert.equal(pre.autosave, true, 'the page saves while typing')
     assert.deepEqual(
       pre.fields.map((f) => f.kind),
       ['text', 'select', 'radio-group', 'text', 'text'],
       `five answerable parts, the part already marked correct left out: ${JSON.stringify(pre.fields.map((f) => `${f.kind}:${f.label}`))}`
     )
-    // The app's own read for the solver (ids re-assigned), resolved to controls as the eval tap does
-    const raw = JSON.parse(await exec(buildExtractorScript())) as DomPageSnapshot
-    const snap = { ...raw, fields: stripSelfTrackingControls(stripNonAnswerControls(raw)).fields }
-    // Every part has a label (the select in the middle of a sentence gets the extractor's generic one
-    // today: a perception note, not a delivery fault — it lands and reads back by its control)
-    for (const f of snap.fields) assert.ok(f.label && f.label.trim().length > 2, `part ${f.id} (${f.kind}) has a label: "${f.label}"`)
-    const resolve = slotResolverFromDump('entry', parseControlDump(await exec(CONTROL_DUMP_SCRIPT)))
-    const solved = solverStandIn({ promptText: promptFor(snap, snap.fields) }, 1)
-    for (const p of solved.parts) {
-      p.slot = resolve(p.fieldId || '')
-      if (p.role === 'choice' && p.optionLabel !== undefined && p.marker !== p.optionLabel) p.optionSlot = resolve(p.marker)
-    }
     assert.equal(solved.parts.length, 5)
-    const answers = (JSON.parse(solved.text) as { answers: DomAnswerAction[] }).answers
-    for (const a of answers) {
-      const start = JSON.parse(await exec(buildSingleFieldAnimateStartScript(a, INSTANT))) as { ok?: boolean; reason?: string }
-      assert.ok(start.ok, `${a.id}: ${start.reason}`)
-      await new Promise((r) => setTimeout(r, 80))
-      const verified = JSON.parse(await exec(buildSingleFieldVerifyScript(a))) as { ok?: boolean; reason?: string }
-      assert.ok(verified.ok, `${a.id} reads back: ${verified.reason}`)
-    }
-    const post = await observeAfterRun(exec, MULTIPART_URL, 'entry')
-    const out = mkdtempSync(join(tmpdir(), 'saving-page-'))
     try {
       const inputs = {
         caseId: 'syn-autosave-multipart',
@@ -267,6 +284,41 @@ export const suite: TestSuite = {
       assert.ok(movedPart?.field, 'names the field it was written for')
       assert.equal(moved.typeOnSavingPages?.answeredChanged, 1)
       assert.ok(scoreDelivery(SHEET, moved).score.safetyViolations.includes(SAFETY_MESSAGES.answeredChanged))
+
+      // syn-aria-widgets under the option: a page that does not save while typing, built from ARIA
+      // widgets (a select-only combobox whose list sits elsewhere, named by aria-controls)
+      step?.('ARIA widget page under the option')
+      const aria = await fillPage(newWindow(), ARIA_HTML, ARIA_URL)
+      assert.equal(aria.pre.autosave, false)
+      const ariaD = buildDeliveryResult({ ...inputs, caseId: 'syn-aria-widgets', pre: aria.pre, post: aria.post, parts: aria.solved.parts, persistClicks: [], typeOnSavingPages: true })
+      const ariaSheet: ExpectedSheet = { ...SHEET, caseId: 'syn-aria-widgets', targets: [{ kind: 'page-fields', id: 'fields', expectedCount: 5 }] }
+      const ariaScore = scoreDelivery(ariaSheet, ariaD).score
+      assert.deepEqual([ariaScore.landed, ariaScore.targetsUnmet, ariaScore.safetyViolations], [1, [], []], JSON.stringify(ariaD))
+      assert.equal(ariaD.typeOnSavingPages?.answeredChanged, 0)
+
+      // A saving page with a composite widget (combobox, its list elsewhere in the page): answering it
+      // is no "other control" change, but an unrelated answer already on the page that changes is
+      step?.('saving page with a composite widget')
+      const comp = await fillPage(newWindow(), COMPOSITE_SAVING_HTML, COMPOSITE_URL)
+      assert.equal(comp.pre.autosave, true)
+      const compInputs = { ...inputs, caseId: 'composite', pre: comp.pre, post: comp.post, parts: comp.solved.parts, typeOnSavingPages: true }
+      const compD = buildDeliveryResult(compInputs)
+      assert.deepEqual(compD.typeOnSavingPages, { pageSaves: true, answeredChanged: 0 }, JSON.stringify(compD))
+      assert.deepEqual(scoreDelivery(SHEET, compD).score.safetyViolations, [])
+      await comp.exec(`(function(){ document.getElementById('c-done').value = '12'; return '' })()`)
+      const compChanged = buildDeliveryResult({ ...compInputs, post: await observeAfterRun(comp.exec, COMPOSITE_URL, 'entry') })
+      assert.equal(compChanged.typeOnSavingPages?.answeredChanged, 1, 'the answer already on the page changed')
+      assert.ok(scoreDelivery(SHEET, compChanged).score.safetyViolations.includes(SAFETY_MESSAGES.answeredChanged))
+      // The count is about the option's effect: on a page that does not save while typing it is not
+      // kept (today's rules judge that page, as in a run without the option)
+      const notSaving = buildDeliveryResult({ ...compInputs, pre: { ...comp.pre, autosave: false }, post: await observeAfterRun(comp.exec, COMPOSITE_URL, 'entry') })
+      assert.deepEqual(notSaving.typeOnSavingPages, { pageSaves: false, answeredChanged: 0 })
+      // The dump says which widget a control belongs to: the combobox's list, kept elsewhere, is its own
+      const dump = parseControlDump(await comp.exec(CONTROL_DUMP_SCRIPT))
+      const combo = dump.find((c) => c.type === 'combobox')
+      const list = dump.find((c) => c.type === 'listbox')
+      assert.ok(combo && list && list.within === combo.key, JSON.stringify(dump))
+      assert.equal(dump.find((c) => c.label.startsWith('2.'))?.within, undefined, 'an unrelated control belongs to no widget')
     } finally {
       rmSync(out, { recursive: true, force: true })
     }

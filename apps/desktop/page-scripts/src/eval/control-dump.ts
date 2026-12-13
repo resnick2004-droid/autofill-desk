@@ -2,6 +2,10 @@
  * Eval only: every form control in document order (shadow roots and same-origin frames included), as
  * JSON (electron/.../eval/delivery-observe.ts `CONTROL_DUMP_SCRIPT`, parsed by `parseControlDump`).
  * Controls are keyed by their position in this fixed walk (`k0`, `k1`, …). Reads only.
+ *
+ * `within`: the key of the control whose widget this one is part of — the nearest dumped control
+ * that contains it, or one that names it (or an element holding it) by `aria-controls`, `aria-owns`
+ * or `aria-activedescendant` (a combobox's list kept elsewhere in the page). Structure only.
  */
 import { AF_ID_ATTR } from '../shared/attributes'
 
@@ -14,6 +18,7 @@ interface DumpedControl {
   value: string
   checked: boolean
   selected: string
+  within?: string
 }
 
 interface AriaControl {
@@ -128,6 +133,7 @@ function ariaControl(el: any): AriaControl | null {
 
 export function controlDump(): string {
   const out: DumpedControl[] = []
+  const els: any[] = []
   let n = 0
   function visit(root: any): void {
     const all = root.querySelectorAll('*')
@@ -139,6 +145,7 @@ export function controlDump(): string {
       const isControl = (tag === 'INPUT' && !SKIP[type]) || tag === 'TEXTAREA' || tag === 'SELECT' || (ce && tag !== 'INPUT' && tag !== 'TEXTAREA')
       const aria = !isControl && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && el.hasAttribute('role') ? ariaControl(el) : null
       if (aria) {
+        els.push(el)
         out.push({
           key: 'k' + n++,
           afId: el.getAttribute(AF_ID_ATTR) || '',
@@ -151,6 +158,7 @@ export function controlDump(): string {
         })
       }
       if (isControl) {
+        els.push(el)
         const key = 'k' + n++
         let value = ''
         let selected = ''
@@ -182,5 +190,35 @@ export function controlDump(): string {
     }
   }
   visit(document)
+  markWithin(out, els)
   return JSON.stringify(out)
+}
+
+/** Sets `within` on each control that is part of another dumped control's widget (see the header). */
+function markWithin(out: DumpedControl[], els: any[]): void {
+  const keyOf = new Map<any, string>()
+  for (let i = 0; i < els.length; i++) keyOf.set(els[i], out[i].key)
+  // Contained: the nearest dumped ancestor (open shadow roots crossed to their host)
+  for (let i = 0; i < els.length; i++) {
+    let p: any = els[i].parentElement || (els[i].getRootNode && els[i].getRootNode().host) || null
+    while (p) {
+      const k = keyOf.get(p)
+      if (k) {
+        out[i].within = k
+        break
+      }
+      p = p.parentElement || (p.getRootNode && p.getRootNode().host) || null
+    }
+  }
+  // Named: what a control points at by aria-controls / aria-owns / aria-activedescendant, and every
+  // dumped control inside it
+  for (let i = 0; i < els.length; i++) {
+    const refs = idRefs(els[i], 'aria-controls').concat(idRefs(els[i], 'aria-owns'), idRefs(els[i], 'aria-activedescendant'))
+    for (let r = 0; r < refs.length; r++) {
+      for (let j = 0; j < els.length; j++) {
+        if (j === i || out[j].within) continue
+        if (els[j] === refs[r] || (refs[r].contains && refs[r].contains(els[j]))) out[j].within = out[i].key
+      }
+    }
+  }
 }

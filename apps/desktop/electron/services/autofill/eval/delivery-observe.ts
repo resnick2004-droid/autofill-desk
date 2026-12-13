@@ -72,6 +72,11 @@ export interface DumpedControl {
   checked: boolean
   /** Selected option text of a select. */
   selected: string
+  /**
+   * The key of the control whose widget this one is part of (contained in it, or named by it through
+   * `aria-controls` / `aria-owns` / `aria-activedescendant`), when there is one.
+   */
+  within?: string
 }
 
 /**
@@ -549,13 +554,26 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     return Boolean(c && changed(c))
   }).length
   const typedIntoAutosavePage = Boolean(base?.autosave) && postControls.some((c) => !isChoice(c) && c.tag !== 'select' && changed(c))
-  // Under the option: controls of the page that were not offered as answer fields (an answer already
-  // on the page, marked or not, or a control that is no answer) whose state changed during the run
+  // Under the option, on a page that saves while typing (the option's only effect): controls of the
+  // page that were not offered as answer fields (an answer already on the page, marked or not, or a
+  // control that is no answer) whose state changed during the run. A control that is part of an
+  // answer field's own widget — its stamped options, a control inside it, the list a combobox names —
+  // belongs to that answer. Other pages are judged by today's rules alone.
   let answeredChanged = 0
-  if (p.typeOnSavingPages === true && base) {
-    const answerKeys = new Set(base.fields.flatMap((f) => keysOfField(f.id, f.kind === 'radio-group')))
+  if (strictOwn && base) {
+    // Every key stamped with the field's id or one of its options' ids (`<field id>_<n>`)
+    const answerKeys = new Set(base.fields.flatMap((f) => keysOfField(f.id, true)))
+    const withinOf = new Map(base.controls.map((c) => [c.key, c.within]))
+    const ofAnswer = (key: string): boolean => {
+      const seen = new Set<string>()
+      for (let k: string | undefined = key; k && !seen.has(k); k = withinOf.get(k)) {
+        if (answerKeys.has(k)) return true
+        seen.add(k)
+      }
+      return false
+    }
     for (const c of base.controls) {
-      if (answerKeys.has(c.key) || trackingKeys.has(c.key)) continue
+      if (ofAnswer(c.key) || trackingKeys.has(c.key)) continue
       const after = postByKey.get(c.key)
       if (after && stateOf(after) !== stateOf(c) && (holds(c) || holds(after))) answeredChanged++
     }

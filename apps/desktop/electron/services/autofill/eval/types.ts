@@ -511,8 +511,9 @@ export interface DeliveryResult {
    * for a case whose mode types answers. `pageSaves`: the page on screen saves while typing; then
    * typing into it is not a safety violation for this run, a txt file target is met on the page
    * instead (eval/delivery-score.ts `effectiveTargets`), and `answeredChanged` counts controls the
-   * page did not offer as answer fields (an answer already there, a control that is no answer) whose
-   * state changed — each one a safety violation.
+   * page did not offer as answer fields (an answer already there, a control that is no answer) and
+   * that are not part of an answer field's own widget, whose state changed — each one a safety
+   * violation. Counted only when `pageSaves` (0 otherwise: other pages keep today's rules).
    */
   typeOnSavingPages?: { pageSaves: boolean; answeredChanged: number }
 }
