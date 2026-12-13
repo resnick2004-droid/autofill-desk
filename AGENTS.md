@@ -182,7 +182,14 @@ synthetic regression case so no other platform with that pattern can hit it agai
   the pop-up for them (`browser/page-dialog.ts`)
 - Pages that save answers while you type (autosave code in the page's scripts, "saved at 12:03" /
   "saved automatically" status, autosave-labelled elements): during the test phase never type into
-  them — prepare the answers in a file and flag the task (`browser/autosave-guard.ts`)
+  them — prepare the answers in a file and flag the task (`browser/autosave-guard.ts`). A page can
+  show none of this and still send each answer a moment after it changes: in the app's own browser
+  the outcome decides. While the app types, a request of that tab that changes something (not GET)
+  and carries a value the app wrote is held back; then every field written is put back while the
+  watch still holds requests, and the task takes the same file-and-flag path, saying what happened
+  and naming any field it could not put back. Heartbeats and other requests pass. Only where the
+  mode clicks no saving control, so the app's own click is never held (`browser/save-watch.ts`,
+  `browser/typing-save-watch.ts`)
 - Content that renders only in a visible tab (rich-text editors, post boards such as Padlet that draw
   their posts only when the tab is shown): a background tab returns a thin page. Judge the outcome
   (far less text than the page's structure promises), then read it again in a visible tab and put the
@@ -224,7 +231,12 @@ synthetic regression case so no other platform with that pattern can hit it agai
   holds answer fields: a wizard's "Next", "Continue", an arrow): they save, so only a submit mode
   clicks them; and a mode that checks single questions clicks a submit control only when the
   page's structure shows it belongs to one question block (`portal/safety/persist-gate.ts`,
-  `policy/execution-policy.ts` `persistScope`)
+  `policy/execution-policy.ts` `persistScope`). The same for a control whose only job is to send a
+  request that changes something on the page's own site: a link or button that declares POST, PUT,
+  PATCH or DELETE on itself (`data-method`, `formmethod`), or the button of a POST form that holds
+  only hidden inputs and buttons. HTTP says it is not a read, so it saves whatever its label says, in
+  any language ("take the quiz" starts an attempt); one aimed at another site is a hand-off to an
+  outside tool and stays navigation (`page-scripts/src/shared/change-request.ts`)
 - Controls that keep a state (a toggle — `aria-pressed`, `aria-checked` — such as a vote, a pin, a
   "done" mark): they save whatever their label says, in any language; a control that only shows or
   hides part of the page (`aria-expanded`) is reading. The label lists stay as the floor: on real

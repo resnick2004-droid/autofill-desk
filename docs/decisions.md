@@ -4,6 +4,47 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Two safety-floor guards no longer rest on English words: a request that is not a read, and a page that sends an answer by itself
+
+- **Evidence.** A Review First run on the local Canvas test bed (the open-source software, invented
+  course and student, pages served in Arabic) broke two guards that rest on English words.
+  (1) A one-attempt quiz was started: the universal agent clicked the link whose label was the
+  Arabic for "Take the Quiz". The click gate classed "start a graded attempt" as saving only by an
+  English label pattern and an address word list; the same page in English was refused correctly.
+  The link was `<a href="/courses/1/quizzes/1/take?user_id=…" data-method="post">`: the page itself
+  declared that clicking it sends a POST to its own site. (2) Answers were typed into a page that
+  saved each one a moment after it changed (a background POST carrying the answer, no Save click);
+  the static check knows such a page only from "autosave" words in its scripts, English status text
+  or autosave-named elements, and this page had none before its first save.
+- **What changed (structure and outcome, no words).** (1) The action map marks `sendsChange` on a
+  link or button that declares a method other than GET on itself (`data-method`, `formmethod`) or
+  on the button of a POST form holding no field the student fills (only hidden inputs and buttons),
+  when its target is on the page's own registrable site (the app's own site rule, ported into the
+  page-script package with a parity check). The gate treats it as saving whatever the label says,
+  in any language; the order puts it after the label rules that already say saving (their more
+  specific reason and payment mark stand) and before the ARIA rules, so no English "show more" /
+  "view" label and no `aria-expanded` can turn it back into reading. A target on another site is a
+  hand-off to an outside tool (a tool launch is such a form) and stays navigation; GET forms and
+  whole-page POST forms with visible fields keep their buttons as before. (2) In the app's own
+  browser, Review First, when the static check finds no saving page: a save watch on the tab (the
+  portal session's one request listener, present only while a watch is on) looks at every request
+  of that tab with a changing method; one whose body or address carries a value the app wrote (the
+  first 12 characters of a typed text, a chosen option's own value; never under 4 characters; read
+  as written, URL-, JSON- and HTML-decoded) is held back and recorded (method, address without its
+  query, time; never the body). After the last write the watch stays on 3 s. If anything was held,
+  writing stops, every field written is put back to what it held before while the watch still holds
+  requests, the watch stays 2 s more, and the task takes the path a statically detected saving page
+  takes: answers in a file, task flagged, a note that says what happened and names any field that
+  could not be put back. Nothing held: the watch stops and the fill stands.
+- **Where it applies and why there.** Only where the mode clicks no saving control (today Review
+  First), so nothing the app itself sends by a click is ever held; the submit modes keep today's
+  behaviour. The student's browser cannot see requests and keeps today's behaviour. Never in an
+  eval run (saved pages run in their own sealed session). The word lists stay as the floor.
+- **Not covered.** A page that sends on a long timer (after the 3 s watch), over a WebSocket or from
+  a service worker; a custom ARIA widget cannot be put back (named in the note); a partial value
+  shorter than 12 characters sent while it is still being typed is not recognisable. Evidence so
+  far: unit checks and the app-browser self-test on local pages; not yet seen on a real page.
+
 ## 2026-12-12 — First runs on a real Canvas through the app's own browser: what held, what did not (plan E2)
 
 A second copy of the app on its own data folder (`scripts/testbeds/canvas/app.sh`), the app's own
@@ -49,6 +90,7 @@ Expected results were written before each run.
   `GET /browser/tab-actions` (the controls of the inspected tab with the click gate's verdict on
   each; nothing clicked). `seed.py --add-student <label> --locale en` makes a fresh student so a
   run that may start something begins clean.
+
 
 ## 2026-12-12 — Canvas test bed: the open-source Canvas on this machine; first signed-in read (plan E1, E2 start)
 
