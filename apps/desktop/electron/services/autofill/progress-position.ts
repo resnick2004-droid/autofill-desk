@@ -121,7 +121,6 @@ export function stepOfCourseRead(p: CourseReadProgress): { step: AutoFillProgres
   }
 }
 
-/** The one-line summary of a course-first read, in the student's words (title and detail). */
 /** Why a document saved earlier is being read again, in the student's words (empty when it is not). */
 function againWords(again: 'stopped-early' | 'older-reader' | undefined): string {
   if (again === 'stopped-early') return ' · reading it again: last time it stopped before the end'
@@ -129,6 +128,7 @@ function againWords(again: 'stopped-early' | 'older-reader' | undefined): string
   return ''
 }
 
+/** The one-line summary of a course-first read, in the student's words (title and detail). */
 export function courseReadSummary(p: CourseReadProgress, course: string, taskLabel: string): { title: string; detail: string } {
   const where = course ? `Reading ${course}` : 'Reading the course'
   const title = taskLabel ? `${taskLabel} · ${where}` : where
