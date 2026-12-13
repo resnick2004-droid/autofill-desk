@@ -56,6 +56,7 @@ import { suite as reviewRunSuite } from './review-run.test'
 import { suite as genericReaderSuite } from './generic-reader.test'
 import { suite as statedFormatSuite } from './stated-format.test'
 import { suite as savingPageTypingSuite } from './saving-page-typing.test'
+import { suite as changeRequestSuite } from './change-request.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -120,5 +121,6 @@ export const SUITES: TestSuite[] = [
   reviewRunSuite,
   genericReaderSuite,
   statedFormatSuite,
-  savingPageTypingSuite
+  savingPageTypingSuite,
+  changeRequestSuite
 ]

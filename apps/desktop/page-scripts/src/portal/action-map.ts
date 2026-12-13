@@ -4,13 +4,15 @@
  * with `data-af-nav="E1".."E180"` (buttons and submit controls first, so action buttons are never
  * crowded out by help links), plus visible external frames. Each entry carries what structure says
  * about it: a form that takes payment details (`paymentForm`), the submit control of a POST form
- * holding answer fields (`postsAnswers`), the question-block scope the field extractor found
+ * holding answer fields (`postsAnswers`), a control whose only job is to send a changing request
+ * (POST / PUT / PATCH / DELETE) to the page's own site (`sendsChange`), the question-block scope the field extractor found
  * (`scope`), and what its ARIA state says it is (`evidence`: a toggle that keeps a state, or a
  * disclosure that only shows or hides part of the page). Returns the UniversalActionMap JSON (electron/.../portal/types.ts).
  */
 import { showsPasswordField } from '../shared/shown'
 import { AF_NAV_ATTR, AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { afPostSendsAnswers } from '../shared/answer-post'
+import { afSendsChange } from '../shared/change-request'
 import { afPayInForm } from '../shared/payment'
 import { clean } from '../shared/text'
 import { collectOpenRoots } from './roots'
@@ -39,6 +41,7 @@ interface NavElement {
   context: string
   paymentForm?: boolean
   postsAnswers?: boolean
+  sendsChange?: boolean
   scope?: string
   evidence?: 'toggle' | 'disclosure'
 }
@@ -114,6 +117,10 @@ export function actionMap(): string {
         // Structure: the submit control of a POST form that holds answer fields sends those answers
         // whatever it is called (persist-gate postsAnswers)
         if (afPostSendsAnswers(el)) navEl.postsAnswers = true
+        // Structure: a link or button that declares a non-GET request, or the button of a POST form
+        // holding no field, aimed at the page's own site — it changes something there whatever it
+        // is called, in any language (persist-gate sendsChange)
+        if (afSendsChange(el)) navEl.sendsChange = true
         // Structure: the scope the field extractor found for a question block's submit control
         // (data-af-qscope; persist-gate ControlScope). Absent: unknown.
         const qScope = el.getAttribute(AF_QSUBMIT_ATTR) ? el.getAttribute(AF_QSCOPE_ATTR) : null

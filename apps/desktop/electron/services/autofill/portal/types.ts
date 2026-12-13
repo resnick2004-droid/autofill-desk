@@ -37,6 +37,15 @@ export interface UniversalNavElement {
    */
   postsAnswers?: boolean
   /**
+   * The control's only job is to send a changing request (POST / PUT / PATCH / DELETE) to the page's
+   * own registrable site: a link or button that declares a non-GET method on itself (`data-method`,
+   * `formmethod`), or the submit control of a POST form holding no field the student fills (only
+   * hidden inputs and buttons). Clicking it changes something on the site whatever its label says
+   * (page-scripts/src/shared/change-request.ts `afSendsChange`). A target on another site is a
+   * hand-off to an outside tool and is not marked.
+   */
+  sendsChange?: boolean
+  /**
    * The control is a question block's submit control and the extractor found its scope from the
    * page's structure (portal/safety/persist-gate.ts `ControlScope`). Absent: unknown.
    */

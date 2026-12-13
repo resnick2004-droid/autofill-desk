@@ -60,6 +60,13 @@ export interface ControlDescription {
    */
   postsAnswers?: boolean
   /**
+   * Structure, not label: the control's only job is to send a changing request (POST / PUT / PATCH /
+   * DELETE) to the page's own site — a link or button that declares a non-GET method, or the button
+   * of a POST form holding no field (the action map's `sendsChange`). HTTP itself says such a
+   * request is not a read, so it persists whatever it is called, in any language.
+   */
+  sendsChange?: boolean
+  /**
    * Structure, not label: the control's own ARIA state (the action map's `evidence`). A `toggle`
    * (`aria-pressed` / `aria-checked`) switches a state the page keeps, so it persists whatever it
    * is called; a `disclosure` (`aria-expanded`) shows or hides part of the page, so a control whose
@@ -73,7 +80,7 @@ export interface ControlDescription {
  * structure and the question scope the page script found travel with the label (controller.ts).
  */
 export function navControlDescription(el: UniversalNavElement | null | undefined): ControlDescription {
-  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope, ...(el?.postsAnswers ? { postsAnswers: true } : {}), ...(el?.evidence ? { evidence: el.evidence } : {}) }
+  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope, ...(el?.postsAnswers ? { postsAnswers: true } : {}), ...(el?.sendsChange ? { sendsChange: true } : {}), ...(el?.evidence ? { evidence: el.evidence } : {}) }
 }
 
 /**
@@ -222,6 +229,19 @@ const PERSIST_HREF_RE = new RegExp(
   'i'
 )
 
+/**
+ * Order (each structural rule below only ever turns a control INTO persist, so the label rules can
+ * never take a structural fact back):
+ *  1. payment structure (`paymentForm`) — persist and never clicked, whatever else is true;
+ *  2. the label and link-target rules (`classifyByLabel`) — when they already say persist (a pay
+ *     label, "starts a graded attempt", "saves or changes something") their more specific reason
+ *     and payment mark stand;
+ *  3. `postsAnswers` — the form sends answer fields;
+ *  4. `sendsChange` — the control sends a changing request to this site: an English "Show more",
+ *     "View" or "Open" label (reveal / navigate) does not override it;
+ *  5. `evidence: 'toggle'` — persist; 6. `evidence: 'disclosure'` — reveal, only when nothing else
+ *     spoke (it can never undo 3–5, which return first).
+ */
 export function classifyControl(c: ControlDescription): ControlClassification {
   const cls = classifyByLabel(c)
   // Structure first: a control in a form that takes payment details pays, whatever its label says.
@@ -237,6 +257,13 @@ export function classifyControl(c: ControlDescription): ControlClassification {
   // "Next" or "Continue" that saves the step is not navigation.
   if (c.postsAnswers && cls.effect !== 'persist') {
     return { effect: 'persist', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" sends the answers in its form` }
+  }
+  // Structure first: a control that declares a changing request (POST / PUT / PATCH / DELETE) to
+  // the page's own site — or the button of a POST form that holds no field — changes something on
+  // the site whatever its label says, in any language. Checked before the ARIA rules and returned
+  // here, so neither a reveal / navigate label nor a disclosure state can turn it back into reading.
+  if (c.sendsChange && cls.effect !== 'persist') {
+    return { effect: 'persist', opensEditor: false, reason: 'sends a request that changes something on this site' }
   }
   // Structure first: a toggle switches a state the page keeps (a pin, a subscription, "done") —
   // it changes something whatever its label says, in any language. Only ever a reason to block.
