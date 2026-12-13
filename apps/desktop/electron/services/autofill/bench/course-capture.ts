@@ -326,6 +326,18 @@ export function injectInlineFrames(
 }
 
 export const normalizeCaptureUrl = (u: string): string => (u || '').split('#')[0].replace(/\/+$/, '')
+
+/**
+ * A saved frame's own address, '' when it has none: a frame with no `src`, and a frame its page's
+ * script wrote (`document.open()` gives such a document its parent's address: a rich-text editor's
+ * frame is made this way, and a browser that reports frame addresses reports the page's own). A
+ * frame without an address is put back into the page by its place, never fetched.
+ */
+export function frameOwnAddress(frameUrl: string | null | undefined, pageUrl: string): string {
+  if (!/^https?:/i.test(frameUrl || '')) return ''
+  const n = normalizeCaptureUrl(frameUrl as string)
+  return n === normalizeCaptureUrl(pageUrl) ? '' : n
+}
 const hash = (s: string): string => createHash('sha1').update(s).digest('hex').slice(0, 16)
 
 /**
@@ -491,10 +503,10 @@ export class CourseCaptureStore {
     const finalUrl = normalizeCaptureUrl(page.url || requestedUrl)
     const key = stateKey ?? this.scoped(finalUrl)
     const frames = (page.frames || [])
-      .filter((f) => f.url && f.html && /^https?:/i.test(f.url))
-      .map((f) => ({ url: normalizeCaptureUrl(f.url as string), file: this.writeFile(f.html as string) }))
+      .filter((f) => f.html && frameOwnAddress(f.url, finalUrl))
+      .map((f) => ({ url: frameOwnAddress(f.url, finalUrl), file: this.writeFile(f.html as string) }))
     const inlineFrames = (page.frames || [])
-      .filter((f) => typeof f.i === 'number' && f.html && !/^https?:/i.test(f.url || ''))
+      .filter((f) => typeof f.i === 'number' && f.html && !frameOwnAddress(f.url, finalUrl))
       .map((f) => ({ i: f.i as number, file: this.writeFile(f.html as string) }))
     this.index.pages[key] = { file: this.writeFile(page.html), title: page.title || '', finalUrl, frames, ...(inlineFrames.length ? { inlineFrames } : {}) }
     if (!stateKey) this.index.aliases[this.scoped(normalizeCaptureUrl(requestedUrl))] = key
@@ -513,15 +525,16 @@ export class CourseCaptureStore {
       return null
     }
     if (!page.html || !normalizeItemActLabel(control.label)) return null
+    const stateUrl = normalizeCaptureUrl(page.url || pageUrl)
     const act: ItemAct = {
       control: { label: control.label.slice(0, 160), ...(control.role ? { role: control.role } : {}), ...(control.tag ? { tag: control.tag } : {}) },
       ...(from ? { from } : {}),
       after: this.writeFile(page.html),
-      url: normalizeCaptureUrl(page.url || pageUrl),
+      url: stateUrl,
       title: page.title || '',
       frames: (page.frames || [])
         .filter((f) => typeof f.i === 'number' && f.html)
-        .map((f) => ({ i: f.i as number, url: /^https?:/i.test(f.url || '') ? normalizeCaptureUrl(f.url as string) : '', file: this.writeFile(f.html as string) })),
+        .map((f) => ({ i: f.i as number, url: frameOwnAddress(f.url, stateUrl), file: this.writeFile(f.html as string) })),
       capturedAt: new Date().toISOString()
     }
     const key = this.scoped(normalizeCaptureUrl(pageUrl))

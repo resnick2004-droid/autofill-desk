@@ -415,6 +415,25 @@ export const suite: TestSuite = {
       assert.ok((item.resolve('https://lms.x.test/frame', 'iframe') ?? '').includes('framed'), 'http frame of the state by address')
       assert.ok((item.resolve(PAGE, 'document') ?? '').includes('opened'), 'a reload gets the page as opened')
       assert.ok(readFileSync(join(capDir, 'files', (a4 as NonNullable<typeof a4>).after), 'utf8').includes('Subject'))
+      // A frame the page's script wrote is saved under the page's own address by a browser that
+      // reports frame addresses: it has no address of its own and goes back by its place
+      const P3 = 'https://lms.x.test/topic/3'
+      const written = JSON.stringify({
+        url: P3,
+        title: 'Topic 3',
+        html: '<html><body><iframe title="Error" src="about:blank"></iframe><iframe title="Rich Text Area"></iframe></body></html>',
+        frames: [
+          { i: 0, url: '', html: '<html><body></body></html>' },
+          { i: 1, url: `${P3}#`, html: '<html><body contenteditable="true">WRITTEN</body></html>' }
+        ]
+      })
+      const a5 = s4.putItemAct(P3, { label: 'Reply' }, written)
+      assert.deepEqual((a5 as NonNullable<typeof a5>).frames.map((f) => f.url), ['', ''], 'a script-written frame is saved without an address')
+      const s5 = actServing(s4, { ...(a5 as NonNullable<typeof a5>), frames: (a5 as NonNullable<typeof a5>).frames.map((f) => (f.i === 1 ? { ...f, url: P3 } : f)) })
+      assert.ok(/<iframe title="Rich Text Area" srcdoc="[^"]*WRITTEN/.test(s5.html), 'a state saved under the old rule still gets its editor frame back')
+      assert.deepEqual(s5.inline, { saved: 2, injected: 2, framesInPage: 2 })
+      s4.putPage(P3, written)
+      assert.ok(/<iframe title="Rich Text Area" srcdoc="[^"]*WRITTEN/.test(item.resolve(P3, 'document') ?? ''), 'the same frame of a page as opened')
       // Corpus / capture pages as opened: frames with no address come back as srcdoc too
       const P2 = 'https://lms.x.test/quiz/2'
       s4.putPage(P2, JSON.stringify({ url: P2, title: 'Q', html: '<html><body><iframe title="Answer"></iframe></body></html>', frames: [{ i: 0, url: 'about:blank', html: '<html><body contenteditable="true">ANS</body></html>' }] }))

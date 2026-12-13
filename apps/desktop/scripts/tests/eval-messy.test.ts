@@ -161,6 +161,22 @@ export const suite: TestSuite = {
     assert.equal(fingerprint('plain'), DEFAULT_STAND_IN_SHA256, "style 'plain' is the default")
     for (const o of outputs()) for (const p of o.parts) assert.equal(p.messy, undefined, 'no messy detail in the default mode')
 
+    // ── Citations: only listed titles the reference check traces in the stand-in's own line ────
+    ctx.step?.('stand-in citations are traceable')
+    const shortTitleFirst = buildStandInResponse(
+      {
+        systemInstruction: `${BUILDER} (one shot).`,
+        promptText:
+          'Deliverable Kind: paper\nIndexed Course Sources: Final Paper (instructions); Final Paper Handout (instructions); Syllabus (reading); Hulls and Hands - Lindqvist (5 pp) (reading); The Harbor Ledger - Okafor (6 pp) (reading)'
+      },
+      'answer',
+      8
+    )
+    const cited = (JSON.parse(shortTitleFirst.text) as { citations: string[] }).citations
+    assert.equal(cited.length, 2, 'two citations')
+    assert.ok(cited[0].startsWith('Hulls and Hands - Lindqvist (5 pp). '), 'a title of two own words ("Final Paper Handout") is passed over')
+    assert.ok(cited[1].startsWith('The Harbor Ledger - Okafor (6 pp). '), 'the next traceable title is cited')
+
     // ── Messy stand-in: same markers, free text formatted, typed units plain ────────────────
     ctx.step?.('messy stand-in')
     const plain = outputs('plain')

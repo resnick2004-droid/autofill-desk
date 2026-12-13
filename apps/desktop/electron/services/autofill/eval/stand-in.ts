@@ -15,11 +15,13 @@
  * choices, checkboxes, single-line inputs, titles, headings, subjects, citations) stay plain. The
  * default style `plain` produces exactly the text it always did.
  *
- * Pure: no electron, no file system, no network.
+ * No electron, no file system, no network of its own (the reference check it asks is a pure
+ * function of the deliverable engine).
  */
 import { DOM_SYSTEM_INSTRUCTION } from '../dom-solver'
 import type { LlmJsonRequest } from '../llm-router'
 import { messyUnit } from './messy-format'
+import { checkReferences } from '../portal/deliver/deliverable-engine'
 import type { LlmCallPurpose, MessyShape, StandInPart, StandInStyle } from './types'
 
 /** A stand-in part plus what the runner needs to find it again (kept out of delivery.json). */
@@ -243,13 +245,27 @@ export function solverStandIn(req: Pick<LlmJsonRequest, 'promptText'>, seq: numb
   return { text: JSON.stringify({ answers }), parts, ...(notes.length ? { notes } : {}) }
 }
 
-/** Course sources the deliverable prompt lists, usable as stand-in citations the reference check can trace. */
+/** The stand-in's reference line for one listed course source. */
+const standInCitation = (title: string, marker: string): string => `${title}. Stand in reference ${marker}.`
+
+/**
+ * Course sources the deliverable prompt lists, usable as stand-in citations the reference check
+ * can trace. "Can trace" is asked of the product's own check, on the stand-in's own reference
+ * line: a listed title with fewer than three words of its own ("Final Paper Handout": "final" is
+ * a version word) is traced only in the shapes a real reference takes, not in this one, and a
+ * citation the check drops for its shape would be scored as a part the harness lost.
+ */
 function citableSources(promptText: string): string[] {
   const line = /Indexed Course Sources: ([^\n]*)/.exec(promptText)?.[1] || ''
   return line
     .split('; ')
-    .map((s) => s.replace(/\s*\([a-z-]+\)\s*$/i, '').trim())
-    .filter((t) => (t.match(/[A-Za-z0-9]{3,}/g) || []).length >= 3 && !/["<>&]/.test(t))
+    .map((s) => {
+      const kind = /\s*\(([a-z-]+)\)\s*$/i.exec(s)
+      return { title: (kind ? s.slice(0, kind.index) : s).trim(), kind: (kind?.[1] || '').toLowerCase() }
+    })
+    .filter(({ title }) => (title.match(/[A-Za-z0-9]{3,}/g) || []).length >= 3 && !/["<>&]/.test(title))
+    .filter(({ title, kind }) => checkReferences([standInCitation(title, standInMarker(0, 0))], [{ title, kind, origin: 'course' }])[0]?.outcome === 'verified')
+    .map(({ title }) => title)
     .slice(0, 2)
 }
 
@@ -297,7 +313,7 @@ export function deliverableStandIn(
       paragraphs: [1, 2].map((j) => unit(`section${i}:p${j}`, 'section-paragraph', (m) => paragraph(m, j), 'block'))
     }))
   const citations = (): string[] =>
-    citableSources(prompt).map((t, i) => unit(`citation${i + 1}`, 'citation', (m) => `${t}. Stand in reference ${m}.`))
+    citableSources(prompt).map((t, i) => unit(`citation${i + 1}`, 'citation', (m) => standInCitation(t, m)))
   const humanStepsRemaining = ['Review the prepared files and upload them yourself.']
 
   if (/Stage 1 of 2/.test(sys)) {

@@ -20,6 +20,7 @@ import { session } from 'electron'
 import {
   CourseCaptureStore,
   inertCapturedHtml,
+  frameOwnAddress,
   injectInlineFrames,
   normalizeCaptureUrl,
   type ItemAct
@@ -222,8 +223,11 @@ export interface ActServing {
 
 /** Builds the item-tab serving of an item act: inert HTML, frames with no address put back as srcdoc. */
 export function actServing(store: CourseCaptureStore, act: ItemAct): ActServing {
+  // Read through `frameOwnAddress` again: a state saved before that rule kept a script-written
+  // frame under its page's address
+  const own = (f: { url: string }): string => frameOwnAddress(f.url, act.url)
   const inline = act.frames
-    .filter((f) => !f.url)
+    .filter((f) => !own(f))
     .map((f) => {
       try {
         return { i: f.i, html: itemPageHtml(store.readFile(f.file)) }
@@ -234,14 +238,14 @@ export function actServing(store: CourseCaptureStore, act: ItemAct): ActServing 
     .filter((f): f is { i: number; html: string } => f !== null)
   const frames = new Map<string, string>()
   for (const f of act.frames) {
-    if (!f.url) continue
+    if (!own(f)) continue
     try {
       frames.set(f.url, itemPageHtml(store.readFile(f.file)))
     } catch {
       // a frame file that can't be read is a 404 like any page not saved
     }
   }
-  const counts = { saved: act.frames.filter((f) => !f.url).length, injected: 0, framesInPage: -1 }
+  const counts = { saved: act.frames.filter((f) => !own(f)).length, injected: 0, framesInPage: -1 }
   const html = injectInlineFrames(itemPageHtml(store.readFile(act.after)), inline, (r) => {
     counts.injected = r.injected
     counts.framesInPage = r.framesInPage
