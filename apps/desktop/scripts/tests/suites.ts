@@ -55,6 +55,7 @@ import { suite as taskModesSuite } from './task-modes.test'
 import { suite as reviewRunSuite } from './review-run.test'
 import { suite as genericReaderSuite } from './generic-reader.test'
 import { suite as statedFormatSuite } from './stated-format.test'
+import { suite as savingPageTypingSuite } from './saving-page-typing.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -118,5 +119,6 @@ export const SUITES: TestSuite[] = [
   taskModesSuite,
   reviewRunSuite,
   genericReaderSuite,
-  statedFormatSuite
+  statedFormatSuite,
+  savingPageTypingSuite
 ]

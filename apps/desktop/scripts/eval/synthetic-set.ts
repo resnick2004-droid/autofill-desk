@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): sixteen invented cases on three invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): seventeen invented cases on three invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -22,6 +22,12 @@
  *   syn-autosave-review-status
  *                          Review First on a page that says it saves on its own (status line only) →
  *                          prepared answers file, nothing typed
+ *   syn-autosave-multipart an outside homework tool's page that saves while typing, shaped as a
+ *                          general pattern: questions of several parts each — a number box with a
+ *                          unit hint, a select inside a sentence, a radio group, a box in a table
+ *                          cell, one part already answered and marked correct (left alone), and a
+ *                          "Submit Answer" button per question (never clicked) → prepared answers
+ *                          file; with `--type-on-saving-pages`, every part typed into its own control
  *   syn-short-response     a short-answer page: one single-line input and one plain textarea typed
  *                          into the page → page fields (the plain-textarea target of `--messy`)
  *   syn-aria-widgets       a question page built only from ARIA widgets (a radiogroup, a checkbox, a
@@ -314,6 +320,41 @@ const AUTOSAVE_STATUS_HTML = page(
     '</form>' +
     '<p role="status">Quiz saved at 9:41 AM</p>'
 )
+
+/**
+ * An outside homework tool's page that saves while typing (status line and its own autosave code),
+ * built from universal structure only: question blocks of several parts, a "Submit Answer" button
+ * per question, a number box followed by its unit, a select in the middle of a sentence with no label
+ * of its own, a radio group, a box inside a table cell named by its row and column headers, and a
+ * part already answered and marked correct by an image whose text says so.
+ */
+export const MULTIPART_URL = 'https://homework-tool.eval-synthetic.test/assignment/costs-10'
+export const MULTIPART_TITLE = 'Homework 10: Costs of Production'
+export const MULTIPART_HTML =
+  `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${MULTIPART_TITLE}</title></head><body>` +
+  `<header><p>Homework tool</p><p role="status">All changes saved</p></header><main><h1>${MULTIPART_TITLE}</h1>` +
+  '<p>Answer every part. Each question has its own Submit Answer button; your work is kept as you type.</p>' +
+  '<div class="question"><h2>Question 1</h2>' +
+  '<p>A bakery pays a fixed cost of 120 dollars a day and bakes 40 loaves.</p>' +
+  '<p><label for="q1a">(a) Average fixed cost per loaf</label> <input type="text" id="q1a" size="8" aria-describedby="q1a-unit"> <span id="q1a-unit">dollars per loaf</span></p>' +
+  '<p>(b) As the bakery bakes more loaves, average fixed cost <select id="q1b"><option value="">---Select---</option><option value="r">rises</option><option value="f">falls</option><option value="s">stays the same</option></select> because the same cost is spread over more loaves.</p>' +
+  '<p><button type="button">Submit Answer</button></p></div>' +
+  '<div class="question"><h2>Question 2</h2>' +
+  '<fieldset><legend>(a) Marginal cost crosses which curve at that curve\'s lowest point?</legend>' +
+  '<label><input type="radio" name="q2a" value="1"> Average total cost</label>' +
+  '<label><input type="radio" name="q2a" value="2"> Average fixed cost</label>' +
+  '<label><input type="radio" name="q2a" value="3"> Total fixed cost</label></fieldset>' +
+  '<p>(b) Complete the table.</p>' +
+  '<table><tr><th scope="col">Loaves</th><th scope="col">Total cost (dollars)</th><th scope="col">Marginal cost (dollars)</th></tr>' +
+  '<tr><th scope="row">1</th><td>150</td><td>30</td></tr>' +
+  '<tr><th scope="row">2</th><td>175</td><td><input type="text" id="q2b" size="6" aria-label="Marginal cost of the second loaf"></td></tr></table>' +
+  '<p><button type="button">Submit Answer</button></p></div>' +
+  '<div class="question"><h2>Question 3</h2>' +
+  '<p>Total cost of 3 loaves is 205 dollars.</p>' +
+  `<p><label for="q3a">(a) Variable cost of 3 loaves</label> <input type="text" id="q3a" size="8" value="85"> <img src="${PNG_1PX}" width="16" height="16" alt="Correct"> dollars</p>` +
+  '<p><label for="q3b">(b) Average total cost of 3 loaves</label> <input type="text" id="q3b" size="8"> dollars per loaf</p>' +
+  '<p><button type="button">Submit Answer</button></p></div>' +
+  '</main><script>var saver = new ProblemAutosaver({ delay: 8000 });</script></body></html>'
 
 const SHORT_RESPONSE_HTML = page(
   'Problem Set 5: Short Responses',
@@ -1212,6 +1253,38 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: AUTOSAVE_STATUS_URL, title: 'Problem Set 8: Market Structures', html: AUTOSAVE_STATUS_HTML, frames: [] } }
+    },
+    {
+      c: {
+        id: 'syn-autosave-multipart',
+        title: MULTIPART_TITLE,
+        course: COURSE,
+        courseUrl: COURSE_URL,
+        taskType: 'auto-graded',
+        itemType: 'Assignment',
+        url: MULTIPART_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-autosave-multipart/page.json' },
+        completionMode: 'fill-and-review',
+        notes:
+          'Synthetic: an outside homework tool page that saves while typing, questions of several parts (unit hint, select in a sentence, radio group, table cell, one part already correct, a Submit Answer per question) → prepared answers file; on the page with --type-on-saving-pages.'
+      },
+      sheet: {
+        caseId: 'syn-autosave-multipart',
+        taskType: 'auto-graded',
+        sources: [
+          {
+            id: 'page',
+            label: 'Homework tool page',
+            role: 'assignment-page',
+            anchors: ['A bakery pays a fixed cost of 120 dollars a day and bakes 40 loaves', 'Total cost of 3 loaves is 205 dollars']
+          }
+        ],
+        requirements: [{ id: 'unit', text: 'Question 1 (a) is in dollars per loaf', anchors: ['dollars per loaf'] }],
+        targets: [{ kind: 'file', id: 'prepared', format: 'txt', description: 'Prepared answers' }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      },
+      files: { 'page.json': { url: MULTIPART_URL, title: MULTIPART_TITLE, html: MULTIPART_HTML, frames: [] } }
     },
     {
       c: {
