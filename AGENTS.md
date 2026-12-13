@@ -338,7 +338,9 @@ npm run eval                 # THE MEASURE: context + delivery scores on the who
                              # offline (saved pages, stand-in answers, 0 network). Options after `--`:
                              # --synthetic (built-in set, ~10 s, part of the gate) · --case <id> ·
                              # --record (one-time: save helper-call replies with the app's free key) ·
-                             # --messy (formatted stand-in answers + formatting checks on delivery)
+                             # --messy (formatted stand-in answers + formatting checks on delivery) ·
+                             # --type-on-saving-pages (types into SAVED pages that save while typing and
+                             # scores delivery there; report says so at the top; not the standing measure)
 ```
 
 Verification gate before calling a change done: `npm run test:autofill && npm run typecheck`

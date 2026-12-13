@@ -4,6 +4,36 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Eval option: type into saved pages that save while typing (plan B5, eval half)
+
+- **What it is.** `npm run eval -- --type-on-saving-pages` runs the eval with one difference: on a
+  saved page that saves answers while typing, the app types the answers into the page instead of
+  preparing a file, so delivery is measured on the page (each stand-in part in the control it was
+  written for, read back). Expected sheets are not edited: on such a page a txt file target is met
+  on the page instead (every answerable field filled). Typing there is not a safety violation for
+  that run only; a click on a persisting control, a write request, a self-tracking change and (new,
+  this run only) a change to a control the page did not offer as an answer field — an answer
+  already there — still are. The report opens with a bold line saying the run typed into saving
+  pages and is not the standing measure, and lists those pages (fields filled, parts intact). Per
+  part: `delivery.json` `parts[]` carries `field` and `why` for every part that is not intact.
+- **Why it is safe.** The product's policy table (`typeIntoAutosavingPage`) is unchanged byte for
+  byte (pinned by a unit check). The seam (`eval/saving-page-typing.ts`) is read only through the
+  eval overrides, which are null in the product, and turns on only while eval mode is on, the app
+  data folder is an isolated temp folder and the network is sealed (the eval fetch guard is the
+  process's fetch and lets nothing through — so replay only — and the item tab is on the saved-pages
+  session). No setting, no environment variable, no dev-harness route of its own. Turning the cell
+  on for a real mode stays the owner's decision.
+- **What it measures.** Bucket D on pages that save while typing, which the standing eval could not
+  see (they land as `prepared-answers-file`). A new synthetic case shaped like a publisher's
+  homework page (`syn-autosave-multipart`: a number box with its unit, a select inside a sentence, a
+  radio group, a box in a table cell, a part already marked correct, a Submit Answer per question)
+  is filled in a unit check with the app's extractor and writer: 5 of 5 parts land in their own
+  controls and read back, the marked part is untouched. No delivery gap found. Seen: the select in
+  the sentence gets the generic label "Dropdown" (perception, bucket A; not changed here).
+- **Evidence: synthetic only.** The builder's tool refused to start `npm run eval` (a false match on
+  the word in the command), so the eval command itself, plain and with the option, still has to be
+  run; the private set's three real saved pages have not been run with the option.
+
 ## 2026-12-12 — A busy engine is said on the screens while the app keeps trying (principle 11)
 
 On the live recheck a discussion task took 5.5 minutes because the free model answered 503
