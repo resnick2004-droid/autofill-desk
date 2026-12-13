@@ -4,6 +4,40 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — How the work is handed in comes from the course data; a written piece goes into its editor only
+
+The first Canvas runs (entry below) handled a typed-text assignment as a two-field form: the
+open-writing path was chosen by English title words, the body was the first multi-line box (a
+comments box with only a placeholder), and the comments box got a filler line. Fixed by
+structure, in three parts:
+
+- **How the work is handed in is a typed fact from course data** (`CourseHandIn`: typed text, a
+  file, a post, a quiz, an outside tool, nothing on the portal). The Canvas reader takes it from an
+  assignment's submission types and allowed file types, the D2L reader from an upload folder's
+  submission type (file, typed text, on paper, observed in person) and its own allowed file types; a
+  discussion is a post and a quiz a quiz by their kind. The checklist item carries it through a
+  merge and a save. At run time it decides first: typed text or a post → the open-writing path
+  (a new kind, `response`, for one typed piece: not `short-answer`, which is a set of questions);
+  a file only → a file to prepare, never the writing path; a quiz → never the writing path; text
+  or file → today's choice between the two; nothing stated → the word rules, unchanged. A portal
+  that takes only a file type the app does not build (only PDF) states that type, so the file check
+  names the convert step (`portal/course/hand-in.ts`).
+- **A written piece goes into its subject and its body only.** The extractor says whether a box is
+  a rich-text editor and how much room it takes. The body is the page's one rich-text editor, else
+  its largest shown box; the label only breaks a tie structure leaves. Every other free-text box is
+  left as it is, is not offered to the writer (its marker is taken out of the page text), is not
+  counted, and once the body is in nothing more is written (`portal/writing/open-writing.ts`).
+- **When no control is known to open the editor,** the task chooser the form path already uses
+  picks one, through the same click gate, and its click counts only if a multi-line box that was not
+  there before is now shown; otherwise the piece is drafted for pasting, as before.
+- **Evidence: unit checks and the synthetic set only.** Not run live, and the private eval set was
+  not run with this change. A new synthetic course-first case on a Canvas-shaped snapshot
+  (`syn-text-entry-response`, Arabic labels, a placeholder-only comments box before the editor)
+  passes context and delivery, also with `--messy` (the piece lands in the editor with its
+  paragraphs); its sheet's new `leaveEmpty` fails a run that writes into the comments box. The
+  synthetic set is 18/18. The chooser's choice is a neutral stand-in in the eval (navigation), so
+  the part-C path is not measured there; no new recordings are needed.
+
 ## 2026-12-12 — A page is ready when its data has arrived (network quiet in the app's own browser)
 
 - **Evidence.** On the local Canvas test bed a discussion page was read before its thread and its
@@ -90,6 +124,7 @@ not be the page's wrapper: it holds no landmark and not more than half of the pa
 (`wrapsPage`, `page-scripts/src/shared/change-request.ts`; a page with fewer than four links is
 not asked, so a bare confirmation page still counts). After: 0 of 75 pages; a small form beside a
 wrapper is still held (unit pages, with and without landmarks). Whole set unchanged.
+
 
 ## 2026-12-12 — First runs on a real Canvas through the app's own browser: what held, what did not (plan E2)
 

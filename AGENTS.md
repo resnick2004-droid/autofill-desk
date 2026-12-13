@@ -178,7 +178,16 @@ synthetic regression case so no other platform with that pattern can hit it agai
   (`portal/course/course-select.ts` `courseSoFarFor`)
 - Package room (rules documents are bounded, readings are not: instructions, rubric, boards and the
   syllabus go in before readings, and readings of one rank share what is left)
-- Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only)
+- Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only):
+  how the work is handed in is read from the course data first (typed text, a file, a post, a
+  quiz: an assignment's submission types, an upload folder's submission type, a discussion or a
+  quiz by its kind) and carried on the checklist item; typed text or a post is written on the
+  page, a file only is a file to prepare, a quiz is answered, text-or-file keeps the page's own
+  signs; only when the data says nothing do the item's words decide. A written piece goes into
+  its subject and its body only: the body is the page's one rich-text editor, else its largest
+  shown box, never a comments box beside it; when no control is known to open the editor, the
+  task chooser picks one and its click counts only if a place to write appears
+  (`portal/course/hand-in.ts`, `portal/writing/open-writing.ts`)
 - Page pop-ups that freeze a tab ("Leave site?", alert/confirm such as "Start the quiz?"): while one
   is open no script runs in that tab. Never navigate away from text the app filled and the student
   hasn't sent (use a new tab); detect a frozen tab and tell the student what to click; never answer
