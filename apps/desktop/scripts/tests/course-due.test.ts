@@ -441,6 +441,83 @@ function mergeCases(): void {
   assert.equal(deduplicatePortalItems([alert, { ...alert, id: 'uc_9_1' }]).length, 1)
 }
 
+/** How the work is handed in rides from the course data onto the checklist item and survives a merge and a save. */
+function handInCases(): void {
+  const now = Date.now()
+  const text: CourseDueItem = {
+    id: 'assignment:601',
+    kind: 'assignment',
+    title: 'Week 3 response',
+    url: folderUrl(601),
+    dueAt: new Date(now + 3 * DAY).toISOString(),
+    handIn: ['text']
+  }
+  const cdText = courseDueToMissionItem(text, { courseName: COURSE.name, missionId: 7, index: 0, nowMs: now })
+  assert.deepEqual(cdText.handIn, ['text'])
+  assert.equal(cdText.handInFileTypes, undefined)
+  assert.equal(cdText.workLane, 'fillable', 'a text hand-in is written in the page')
+
+  const file: CourseDueItem = { ...text, id: 'assignment:602', title: 'Week 3 response', url: folderUrl(602), handIn: ['file'], handInFileTypes: ['pptx'] }
+  const cdFile = courseDueToMissionItem(file, { courseName: COURSE.name, missionId: 7, index: 1, nowMs: now })
+  assert.deepEqual(cdFile.handIn, ['file'])
+  assert.deepEqual(cdFile.handInFileTypes, ['pptx'])
+  assert.equal(cdFile.workLane, 'copilot-prep', 'a file hand-in is a file the app prepares, whatever the title says')
+
+  const quiz: CourseDueItem = { id: 'quiz:801', kind: 'quiz', title: 'Unit 2 check', url: `${ORIGIN}/d2l/lms/quizzing/user/quiz_summary.d2l?qi=801&ou=${OU}`, dueAt: new Date(now + 2 * DAY).toISOString(), handIn: ['quiz'] }
+  const cdQuiz = courseDueToMissionItem(quiz, { courseName: COURSE.name, missionId: 7, index: 2, nowMs: now })
+  assert.equal(cdQuiz.itemType, 'Quiz')
+
+  // The scout saw the same activity, called it something else and read a lane from its words
+  const scout: PortalMissionItem = {
+    id: 'pm_1_2',
+    title: 'Unit 2 check',
+    course: COURSE.name,
+    importance: 'medium',
+    importanceReason: 'Counts toward the quiz grade',
+    bucket: 'task',
+    itemType: 'Homework',
+    dueLabel: 'Soon',
+    summary: 'Short check on unit 2.',
+    url: quiz.url,
+    selected: true,
+    completionMode: 'fill-and-review',
+    status: 'pending',
+    filledCount: 0,
+    totalFields: 0,
+    workLane: 'copilot-prep',
+    appPartHint: 'Builds slides'
+  }
+  for (const order of [[scout, cdQuiz], [cdQuiz, scout]]) {
+    const merged = deduplicatePortalItems(order)
+    assert.equal(merged.length, 1)
+    assert.equal(merged[0].itemType, 'Quiz', 'the course data kind survives the merge')
+    assert.deepEqual(merged[0].handIn, ['quiz'], 'the hand-in survives the merge')
+    assert.equal(merged[0].workLane, cdQuiz.workLane, 'the lane the hand-in decided is not replaced by the scout')
+    assert.equal(merged[0].importanceReason, 'Counts toward the quiz grade')
+  }
+  // A scouted item with no course data keeps today's lane from words, and no hand-in
+  const scoutOnly = deduplicatePortalItems([{ ...scout, id: 'pm_1_3', url: `${ORIGIN}/elsewhere/1` }])
+  assert.equal(scoutOnly[0].handIn, undefined)
+  assert.equal(scoutOnly[0].workLane, 'copilot-prep')
+
+  // Two course-data reads of one activity: the newer facts win, the hand-in included
+  const newer = { ...cdText, id: 'cd_9_1', handIn: ['text', 'file'] as PortalMissionItem['handIn'], handInFileTypes: ['pdf'] }
+  const twice = deduplicatePortalItems([cdText, newer])
+  assert.equal(twice.length, 1)
+  assert.deepEqual(twice[0].handIn, ['text', 'file'])
+  assert.deepEqual(twice[0].handInFileTypes, ['pdf'])
+  // A newer read with no hand-in drops the old one (facts are the facts' own, or none)
+  const bare = { ...cdText, id: 'cd_9_2' }
+  delete bare.handIn
+  assert.equal(deduplicatePortalItems([cdText, bare])[0].handIn, undefined)
+
+  // A save and a load (the mission store writes JSON) keep the fields
+  const plan = { items: [cdText, cdFile, cdQuiz] }
+  const loaded = JSON.parse(JSON.stringify(plan)) as { items: PortalMissionItem[] }
+  assert.deepEqual(loaded.items.map((i) => i.handIn), [['text'], ['file'], ['quiz']])
+  assert.deepEqual(loaded.items[1].handInFileTypes, ['pptx'])
+}
+
 async function annotationCases(): Promise<void> {
   const now = Date.now()
   const mk = (id: string, title: string, days: number, index: number): PortalMissionItem =>
@@ -569,8 +646,9 @@ export const suite: TestSuite = {
     windowCases()
     await selfTrackingCases(tree)
     mergeCases()
+    handInCases()
     await annotationCases()
     await failedLoadCases()
-    console.log('  ✓ course due list: generic list, D2L per-student state (done/exempt/closed/unknown, paging, topic join, 403/odd shapes), window, self-tracking lists, merge, annotation-only judgement, failed load → alert')
+    console.log('  ✓ course due list: generic list, D2L per-student state (done/exempt/closed/unknown, paging, topic join, 403/odd shapes), window, self-tracking lists, merge, hand-in through merge and save, annotation-only judgement, failed load → alert')
   }
 }

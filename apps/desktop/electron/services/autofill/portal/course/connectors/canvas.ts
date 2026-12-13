@@ -31,6 +31,7 @@
  */
 import type {
   CourseDueItem,
+  CourseHandIn,
   CourseItemContent,
   CourseLink,
   CourseNode,
@@ -42,6 +43,7 @@ import type {
 } from '../course-source'
 import { redactUrlForTrace } from '../../../flight-recorder'
 import { dueItemsFromTree } from '../course-due-list'
+import { handInList, normalizeFileTypes } from '../hand-in'
 import { extractHtmlLinks, htmlToPlainText, isMediaFileName, parsePortalJson } from './d2l'
 
 export const CANVAS_SOURCE_ID = 'canvas'
@@ -130,7 +132,13 @@ export interface CanvasAssignment {
   locked_for_user?: boolean
   /** Present only when asked for (`include[]=submission`): the signed-in student's own. */
   submission?: CanvasSubmission | null
+  /**
+   * How the student hands it in (Assignments API): online_text_entry, online_upload, online_url,
+   * media_recording, student_annotation, discussion_topic, online_quiz, external_tool, on_paper, none.
+   */
   submission_types?: string[] | null
+  /** For online_upload: the file extensions it takes, when the instructor limited them. */
+  allowed_extensions?: string[] | null
   quiz_id?: number | string | null
   is_quiz_lti_assignment?: boolean
   discussion_topic?: { id?: number | string } | null
@@ -325,6 +333,27 @@ function sortDrafts(list: Draft[]): void {
   list.sort((a, b) => a.sort - b.sort || a.seq - b.seq)
 }
 
+/**
+ * Canvas's submission types as the closed hand-in list (facts only). Types with no place in it
+ * (a web address, a media recording, an annotation) are left out; nothing known → undefined.
+ */
+const CANVAS_HAND_IN: Record<string, CourseHandIn> = {
+  online_text_entry: 'text',
+  online_upload: 'file',
+  discussion_topic: 'post',
+  online_quiz: 'quiz',
+  external_tool: 'tool',
+  on_paper: 'none',
+  none: 'none'
+}
+
+export function canvasHandIn(a: Pick<CanvasAssignment, 'submission_types' | 'allowed_extensions'> | null | undefined): { handIn?: CourseHandIn[]; handInFileTypes?: string[] } {
+  const types = Array.isArray(a?.submission_types) ? a!.submission_types! : []
+  const handIn = handInList(types.map((t) => (typeof t === 'string' ? CANVAS_HAND_IN[t.trim()] : undefined)))
+  const fileTypes = handIn?.includes('file') ? normalizeFileTypes(a?.allowed_extensions) : undefined
+  return { ...(handIn ? { handIn } : {}), ...(fileTypes ? { handInFileTypes: fileTypes } : {}) }
+}
+
 /** Kind and node id of an assignment record: a quiz or a graded discussion is that, not an assignment. */
 function assignmentIdentity(a: CanvasAssignment, topicOfAssignment: Map<string, string>): { kind: 'assignment' | 'discussion' | 'quiz'; id: string } | null {
   const aid = idOf(a?.id)
@@ -477,6 +506,10 @@ export function buildCanvasCourseTree(data: CanvasCourseData, course: { name: st
     withText(d, parts.filter(Boolean).join('\n\n'), extractHtmlLinks(bodyHtml, origin))
     const due = isoDate(rec?.due_at) || isoDate(quiz?.due_at) || isoDate(details?.due_at)
     if (due) d.dueAt = due
+    // How it is handed in, from the assignment record (a discussion or quiz without one: by its kind)
+    const how = canvasHandIn(rec)
+    if (how.handIn) d.handIn = how.handIn
+    if (how.handInFileTypes) d.handInFileTypes = how.handInFileTypes
     const record = [rec, topic, quiz].filter(Boolean) as Array<{ published?: boolean; locked_for_user?: boolean }>
     if (meta.hidden || details?.locked_for_user === true || record.some((r) => r.published === false || r.locked_for_user === true)) d.hidden = true
     if (topic) d.children.push(...attachmentDrafts(topic.attachments))
@@ -890,6 +923,10 @@ export function applyCanvasSubmissions(
       const due = timeOf(a.due_at)
       if (Number.isFinite(due)) out.dueAt = new Date(due).toISOString()
     }
+    // The same record says how it is handed in, when the tree's own read did not
+    const how = canvasHandIn(a)
+    if (how.handIn && !item.handIn) out.handIn = how.handIn
+    if (how.handInFileTypes && !out.handInFileTypes) out.handInFileTypes = how.handInFileTypes
     return out
   })
   return { items, joined }

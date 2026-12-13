@@ -7,7 +7,8 @@
  * (GET only, never an address that marks progress, posts or starts an attempt).
  */
 import assert from 'node:assert/strict'
-import { applyCanvasSubmissions, canvasCourseFromUrl, canvasCourseSource } from '../../electron/services/autofill/portal/course/connectors/canvas'
+import { applyCanvasSubmissions, canvasCourseFromUrl, canvasCourseSource, canvasHandIn } from '../../electron/services/autofill/portal/course/connectors/canvas'
+import { dueItemsFromTree } from '../../electron/services/autofill/portal/course/course-due-list'
 import { d2lCourseSource } from '../../electron/services/autofill/portal/course/connectors/d2l'
 import { courseSourceFor } from '../../electron/services/autofill/portal/course/course-context'
 import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
@@ -117,7 +118,7 @@ function assignmentsPage1(): unknown[] {
         }
       ]
     },
-    { id: 302, name: 'Final Paper', description: '<p>Submit the final paper as a PDF.</p>', due_at: '2027-05-10T23:59:00Z', html_url: `${ORIGIN}/courses/${CID}/assignments/302`, published: true, submission_types: ['online_upload'] },
+    { id: 302, name: 'Final Paper', description: '<p>Submit the final paper as a PDF.</p>', due_at: '2027-05-10T23:59:00Z', html_url: `${ORIGIN}/courses/${CID}/assignments/302`, published: true, submission_types: ['online_upload'], allowed_extensions: ['PDF', '.pdf', 'not a type!'] },
     { id: 303, name: 'Week 1 Discussion', description: '<p>Respond to two classmates.</p>', due_at: '2027-01-15T06:00:00Z', html_url: `${ORIGIN}/courses/${CID}/assignments/303`, published: true, submission_types: ['discussion_topic'], discussion_topic: { id: 401 } },
     { id: 304, name: 'Week 1 Quiz', description: '', due_at: '2027-01-20T12:00:00Z', html_url: `${ORIGIN}/courses/${CID}/assignments/304`, published: true, submission_types: ['online_quiz'], quiz_id: 601 },
     { id: 305, name: 'Checkpoint Quiz', description: '<p>Ten questions on chapter two.</p>', due_at: null, html_url: `${ORIGIN}/courses/${CID}/assignments/305`, published: true, submission_types: ['external_tool'], is_quiz_lti_assignment: true },
@@ -603,6 +604,34 @@ async function dueCases(tree: CourseTree): Promise<void> {
   assert.ok(bare && bare.length > 0 && bare.every((d) => d.done === undefined && d.stateFrom === undefined), 'dates only when the hand-ins cannot be read')
 }
 
+/**
+ * How each activity is handed in (`handIn`), from the assignment records' `submission_types` and
+ * `allowed_extensions`; a discussion or quiz with no record of its own by its kind. Facts only.
+ */
+function handInCases(tree: CourseTree): void {
+  assert.deepEqual(byId(tree, 'assignment:301').handIn, ['file'], 'online_upload → a file')
+  assert.equal(byId(tree, 'assignment:301').handInFileTypes, undefined, 'no limit on file types: none listed')
+  assert.deepEqual([byId(tree, 'assignment:302').handIn, byId(tree, 'assignment:302').handInFileTypes], [['file'], ['pdf']], 'allowed types, lower case, no dot, no repeats, nothing that is not a type')
+  assert.deepEqual(byId(tree, 'discussion:401').handIn, ['post'], 'a graded discussion: a post')
+  assert.deepEqual(byId(tree, 'quiz:601').handIn, ['quiz'], 'a quiz')
+  assert.deepEqual(byId(tree, 'quiz:assignment-305').handIn, ['tool'], 'its record says an outside tool: the record, not the kind')
+  assert.deepEqual(byId(tree, 'assignment:1000').handIn, ['text'], 'online_text_entry → typed text')
+  // The due list carries it; a discussion or quiz with no record states it by its kind
+  const due = dueItemsFromTree(tree, { includeUndated: true })
+  assert.deepEqual(due.find((d) => d.id === 'assignment:301')?.handIn, ['file'])
+  assert.deepEqual(due.find((d) => d.id === 'assignment:302')?.handInFileTypes, ['pdf'])
+  assert.deepEqual(due.find((d) => d.id === 'quiz:602')?.handIn, ['quiz'], 'a quiz with no assignment record: by its kind')
+  // Several ways allowed; kinds with no place in the closed list are left out; nothing known → nothing
+  assert.deepEqual(canvasHandIn({ submission_types: ['online_text_entry', 'online_upload', 'online_url'], allowed_extensions: ['docx'] }), { handIn: ['text', 'file'], handInFileTypes: ['docx'] })
+  assert.deepEqual(canvasHandIn({ submission_types: ['on_paper'] }), { handIn: ['none'] })
+  assert.deepEqual(canvasHandIn({ submission_types: ['media_recording'] }), {}, 'no place in the list: the data says nothing that decides')
+  assert.deepEqual(canvasHandIn({ submission_types: ['online_text_entry'], allowed_extensions: ['pdf'] }), { handIn: ['text'] }, 'file types only with a file hand-in')
+  assert.deepEqual(canvasHandIn(null), {})
+  // The due list's own read of the records fills a hand-in the tree lacked
+  const { items } = applyCanvasSubmissions([{ id: 'assignment:9', kind: 'assignment', title: 'x' }], [{ id: 9, submission_types: ['online_text_entry'] }])
+  assert.deepEqual(items[0].handIn, ['text'])
+}
+
 export const suite: TestSuite = {
   name: 'Canvas course connector (read-only tree + items)',
   run: async () => {
@@ -612,6 +641,7 @@ export const suite: TestSuite = {
     await notCanvasCases()
     await readItemCases(tree)
     await dueCases(tree)
-    console.log('  ✓ canvas connector: course probe (+ while(1); prefix), ordered modules, item kinds, list merges, groups outside modules, descriptions + rubric + links, due dates, hidden, paging + cap, not-Canvas → null, readItem file/page/syllabus, read-only request set')
+    handInCases(tree)
+    console.log('  ✓ canvas connector: course probe (+ while(1); prefix), ordered modules, item kinds, list merges, groups outside modules, descriptions + rubric + links, due dates, hidden, paging + cap, not-Canvas → null, readItem file/page/syllabus, read-only request set, hand-in from submission types')
   }
 }

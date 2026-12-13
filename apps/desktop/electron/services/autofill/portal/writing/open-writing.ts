@@ -20,12 +20,19 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { deliverablesRoot } from '../deliver/deliverables-root'
 import { join } from 'node:path'
-import type { PortalDeliverableSummary } from '@copilot/shared'
+import type { CourseHandIn, PortalDeliverableSummary } from '@copilot/shared'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../../browser/types'
+import { handInRoute } from '../course/hand-in'
 import { classifyControl } from '../safety/persist-gate'
 import type { UniversalActionMap, UniversalNavElement } from '../types'
 
-export type OpenWritingKind = 'discussion' | 'journal' | 'short-answer' | 'reflection' | 'reply'
+/**
+ * `response`: one written piece typed into the portal's own text box (an assignment handed in as
+ * typed text, as the course data states it). Not `short-answer`: that is a set of questions which may
+ * mix in choice questions, so its fields are not narrowed to one editor; a typed-text hand-in is one
+ * piece, of any length the instructions ask for.
+ */
+export type OpenWritingKind = 'discussion' | 'journal' | 'short-answer' | 'reflection' | 'reply' | 'response'
 
 export interface OpenWritingTask {
   isWriting: boolean
@@ -44,12 +51,41 @@ const META_RE: Array<[OpenWritingKind, RegExp]> = [
 const PAGE_WRITING_RE =
   /\b(start\s+a\s+new\s+thread|new\s+thread|create\s+(?:a\s+)?(?:new\s+)?(?:thread|post)|reply\s+to\s+(?:this\s+)?(?:thread|topic|post)|discussion\s+(?:forum|board|topic)|journal\s+entr(?:y|ies)|add\s+(?:an?\s+)?entry|initial\s+post|post\s+your\s+(?:response|answer|reply))\b/i
 
-/** Recognise an open-writing task from checklist metadata plus (optionally) the page itself. Pure. */
+/** Word kinds that name a typed piece and a post, respectively, when the course data says which it is. */
+const TYPED_KINDS: ReadonlySet<OpenWritingKind> = new Set<OpenWritingKind>(['journal', 'reflection'])
+const POST_KINDS: ReadonlySet<OpenWritingKind> = new Set<OpenWritingKind>(['discussion', 'reply', 'journal', 'reflection'])
+
+/**
+ * Recognise an open-writing task from checklist metadata plus (optionally) the page itself. Pure.
+ *
+ * When the item carries how the work is handed in (course data, `handIn`), that decides: typed text
+ * or a post → open writing (a post is a `discussion` post unless the words name a reply, journal or
+ * reflection; typed text is a `response` unless they name a journal or reflection); a file only or a
+ * quiz → never open writing; typed text or a file → open writing (the deliverable check, which runs
+ * first, keeps a file the words call for). Otherwise the word rules below, unchanged.
+ */
 export function detectOpenWritingTask(meta: {
   title: string
   itemType?: string
   pageText?: string
+  handIn?: CourseHandIn[]
 }): OpenWritingTask {
+  const route = handInRoute(meta.handIn)
+  if (route) {
+    const words = detectWritingByWords(meta)
+    if (route === 'file') return { isWriting: false, kind: null, reason: 'the course data says it is handed in as a file' }
+    if (route === 'quiz') return { isWriting: false, kind: null, reason: 'the course data says it is a quiz' }
+    const typedOnly = !meta.handIn!.includes('post')
+    const kind: OpenWritingKind = typedOnly
+      ? words.kind && TYPED_KINDS.has(words.kind) ? words.kind : 'response'
+      : words.kind && POST_KINDS.has(words.kind) ? words.kind : 'discussion'
+    return { isWriting: true, kind, reason: typedOnly ? 'the course data says it is typed on the portal' : 'the course data says it is a post on a discussion' }
+  }
+  return detectWritingByWords(meta)
+}
+
+/** The word rules (no course data): the item's title and type, then the page's vocabulary. */
+function detectWritingByWords(meta: { title: string; itemType?: string; pageText?: string }): OpenWritingTask {
   const hay = `${meta.title || ''} ${meta.itemType || ''}`
   if (NOT_WRITING_RE.test(hay) && !/\b(discussion|forum|journal|thread)\b/i.test(hay)) {
     return { isWriting: false, kind: null, reason: 'item names another task type' }
@@ -132,7 +168,8 @@ const KIND_NOUN: Record<OpenWritingKind, string> = {
   reply: 'reply to classmates',
   journal: 'journal entry',
   reflection: 'reflection',
-  'short-answer': 'short written answer'
+  'short-answer': 'short written answer',
+  response: 'written response'
 }
 
 export function writingNoun(task: OpenWritingTask): string {

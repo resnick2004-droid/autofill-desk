@@ -346,6 +346,24 @@ function fileTypeOf(text: unknown): StatedFileType | undefined {
   return FILE_TYPE_ALIASES[k]
 }
 
+/** File types the app builds itself (a Word file, a slide deck). */
+const BUILT_TYPES: ReadonlySet<StatedFileType> = new Set<StatedFileType>(['docx', 'doc', 'pptx', 'ppt'])
+
+/**
+ * The portal's allowed file types for a file hand-in (course data, `handInFileTypes`) as a stated
+ * file type, the same fact "submit it as a PDF" in the instructions is: only when the instructions
+ * name no file type and the portal takes none of the types the app builds (then the first type it
+ * takes that is known here, e.g. only PDF → `fileType: 'pdf'`, which the file check turns into a
+ * convert-file step). Otherwise the format comes back unchanged: nothing stated stays nothing stated.
+ */
+export function withHandInFileTypes(f: StatedFormat | null | undefined, allowed: readonly string[] | null | undefined): StatedFormat | undefined {
+  const given = f ?? undefined
+  if (!allowed?.length || given?.fileType) return given
+  const known = allowed.map((t) => FILE_TYPE_ALIASES[String(t).toLowerCase()]).filter((t): t is StatedFileType => Boolean(t))
+  if (known.length === 0 || known.some((t) => BUILT_TYPES.has(t))) return given
+  return { ...(given ?? {}), fileType: known[0] }
+}
+
 function cleanName(text: unknown, max: number): string {
   return String(text ?? '')
     .replace(/[^\p{L}\p{N} .&+-]/gu, ' ')

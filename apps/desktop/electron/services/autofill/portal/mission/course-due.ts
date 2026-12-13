@@ -126,7 +126,14 @@ export function itemTypeForKind(kind: CourseNodeKind): string {
 function withLane(item: PortalMissionItem): PortalMissionItem {
   const lane =
     item.bucket !== 'note'
-      ? classifyWorkLaneFromMetadata({ title: item.title, itemType: item.itemType, summary: item.summary, importanceReason: item.importanceReason })
+      ? classifyWorkLaneFromMetadata({
+          title: item.title,
+          itemType: item.itemType,
+          summary: item.summary,
+          importanceReason: item.importanceReason,
+          handIn: item.handIn,
+          handInFileTypes: item.handInFileTypes
+        })
       : null
   const studentOnly = lane?.workLane === 'student-only'
   return {
@@ -170,6 +177,9 @@ export function courseDueToMissionItem(
     filledCount: 0,
     totalFields: 0,
     courseDataId: item.id,
+    // How it is handed in, as the course data states it (decides the kind of task at run time)
+    ...(item.handIn?.length ? { handIn: [...item.handIn] } : {}),
+    ...(item.handInFileTypes?.length ? { handInFileTypes: [...item.handInFileTypes] } : {}),
     ...(item.altUrls?.length || (item.url && url !== item.url) ? { altUrls: [item.url, ...(item.altUrls ?? [])].filter((u): u is string => Boolean(u) && u !== url) } : {})
   }
   return withLane(base)

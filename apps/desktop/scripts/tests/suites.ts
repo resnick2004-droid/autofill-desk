@@ -59,6 +59,7 @@ import { suite as savingPageTypingSuite } from './saving-page-typing.test'
 import { suite as changeRequestSuite } from './change-request.test'
 import { suite as saveWatchSuite } from './save-watch.test'
 import { suite as requestHubSuite } from './request-hub.test'
+import { suite as handInSuite } from './hand-in.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -126,5 +127,6 @@ export const SUITES: TestSuite[] = [
   savingPageTypingSuite,
   changeRequestSuite,
   saveWatchSuite,
-  requestHubSuite
+  requestHubSuite,
+  handInSuite
 ]

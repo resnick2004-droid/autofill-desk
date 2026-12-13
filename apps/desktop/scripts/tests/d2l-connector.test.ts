@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import {
   d2lCourseFromUrl,
+  d2lFolderHandIn,
   d2lStoredFileUrl,
   d2lCourseSource,
   extractHtmlLinks,
@@ -21,6 +22,7 @@ import type {
   PortalFetch,
   PortalFetchResult
 } from '../../electron/services/autofill/portal/course/course-source'
+import { dueItemsFromTree } from '../../electron/services/autofill/portal/course/course-due-list'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'
@@ -142,7 +144,8 @@ function folders(): unknown {
       DueDate: '2027-02-01T05:59:00.000Z',
       IsHidden: false,
       ActivityId: 'x',
-      Assessment: { ScoreDenominator: 100, Rubrics: [] }
+      Assessment: { ScoreDenominator: 100, Rubrics: [] },
+      SubmissionType: 1
     },
     {
       Id: 502,
@@ -152,6 +155,9 @@ function folders(): unknown {
       LinkAttachments: [],
       DueDate: null,
       IsHidden: false,
+      SubmissionType: 0,
+      AllowableFileType: 5,
+      CustomAllowableFileTypes: ['.PDF', 'docx'],
       Assessment: {
         ScoreDenominator: 50,
         Rubrics: [
@@ -507,6 +513,25 @@ async function readItemCases(tree: CourseTree): Promise<void> {
   assert.equal(fetch.requested.length, before, 'no request to another origin')
 }
 
+/** How each upload folder is handed in (`SubmissionType`, `CustomAllowableFileTypes`); discussions and quizzes by kind. */
+function handInCases(tree: CourseTree): void {
+  assert.deepEqual(byId(tree, 'assignment:501').handIn, ['text'], 'SubmissionType 1: typed text')
+  assert.equal(byId(tree, 'assignment:501').handInFileTypes, undefined)
+  assert.deepEqual([byId(tree, 'assignment:502').handIn, byId(tree, 'assignment:502').handInFileTypes], [['file'], ['pdf', 'docx']], 'SubmissionType 0: a file, with its listed types')
+  assert.equal(byId(tree, 'assignment:503').handIn, undefined, 'no SubmissionType: the data says nothing')
+  assert.equal(byId(tree, 'discussion:701').handIn, undefined, 'the tree keeps only what a record states')
+  const due = dueItemsFromTree(tree, { includeUndated: true })
+  assert.deepEqual(due.find((d) => d.id === 'discussion:701')?.handIn, ['post'], 'a discussion is a post by its kind')
+  assert.deepEqual(due.find((d) => d.id === 'quiz:801')?.handIn, ['quiz'], 'a quiz by its kind')
+  assert.deepEqual(due.find((d) => d.id === 'assignment:502')?.handInFileTypes, ['pdf', 'docx'])
+  assert.equal(due.find((d) => d.id === 'assignment:503')?.handIn, undefined)
+  // On paper and observed in person: nothing handed in on the portal; an unknown number says nothing
+  assert.deepEqual(d2lFolderHandIn({ SubmissionType: 2 }), { handIn: ['none'] })
+  assert.deepEqual(d2lFolderHandIn({ SubmissionType: 3 }), { handIn: ['none'] })
+  assert.deepEqual(d2lFolderHandIn({ SubmissionType: 9 }), {})
+  assert.deepEqual(d2lFolderHandIn({ SubmissionType: 1, CustomAllowableFileTypes: ['pdf'] }), { handIn: ['text'] }, 'file types only with a file hand-in')
+}
+
 export const suite: TestSuite = {
   name: 'D2L course connector (read-only tree + items)',
   run: async () => {
@@ -516,6 +541,7 @@ export const suite: TestSuite = {
     await fallbackVersionCase()
     await tocFailureCases()
     await readItemCases(tree)
-    console.log('  ✓ d2l connector: version discovery + fallback, nested/ordered tree, topic kinds, activity merge, groups, Html descriptions + links, hidden, quiz paging, 403 lists, sign-in → null, readItem, exact request set')
+    handInCases(tree)
+    console.log('  ✓ d2l connector: version discovery + fallback, nested/ordered tree, topic kinds, activity merge, groups, Html descriptions + links, hidden, quiz paging, 403 lists, sign-in → null, readItem, exact request set, hand-in from upload folders')
   }
 }

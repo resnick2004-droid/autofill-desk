@@ -8,6 +8,7 @@ import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } fr
 import { buildStatedFormatBlock, docxLayoutFor, isNothingStated, type DocxLayout, type StatedFormat } from './stated-format'
 import { Type, type Schema } from '@google/genai'
 import type {
+  CourseHandIn,
   DeliverableReferenceCounts,
   PortalDeliverableKind,
   PortalDeliverableSummary,
@@ -19,6 +20,7 @@ import { parseSolverJsonWithRepair } from '../../calc-engine'
 import { detectOpenWritingTask } from '../writing/open-writing'
 import { isAdministrativeSource, unitNumberOf } from '../course/course-span'
 import { COURSE_PACKAGE_CHAR_BUDGET } from '../course/course-source'
+import { fileKindOfTypes, handInRoute, type HandInRoute } from '../course/hand-in'
 import { detectProviderFromKey, generateStructuredJson, type LlmJsonRequest } from '../../llm-router'
 import { isMockSolverEnabled } from '../../mock-solver'
 import {
@@ -156,7 +158,41 @@ export function classifyWorkLaneFromMetadata(item: {
   itemType?: string
   summary?: string
   importanceReason?: string
+  /** How the work is handed in, from course data (portal/course/hand-in.ts); decides when present. */
+  handIn?: CourseHandIn[]
+  handInFileTypes?: string[]
 }): WorkLaneClassification {
+  const route = handInRoute(item.handIn)
+  if (route) return laneFromHandIn(route, item)
+  return laneFromWords(item)
+}
+
+const FILLABLE_LANE: WorkLaneClassification = {
+  workLane: 'fillable',
+  appPartHint: 'Solves & fills answers (Review First)',
+  studentPartHint: 'Review filled answers & submit (or switch to Fill and Submit)'
+}
+
+/**
+ * The lane when the course data states the hand-in: typed text or a post is written on the page; a
+ * file only is a file to prepare (its kind from the allowed types, else from the words, else a
+ * paper); a quiz is answered unless it is proctored; text-or-file keeps the words' choice between a
+ * file and the page, never a third.
+ */
+function laneFromHandIn(route: HandInRoute, item: Parameters<typeof classifyWorkLaneFromMetadata>[0]): WorkLaneClassification {
+  const words = laneFromWords(item)
+  if (route === 'writing') return { ...FILLABLE_LANE, appPartHint: 'Writes the piece in the page’s editor (Review First)', studentPartHint: 'Review the written piece & submit it yourself' }
+  if (route === 'quiz') return words.workLane === 'student-only' ? words : FILLABLE_LANE
+  if (route === 'either') return words.workLane === 'copilot-prep' ? words : FILLABLE_LANE
+  // A file only
+  const typesKind = fileKindOfTypes(item.handInFileTypes)
+  if (words.workLane === 'copilot-prep' && !typesKind) return words
+  if (typesKind === 'presentation') return { workLane: 'copilot-prep', appPartHint: 'Builds .pptx slides & Teleprompter script', studentPartHint: 'Review slides, present or record & upload' }
+  if (typesKind === 'recording') return { workLane: 'copilot-prep', appPartHint: 'Writes Teleprompter script & cue sheet', studentPartHint: 'Record video/audio & upload file' }
+  return { workLane: 'copilot-prep', appPartHint: 'Drafts formatted .docx paper & citations', studentPartHint: 'Review draft & upload final file' }
+}
+
+function laneFromWords(item: { title: string; itemType?: string; summary?: string; importanceReason?: string }): WorkLaneClassification {
   const titleAndType = `${item.title || ''} ${item.itemType || ''}`
   const hay = `${titleAndType} ${item.summary || ''} ${item.importanceReason || ''}`
 
@@ -219,6 +255,13 @@ export function detectDeliverablePage(
      * folder), for a page that says almost nothing. Read like the page's own text.
      */
     instructionsHint?: string
+    /**
+     * How the work is handed in, from course data (portal/course/hand-in.ts). When it decides — a
+     * file only, typed text or a post only, a quiz — it outranks every word rule below except the
+     * proctored-exam gate; text-or-file keeps the word rules' choice.
+     */
+    handIn?: CourseHandIn[]
+    handInFileTypes?: string[]
   }
 ): DeliverableDetectionResult {
   const combinedText = `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''} ${snapshot.title} ${snapshot.documentText.slice(0, 8000)} ${(meta?.instructionsHint || '').slice(0, 8000)}`
@@ -287,6 +330,40 @@ export function detectDeliverablePage(
     !WRITTEN_WORK_TITLE_RE.test(meta?.titleHint || '')
   ) {
     kind = 'video-script'
+  }
+
+  // The course data states how the work is handed in (portal/course/hand-in.ts): that decides
+  const route = handInRoute(meta?.handIn)
+  if (route === 'file') {
+    // A file only: always a file to prepare, whatever boxes the page shows (a comments box is never
+    // the work). The kind: the allowed file types when they name one family, else the words, else a paper.
+    const byTypes = fileKindOfTypes(meta?.handInFileTypes)
+    const fileKind: PortalDeliverableKind = byTypes === 'presentation' ? 'presentation' : byTypes === 'recording' ? 'video-script' : kind === 'project' ? 'paper' : kind
+    return {
+      isDeliverablePage: true,
+      kind: fileKind,
+      hasFileUpload: true,
+      hasOnlyCommentInputs,
+      requiresRecording: fileKind === 'video-script',
+      isProctoredExam: false,
+      requiresProctoring: false,
+      reason: `The course data says this is handed in as a file — preparing the ${fileKind}; the page's boxes are left alone.`
+    }
+  }
+  if (route === 'writing' || route === 'quiz') {
+    return {
+      isDeliverablePage: false,
+      kind,
+      hasFileUpload: false,
+      hasOnlyCommentInputs,
+      requiresRecording: false,
+      isProctoredExam: false,
+      requiresProctoring: false,
+      reason:
+        route === 'quiz'
+          ? 'The course data says this is a quiz (answered on the page, not a file).'
+          : 'The course data says this is typed on the portal (written in a text box on the page, not a file).'
+    }
   }
 
   // A to-do list page (its progress checkboxes were already removed and are never ticked) whose

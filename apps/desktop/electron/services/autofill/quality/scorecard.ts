@@ -104,6 +104,12 @@ export interface StageEvidence {
     fieldKinds?: string[]
     questionBlocks?: number
     reason?: string
+    /**
+     * How the work is handed in, as the course data states it (`hand_in` event), and what that
+     * decided (portal/course/hand-in.ts `HandInRoute`). Absent when the item carried none.
+     */
+    handIn?: string[]
+    handInRoute?: string
   }
   ground?: {
     attempted: boolean
@@ -221,10 +227,13 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
   const writingDraft = last('writing_draft_only')
   const writingReveal = last('writing_reveal')
   const writingCheckEvent = last('writing_check')
+  const handInEvent = last('hand_in')
+  const handInRoute = str(handInEvent?.route) || undefined
   // A writing task saved as a draft file is still open writing, not a paper deliverable. A task
   // that ended on the deliverable path (its `deliverable_built`) ran as a deliverable, whatever the
   // writing steps it tried first (an editor revealed on an upload page): the files decide.
-  const openWriting = !built && Boolean(writingDraft || writingReveal?.outcome === 'revealed' || writingCheckEvent)
+  // The course data's hand-in that put the task on the writing path counts too (an editor already open)
+  const openWriting = !built && Boolean(writingDraft || writingReveal?.outcome === 'revealed' || writingCheckEvent || handInEvent?.writing === true)
   const writingCheck: WritingCheckEvidence | undefined = writingCheckEvent && openWriting
     ? {
         specific: writingCheckEvent.specific === true,
@@ -297,7 +306,9 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       todoList: Boolean(todo),
       openWriting,
       answerableFields: isDeliverable ? 0 : run.totalFields,
-      questionBlocks: num(groups?.totalBlocks)
+      questionBlocks: num(groups?.totalBlocks),
+      ...(handInEvent && Array.isArray(handInEvent.handIn) ? { handIn: (handInEvent.handIn as unknown[]).map(String) } : {}),
+      ...(handInRoute ? { handInRoute } : {})
     },
     ground: { attempted: isDeliverable || Boolean(groundingEvent) || Boolean(courseFirst), sources, ...(courseFirst ? { courseFirst } : {}) },
     write: {
@@ -410,10 +421,18 @@ function scoreClassify(e: StageEvidence, exp?: CaseExpectations['classify']): Sc
   const what = [
     types.length ? `task type ${types.join(' / ')}` : 'no task type',
     c.isDeliverable && c.deliverableKind ? `deliverable ${c.deliverableKind}` : '',
-    c.todoList ? 'entry page is a to-do list' : ''
+    c.todoList ? 'entry page is a to-do list' : '',
+    c.handIn?.length ? `handed in as ${c.handIn.join(' or ')} (course data)` : ''
   ]
     .filter(Boolean)
     .join(', ')
+  // The course data said how it is handed in: the run must have treated it that way
+  const handInMiss =
+    c.handInRoute === 'file' && !c.isDeliverable
+      ? 'the course data says a file is handed in, but no file was prepared'
+      : (c.handInRoute === 'writing' || c.handInRoute === 'quiz') && c.isDeliverable
+        ? `the course data says it is ${c.handInRoute === 'quiz' ? 'a quiz' : 'typed on the portal'}, but it was handled as a file`
+        : ''
   if (exp) {
     const u = exp.unconfirmed
     const checks: Array<Check & Unconfirmable> = []
@@ -441,6 +460,7 @@ function scoreClassify(e: StageEvidence, exp?: CaseExpectations['classify']): Sc
     }
     return judge('classify', checks, what, 'A')
   }
+  if (handInMiss) return { stage: 'classify', result: 'fail', bucket: 'A', reason: handInMiss }
   if (types.length === 0) {
     return { stage: 'classify', result: 'warn', bucket: 'A', reason: 'page not recognized as any task type (nothing to fill, no deliverable)' }
   }

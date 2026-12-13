@@ -11,6 +11,7 @@
 import type { CourseDueItem, CourseDueState, CourseNode, CourseSource, CourseSourceContext, CourseTree } from './course-source'
 import { DUE_ACTIVITY_KINDS } from './course-source'
 import { isSameItemAddress } from './course-select'
+import { handInOfKind } from './hand-in'
 
 export function courseDueState(item: CourseDueItem): CourseDueState {
   if (item.exempt) return 'exempt'
@@ -36,6 +37,8 @@ export function activityNodes(tree: CourseTree): Array<{ node: CourseNode; hidde
 }
 
 function dueItemOf(node: CourseNode, hidden: boolean): CourseDueItem {
+  // How it is handed in: the node's own record, else what its kind states (a post, a quiz, a tool)
+  const handIn = node.handIn?.length ? node.handIn : handInOfKind(node.kind)
   return {
     id: node.id,
     kind: node.kind,
@@ -43,7 +46,9 @@ function dueItemOf(node: CourseNode, hidden: boolean): CourseDueItem {
     ...(node.url ? { url: node.url } : {}),
     ...(node.altUrls?.length ? { altUrls: [...node.altUrls] } : {}),
     ...(node.dueAt ? { dueAt: node.dueAt } : {}),
-    ...(hidden ? { hidden: true } : {})
+    ...(hidden ? { hidden: true } : {}),
+    ...(handIn?.length ? { handIn: [...handIn] } : {}),
+    ...(node.handInFileTypes?.length ? { handInFileTypes: [...node.handInFileTypes] } : {})
   }
 }
 

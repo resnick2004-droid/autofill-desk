@@ -22,6 +22,7 @@
  */
 import type {
   CourseDueItem,
+  CourseHandIn,
   CourseItemContent,
   CourseLink,
   CourseNode,
@@ -34,6 +35,7 @@ import type {
 import { redactUrlForTrace } from '../../../flight-recorder'
 import { dueItemsFromTree } from '../course-due-list'
 import { isSameItemAddress } from '../course-select'
+import { normalizeFileTypes } from '../hand-in'
 
 export const D2L_SOURCE_ID = 'd2l'
 /** Used when the versions list cannot be read (known to work on current Brightspace). */
@@ -85,6 +87,23 @@ export interface D2lFolder {
   DueDate?: string | null
   IsHidden?: boolean
   Assessment?: { ScoreDenominator?: number | null; Rubrics?: unknown[] | null } | null
+  /** How it is handed in (Dropbox SUBMISSIONTYPE_T): 0 a file, 1 typed text, 2 on paper, 3 observed in person. */
+  SubmissionType?: number | null
+  /**
+   * The file extensions the folder takes, when the instructor listed them. (`AllowableFileType`, a
+   * number naming a preset, is not read: its values are not verified here.)
+   */
+  CustomAllowableFileTypes?: string[] | null
+}
+
+const D2L_SUBMISSION_TYPE: Record<number, CourseHandIn> = { 0: 'file', 1: 'text', 2: 'none', 3: 'none' }
+
+/** An upload folder's hand-in, from its own record (facts only); nothing known → {}. */
+export function d2lFolderHandIn(f: Pick<D2lFolder, 'SubmissionType' | 'CustomAllowableFileTypes'> | null | undefined): { handIn?: CourseHandIn[]; handInFileTypes?: string[] } {
+  const how = typeof f?.SubmissionType === 'number' ? D2L_SUBMISSION_TYPE[f.SubmissionType] : undefined
+  if (!how) return {}
+  const fileTypes = how === 'file' ? normalizeFileTypes(f?.CustomAllowableFileTypes) : undefined
+  return { handIn: [how], ...(fileTypes ? { handInFileTypes: fileTypes } : {}) }
 }
 
 export interface D2lForum {
@@ -545,6 +564,9 @@ function activityFromList(
     const due = isoDate(f.DueDate)
     if (due) d.dueAt = due
     if (f.IsHidden) d.hidden = true
+    const how = d2lFolderHandIn(f)
+    if (how.handIn) d.handIn = how.handIn
+    if (how.handInFileTypes) d.handInFileTypes = how.handInFileTypes
     d.children.push(...attachmentDrafts(f, id, data))
     return d
   }

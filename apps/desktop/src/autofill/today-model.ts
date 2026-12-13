@@ -225,11 +225,12 @@ export function startCountWords(toStart: number, stillToStart: number, waiting: 
 // ---------------------------------------------------------------- the row's chips
 
 /** The kind of work a task is, read from the item's own structure (course data, lane, what was made). */
-export type WorkKind = 'discussion' | 'quiz' | 'file' | 'paper' | 'presentation' | 'video' | 'exam' | 'outside-tool'
+export type WorkKind = 'discussion' | 'quiz' | 'written' | 'file' | 'paper' | 'presentation' | 'video' | 'exam' | 'outside-tool'
 
 export const WORK_KIND_WORDS: Record<WorkKind, string> = {
   discussion: 'Discussion post',
   quiz: 'Quiz',
+  written: 'Written answer',
   file: 'File to hand in',
   paper: 'Paper',
   presentation: 'Presentation',
@@ -240,13 +241,17 @@ export const WORK_KIND_WORDS: Record<WorkKind, string> = {
 
 /**
  * The kind of work, from the item's own kind: the course data's activity kind (`courseDataId` is
- * `<kind>:<id>`), else the deliverable the app made for it, else its lane. Never from its words.
+ * `<kind>:<id>`) and how it is handed in (`handIn`), else the deliverable the app made for it, else
+ * its lane. Never from its words.
  */
 export function workKindOf(item: PortalMissionItem): WorkKind | null {
   const dataKind = (item.courseDataId || '').split(':')[0]
-  if (dataKind === 'discussion') return 'discussion'
-  if (dataKind === 'quiz') return 'quiz'
+  const handIn = item.handIn ?? []
+  if (dataKind === 'discussion' || handIn.includes('post')) return 'discussion'
+  if (dataKind === 'quiz' || handIn.includes('quiz')) return 'quiz'
   if (dataKind === 'tool') return 'outside-tool'
+  // Typed on the portal (no file allowed): a written answer, not a file
+  if (handIn.includes('text') && !handIn.includes('file')) return 'written'
   const lane = laneOf(item)
   if (lane === 'copilot-prep') {
     switch (item.result?.fileKind ?? item.deliverable?.kind) {

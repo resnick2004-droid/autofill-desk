@@ -44,6 +44,8 @@ import {
 import { courseDueState } from './portal/course/course-due-list'
 import type { CourseSourceContext } from './portal/course/course-source'
 import type { CourseFirstResult } from './portal/course/course-source'
+import { handInRoute } from './portal/course/hand-in'
+import { withHandInFileTypes } from './portal/deliver/stated-format'
 import { readPageFromScreen } from './portal/documents/screen-page-reader'
 import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/documents/scanned-document-reader'
 import { createAiCourseNavigator, type AiCourseNavigator } from './portal/fallback/ai-course-navigator'
@@ -5932,7 +5934,12 @@ export class AutoFillController {
           this.lastTaskTab = activeTab
 
           // Open writing (discussion post, journal, short answer…): see portal/writing/open-writing.ts
-          let writingTask: OpenWritingTask = detectOpenWritingTask({ title: item.title, itemType: item.itemType })
+          // How the work is handed in (course data, portal/course/hand-in.ts) decides the kind of task when the item carries it
+          let writingTask: OpenWritingTask = detectOpenWritingTask({ title: item.title, itemType: item.itemType, handIn: item.handIn })
+          if (item.handIn?.length) {
+            this.log('info', `[Autopilot] "${item.title}": the course data says it is handed in as ${item.handIn.join(' or ')} — ${writingTask.reason || 'its words decide'}.`)
+            this.flightRecorder.record('hand_in', { handIn: item.handIn, route: handInRoute(item.handIn), writing: writingTask.isWriting, kind: writingTask.kind })
+          }
           let writingPromptText = ''
           let writingPlan: WritingPlan | null = null
           const writingWritten: Array<{ label: string; value: string; kind?: string }> = []
@@ -5995,7 +6002,9 @@ export class AutoFillController {
               // (video recording / file dropbox), break immediately before touching any gate button!
               const preDeliv = detectDeliverablePage(initialSnap, {
                 titleHint: item.title,
-                itemTypeHint: item.itemType
+                itemTypeHint: item.itemType,
+                handIn: item.handIn,
+                handInFileTypes: item.handInFileTypes
               })
               if (preDeliv.isDeliverablePage) break
               // A to-do list page has nothing to launch, and its buttons (Update / Save) persist the
@@ -6017,7 +6026,9 @@ export class AutoFillController {
                   const withHint = detectDeliverablePage(initialSnap, {
                     titleHint: item.title,
                     itemTypeHint: item.itemType,
-                    instructionsHint: courseInstructionsHint
+                    instructionsHint: courseInstructionsHint,
+                    handIn: item.handIn,
+                    handInFileTypes: item.handInFileTypes
                   })
                   if (withHint.isDeliverablePage) {
                     this.log('info', `[Autopilot] The page itself says little; the course's own instructions for "${item.title}" describe the task — ${withHint.reason}`)
@@ -6062,7 +6073,7 @@ export class AutoFillController {
             // (that click persists nothing) instead of asking the model what to click.
             const writingHere = writingTask.isWriting
               ? writingTask
-              : detectOpenWritingTask({ title: item.title, itemType: item.itemType, pageText: initialSnap?.documentText })
+              : detectOpenWritingTask({ title: item.title, itemType: item.itemType, pageText: initialSnap?.documentText, handIn: item.handIn })
             if (writingHere.isWriting && !writingRevealTried && !policy.clickEditorReveal) {
               // Prepare Only: the editor is left closed; the post is drafted into a file instead
               writingRevealTried = true
@@ -6173,7 +6184,7 @@ export class AutoFillController {
           }
 
           const maxSteps = policy.maxSteps
-          const isExamOrQuiz = /\b(exam|midterm|final|test|quiz)\b/i.test(`${item.title} ${item.itemType}`)
+          const isExamOrQuiz = handInRoute(item.handIn) === 'quiz' || /\b(exam|midterm|final|test|quiz)\b/i.test(`${item.title} ${item.itemType}`)
           let lastDocSig = ''
           let submittedFinal = false
           let submittedStepsCount = 0
@@ -6311,7 +6322,9 @@ export class AutoFillController {
               const deliv = detectDeliverablePage(snapshot, {
                 titleHint: item.title,
                 itemTypeHint: item.itemType,
-                instructionsHint: courseInstructionsHint || undefined
+                instructionsHint: courseInstructionsHint || undefined,
+                handIn: item.handIn,
+                handInFileTypes: item.handInFileTypes
               })
               if (deliv.isDeliverablePage) {
                 const isStudyGuide = deliv.kind === 'study-guide' || deliv.isProctoredExam
@@ -6436,7 +6449,8 @@ export class AutoFillController {
                   courseSources: writing.sources.length > 0 ? writing.sources : undefined,
                   topicHint: item.topicHint,
                   requirementsChecklist: specPlan?.checklistBlock,
-                  statedFormat: specPlan?.statedFormat,
+                  // the portal's allowed file types count as a stated file type when the instructions name none
+                  statedFormat: withHandInFileTypes(specPlan?.statedFormat, item.handInFileTypes),
                   signal: taskSignal,
                   baseDir: this.evalOverrides?.outDir, // eval seam (docs/quality/process.md §0)
                   onRateLimitWait: (sec) => {

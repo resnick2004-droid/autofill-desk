@@ -190,7 +190,8 @@ const DEFAULT_WORDS: Record<OpenWritingKind, { min: number; max: number }> = {
   reply: { min: 60, max: 120 },
   journal: { min: 150, max: 300 },
   reflection: { min: 200, max: 300 },
-  'short-answer': { min: 50, max: 150 }
+  'short-answer': { min: 50, max: 150 },
+  response: { min: 250, max: 400 }
 }
 
 function rangeLabel(r: { min: number; max: number }, unit: string): string {

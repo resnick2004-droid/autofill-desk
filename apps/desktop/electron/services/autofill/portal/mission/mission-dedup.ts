@@ -329,8 +329,9 @@ function mergeTwoDuplicateItems(a: PortalMissionItem, b: PortalMissionItem): Por
 
 /**
  * When a course-data item and a scouted item are one activity: the course data's facts (title,
- * kind, due date, address, class) win; the scout's judgement fields (importance reason, bucket,
- * lane, hints, summary, suggested action) survive. Two course-data items: the newer facts win.
+ * kind, due date, address, class, how it is handed in) win; the scout's judgement fields (importance
+ * reason, bucket, lane, hints, summary, suggested action) survive — except the lane when the course
+ * data's hand-in decided it. Two course-data items: the newer facts win.
  */
 function mergeWithCourseData(a: PortalMissionItem, b: PortalMissionItem, merged: PortalMissionItem): PortalMissionItem {
   const facts = b.courseDataId ? b : a
@@ -347,11 +348,22 @@ function mergeWithCourseData(a: PortalMissionItem, b: PortalMissionItem, merged:
     courseDataId: facts.courseDataId,
     ...(altUrls.length ? { altUrls } : {})
   }
+  // How the work is handed in is a course-data fact: the facts' own, or none
+  delete out.handIn
+  delete out.handInFileTypes
+  if (facts.handIn?.length) {
+    out.handIn = [...facts.handIn]
+    out.workLane = facts.workLane
+    out.appPartHint = facts.appPartHint
+    out.studentPartHint = facts.studentPartHint
+  }
+  if (facts.handInFileTypes?.length) out.handInFileTypes = [...facts.handInFileTypes]
   if (scouted) {
     if (scouted.importanceReason) out.importanceReason = scouted.importanceReason
     // An announcement about the activity does not turn the activity into a note
     if (scouted.bucket !== 'note') out.bucket = scouted.bucket
-    if (scouted.workLane) {
+    // A lane the hand-in decided (course data) is not replaced by the scout's reading of words
+    if (scouted.workLane && !facts.handIn?.length) {
       out.workLane = scouted.workLane
       out.appPartHint = scouted.appPartHint
       out.studentPartHint = scouted.studentPartHint

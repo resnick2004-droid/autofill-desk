@@ -28,6 +28,10 @@
  *    never a query string, never body text beyond 60 characters.
  */
 
+import type { CourseHandIn } from '@copilot/shared'
+
+export type { CourseHandIn }
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The course tree
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -90,6 +94,14 @@ export interface CourseNode {
   dueAt?: string
   /** Hidden from students or not yet released: kept in the tree, never selected. */
   hidden?: boolean
+  /**
+   * An activity's ways of handing work in, as the portal's own record of it states them (an
+   * assignment's submission types, an upload folder's submission type). Absent when the record says
+   * nothing; a discussion or a quiz node without it is a post or a quiz by its kind (`dueItemOf`).
+   */
+  handIn?: CourseHandIn[]
+  /** For a file hand-in: the file types the portal takes (lower case, no dot), when it lists them. */
+  handInFileTypes?: string[]
 }
 
 export interface CourseTree {
@@ -332,6 +344,10 @@ export interface CourseDueItem {
   canSubmit?: boolean
   /** The portal's last date for hand-ins (ISO 8601), when it gives one. */
   closesAt?: string
+  /** How the work is handed in (`CourseNode.handIn`, or the node's kind for a discussion or quiz). */
+  handIn?: CourseHandIn[]
+  /** For a file hand-in: the file types the portal takes (lower case, no dot), when it lists them. */
+  handInFileTypes?: string[]
   /** Connector that supplied the per-student state; absent for the generic list (no states). */
   stateFrom?: string
 }

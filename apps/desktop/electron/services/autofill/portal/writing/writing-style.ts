@@ -92,6 +92,18 @@ export const WRITING_TEMPLATES: Record<OpenWritingKind, WritingTemplate> = {
       'Back it with one to three sentences: the reason, the course term, or a concrete example.',
       'No introduction and no conclusion; stop when the question is answered.'
     ]
+  },
+  response: {
+    kind: 'response',
+    noun: 'written response',
+    register: 'academic',
+    defaultWords: [250, 400],
+    structure: [
+      'Answer every part the instructions ask, in the order they ask it; open with your direct answer, not a restatement of the prompt.',
+      'Give each part its own paragraph, with a specific example or a named course reading or lecture behind it.',
+      'Explain the why in your own words, using the course terms where they fit.',
+      'Close with one or two sentences that tie the parts together; do not repeat what you already said.'
+    ]
   }
 }
 

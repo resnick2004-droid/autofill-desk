@@ -450,6 +450,14 @@ export type PortalDeliverableKind =
 
 export type PortalWorkLane = 'fillable' | 'copilot-prep' | 'student-only'
 
+/**
+ * How a piece of work is handed in on the portal, as the course's own data states it (a connector
+ * reads it; never guessed from words): `text` typed on the portal, `file` an uploaded file, `post` a
+ * post on a discussion, `quiz` a quiz, `tool` an outside tool, `none` nothing handed in on the
+ * portal (on paper, in person). A portal may allow several (typed text or a file).
+ */
+export type CourseHandIn = 'text' | 'file' | 'post' | 'quiz' | 'tool' | 'none'
+
 export interface PortalDeliverableSummary {
   kind: PortalDeliverableKind
   folderPath: string
@@ -598,6 +606,13 @@ export interface PortalMissionItem {
   courseDataId?: string
   /** Other addresses that open the same item (course data), for matching a scouted duplicate. */
   altUrls?: string[]
+  /**
+   * How the work is handed in, as the course data states it (course data only; absent when the
+   * data says nothing). When present it decides what kind of task this is (writing, a file, a quiz).
+   */
+  handIn?: CourseHandIn[]
+  /** The file types the portal takes for a file hand-in (lower case, no dot), when the data gives them. */
+  handInFileTypes?: string[]
   selected: boolean
   completionMode: PortalCompletionMode
   status: PortalItemStatus
