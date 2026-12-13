@@ -71,6 +71,7 @@ import {
   detectOpenWritingTask,
   findWritingEditor,
   restrictToWritingFields,
+  withoutLeftAloneBoxes,
   revealWritingEditor,
   saveWritingDraft,
   writingFilledNote,
@@ -6657,7 +6658,11 @@ export class AutoFillController {
                   if (!f.qGroup) return true
                   const k = groupKeyById.get(f.qGroup)
                   return !k || !blockedGroupKeys.has(k)
-                }))
+                }), {
+                  // One piece, written once: a box left on the page after the body went in (a
+                  // submission comments box) is never taken for the body on a later step
+                  bodyWritten: writingWritten.some((w) => w.kind === 'textarea' || w.kind === 'contenteditable')
+                })
 
             const docSig = `${snapshot.url}|${targetFields.map((f) => `${f.label}:${f.previousWrongValue || ''}`).join('|')}|${
               activeStepGroup ? keyForGroup(activeStepGroup) : ''
@@ -6746,10 +6751,15 @@ export class AutoFillController {
                   }
                 }
 
-                const solveSnapshot =
+                // A writing task: the boxes left alone (not the subject or the body) are taken out
+                // of the page text too, so nothing asks for them
+                const solveSnapshot = withoutLeftAloneBoxes(
                   fieldsToSolve.length === snapshot.fields.length
                     ? snapshot
-                    : { ...snapshot, fields: fieldsToSolve }
+                    : { ...snapshot, fields: fieldsToSolve },
+                  writingTask,
+                  fieldsToSolve
+                )
 
                 taskTotal += targetFields.length
                 item.totalFields = taskTotal

@@ -28,6 +28,7 @@ import {
   restrictToWritingFields,
   revealWritingEditor,
   saveWritingDraft,
+  withoutLeftAloneBoxes,
   writingFilledNote,
   writingNoEditorNote
 } from '../../electron/services/autofill/portal/writing/open-writing'
@@ -209,6 +210,93 @@ function writingDetectionUnits(): void {
   assert.ok(!ctx.includes('[[INPUT'), 'field markers never reach the writing prompt')
   assert.match(writingNoEditorNote(detectOpenWritingTask({ title: 'Discussion' }), 'x', true), /couldn't find where to write the discussion post.*paste the draft/i)
   assert.match(writingFilledNote(detectOpenWritingTask({ title: 'Discussion' }), 2, true), /nothing was posted/)
+}
+
+/** A one-piece writing page: the body is chosen by structure, and only the subject and the body are written. */
+function onePieceUnits(): void {
+  const response = detectOpenWritingTask({ title: 'Week 4', handIn: ['text'] })
+  const comments: DomFieldDescriptor = { id: 'c', kind: 'textarea', label: 'أضف تعليقًا', placeholder: 'أضف تعليقًا', signals: { area: 600 * 40 } }
+  const editor: DomFieldDescriptor = { id: 'e', kind: 'contenteditable', label: 'نص الإجابة', signals: { richText: true, area: 700 * 300 } }
+  const subject: DomFieldDescriptor = { id: 's', kind: 'text', label: 'Subject' }
+  const anon: DomFieldDescriptor = { id: 'k', kind: 'checkbox', label: 'نشر دون اسم' }
+  // The one rich-text editor is the body, whatever comes first and whatever the labels say
+  assert.equal(findWritingEditor([comments, editor])?.bodyId, 'e')
+  assert.deepEqual(findWritingEditor([comments, editor])?.fieldIds, ['e'], 'the comments box is not part of the piece')
+  assert.equal(findWritingEditor([{ ...comments, signals: { area: 900 * 900 } }, editor])?.bodyId, 'e', 'one rich editor wins over a bigger plain box')
+  // No rich editor: the largest shown box; several rich editors: the largest of them
+  const big: DomFieldDescriptor = { id: 'b', kind: 'textarea', label: 'Comments', signals: { area: 700 * 300 } }
+  assert.equal(findWritingEditor([comments, big])?.bodyId, 'b', 'the largest box, not the one whose label says "comment"')
+  assert.equal(findWritingEditor([{ ...editor, id: 'e1', signals: { richText: true, area: 100 } }, editor])?.bodyId, 'e')
+  // Same size: the label breaks the tie; no sizes known (older pages): label, then the first
+  const same = (id: string, label: string): DomFieldDescriptor => ({ id, kind: 'textarea', label, signals: { area: 5000 } })
+  assert.equal(findWritingEditor([same('x', 'Notes'), same('y', 'Your response')])?.bodyId, 'y')
+  assert.equal(findWritingEditor([same('x', 'ملاحظات'), same('y', 'ملاحظات')])?.bodyId, 'x')
+  assert.equal(findWritingEditor([{ id: 'p', kind: 'textarea', label: 'Notes' }, { id: 'q', kind: 'textarea', label: 'Message' }])?.bodyId, 'q')
+  assert.equal(findWritingEditor([{ ...big, signals: { area: 9e5, visuallyHidden: true } }, comments])?.bodyId, 'c', 'a hidden box is never the body')
+  // Only the subject and the body are offered; every other box stays as it is
+  assert.deepEqual(restrictToWritingFields(response, [comments, subject, editor, anon]).map((f) => f.id), ['s', 'e'])
+  assert.deepEqual(restrictToWritingFields(response, [comments, editor], { bodyWritten: true }), [], 'once the body is in, nothing more is written')
+  assert.deepEqual(restrictToWritingFields(response, [comments], { bodyWritten: true }), [], 'the box left alone is never taken for the body later')
+  // A short-answer set keeps its own rule: every text box, and choice questions when no editor
+  const short = detectOpenWritingTask({ title: 'Short answer set 2' })
+  assert.equal(short.kind, 'short-answer')
+  assert.deepEqual(restrictToWritingFields(short, [comments, editor, anon]).map((f) => f.id), ['c', 'e'])
+  // The writer never sees the box left alone
+  const snap = {
+    target: { appName: 't', engine: 'chromium', windowId: '1', tabId: '1', url: '', title: '' },
+    url: 'https://lms.example.edu/a/1',
+    title: 'Week 4',
+    documentText: 'Write 300 words. [[TEXTAREA id="c" placeholder="أضف تعليقًا"]] Answer: [[TEXTAREA id="e"]]',
+    fields: [comments, editor],
+    figures: [],
+    totalControlsOnPage: 2,
+    alreadyAnsweredCount: 0
+  } as DomPageSnapshot
+  const seen = withoutLeftAloneBoxes(snap, response, [editor])
+  assert.ok(!seen.documentText.includes('id="c"') && seen.documentText.includes('id="e"'), seen.documentText)
+  assert.equal(withoutLeftAloneBoxes(snap, short, [editor]), snap, 'a short-answer set sees every box')
+  assert.equal(withoutLeftAloneBoxes(snap, response, [comments, editor]), snap)
+}
+
+// A typed-text entry page, labels in Arabic: a placeholder-only comments box before the open
+// rich-text editor (generic markup invented for this test)
+const ONE_PIECE_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><title>الأسبوع 4</title></head><body>
+<main>
+  <h1>الأسبوع 4: الرد</h1>
+  <p>Write 300 to 400 words on the reading.</p>
+  <form id="f" onsubmit="event.preventDefault();window.__persisted='submit'">
+    <textarea id="cmt" rows="2" cols="40" placeholder="أضف تعليقًا"></textarea>
+    <div><span id="lbl">نص الإجابة</span>
+      <div id="ed" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="lbl" style="min-height:260px;width:640px;border:1px solid #888"></div>
+    </div>
+    <button type="submit">إرسال الواجب</button>
+  </form>
+</main><script>window.__persisted=''</script></body></html>`
+
+async function onePiecePageFlow(win: BrowserWindow): Promise<void> {
+  await load(win, ONE_PIECE_HTML)
+  const snap = await snapshotOf(win)
+  const cmt = snap.fields.find((f) => f.kind === 'textarea')
+  const ed = snap.fields.find((f) => f.kind === 'contenteditable')
+  assert.ok(cmt && ed, `both boxes read: ${snap.fields.map((f) => `${f.kind}:${f.label}`).join(', ')}`)
+  assert.equal(ed!.signals?.richText, true, 'the editable region is a rich-text editor')
+  assert.ok(!cmt!.signals?.richText)
+  assert.ok((ed!.signals?.area ?? 0) > (cmt!.signals?.area ?? 0), `sizes read: editor ${ed!.signals?.area}, box ${cmt!.signals?.area}`)
+  const task = detectOpenWritingTask({ title: 'الأسبوع 4', handIn: ['text'] })
+  const editor = findWritingEditor(snap.fields)
+  assert.equal(editor?.bodyId, ed!.id, 'the editor is the body, not the box before it')
+  assert.deepEqual(restrictToWritingFields(task, snap.fields).map((f) => f.id), [ed!.id])
+  assert.ok(!withoutLeftAloneBoxes(snap, task, [ed!]).documentText.includes(`id="${cmt!.id}"`))
+  const res = JSON.parse(
+    await win.webContents.executeJavaScript(buildSingleFieldAsyncScript({ id: ed!.id, action: 'fill', value: 'First paragraph.\n\nSecond paragraph.' }, INSTANT))
+  ) as { ok: boolean }
+  assert.ok(res.ok)
+  const state = JSON.parse(
+    await win.webContents.executeJavaScript(`JSON.stringify({ cmt: document.getElementById('cmt').value, ed: document.getElementById('ed').innerText, p: window.__persisted })`)
+  ) as { cmt: string; ed: string; p: string }
+  assert.equal(state.cmt, '', 'the comments box stays empty')
+  assert.match(state.ed, /First paragraph\.[\s\S]+Second paragraph\./)
+  assert.equal(state.p, '', 'nothing sent')
 }
 
 // ── Synthetic forum page: generic markup invented for this test ─────────────────────────────────
@@ -535,9 +623,12 @@ export const suite: TestSuite = {
     persistGateTable()
     nonAnswerUnits()
     writingDetectionUnits()
+    onePieceUnits()
     writingScorecardUnits()
     const win = ctx.newWindow()
     const step = ctx.step ?? (() => undefined)
+    step('onePiecePageFlow')
+    await onePiecePageFlow(win)
     step('answeredNonAnswerControlsFlow')
     await answeredNonAnswerControlsFlow(win)
     step('editorNeedsVisibleFlow')

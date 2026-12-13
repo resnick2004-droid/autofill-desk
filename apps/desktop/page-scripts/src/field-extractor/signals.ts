@@ -80,6 +80,17 @@ export function controlSignals(el: Element): ControlSignals {
     }
     const form = (el as FormControl).form || (el.closest ? el.closest('form') : null)
     if (form && form.querySelector && form.querySelector('input[type="password"]')) s.inLoginForm = true
+    // A multi-line box: whether it is a rich-text editor, and how much room it takes on the page
+    // (open-writing.ts chooses the body of a piece by these, not by its label)
+    const editable = Boolean((el as HTMLElement).isContentEditable)
+    if (editable) s.richText = true
+    if (editable || el.tagName === 'TEXTAREA' || roleOf(el) === 'textbox') {
+      let box = r
+      const doc = el.ownerDocument
+      const frame = doc && el === doc.body && win ? (win.frameElement as Element | null) : null
+      if (frame && frame.getBoundingClientRect) box = frame.getBoundingClientRect()
+      if (box) s.area = Math.max(0, Math.round(box.width) * Math.round(box.height))
+    }
   } catch (e) {}
   return s
 }

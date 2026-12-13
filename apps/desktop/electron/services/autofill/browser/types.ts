@@ -81,8 +81,10 @@ export interface DomFieldDescriptor {
   description?: string
   /**
    * Structural facts the extractor saw about the control (input type, autocomplete, visibility,
-   * labelled region). Used only to keep non-answer controls — search boxes, pagination, sign-in
-   * fields, hidden helper inputs — out of answer slots (portal/safety/non-answer-controls.ts).
+   * labelled region, size of a multi-line box). Used to keep non-answer controls — search boxes,
+   * pagination, sign-in fields, hidden helper inputs — out of answer slots
+   * (portal/safety/non-answer-controls.ts), and to find the body of a written piece by structure
+   * (portal/writing/open-writing.ts).
    */
   signals?: DomFieldSignals
 }
@@ -99,6 +101,14 @@ export interface DomFieldSignals {
   inLoginForm?: boolean
   /** aria-label of the nearest labelled landmark/group around the control (e.g. "Pagination") */
   region?: string
+  /** An editable region (contenteditable): a rich-text editor, not a plain box */
+  richText?: boolean
+  /**
+   * Rendered size in square CSS pixels of a multi-line box (textarea, editable region, textbox
+   * widget); for the body of an editor's frame, the frame's size. Chooses the body of a written
+   * piece by structure (portal/writing/open-writing.ts `findWritingEditor`).
+   */
+  area?: number
 }
 
 export interface DomStepSubmitGroup {

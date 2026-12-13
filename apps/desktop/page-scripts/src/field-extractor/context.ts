@@ -49,6 +49,10 @@ export interface ControlSignals {
   inSearch?: boolean
   region?: string
   inLoginForm?: boolean
+  /** An editable region (contenteditable): a rich-text editor, not a plain box */
+  richText?: boolean
+  /** Rendered size in square CSS pixels of a multi-line box (a frame's body: the frame's size) */
+  area?: number
 }
 
 export interface AnsweredControl {

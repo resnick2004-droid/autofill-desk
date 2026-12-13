@@ -24,6 +24,7 @@ import type { CourseHandIn, PortalDeliverableSummary } from '@copilot/shared'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../../browser/types'
 import { handInRoute } from '../course/hand-in'
 import { classifyControl } from '../safety/persist-gate'
+import { removeFieldMarker } from '../safety/non-answer-controls'
 import type { UniversalActionMap, UniversalNavElement } from '../types'
 
 /**
@@ -128,7 +129,7 @@ export function findRevealControl(
 export interface WritingEditor {
   bodyId: string
   subjectId: string | null
-  /** Text-like fields that belong to the editor (subject + body + other free-text boxes) */
+  /** The boxes the piece is written into: the subject (when there is one) and the body, nothing else */
   fieldIds: string[]
 }
 
@@ -137,30 +138,68 @@ const BODY_LABEL_RE =
 const SUBJECT_LABEL_RE =
   /^\s*(?:subject|title|thread\s+(?:title|subject)|post\s+(?:title|subject)|entry\s+title|topic\s+title|heading|headline)\b/i
 
-/** Locates the writing editor among answerable fields (after non-answer controls were removed). Pure. */
-export function findWritingEditor(fields: DomFieldDescriptor[]): WritingEditor | null {
-  const prose = fields.filter((f) => f.kind === 'textarea' || f.kind === 'contenteditable')
-  if (!prose.length) return null
-  const body = prose.find((f) => BODY_LABEL_RE.test(f.label)) ?? prose[0]
-  const subject = fields.find((f) => f.kind === 'text' && SUBJECT_LABEL_RE.test(`${f.label}`)) ?? null
-  const fieldIds = fields
-    .filter((f) => f.kind === 'text' || f.kind === 'textarea' || f.kind === 'contenteditable')
-    .map((f) => f.id)
-  return { bodyId: body.id, subjectId: subject?.id ?? null, fieldIds }
+const isProse = (f: DomFieldDescriptor): boolean => f.kind === 'textarea' || f.kind === 'contenteditable'
+
+/**
+ * The body among multi-line boxes, by structure: the page's one rich-text editor when there is
+ * exactly one; else the largest shown box (several editors: the largest of them). The label decides
+ * only between boxes structure cannot tell apart (same size, or sizes not known), then the first.
+ */
+function chooseBody(prose: DomFieldDescriptor[]): DomFieldDescriptor {
+  const rich = prose.filter((f) => f.signals?.richText)
+  if (rich.length === 1) return rich[0]
+  const pool = rich.length > 1 ? rich : prose
+  const known = pool.map((f) => f.signals?.area).filter((a): a is number => typeof a === 'number' && a > 0)
+  const largest = known.length ? Math.max(...known) : null
+  const tied = largest === null ? pool : pool.filter((f) => f.signals?.area === largest)
+  if (tied.length === 1) return tied[0]
+  return tied.find((f) => BODY_LABEL_RE.test(f.label)) ?? tied[0]
 }
 
 /**
- * For a writing task, the only things to fill are the editor's free-text boxes: never the
- * "post anonymously" / "subscribe" / rating controls that sit in the same form.
+ * Locates the writing editor among answerable fields (after non-answer controls were removed): the
+ * body by structure (`chooseBody`), the subject as before (a one-line box labelled as a title). Pure.
  */
-export function restrictToWritingFields<T extends DomFieldDescriptor>(task: OpenWritingTask, fields: T[]): T[] {
+export function findWritingEditor(fields: DomFieldDescriptor[]): WritingEditor | null {
+  const prose = fields.filter((f) => isProse(f) && !f.signals?.visuallyHidden)
+  if (!prose.length) return null
+  const body = chooseBody(prose)
+  const subject = fields.find((f) => f.kind === 'text' && SUBJECT_LABEL_RE.test(`${f.label}`)) ?? null
+  return { bodyId: body.id, subjectId: subject?.id ?? null, fieldIds: subject ? [subject.id, body.id] : [body.id] }
+}
+
+/**
+ * For a writing task, the only things to fill are the piece's own boxes: never the "post
+ * anonymously" / "subscribe" / rating controls that sit in the same form. A one-piece task (a post,
+ * an entry, a reflection, a typed response) is written into its subject and its body only: any other
+ * free-text box on the page (a submission comments box) is left exactly as it is, and once the body
+ * was written (`bodyWritten`) nothing more is. A short-answer set may mix in choice questions and
+ * holds several answers, so there the text-like restriction applies only while a writing editor is
+ * on the page.
+ */
+export function restrictToWritingFields<T extends DomFieldDescriptor>(task: OpenWritingTask, fields: T[], opts: { bodyWritten?: boolean } = {}): T[] {
   if (!task.isWriting) return fields
   const textLike = (f: T): boolean => f.kind === 'text' || f.kind === 'textarea' || f.kind === 'contenteditable'
-  // A post/journal/reflection is only ever text: also after the editor was filled, when the form's
-  // leftover checkboxes are all that remains. A short-answer set may mix in choice questions, so
-  // there the restriction applies only while a writing editor is on the page.
-  if (task.kind !== 'short-answer' || findWritingEditor(fields)) return fields.filter(textLike)
-  return fields
+  if (task.kind === 'short-answer') return findWritingEditor(fields) ? fields.filter(textLike) : fields
+  if (opts.bodyWritten) return []
+  const editor = findWritingEditor(fields)
+  if (!editor) return []
+  return fields.filter((f) => editor.fieldIds.includes(f.id))
+}
+
+/**
+ * The snapshot the writer sees on a one-piece writing task: the markers of the free-text boxes left
+ * alone are taken out of the page text, so nothing asks for them. Pure; the same object when nothing
+ * changes (and always on a short-answer set, which writes every box).
+ */
+export function withoutLeftAloneBoxes<T extends DomPageSnapshot>(snap: T, task: OpenWritingTask, written: DomFieldDescriptor[]): T {
+  if (!task.isWriting || task.kind === 'short-answer') return snap
+  const keep = new Set(written.map((f) => f.id))
+  const alone = snap.fields.filter((f) => !keep.has(f.id) && (f.kind === 'text' || isProse(f)))
+  if (!alone.length) return snap
+  let text = snap.documentText || ''
+  for (const f of alone) text = removeFieldMarker(text, f.id)
+  return { ...snap, documentText: text }
 }
 
 const KIND_NOUN: Record<OpenWritingKind, string> = {
