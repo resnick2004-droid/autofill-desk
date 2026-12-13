@@ -17,11 +17,17 @@
  * are replayed from the cassette when present even when not listed (a missing one is then not a
  * miss). A cassette's `byPurpose` answers (the synthetic set only) stand in for any request of that
  * purpose the hash entries do not hold.
+ *
+ * One navigation call is answered from the case's saved material instead: the task chooser asked for
+ * the control that opens a writing editor (`isOpenWritingEditorStep`) on a page whose capture saved
+ * the state after a control the chooser picked live (`ItemAct.by: 'task-chooser'`). `savedChooserClick`
+ * finds that control's element in the request's own action map, and the answer is a click on it
+ * (`savedChooserClickText`), so the run reaches the saved editor. No such act: the neutral answer.
  */
 import { createHash } from 'node:crypto'
 import { DOM_SYSTEM_INSTRUCTION } from '../dom-solver'
 import type { LlmJsonRequest, LlmJsonResponse, LlmWebSource } from '../llm-router'
-import { PORTAL_SYSTEM_PROMPT, DISCOVERY_SYSTEM_INSTRUCTION, TASK_STEP_SYSTEM_INSTRUCTION } from '../portal-autopilot'
+import { isOpenWritingEditorStep, PORTAL_SYSTEM_PROMPT, DISCOVERY_SYSTEM_INSTRUCTION, TASK_STEP_SYSTEM_INSTRUCTION } from '../portal-autopilot'
 import { NAVIGATOR_SYSTEM_INSTRUCTION } from '../portal/fallback/ai-course-navigator'
 import {
   COURSE_INVENTORY_SYSTEM_INSTRUCTION,
@@ -37,7 +43,7 @@ import {
 import { EXTRACTION_SYSTEM, JUDGE_SYSTEM as COVERAGE_JUDGE_SYSTEM } from '../portal/deliver/spec-coverage'
 import { STATED_FORMAT_SYSTEM } from '../portal/deliver/stated-format'
 import { SYSTEM_INSTRUCTION as VISION_SYSTEM } from '../vision'
-import { buildStandInResponse, type StandInPartDetail } from './stand-in'
+import { buildStandInResponse, savedChooserClickText, type StandInPartDetail } from './stand-in'
 import type { EvalLlmMode, LlmCallPurpose, LlmCassette, RecordedLlmCall, StandInAnswer, StandInStyle } from './types'
 
 /** Purposes recorded (and replayed from the cassette) when the caller names none. */
@@ -147,6 +153,12 @@ export interface EvalTapOptions {
   resolveSlots?: (req: LlmJsonRequest) => Promise<SlotResolver | null>
   /** Which stand-in answers `answer` calls (default 'plain'). Helper calls are not affected. */
   standInStyle?: StandInStyle
+  /**
+   * Asked for a task-chooser request that looks for the control opening a writing editor: the
+   * element id (from the request's action map) of the control whose after-click state the case's
+   * capture saved as the chooser's pick, or null (then the call is answered as any other).
+   */
+  savedChooserClick?: (req: LlmJsonRequest) => Promise<string | null>
 }
 
 /** Field / option id → page control, as read from the page when the solver was asked. */
@@ -202,10 +214,15 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
       standIns.push({ seq: n, parts: s.parts.map(({ fieldKind: _k, optionLabel: _o, slot: _s, optionSlot: _os, ...p }) => p) })
       details.push(...s.parts)
     } else {
-      const usesCassette = listed.has(purpose) || CASSETTE_IF_PRESENT.includes(purpose)
+      const savedPick =
+        purpose === 'navigation' && opts.savedChooserClick && isOpenWritingEditorStep(req) ? await opts.savedChooserClick(req).catch(() => null) : null
+      const usesCassette = !savedPick && (listed.has(purpose) || CASSETTE_IF_PRESENT.includes(purpose))
       const entry = usesCassette ? cassette.entries[hash] : undefined
       const fixed = usesCassette ? cassette.byPurpose?.[purpose] : undefined
-      if (entry) {
+      if (savedPick) {
+        text = savedChooserClickText(savedPick)
+        opts.onLog?.(`${opts.caseId} call ${n}: the task chooser's saved pick answers it (a click the capture saved)`)
+      } else if (entry) {
         text = entry.responseText
         answeredBy = 'cassette'
       } else if (fixed !== undefined) {

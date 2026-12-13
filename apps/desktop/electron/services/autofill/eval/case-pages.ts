@@ -253,6 +253,28 @@ export function actServing(store: CourseCaptureStore, act: ItemAct): ActServing 
   return { act, url: act.url, html, mainPending: true, frames, inline: counts }
 }
 
+/**
+ * The element the task chooser's stand-in clicks (eval/llm-tap.ts `savedChooserClick`): among the
+ * elements a chooser request offers, the one whose control the capture saved as the chooser's pick
+ * on the page state shown (`ItemAct.by: 'task-chooser'`). Found the way a saved click is found
+ * (runner `onClick`): the control's visible label read from the page (`describe`), label equality
+ * after normalisation, role and tag breaking ties (`findItemAct`). Null when the state has no such
+ * act (nothing is read then) or no offered element is that control.
+ */
+export async function chooserPickFromCapture(
+  store: Pick<CourseCaptureStore, 'itemActsAt' | 'findItemAct'>,
+  at: { pageUrl: string; from?: string },
+  elementIds: string[],
+  describe: (elementId: string) => Promise<{ label: string; role?: string; tag?: string } | null>
+): Promise<string | null> {
+  if (!store.itemActsAt(at.pageUrl, at.from).some((a) => a.by === 'task-chooser')) return null
+  for (const id of elementIds) {
+    const control = await describe(id).catch(() => null)
+    if (control && store.findItemAct(at.pageUrl, at.from, control)?.by === 'task-chooser') return id
+  }
+  return null
+}
+
 /** Serving for the item tab from a store: pages by address (aliases included), then saved frames. */
 export function itemServingFromStore(
   store: CourseCaptureStore,

@@ -235,6 +235,36 @@ export function writingNoun(task: OpenWritingTask): string {
   return task.kind ? KIND_NOUN[task.kind] : 'written response'
 }
 
+/**
+ * What the task chooser (portal-autopilot.ts `decideUniversalTaskStep`) is asked when no compose or
+ * reply control is known on a writing task: the control that opens the place to write this piece.
+ * The product's run and the eval capture ask it the same way.
+ */
+export function openWritingEditorGoal(task: OpenWritingTask): { kind: 'open-writing-editor'; writingNoun: string } {
+  return { kind: 'open-writing-editor', writingNoun: writingNoun(task) }
+}
+
+/**
+ * After the chooser's click: whether it opened a place to write, judged by outcome
+ * (`openedWritingBox` against the boxes shown before). A page may draw the box late, so the page is
+ * read a few times. The product's run and the eval capture judge the click the same way.
+ */
+export async function waitForOpenedWritingBox(
+  before: DomFieldDescriptor[] | null | undefined,
+  ops: { recapture: () => Promise<DomPageSnapshot | null>; wait: (ms: number) => Promise<void>; signal?: AbortSignal },
+  opts: { polls?: number; pollMs?: number } = {}
+): Promise<boolean> {
+  const polls = opts.polls ?? 6
+  const pollMs = opts.pollMs ?? 500
+  let opened = false
+  for (let poll = 0; poll < polls && !opened && !ops.signal?.aborted; poll++) {
+    if (poll > 0) await ops.wait(pollMs)
+    const now = await ops.recapture().catch(() => null)
+    opened = openedWritingBox(before, now?.fields)
+  }
+  return opened
+}
+
 /** Extra solver context for a writing task: what to write and the prompt shown before the reveal. */
 export function buildWritingSolverContext(task: OpenWritingTask, promptText?: string): string {
   if (!task.isWriting) return ''

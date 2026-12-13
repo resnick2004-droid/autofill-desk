@@ -711,6 +711,31 @@ const TASK_STEP_SCHEMA: Schema = {
 export const TASK_STEP_SYSTEM_INSTRUCTION =
   'You are a universal interactive task step navigator. Return ONLY a JSON object with keys: "action" ("click" | "flag" | "done"), optional "elementId" (string, exact E# id when action is "click"), and "reason" (string).'
 
+/** How the chooser's prompt opens its stage rules when it is asked to open a writing editor (`goal`). */
+const OPEN_WRITING_EDITOR_STAGE = 'STAGE: This task is one written piece:'
+
+/**
+ * Whether a model request is the task chooser asked for the control that opens a writing editor
+ * (`decideUniversalTaskStep` with `goal: open-writing-editor`). Read from the request the chooser
+ * itself builds; the eval's stand-in uses it (eval/llm-tap.ts).
+ */
+export function isOpenWritingEditorStep(req: { systemInstruction?: string; promptText?: string }): boolean {
+  return req.systemInstruction === TASK_STEP_SYSTEM_INSTRUCTION && (req.promptText || '').includes(`\n${OPEN_WRITING_EDITOR_STAGE} `)
+}
+
+/** The element ids a chooser request offers (its `<interactive_elements>` block), in the order listed. */
+export function taskStepElementIds(promptText: string): string[] {
+  const start = promptText.indexOf('\n<interactive_elements>\n')
+  const end = promptText.indexOf('\n</interactive_elements>', start + 1)
+  if (start < 0 || end < 0) return []
+  const out: string[] = []
+  for (const line of promptText.slice(start + '\n<interactive_elements>\n'.length, end).split('\n')) {
+    const m = /^\[([^\]\s]+)\] \(/.exec(line)
+    if (m && !out.includes(m[1])) out.push(m[1])
+  }
+  return out
+}
+
 const WIZARD_NEXT_RE = /\b(next\s*(question|page|step|section)|continue|save\s*&\s*next)\b/i
 const WIZARD_EXCLUDE_RE = /\b(previous|back|grades)\b/i
 
@@ -790,7 +815,7 @@ export async function decideUniversalTaskStep(params: {
 
   const modeRules = params.goal
     ? [
-        `STAGE: This task is one written piece: the student's own ${params.goal.writingNoun}. The page shows NO place to write it yet (no multi-line text box or rich-text editor is open).`,
+        `${OPEN_WRITING_EDITOR_STAGE} the student's own ${params.goal.writingNoun}. The page shows NO place to write it yet (no multi-line text box or rich-text editor is open).`,
         `- Return action="click" with the ONE control that opens the place where the student writes their own ${params.goal.writingNoun} answering the page's main prompt (it may be labelled in any language).`,
         '- Do NOT pick a control that replies to another student\'s entry, a search, sort, filter, subscribe, like, rate or settings control, a link that leaves this page, or anything that submits, posts or saves.',
         '- If no control on the page opens such a place, return action="done".'

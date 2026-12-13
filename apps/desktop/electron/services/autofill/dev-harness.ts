@@ -14,6 +14,7 @@ import {
 } from './browser/transport'
 import { buildTabFieldsScript, parseTabFieldsReport } from './browser/tab-fields'
 import { createAppBrowserStartHost } from './browser/app-browser-start-host'
+import { capturedHandIn } from './bench/course-capture'
 import { localTestbedAddress } from './bench/local-testbed'
 import type { AutoFillController } from './controller'
 import { redactUrlForTrace } from './flight-recorder'
@@ -278,7 +279,9 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         const payload = await readJsonBody<{
           mode?: 'capture' | 'replay'
           course?: string
-          assignments?: Array<{ id: string; title: string; url: string; itemType?: string; isDeliverable?: boolean }>
+          /** `handIn` / `handInFileTypes`: how the checklist item says the work is handed in (kept with the capture) */
+          assignments?: Array<{ id: string; title: string; url: string; itemType?: string; isDeliverable?: boolean; handIn?: unknown; handInFileTypes?: unknown }>
+          /** AI ranking/navigation; in a capture also the task chooser for an editor no word rule opens (default true) */
           ai?: boolean
           judge?: boolean
           ids?: string[]
@@ -292,7 +295,7 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
         const assignments = (payload.assignments || [])
           .filter((a) => a && a.id && a.title && benchAddress(a.url))
-          .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable) }))
+          .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable), ...capturedHandIn(a) }))
         const res = autofill.startCourseGroundingBench({
           mode: payload.mode,
           course: payload.course,
@@ -312,12 +315,12 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         const payload = await readJsonBody<{
           course?: string
           courseUrl?: string
-          assignments?: Array<{ id: string; title: string; url: string; itemType?: string; isDeliverable?: boolean }>
+          assignments?: Array<{ id: string; title: string; url: string; itemType?: string; isDeliverable?: boolean; handIn?: unknown; handInFileTypes?: unknown }>
         }>(req)
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
         const assignments = (payload.assignments || [])
           .filter((a) => a && a.id && a.title && benchAddress(a.url))
-          .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable) }))
+          .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable), ...capturedHandIn(a) }))
         const res = autofill.startCourseFirstProbe({ course: payload.course, courseUrl: payload.courseUrl, assignments })
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }

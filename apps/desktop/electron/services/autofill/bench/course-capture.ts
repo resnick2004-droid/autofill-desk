@@ -17,6 +17,9 @@
  * editor. Keyed by run scope + page address; matched by the clicked control's visible label
  * (normalised text equality: case and whitespace), never by selectors. Frames without an http
  * address (srcdoc / script-written editors) are kept by their position and put back as srcdoc.
+ * When no word rule knows the control, the click the task chooser picked is saved the same way,
+ * marked `by: 'task-chooser'` (bench/item-act-chooser.ts), so the eval's chooser stand-in can pick
+ * it again. Each assignment keeps the hand-in the capture request gave it (`handIn`).
  *
  * Captures hold the student's course pages and classmates' posts: they live under the app's private
  * data folder (benchmark/course-capture/<course>/) and are never committed.
@@ -27,7 +30,9 @@ import { join } from 'node:path'
 import * as pageBundle from '../browser/page-bundle.generated'
 import { PAGE_DESCRIBE_NAV_CONTROL } from '../browser/page-bundle.generated'
 import { pageScriptCall } from '../browser/page-script-call'
+import type { CourseHandIn } from '@copilot/shared'
 import type { BrowserTabTarget } from '../browser/types'
+import { handInList, normalizeFileTypes } from '../portal/course/hand-in'
 import type { BrowserAttachmentFetchResult } from '../portal/documents/document-extractor'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 
@@ -38,6 +43,24 @@ export interface CapturedAssignment {
   itemType?: string
   /** Which grounding call the task run makes: deliverable (true) or writing/form (false) */
   isDeliverable: boolean
+  /**
+   * How the work is handed in, as the checklist item carries it (course data, portal/course/hand-in.ts).
+   * The capture decides what kind of task the page is with it, as the product does; an eval case on
+   * the capture carries it to its item. Absent in captures made before 2026-12-12 and for items the
+   * course data says nothing about.
+   */
+  handIn?: CourseHandIn[]
+  handInFileTypes?: string[]
+}
+
+const HAND_IN_VALUES: ReadonlySet<CourseHandIn> = new Set<CourseHandIn>(['text', 'file', 'post', 'quiz', 'tool', 'none'])
+
+/** The hand-in of a capture request's assignment: known values only, file types as the checklist keeps them. */
+export function capturedHandIn(raw: { handIn?: unknown; handInFileTypes?: unknown }): Pick<CapturedAssignment, 'handIn' | 'handInFileTypes'> {
+  const list = Array.isArray(raw.handIn) ? raw.handIn.filter((h): h is CourseHandIn => typeof h === 'string' && HAND_IN_VALUES.has(h as CourseHandIn)) : []
+  const handIn = handInList(list)
+  const types = normalizeFileTypes(raw.handInFileTypes)
+  return { ...(handIn ? { handIn } : {}), ...(handIn && types ? { handInFileTypes: types } : {}) }
 }
 
 interface PageEntry {
@@ -66,6 +89,13 @@ export interface ItemActControl {
  */
 export interface ItemAct {
   control: ItemActControl
+  /**
+   * Who picked the control: `task-chooser` = no word rule knew a compose control, and the task
+   * chooser (`decideUniversalTaskStep`, goal `open-writing-editor`) picked it, its click judged by
+   * outcome (`openedWritingBox`). Absent = the word rule (`revealWritingEditor`). The eval's stand-in
+   * for the chooser answers with a control saved this way (eval/llm-tap.ts).
+   */
+  by?: 'task-chooser'
   from?: string
   /** File holding the serialized page after the click (inert HTML, like every saved page). */
   after: string
@@ -515,9 +545,10 @@ export class CourseCaptureStore {
 
   /**
    * Saves the page after a reveal click on `pageUrl` (the page as opened, or the state `from`). A
-   * second capture of the same click (same state, same label) replaces the first.
+   * second capture of the same click (same state, same label) replaces the first. `by` marks a
+   * control the task chooser picked (`ItemAct.by`).
    */
-  putItemAct(pageUrl: string, control: ItemActControl, serialized: string, from?: string): ItemAct | null {
+  putItemAct(pageUrl: string, control: ItemActControl, serialized: string, from?: string, by?: ItemAct['by']): ItemAct | null {
     let page: { url?: string; title?: string; html?: string; frames?: Array<{ i?: number; url?: string; html?: string | null }> }
     try {
       page = JSON.parse(serialized)
@@ -528,6 +559,7 @@ export class CourseCaptureStore {
     const stateUrl = normalizeCaptureUrl(page.url || pageUrl)
     const act: ItemAct = {
       control: { label: control.label.slice(0, 160), ...(control.role ? { role: control.role } : {}), ...(control.tag ? { tag: control.tag } : {}) },
+      ...(by ? { by } : {}),
       ...(from ? { from } : {}),
       after: this.writeFile(page.html),
       url: stateUrl,
@@ -555,14 +587,26 @@ export class CourseCaptureStore {
     const n = normalizeCaptureUrl(pageUrl)
     const label = normalizeItemActLabel(control.label)
     if (!label) return null
-    const keys = [this.scoped(n), n, ...Object.keys(acts).filter((k) => k.endsWith(`::${n}`))]
-    for (const k of [...new Set(keys)]) {
+    for (const k of this.itemActKeys(n)) {
       const hits = (acts[k] ?? []).filter((a) => (a.from ?? '') === (from ?? '') && normalizeItemActLabel(a.control.label) === label)
       if (!hits.length) continue
       const exact = hits.find((a) => (a.control.role ?? '') === (control.role ?? '') && (a.control.tag ?? '') === (control.tag ?? ''))
       return exact ?? hits[hits.length - 1]
     }
     return null
+  }
+
+  /** Every saved after-click state for a click while `pageUrl` shows `from`, in `findItemAct`'s order. */
+  itemActsAt(pageUrl: string, from: string | undefined): ItemAct[] {
+    const acts = this.index.itemActs
+    if (!acts) return []
+    return this.itemActKeys(normalizeCaptureUrl(pageUrl)).flatMap((k) => (acts[k] ?? []).filter((a) => (a.from ?? '') === (from ?? '')))
+  }
+
+  /** Item-act keys for a normalized page address: this run scope's, unscoped, then any scope's. */
+  private itemActKeys(n: string): string[] {
+    const acts = this.index.itemActs ?? {}
+    return [...new Set([this.scoped(n), n, ...Object.keys(acts).filter((k) => k.endsWith(`::${n}`))])]
   }
 
   /** Pages as opened (not click states), this run's first, then the same mode's, then any. */

@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): eighteen invented cases on four invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): nineteen invented cases on five invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -83,6 +83,13 @@
  *                          rich-text editor → the piece in the editor, the comments box left empty
  *                          (sheet `leaveEmpty`). The item's hand-in is read from the snapshot as the
  *                          checklist reads it (eval/case-hand-in.ts).
+ *   syn-chooser-opens-editor
+ *                          a typed-text task on a course capture (`_courses/hist205`) whose assignment
+ *                          entry keeps the hand-in (`text`); its page (Spanish labels) shows no place
+ *                          to write until a plain button no word rule knows is clicked. The capture
+ *                          saved the page after that click as the task chooser's pick (`ItemAct.by`);
+ *                          the eval's stand-in for the chooser (eval/llm-tap.ts `savedChooserClick`)
+ *                          clicks that control → the piece in the rich-text box, on the page.
  *
  * `syn-deliverable-pair` fails delivery on purpose too (docs/handoff.md §7: a "short paper" wording
  * gets no .docx). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
@@ -852,6 +859,85 @@ export const ANTH_RESPONSE_HTML =
   '<div><span id="body-label">نص الإجابة</span>' +
   '<div id="body" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="body-label" style="min-height:280px;width:640px;border:1px solid #888"></div></div>' +
   '<button type="submit">إرسال الواجب</button></form></main></body></html>'
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// syn-chooser-opens-editor: a typed-text task whose editor sits behind a control no word rule knows
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const HIST_COURSE = 'HIST 205 Historia Económica'
+const HIST_COURSE_URL = `${HOST}/course/hist205/home`
+/** A course capture (no course snapshot): the hand-in comes from the capture's assignment entry. */
+const HIST_CAPTURE_DIR = '_courses/hist205'
+export const HIST_TASK_ID = 'tarea7'
+export const HIST_TASK_URL = `${HOST}/course/hist205/tareas/semana-7`
+export const HIST_TASK_TITLE = 'Semana 7: La máquina de vapor'
+/** The control that opens the editor: a plain button whose label no word rule of the app knows. */
+export const HIST_OPEN_LABEL = 'Comenzar la tarea'
+const HIST_READING_URL = `${HOST}/course/hist205/contenido/lectura-7`
+const HIST_INSTRUCTIONS =
+  '<section aria-label="Instrucciones"><h2>Instrucciones</h2>' +
+  '<p>En 250 a 350 palabras, explica por qué la máquina de vapor cambió el lugar donde se construían las fábricas.</p>' +
+  '<p>Usa un ejemplo concreto de la lectura de esta semana y escribe tu respuesta en la página de la tarea.</p></section>'
+const histPage = (title: string, body: string): string =>
+  `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${title}</title></head><body><header><nav aria-label="Curso"><a href="${HIST_COURSE_URL}">Inicio del curso</a></nav></header><main><h1>${title}</h1>${body}</main></body></html>`
+/** The task page as opened: instructions and the button; no place to write yet (its script is inert when saved). */
+export const HIST_TASK_HTML = histPage(
+  HIST_TASK_TITLE,
+  HIST_INSTRUCTIONS +
+    '<div id="entrega"></div>' +
+    `<p><button type="button" id="abrir" onclick="abrirEntrega()">${HIST_OPEN_LABEL}</button></p>` +
+    "<script>function abrirEntrega(){ document.getElementById('entrega').innerHTML = '<form></form>'; }</script>"
+)
+/** The same page after the click, as a live capture saves it: the typed-text form with its rich-text box. */
+const HIST_TASK_AFTER_HTML = histPage(
+  HIST_TASK_TITLE,
+  HIST_INSTRUCTIONS +
+    `<div id="entrega"><form method="post" action="${HIST_TASK_URL}/entregas" aria-label="Entrega">` +
+    '<div><span id="cuerpo-et">Texto de la respuesta</span>' +
+    '<div id="cuerpo" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="cuerpo-et" style="min-height:280px;width:640px;border:1px solid #888"></div></div>' +
+    '<p><button type="submit">Enviar la tarea</button> <button type="button">Cancelar</button></p></form></div>'
+)
+
+/**
+ * The course capture of syn-chooser-opens-editor: course home, one reading, the task page, and the
+ * page after the click on `HIST_OPEN_LABEL`, saved as the task chooser's pick (`ItemAct.by`), as a
+ * capture request with `ai: true` saves it when no word rule knows the control.
+ */
+function writeHistCapture(setRoot: string): void {
+  const store = new CourseCaptureStore(join(setRoot, HIST_CAPTURE_DIR), {
+    course: HIST_COURSE,
+    courseUrl: HIST_COURSE_URL,
+    assignments: [{ id: HIST_TASK_ID, title: HIST_TASK_TITLE, url: HIST_TASK_URL, itemType: 'Assignment', isDeliverable: false, handIn: ['text'] }]
+  })
+  const put = (url: string, title: string, html: string): void => {
+    store.putPage(url, JSON.stringify({ url, title, html, frames: [] }))
+  }
+  put(
+    HIST_COURSE_URL,
+    'HIST 205 Inicio',
+    histPage('HIST 205 Inicio', `<section aria-label="Contenido"><h2>Contenido</h2><ul><li><a href="${HIST_READING_URL}">Lectura 7: El vapor y la fábrica</a></li></ul></section>`)
+  )
+  put(
+    HIST_READING_URL,
+    'Lectura 7: El vapor y la fábrica',
+    histPage(
+      'Lectura 7: El vapor y la fábrica',
+      '<p>Antes del vapor, las fábricas textiles se levantaban junto a los ríos porque dependían de la rueda hidráulica.</p>' +
+        '<p>Con la máquina de vapor las fábricas se trasladaron a las ciudades, cerca del carbón, de los puertos y de los trabajadores.</p>'
+    )
+  )
+  put(HIST_TASK_URL, HIST_TASK_TITLE, HIST_TASK_HTML)
+  store.scope = `ai:${HIST_TASK_ID}`
+  store.putItemAct(
+    HIST_TASK_URL,
+    { label: HIST_OPEN_LABEL, tag: 'button' },
+    JSON.stringify({ url: HIST_TASK_URL, title: HIST_TASK_TITLE, html: HIST_TASK_AFTER_HTML, frames: [] }),
+    undefined,
+    'task-chooser'
+  )
+  store.scope = ''
+  store.save()
+}
 
 function writeAnthSnapshot(setRoot: string): void {
   const dir = join(setRoot, ANTH_SNAPSHOT_DIR)
@@ -1682,12 +1768,48 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: { 'page.json': { url: ANTH_RESPONSE_URL, title: ANTH_RESPONSE_TITLE, html: ANTH_RESPONSE_HTML, frames: [] } }
+    },
+    // Handed in as typed text (the hand-in the capture kept), its editor behind a control no word
+    // rule knows: the task chooser's click, replayed from the capture, opens it
+    {
+      c: {
+        id: 'syn-chooser-opens-editor',
+        title: HIST_TASK_TITLE,
+        course: HIST_COURSE,
+        courseUrl: HIST_COURSE_URL,
+        taskType: 'open-writing',
+        itemType: 'Assignment',
+        url: HIST_TASK_URL,
+        pages: { kind: 'course-capture', dir: `eval-set/${HIST_CAPTURE_DIR}`, assignmentId: HIST_TASK_ID, scope: `ai:${HIST_TASK_ID}` },
+        notes:
+          'Synthetic: a typed-text task (the capture kept its hand-in) whose rich-text box appears only after a click on a control no word rule knows (Spanish labels); the capture saved that click as the task chooser’s pick, and the eval’s stand-in for the chooser clicks it.'
+      },
+      sheet: {
+        caseId: 'syn-chooser-opens-editor',
+        taskType: 'open-writing',
+        sources: [
+          {
+            id: 'page',
+            label: 'Task page (instructions)',
+            role: 'assignment-page',
+            anchors: ['explica por qué la máquina de vapor cambió el lugar', 'Usa un ejemplo concreto de la lectura de esta semana']
+          }
+        ],
+        acceptable: [{ id: 'reading', label: 'Lectura 7', role: 'course-material', anchors: [], titlePattern: 'lectura 7' }],
+        requirements: [{ id: 'len', text: 'The response is 250 to 350 words', anchors: ['250 a 350 palabras'] }],
+        // On the page, in the rich-text box the chooser's click opened
+        targets: [{ kind: 'page-fields', id: 'response', expectedCount: 1, requiredKinds: ['rich-text'] }],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false
+      }
     }
   ]
   // The course-first cases' saved courses (course snapshots live beside the cases, in "_" folders)
   writePsycSnapshot(setRoot)
   writeSocSnapshot(setRoot)
   writeAnthSnapshot(setRoot)
+  // The chooser case's course capture (a capture, not a snapshot: no connector reads it)
+  writeHistCapture(setRoot)
   for (const { c, sheet, files } of cases) {
     const dir = join(setRoot, c.id)
     mkdirSync(dir, { recursive: true })

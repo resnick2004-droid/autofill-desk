@@ -391,6 +391,17 @@ export function neutralResponseText(req: Pick<LlmJsonRequest, 'promptText'>, pur
   }
 }
 
+/**
+ * The task chooser's stand-in when it is asked for the control that opens a writing editor and the
+ * case's capture saved the after-click state of a control the chooser picked live (bench/course-capture.ts
+ * `ItemAct.by`): a click on that control's element of the request's own action map. Built from the
+ * request and the case's saved material only (eval/llm-tap.ts `savedChooserClick`), never a model.
+ * Same keys as the neutral navigation answer.
+ */
+export function savedChooserClickText(elementId: string): string {
+  return JSON.stringify({ action: 'click', element: 0, documents: [], elementId, reason: 'eval stand-in: the control the capture saw the task chooser pick' })
+}
+
 /** The stand-in response for one call: the answer stand-in for `answer`, the neutral one otherwise. */
 export function buildStandInResponse(
   req: Pick<LlmJsonRequest, 'systemInstruction' | 'promptText'>,

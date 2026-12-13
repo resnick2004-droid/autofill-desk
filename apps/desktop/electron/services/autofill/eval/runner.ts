@@ -8,7 +8,9 @@
  *   - the item tab on a session that serves only the saved pages (eval/case-pages.ts) and every
  *     course lookup on a replay of them;
  *   - a click on a saved page whose effect was saved too (a reveal click that opened an editor,
- *     bench/course-capture.ts item acts) answered by loading the saved after-click state;
+ *     bench/course-capture.ts item acts) answered by loading the saved after-click state; when that
+ *     control was picked live by the task chooser (`ItemAct.by`), the chooser's call is answered with
+ *     a click on it (eval/llm-tap.ts `savedChooserClick`);
  *   - every file written into the run folder, never ~/Documents;
  *   - direct network use refused and counted (eval/network-guard.ts);
  *   - for a course-first case (`EvalCase.courseSnapshot`), every course-connector request answered
@@ -57,6 +59,7 @@ import { withRateLimitPause } from '../rate-limit'
 import { loadEvalSet } from './case-files'
 import {
   actServing,
+  chooserPickFromCapture,
   createEvalGroundingBrowser,
   evalItemSession,
   itemServingFromStore,
@@ -65,7 +68,7 @@ import {
   type ActServing
 } from './case-pages'
 import type { CourseFirstReport, EvalControllerAccess, EvalOverrides } from './controller-access'
-import { handInOfCase } from './case-hand-in'
+import { handInOfCapture, handInOfCase } from './case-hand-in'
 import { createSnapshotPortalFetch, resolveCourseSnapshotDir } from './course-snapshot-fetch'
 import {
   buildDeliveryResult,
@@ -80,6 +83,7 @@ import {
 import { describeActState } from './act-probe'
 import { classifyLlmCall, createEvalTap, DEFAULT_RECORD_PURPOSES, isFallbackLookupCall, type EvalTap } from './llm-tap'
 import { installFetchGuard, MODEL_PROVIDER_HOSTS } from './network-guard'
+import { taskStepElementIds } from '../portal-autopilot'
 import { savingPageTypingAllowedNow, savingPageTypingStartProblem } from './saving-page-typing'
 import { executionPolicy } from '../policy/execution-policy'
 import { PauseClock, settleWithinActive } from './pause-clock'
@@ -514,6 +518,16 @@ async function runOneCase(
   const states: PreRunObservation[] = []
   let itemActsReplayed = 0
   const exec = (js: string): Promise<string> => mockBrowser.execute(js)
+  /** The visible label, role and tag of an action-map element, read from the item tab (null: not found). */
+  const describeControl = async (elementId: string): Promise<{ label: string; role?: string; tag?: string } | null> => {
+    let d: { found?: boolean; label?: string; role?: string; tag?: string } = {}
+    try {
+      d = JSON.parse((await exec(buildDescribeNavControlScript(elementId))) || '{}')
+    } catch {
+      d = {}
+    }
+    return d.found && d.label ? { label: d.label, role: d.role, tag: d.tag } : null
+  }
   const stateIdOfAct = (s: ActServing): string => `act:${s.act.after}`
   const currentState = (): { id: string; pageUrl: string; from?: string } => {
     const url = normalizeCaptureUrl(mockBrowser.getTarget()?.url || '')
@@ -536,7 +550,11 @@ async function runOneCase(
     resolveSlots: async () => {
       const st = currentState()
       return slotResolverFromDump(st.id, parseControlDump(await exec(CONTROL_DUMP_SCRIPT).catch(() => '[]')))
-    }
+    },
+    // The chooser asked for the control that opens a writing editor: the element of its action map
+    // that is the control the capture saw the chooser pick live, found the way a saved click is
+    // found (read-only describe, label equality after normalisation, role and tag break ties)
+    savedChooserClick: (req) => (store ? chooserPickFromCapture(store, currentState(), taskStepElementIds(req.promptText), describeControl) : Promise.resolve(null))
   })
 
   try {
@@ -551,6 +569,8 @@ async function runOneCase(
       snapshot = createSnapshotPortalFetch(dir)
       handIn = await handInOfCase(c, dir)
     }
+    // No saved course to read it from: the hand-in the capture kept with the case's assignment
+    if (!handIn.handIn?.length) handIn = handInOfCapture(c, caseStore)
     access.resetForCase()
     access.seedCourse({ name: c.course, courseUrl: c.courseUrl })
     mark('load')
@@ -640,14 +660,9 @@ async function runOneCase(
       // of the control first; label equality after normalisation, never a selector)
       onClick: async (elementId) => {
         const st = currentState()
-        let d: { found?: boolean; label?: string; role?: string; tag?: string } = {}
-        try {
-          d = JSON.parse((await exec(buildDescribeNavControlScript(elementId))) || '{}')
-        } catch {
-          d = {}
-        }
-        if (!d.found || !d.label) return null
-        const act = caseStore.findItemAct(st.pageUrl, st.from, { label: d.label, role: d.role, tag: d.tag })
+        const d = await describeControl(elementId)
+        if (!d) return null
+        const act = caseStore.findItemAct(st.pageUrl, st.from, d)
         if (!act) return null
         const serving = actServing(caseStore, act)
         actShown = { serving, pageUrl: st.pageUrl, navSeq: -1 }

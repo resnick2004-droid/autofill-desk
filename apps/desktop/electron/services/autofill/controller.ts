@@ -55,7 +55,8 @@ import { liveGroundingBrowser, type GroundingBrowser } from './portal/fallback/g
 import { evalIsolationProblem, isEvalMode } from './eval/eval-mode'
 import type { EvalControllerAccess, EvalOverrides } from './eval/controller-access'
 import { runCourseFirstProbeCase, type CourseFirstProbeCase } from './bench/course-first-probe'
-import { buildDescribeNavControlScript, CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ItemActControl, type ReplayMiss } from './bench/course-capture'
+import { buildDescribeNavControlScript, CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ItemAct, type ItemActControl, type ReplayMiss } from './bench/course-capture'
+import { openEditorByChooserForCapture } from './bench/item-act-chooser'
 import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
@@ -70,7 +71,7 @@ import {
   buildWritingSolverContext,
   detectOpenWritingTask,
   findWritingEditor,
-  openedWritingBox,
+  openWritingEditorGoal,
   restrictToWritingFields,
   writingPageReady,
   withoutLeftAloneBoxes,
@@ -79,6 +80,7 @@ import {
   writingFilledNote,
   writingNoEditorNote,
   writingNoun,
+  waitForOpenedWritingBox,
   type OpenWritingTask
 } from './portal/writing/open-writing'
 import {
@@ -2192,7 +2194,7 @@ export class AutoFillController {
       const mode = this.benchMode(ai, judge)
       capture.scope = `${mode}:${a.id}`
       if (only === 'item-acts') {
-        await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal })
+        await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal, ai })
         capture.save()
         continue
       }
@@ -2223,7 +2225,7 @@ export class AutoFillController {
       }
       capture.save()
       // Open writing: also save the page after the product's own reveal click (eval item tab)
-      await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal })
+      await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal, ai })
       capture.save()
     }
     capture.save()
@@ -2233,14 +2235,17 @@ export class AutoFillController {
   /**
    * Item acts (bench/course-capture.ts; docs/quality/process.md §0) for one assignment, live. Only
    * for a page the product treats as open writing (`detectOpenWritingTask` on its own read of the
-   * page). In a background tab it runs the PRODUCT's own `revealWritingEditor`, so exactly the
-   * control the product would click in Review First is clicked: before the click the control must be
-   * reveal-class (`classifyControl`) and allowed by the Review First gate (`gateControlClick`), else
-   * nothing is clicked and the capture stops. After the click the page (frames included) is saved
-   * as an item act. Nothing is ever typed. If no editor appears in the background, the tab is
-   * brought to the front once, the reveal is retried once, and the tab the student had active is
-   * restored. A tab that stays open after closing (a page pop-up asked first) is left as it is —
-   * never answered (browser/page-dialog.ts) — and reported.
+   * page and the item's hand-in, as the product calls it). In a background tab it runs the PRODUCT's
+   * own `revealWritingEditor`, so exactly the control the product would click in Review First is
+   * clicked: before the click the control must be reveal-class (`classifyControl`) and allowed by the
+   * Review First gate (`gateControlClick`), else nothing is clicked and the capture stops. When no
+   * word rule knows a compose control and the request has `ai: true`, it asks the task chooser as the
+   * product does (bench/item-act-chooser.ts): Review First gate, never a persisting control, judged
+   * by outcome; the saved act is marked `by: 'task-chooser'`. After the click the page (frames
+   * included) is saved as an item act. Nothing is ever typed. If no editor appears in the
+   * background, the tab is brought to the front once, the reveal is retried once, and the tab the
+   * student had active is restored. A tab that stays open after closing (a page pop-up asked first)
+   * is left as it is — never answered (browser/page-dialog.ts) — and reported.
    */
   private async captureItemActs(p: {
     capture: CourseCaptureStore
@@ -2249,11 +2254,15 @@ export class AutoFillController {
     a: CapturedAssignment
     serializeJs: string
     signal: AbortSignal
+    /** Ask the task chooser when no word rule knows a compose control (the capture request's `ai`) */
+    ai: boolean
   }): Promise<void> {
     const { capture, a, signal } = p
     let clicks = 0
     let saved = false
     let leftOpen = 0
+    let chooserNote = ''
+    const chooserKey = p.ai ? this.store.getApiKey().key : ''
     const attempt = async (inFront: boolean): Promise<'revealed' | 'not-writing' | 'has-editor' | 'no-control' | 'gate-stop' | 'not-found' | 'no-tab'> => {
       const tab = await p.browser.open(p.fromTab, a.url, signal, 30_000)
       if (!tab) return 'no-tab'
@@ -2262,13 +2271,33 @@ export class AutoFillController {
       try {
         if (inFront) await bringBrowserTabToFront(tab)
         const snap = await recaptureBrowserDomSnapshot(tab)
-        const task = detectOpenWritingTask({ title: a.title, itemType: a.itemType, pageText: snap?.documentText })
+        const task = detectOpenWritingTask({ title: a.title, itemType: a.itemType, pageText: snap?.documentText, handIn: a.handIn })
         if (!task.isWriting) return 'not-writing'
         // The product reveals only when no editor is on the page yet
         if (snap && findWritingEditor(snap.fields)) return 'has-editor'
         let lastMap: Awaited<ReturnType<typeof captureBrowserUniversalActionMap>> = null
         let gateStop = false
         let clicked: ItemActControl | null = null
+        let by: ItemAct['by']
+        const describe = async (id: string): Promise<ItemActControl | null> => {
+          let d: { found?: boolean; label?: string; role?: string; tag?: string } = {}
+          try {
+            d = JSON.parse((await executeInLockedTab(tabNow, buildDescribeNavControlScript(id))) || '{}')
+          } catch {
+            d = {}
+          }
+          return d.found && d.label ? { label: d.label, ...(d.role ? { role: d.role } : {}), ...(d.tag ? { tag: d.tag } : {}) } : null
+        }
+        const clickNow = async (id: string, control: ItemActControl): Promise<{ ok: boolean }> => {
+          const c = await clickAndFollowNewTab(tabNow, id, signal)
+          if (c.ok) {
+            clicks += 1
+            clicked = control
+            if (c.openedNewTab) opened.push(c.target)
+            tabNow = c.target
+          }
+          return c
+        }
         const rev = await revealWritingEditor({
           captureActionMap: async () => (lastMap = await captureBrowserUniversalActionMap(tabNow)),
           click: async (id) => {
@@ -2278,31 +2307,54 @@ export class AutoFillController {
               gateStop = true
               return { ok: false }
             }
-            let d: { found?: boolean; label?: string; role?: string; tag?: string } = {}
-            try {
-              d = JSON.parse((await executeInLockedTab(tabNow, buildDescribeNavControlScript(id))) || '{}')
-            } catch {
-              d = {}
-            }
-            if (!d.found || !d.label) {
+            const control = await describe(id)
+            if (!control) {
               gateStop = true
               return { ok: false }
             }
-            const c = await clickAndFollowNewTab(tabNow, id, signal)
-            if (c.ok) {
-              clicks += 1
-              clicked = { label: d.label, ...(d.role ? { role: d.role } : {}), ...(d.tag ? { tag: d.tag } : {}) }
-              if (c.openedNewTab) opened.push(c.target)
-              tabNow = c.target
-            }
-            return c
+            return clickNow(id, control)
           },
           recapture: () => recaptureBrowserDomSnapshot(tabNow),
           wait: (ms) => delay(ms, signal),
           signal
         })
         if (gateStop) return 'gate-stop'
-        if (rev.outcome === 'no-reveal-control') return 'no-control'
+        let revealed = rev.outcome === 'revealed'
+        if (rev.outcome === 'no-reveal-control') {
+          // No word rule knows a compose control: the product asks the task chooser (only with `ai`)
+          const settings = this.store.getSettings()
+          const res = await openEditorByChooserForCapture({
+            ai: Boolean(chooserKey),
+            task,
+            before: snap?.fields ?? [],
+            captureActionMap: () => captureBrowserUniversalActionMap(tabNow),
+            decide: ({ actionMap, goal, unansweredCount }) =>
+              decideUniversalTaskStep({
+                apiKey: chooserKey,
+                backupApiKey: this.getBackupKey(),
+                model: settings.model,
+                actionMap,
+                taskTitle: `${capture.index.course} — ${a.title}`,
+                completionMode: 'fill-and-review',
+                stage: 'before-solve',
+                unansweredCount,
+                goal,
+                signal
+              }),
+            describe,
+            click: clickNow,
+            recapture: () => recaptureBrowserDomSnapshot(tabNow),
+            wait: (ms) => delay(ms, signal),
+            signal
+          })
+          chooserNote = ` — ${res.reason}`
+          if (res.outcome === 'not-asked' || res.outcome === 'no-pick') return 'no-control'
+          if (res.outcome === 'gate-stop') return 'gate-stop'
+          if (res.outcome === 'click-failed') return 'not-found'
+          by = 'task-chooser'
+          revealed = res.outcome === 'opened'
+          if (!revealed) return 'not-found'
+        }
         const control = clicked as ItemActControl | null
         if (control) {
           // A rich-text editor keeps loading after its first field shows (a plain box is swapped for
@@ -2326,9 +2378,9 @@ export class AutoFillController {
           const raw = await executeInLockedTab(tabNow, p.serializeJs).catch(() => '')
           // Keyed by the address the student's tab showed and the one the checklist links to
           const keys = [...new Set([tab.url, a.url])]
-          for (const k of keys) if (raw && capture.putItemAct(k, control, raw)) saved = true
+          for (const k of keys) if (raw && capture.putItemAct(k, control, raw, undefined, by)) saved = true
         }
-        return rev.outcome === 'revealed' ? 'revealed' : 'not-found'
+        return revealed ? 'revealed' : 'not-found'
       } finally {
         for (const t of opened.reverse()) {
           await p.browser.close(t).catch(() => undefined)
@@ -2349,11 +2401,11 @@ export class AutoFillController {
       'not-writing': 'not open writing — skipped',
       'has-editor': 'editor already on the page — nothing to click',
       'no-control': 'editor captured: no (no compose / new-post control)',
-      'gate-stop': 'editor captured: no (next control is not a reveal control — stopped, nothing clicked)',
+      'gate-stop': 'editor captured: no (the control is not one the capture may click in Review First — stopped, nothing clicked)',
       'no-tab': 'editor captured: no (page did not open)',
       'not-found': 'editor captured: no (no editor appeared)'
     }
-    const what = WHAT[outcome]
+    const what = `${WHAT[outcome]}${outcome === 'not-writing' || outcome === 'has-editor' ? '' : chooserNote}`
     this.log(outcome === 'revealed' || outcome === 'not-writing' || outcome === 'has-editor' ? 'info' : 'warn', `[Bench]   item acts: ${what}; ${clicks} click(s)${saved ? ', state saved' : ''}`)
     if (leftOpen) {
       this.log('warn', `[Bench]   ${leftOpen} capture tab(s) stayed open — the page may be asking before it closes (a pop-up). AutoFill never answers it: close that tab yourself.`)
@@ -6128,7 +6180,7 @@ export class AutoFillController {
               completionMode: policy.mode,
               stage: 'before-solve',
               unansweredCount: initialSnap?.fields.length ?? 0,
-              ...(chooserOpensEditor && writingHere.isWriting ? { goal: { kind: 'open-writing-editor' as const, writingNoun: writingNoun(writingHere) } } : {}),
+              ...(chooserOpensEditor && writingHere.isWriting ? { goal: openWritingEditorGoal(writingHere) } : {}),
               signal: taskSignal,
               onRateLimitWait: (sec) => {
                 item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
@@ -6196,12 +6248,12 @@ export class AutoFillController {
                   // piece is drafted for pasting, as when nothing opens an editor.
                   const before = chooserOpensEditor
                   chooserOpensEditor = null
-                  let opened = false
-                  for (let poll = 0; poll < 6 && !opened && !taskSignal.aborted; poll++) {
-                    if (poll > 0) await delay(500, taskSignal)
-                    const now = await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
-                    opened = openedWritingBox(before, now?.fields)
-                  }
+                  const judgeTab = activeTab
+                  const opened = await waitForOpenedWritingBox(before, {
+                    recapture: () => recaptureBrowserDomSnapshot(judgeTab),
+                    wait: (ms) => delay(ms, taskSignal),
+                    signal: taskSignal
+                  })
                   const label = (clk.label || targetEl?.label || '').slice(0, 60)
                   this.flightRecorder.record('writing_reveal', { outcome: opened ? 'revealed' : 'no-editor', control: label || null, by: 'task-chooser' })
                   writingTask = writingHere
