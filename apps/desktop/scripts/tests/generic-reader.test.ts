@@ -118,6 +118,9 @@ const OLD_STORE_FILE = /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\
 const OLD_REMINDER = /\/(?:calendar|events?|detailsview|folder_submit|dropbox)\b|[?&]event_?id=/i
 const OLD_COURSE_HOME = /\/courses?\/[^/?#]+(?:\/?$|\?)/i
 const OLD_COURSE_PARAM = /course_id=|courseid=|\/d2l\/home\/\d+/i
+/** Added after B8 with the Moodle connector: its course page and its stored files. */
+const MOODLE_COURSE_HOME = /\/course\/view\.php\?(?:[^#]*&)?id=\d+/i
+const MOODLE_STORED_FILE = /\/pluginfile\.php\//i
 
 const ADDRESSES = [
   'https://learn.school.edu/d2l/home/12345',
@@ -133,6 +136,8 @@ const ADDRESSES = [
   'https://canvas.school.edu/calendar?event_id=4',
   'https://moodle.school.edu/course/view.php?id=8',
   'https://moodle.school.edu/mod/resource/view.php?courseid=8',
+  'https://moodle.school.edu/pluginfile.php/42/mod_folder/content/0/notes.pdf',
+  'https://moodle.school.edu/pluginfile.php/42/mod_resource/content/1/slides',
   'https://aula.ejemplo.es/curso/42/inicio',
   'https://aula.ejemplo.es/ficheros/descargar/42',
   'https://aula.ejemplo.es/attachments/42/tarea.docx',
@@ -142,14 +147,14 @@ const ADDRESSES = [
 function portalAddresses(): void {
   for (const a of ADDRESSES) {
     // The fallback reader's file hint, the saved-course filters and the course span decide as before
-    assert.equal(/\/(?:files\/\d+(?:\/download)?|attachments?\/|download\b)/i.test(a) || isPortalStoredFile(a), OLD_FILE_HINT.test(a), `file hint: ${a}`)
-    assert.equal(/\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b)/i.test(a) || isPortalStoredFile(a), OLD_STORE_FILE.test(a), `saved file: ${a}`)
+    assert.equal(/\/(?:files\/\d+(?:\/download)?|attachments?\/|download\b)/i.test(a) || isPortalStoredFile(a), OLD_FILE_HINT.test(a) || MOODLE_STORED_FILE.test(a), `file hint: ${a}`)
+    assert.equal(/\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])|\/(?:files\/\d+|attachments?\/|download\b)/i.test(a) || isPortalStoredFile(a), OLD_STORE_FILE.test(a) || MOODLE_STORED_FILE.test(a), `saved file: ${a}`)
     assert.equal(/\/(?:calendar|events?)\b|[?&]event_?id=/i.test(a) || isPortalReminderAddress(a), OLD_REMINDER.test(a), `reminder: ${a}`)
-    assert.equal(isDocumentLink(a), /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])/i.test(a) || OLD_FILE_HINT.test(a), `document link: ${a}`)
+    assert.equal(isDocumentLink(a), /\.(pdf|docx|pptx|txt|md|rtf|csv)(?:$|[?#])/i.test(a) || OLD_FILE_HINT.test(a) || MOODLE_STORED_FILE.test(a), `document link: ${a}`)
     // The scout's course links
     const links = [{ text: 'A course', href: a, context: '' }] as unknown as PortalScoutSnapshot['links']
     const picked = extractCourseLinks({ links } as PortalScoutSnapshot).length === 1
-    assert.equal(picked, OLD_COURSE_HOME.test(a) || OLD_COURSE_PARAM.test(a), `course link: ${a}`)
+    assert.equal(picked, OLD_COURSE_HOME.test(a) || OLD_COURSE_PARAM.test(a) || MOODLE_COURSE_HOME.test(a), `course link: ${a}`)
   }
   // The generic module names no portal: an invented portal's forms are read by the generic conventions only
   assert.equal(isPortalCourseHome('https://aula.ejemplo.es/curso/42/inicio'), false)

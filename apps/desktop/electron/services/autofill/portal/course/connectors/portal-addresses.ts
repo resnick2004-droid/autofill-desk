@@ -37,6 +37,13 @@ const FORMS: PortalAddressForms[] = [
     handOff: /quicklink\.d2l/i
   },
   {
+    // Moodle (connectors/moodle.ts reads its courses): a course page `<base>/course/view.php?id=<n>`,
+    // a stored file `<base>/pluginfile.php/<context>/<component>/<area>/…`
+    id: 'moodle',
+    courseHome: /\/course\/view\.php\?(?:[^#]*&)?id=\d+/i,
+    storedFile: /\/pluginfile\.php\//i
+  },
+  {
     // Blackboard Learn: its stored-file address only; its course reader is not built yet
     id: 'blackboard',
     storedFile: /\/bbcswebdav\//i
