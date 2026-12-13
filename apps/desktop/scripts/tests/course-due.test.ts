@@ -29,6 +29,7 @@ import {
   courseDueToMissionItem,
   checklistAddressesOf,
   dropSelfTrackingItems,
+  dropSettledItems,
   isListedOnChecklist,
   loadWithOneRetry,
   localDueAt,
@@ -378,6 +379,35 @@ async function selfTrackingCases(tree: CourseTree): Promise<void> {
   assert.deepEqual(dropped.map((i) => i.title), [COURSE.name])
   // a class with no connector has no addresses: nothing is dropped
   assert.equal(dropSelfTrackingItems([list, other], []).items.length, 2)
+
+  // (3) the portal's home page still shows an activity the course data says is handed in or closed:
+  // the same item read off that page is not work (decided by its address, whatever it is called)
+  const states: CourseSource = {
+    id: 'states',
+    canServe: () => true,
+    listCourse: async () => tree,
+    readItem: async () => null,
+    listDue: async () => [
+      { id: 'quiz:7', kind: 'quiz', title: 'Quiz 1', dueAt: iso(DAY), url: `${ORIGIN}/quiz/view?id=7`, done: true },
+      { id: 'assignment:8', kind: 'assignment', title: 'Notes', dueAt: iso(-3 * DAY), url: `${ORIGIN}/assign/view?id=8`, canSubmit: false },
+      { id: 'assignment:9', kind: 'assignment', title: 'Essay 2', dueAt: iso(2 * DAY), url: `${ORIGIN}/assign/view?id=9`, altUrls: [`${ORIGIN}/go?item=9`] }
+    ]
+  }
+  const st = await readClassDue(states, COURSE, ctxFor(fakeFetch({})))
+  assert.deepEqual(st.listed.map((i) => i.id), ['assignment:9'])
+  assert.deepEqual(st.settledAddresses, [`${ORIGIN}/quiz/view?id=7`, `${ORIGIN}/assign/view?id=8`], 'the addresses of what the data holds and does not list')
+  const fromHome = [
+    scouted('Prueba 1', `${ORIGIN}/quiz/view?id=7`),
+    scouted('Notes', `${ORIGIN}/assign/view?id=8&action=edit`),
+    scouted('Essay 2', `${ORIGIN}/assign/view?id=9`),
+    scouted('Something else', `${ORIGIN}/assign/view?id=10`)
+  ]
+  const kept = dropSettledItems(fromHome, st.settledAddresses)
+  assert.deepEqual(kept.items.map((i) => i.title), ['Essay 2', 'Something else'], 'a listed item and an item the data does not hold stay')
+  assert.deepEqual(kept.dropped.map((i) => i.title), ['Prueba 1', 'Notes'])
+  // an item that came from the course data itself is never dropped here
+  assert.equal(dropSettledItems([{ ...fromHome[0], courseDataId: 'quiz:7' }], st.settledAddresses).items.length, 1)
+  assert.equal(dropSettledItems(fromHome, []).items.length, 4)
 }
 
 function mergeCases(): void {
@@ -428,6 +458,15 @@ function mergeCases(): void {
     assert.equal(m.importanceReason, 'Major paper · 20% of grade', 'scout judgement survives')
     assert.ok(m.summary.includes('Write the first essay.'))
   }
+  // "Upcoming" follows the course data's date: a reading of the home page cannot set aside work
+  // due within two weeks (local Moodle 2026-12-12: a paper due in 11 days could not be run)
+  const cdDueMs = new Date(cdItem.dueAt as string).getTime()
+  const DAY_MS = 24 * 60 * 60 * 1000
+  for (const order of [[{ ...scout, bucket: 'upcoming' as const }, cd], [cd, { ...scout, bucket: 'upcoming' as const }]]) {
+    assert.equal(deduplicatePortalItems(order, cdDueMs - 11 * DAY_MS)[0].bucket, 'task', 'due in 11 days: open work')
+    assert.equal(deduplicatePortalItems(order, cdDueMs - 20 * DAY_MS)[0].bucket, 'upcoming', 'due in 20 days: upcoming stands')
+  }
+  assert.equal(deduplicatePortalItems([{ ...scout, bucket: 'action_needed' }, cd], cdDueMs - 11 * DAY_MS)[0].bucket, 'action_needed', 'another judgement is kept')
 
   // Two course-data items with the same title in one class are two activities
   const twin = courseDueToMissionItem({ ...cdItem, id: 'assignment:999', url: folderUrl(999), altUrls: [] }, { courseName: COURSE.name, missionId: 7, index: 1, nowMs: now })
@@ -522,7 +561,7 @@ async function annotationCases(): Promise<void> {
   const now = Date.now()
   const mk = (id: string, title: string, days: number, index: number): PortalMissionItem =>
     courseDueToMissionItem({ id, kind: 'assignment', title, url: folderUrl(600 + index), dueAt: new Date(now + days * DAY).toISOString() }, { courseName: COURSE.name, missionId: 3, index, nowMs: now })
-  const items = [mk('assignment:1', 'Reading Response', 10, 0), mk('assignment:2', 'Final Project', 12, 1), mk('assignment:3', 'Lab 4', 9, 2)]
+  const items = [mk('assignment:1', 'Reading Response', 10, 0), mk('assignment:2', 'Final Project', 20, 1), mk('assignment:3', 'Lab 4', 9, 2)]
   const { promptText, keyToId } = buildAnnotationPrompt(items, now)
   assert.ok(promptText.includes('D1') && promptText.includes('Final Project') && promptText.includes(COURSE.name))
   assert.ok(!promptText.includes(ORIGIN), 'no addresses are sent')
@@ -547,6 +586,17 @@ async function annotationCases(): Promise<void> {
   assert.equal(out[1].importance, 'critical')
   assert.equal(out[1].bucket, 'upcoming')
   assert.equal(out[2], items[2], 'a skipped item keeps its defaults')
+  // "Upcoming" follows the date: a reply cannot set aside work due within two weeks
+  const soon = [mk('assignment:4', 'Final Paper', 11, 0), mk('assignment:5', 'Exam', 11, 1)]
+  const soonKeys = buildAnnotationPrompt(soon, now).keyToId
+  const filed = applyCourseDueAnnotations(
+    soon,
+    { items: [{ id: 'D1', importance: 'critical', importanceReason: 'r', bucket: 'upcoming' }, { id: 'D2', importance: 'critical', importanceReason: 'r', bucket: 'action_needed' }] },
+    soonKeys,
+    now
+  ).items
+  assert.equal(filed[0].bucket, 'task', 'due in 11 days is work to do now, whatever the reply says')
+  assert.equal(filed[1].bucket, 'action_needed', 'the judgement that only the student can do it is kept')
 
   // Through the call: the reply is applied; a failed call or a non-JSON reply keeps defaults
   let req: { systemInstruction: string; promptText: string } | null = null

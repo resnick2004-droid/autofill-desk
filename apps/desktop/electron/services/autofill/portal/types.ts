@@ -4,6 +4,12 @@ export interface PortalScoutLink {
   text: string
   href: string
   context: string
+  /**
+   * The link sits in page chrome, by structure: a navigation or search landmark, the page's own
+   * footer or header, a bar or menu of commands, an editor's own frame (page-scripts shared/chrome.ts).
+   * Still a way to move around the portal; never material the instructions point at.
+   */
+  chrome?: boolean
 }
 
 export interface PortalScoutSnapshot {

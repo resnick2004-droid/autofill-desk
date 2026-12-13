@@ -3,6 +3,7 @@
  * frames), hoists to-do / upcoming / sidebar widgets and leaf tables, and captures every link with its
  * surrounding row or card. Returns the PortalScoutSnapshot JSON (electron/.../portal/types.ts).
  */
+import { inPageChrome } from '../shared/chrome'
 import { afScanEmbeddedFrames } from '../shared/embedded-frames'
 import { isRendered } from '../shared/shown'
 import { clean as cleanInline } from '../shared/text'
@@ -32,6 +33,8 @@ interface ScoutLink {
   text: string
   href: string
   context: string
+  /** The link sits in page chrome (a menu, the page's footer, an editor's own bar): shared/chrome.ts */
+  chrome?: true
 }
 
 export function portalScout(): string {
@@ -126,7 +129,9 @@ export function portalScout(): string {
       const key = href + '|' + text.slice(0, 60)
       if (seenHref.has(key)) return
       seenHref.add(key)
-      links.push({ text: text.slice(0, 140), href: href, context: ctx })
+      const link: ScoutLink = { text: text.slice(0, 140), href: href, context: ctx }
+      if (inPageChrome(a)) link.chrome = true
+      links.push(link)
     })
   }
 

@@ -14,7 +14,7 @@ import { pageScriptCall } from '../../electron/services/autofill/browser/page-sc
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../../electron/services/autofill/portal/course/connectors/shared-documents'
 import { isPortalCourseHome, isPortalHandOff, isPortalReminderAddress, isPortalStoredFile } from '../../electron/services/autofill/portal/course/connectors/portal-addresses'
 import { buildMaterialPageExtractorScript, isDocumentLink } from '../../electron/services/autofill/portal/fallback/reactive-grounding'
-import { buildStepNavigationScript, buildUniversalActionMapScript, extractCourseLinks } from '../../electron/services/autofill/portal/mission/page-scripts'
+import { buildPortalScoutScript, buildStepNavigationScript, buildUniversalActionMapScript, extractCourseLinks } from '../../electron/services/autofill/portal/mission/page-scripts'
 import type { PortalScoutSnapshot } from '../../electron/services/autofill/portal/types'
 import type { SuiteContext, TestSuite } from './suites'
 
@@ -268,6 +268,44 @@ async function gradingMarks(ctx: SuiteContext): Promise<void> {
   win.destroy()
 }
 
+// ── 7. Links in the page's chrome: marked by structure, in any language ──────────────────────────
+
+async function pageChromeLinks(ctx: SuiteContext): Promise<void> {
+  const win = ctx.newWindow()
+  await load(
+    win,
+    `<!DOCTYPE html><html><body>
+      <header><a href="https://campus.example/accueil">Accueil du campus</a></header>
+      <nav><a href="https://school.example/cours">Mes cours</a></nav>
+      <main>
+        <article>
+          <header><a href="https://revue.example.org/numero-4">Lire le numéro 4</a></header>
+          <p>Répondez à la question du <a href="https://mur.example.net/q/7">mur de la classe</a>.</p>
+          <footer><a href="https://archive.example.org/source">Source du texte</a></footer>
+        </article>
+        <div role="application">
+          <div role="toolbar"><a href="https://editkit.example.com/aide">Aide</a></div>
+          <div contenteditable="true">…</div>
+          <div><a href="https://editkit.example.com/propulse">Propulsé par EditKit</a></div>
+        </div>
+      </main>
+      <footer><a href="https://plateforme.example.com">Propulsé par Plateforme</a></footer>
+    </body></html>`
+  )
+  const scout = await run<PortalScoutSnapshot>(win, buildPortalScoutScript())
+  const chrome = (part: string): boolean | undefined => scout.links.find((l) => l.href.includes(part))?.chrome
+  assert.equal(scout.links.length, 8, 'every link is still listed: chrome links are how a portal is walked')
+  for (const part of ['campus.example', 'school.example', 'editkit.example.com/aide', 'editkit.example.com/propulse', 'plateforme.example.com'])
+    assert.equal(chrome(part), true, `${part}: page header, menu, editor bar, editor status line and page footer are chrome`)
+  for (const part of ['mur.example.net', 'revue.example.org', 'archive.example.org'])
+    assert.equal(chrome(part), undefined, `${part}: a link in the content, or in an article's own header or footer, is not chrome`)
+  // An application region that holds the page's main content is the page, not a widget
+  await load(win, `<!DOCTYPE html><html><body><div role="application"><main><p><a href="https://mur.example.net/q/8">Le mur</a></p></main></div></body></html>`)
+  const whole = await run<PortalScoutSnapshot>(win, buildPortalScoutScript())
+  assert.equal(whole.links[0]?.chrome, undefined)
+  win.destroy()
+}
+
 export const suite: TestSuite = {
   name: 'Generic page reader names no site (B8): landmarks for the main content, share links and portal address forms from their connectors, a page on its way by structure, a sign-in wall by a shown password field, grading marks without a product prefix',
   async run(ctx) {
@@ -277,5 +315,6 @@ export const suite: TestSuite = {
     await stillOnItsWay(ctx)
     await signInWall(ctx)
     await gradingMarks(ctx)
+    await pageChromeLinks(ctx)
   }
 }

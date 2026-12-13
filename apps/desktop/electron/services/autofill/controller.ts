@@ -30,10 +30,11 @@ import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources }
 import { isMockSolverEnabled } from './mock-solver'
 import { gatherReactiveCourseContext, type ReactiveGroundingResult } from './portal/fallback/reactive-grounding'
 import { CourseSnapshotStore } from './portal/course/course-snapshot-store'
-import { courseSourceFor, gatherCourseFirst, portalFetchForTab } from './portal/course/course-context'
+import { courseSourceFor, courseUrlFromItems, gatherCourseFirst, portalFetchForTab } from './portal/course/course-context'
 import {
   courseDuePlan,
   dropSelfTrackingItems,
+  dropSettledItems,
   isListedOnChecklist,
   loadWithOneRetry,
   readClassDue,
@@ -2114,7 +2115,12 @@ export class AutoFillController {
     for (const d of dropped) {
       this.log('info', `[Course data] dropped "${d.title.slice(0, 60)}" (${d.course}): the class's own self-tracking list, not work to do`)
     }
-    plan.items = items
+    // The same for an activity the class's own data holds and does not list (done, closed, hidden)
+    const settled = dropSettledItems(items, classes.filter((c) => c.served).flatMap((c) => c.settledAddresses))
+    for (const d of settled.dropped) {
+      this.log('info', `[Course data] dropped "${d.title.slice(0, 60)}" (${d.course}): the class's own data says it is done, closed or not open`)
+    }
+    plan.items = settled.items
   }
 
   /**
@@ -2224,6 +2230,21 @@ export class AutoFillController {
         this.log('info', `[Bench]   live (${mode}): ${res.verdict} — ${res.reasons.join('; ')} (${res.sources.length} source(s), ${Math.round(res.ms / 1000)}s)`)
       }
       capture.save()
+      // A course a connector serves: the course-first lookup reads pages the click-navigation above
+      // never visits (an outside page the assignment's unit links to). Run it once through the same
+      // recording browser, read-only and with no model, so a replay finds those pages too
+      if (courseSourceFor(courseUrl)) {
+        const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-capture-'))
+        try {
+          const cf = await runCourseFirstProbeCase({ browser, fromTab, assignment: a, course, courseUrl, store: new CourseSnapshotStore(storeDir), signal: ctl.signal })
+          this.log('info', `[Bench]   course-first: ${cf.outcome} — ${(cf.packed || []).length} source(s) (its pages saved)`)
+        } catch (err: unknown) {
+          this.log('warn', `[Bench]   course-first pass failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
+        } finally {
+          rmSync(storeDir, { recursive: true, force: true })
+        }
+        capture.save()
+      }
       // Open writing: also save the page after the product's own reveal click (eval item tab)
       await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal, ai })
       capture.save()
@@ -4369,6 +4390,16 @@ export class AutoFillController {
         const homeTasks = combined.items.filter(
           (i) => i.bucket === 'task' && this.courseNameMatchesItem(course.name, i.course)
         ).length
+        // A class the portal's home names only through its work (no link to the course there): the
+        // course's address is worked out from one of its own items, by the connector that knows them
+        if (!course.courseUrl && !course.elementId && homeTasks > 0) {
+          const itemUrls = combined.items.filter((i) => i.bucket === 'task' && this.courseNameMatchesItem(course.name, i.course)).map((i) => i.url)
+          const found = await courseUrlFromItems(itemUrls, (u) => this.courseDueContext(activeTab, u, run.signal)).catch(() => null)
+          if (found) {
+            course.courseUrl = found
+            this.log('info', `[Course data] "${course.name}": the course's address was found from its own work — ${redactUrlForTrace(found)}`)
+          }
+        }
         const existing = this.courseMap.find(course.name, course.courseUrl)
         if (course.courseUrl || course.elementId) {
           toInspect.push(course)
@@ -7423,6 +7454,8 @@ export class AutoFillController {
                 baseDir: this.evalOverrides?.outDir // eval seam (docs/quality/process.md §0)
               })
             }
+            // What the run made is the answers as written, in a file: not a paper (quality/scorecard.ts)
+            this.flightRecorder.record('answers_prepared', { cause: answerHold.cause, answers: preparedAnswers.length, writing: writingTask.isWriting })
             item.status = 'flagged'
             item.note = preparedHoldNote(answerHold.cause, preparedAnswers.length, writingTask.isWriting, runtimeHold)
             this.emitHud(

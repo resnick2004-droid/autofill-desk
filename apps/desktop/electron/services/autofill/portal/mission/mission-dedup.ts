@@ -2,6 +2,7 @@ import { PORTAL_UNCHECKED_ITEM_TYPE, type PortalItemImportance, type PortalMissi
 import type { DomPageSnapshot } from '../../browser/types'
 import type { PortalScoutSnapshot } from '../types'
 import { isSameItemAddress } from '../course/course-select'
+import { bucketByDueDate } from './upcoming'
 
 /** `itemType` of the checklist alert for a class that could not be checked (portal/mission/course-due.ts). */
 export const UNCHECKED_ITEM_TYPE = PORTAL_UNCHECKED_ITEM_TYPE
@@ -333,7 +334,7 @@ function mergeTwoDuplicateItems(a: PortalMissionItem, b: PortalMissionItem): Por
  * reason, bucket, lane, hints, summary, suggested action) survive — except the lane when the course
  * data's hand-in decided it. Two course-data items: the newer facts win.
  */
-function mergeWithCourseData(a: PortalMissionItem, b: PortalMissionItem, merged: PortalMissionItem): PortalMissionItem {
+function mergeWithCourseData(a: PortalMissionItem, b: PortalMissionItem, merged: PortalMissionItem, nowMs: number): PortalMissionItem {
   const facts = b.courseDataId ? b : a
   const scouted = !a.courseDataId ? a : !b.courseDataId ? b : null
   const altUrls = [...new Set([...(a.altUrls ?? []), ...(b.altUrls ?? []), a.url, b.url].filter((u): u is string => Boolean(u) && u !== (facts.url || merged.url)))]
@@ -361,7 +362,8 @@ function mergeWithCourseData(a: PortalMissionItem, b: PortalMissionItem, merged:
   if (scouted) {
     if (scouted.importanceReason) out.importanceReason = scouted.importanceReason
     // An announcement about the activity does not turn the activity into a note
-    if (scouted.bucket !== 'note') out.bucket = scouted.bucket
+    // …and a reading of the page does not set aside work the course data dates within two weeks (upcoming.ts)
+    if (scouted.bucket !== 'note') out.bucket = bucketByDueDate(scouted.bucket, facts.dueAt, nowMs)
     // A lane the hand-in decided (course data) is not replaced by the scout's reading of words
     if (scouted.workLane && !facts.handIn?.length) {
       out.workLane = scouted.workLane
@@ -374,7 +376,7 @@ function mergeWithCourseData(a: PortalMissionItem, b: PortalMissionItem, merged:
 }
 
 /** Semantic deduplicator: merges announcement reminders + duplicate scans for the same assignment/project */
-export function deduplicatePortalItems(items: PortalMissionItem[]): PortalMissionItem[] {
+export function deduplicatePortalItems(items: PortalMissionItem[], nowMs = Date.now()): PortalMissionItem[] {
   const out: PortalMissionItem[] = []
   for (const item of items) {
     const matchIdx = out.findIndex((existing) => itemsReferToSameWork(existing, item))
@@ -382,7 +384,7 @@ export function deduplicatePortalItems(items: PortalMissionItem[]): PortalMissio
       out.push(item)
     } else {
       const merged = mergeTwoDuplicateItems(out[matchIdx], item)
-      out[matchIdx] = out[matchIdx].courseDataId || item.courseDataId ? mergeWithCourseData(out[matchIdx], item, merged) : merged
+      out[matchIdx] = out[matchIdx].courseDataId || item.courseDataId ? mergeWithCourseData(out[matchIdx], item, merged, nowMs) : merged
     }
   }
   return out.sort(comparePortalItemsByDueDate)

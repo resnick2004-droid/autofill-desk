@@ -296,6 +296,16 @@ export interface CourseSource {
    */
   listDue?(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, tree?: CourseTree): Promise<CourseDueItem[] | null>
   /**
+   * Optional: the course an item belongs to, for a class the portal's home page names only through
+   * its work (no link to the course there): the course's address as `canServe` takes it, worked out
+   * from the address of one of the class's items. The address's shape decides whether this connector
+   * knows the item (no request when it does not); then at most one GET of the item's own plain
+   * information page, never an address that opens a hand-in form or starts anything, whatever
+   * parameters the given address carries. null when the shape is not this portal's or the page does
+   * not name its course.
+   */
+  courseOfItem?(itemUrl: string, ctx: CourseSourceContext): Promise<string | null>
+  /**
    * Optional, for checks only (never the checklist): a second, independent record the portal keeps
    * of the student, to compare `listDue`'s states with — which of these items it can speak for
    * (`known`) and which of those carry a result of the student's own (`withResult`: a grade entry).
@@ -381,7 +391,8 @@ export interface AssignmentRef {
    * Selection runs a second time with it, so material named inside such a document is found.
    */
   instructionsText?: string
-  pageLinks?: CourseLink[]
+  /** Every link of the assignment's own page; one marked `chrome` (a menu, the page's footer, an editor's bar) is never an outside source. */
+  pageLinks?: Array<CourseLink & { chrome?: boolean }>
   isDeliverable: boolean
   /**
    * Text of the portal's account menu (the container around its sign-out control, hidden parts

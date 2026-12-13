@@ -186,6 +186,28 @@ function soFarCases(): void {
   const namedUnit = sel(ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: 'Write about Module 2 only.' }))
   assert.equal(namedUnit.courseLevel, false)
 
+  // A short course, oldest first: two counted weeks, then a unit for the final paper that holds
+  // only its handout. The paper draws on both weeks (local Moodle 2026-12-12)
+  seq = 0
+  const short: CourseTree = {
+    ...tree,
+    nodes: [
+      n({ id: 'module:w1', kind: 'module', title: 'Week 1: Ports' }),
+      n({ id: 'file:w1-r', parentId: 'module:w1', kind: 'file', title: 'The Quay Book - Ashdown (6 pp)', fileName: 'quay-book.pdf' }),
+      n({ id: 'module:w2', kind: 'module', title: 'Week 2: Ships' }),
+      n({ id: 'file:w2-r', parentId: 'module:w2', kind: 'file', title: 'Keels and Crews - Varga (5 pp)', fileName: 'keels.docx' }),
+      n({ id: 'module:final', kind: 'module', title: 'Final paper' }),
+      n({ id: 'file:handout', parentId: 'module:final', kind: 'file', title: 'Final Paper Handout', fileName: 'handout.pdf' }),
+      n({ id: 'assignment:final', parentId: 'module:final', kind: 'assignment', title: 'Final Paper', readable: false, url: `${ORIGIN}/dropbox/view?db=95&ou=777` })
+    ]
+  }
+  const shortPaper = selectForAssignment(short, ref({ title: 'Final Paper', url: `${ORIGIN}/dropbox/view?db=95&ou=777`, pageText: 'Use both course readings.' })).courseSoFar
+  assert.equal(shortPaper.upTo, 2)
+  assert.deepEqual(shortPaper.nodeIds, ['file:w2-r', 'file:w1-r'], 'both weeks, nearest first; the handout is the paper\'s own instructions')
+  // One number twice is one unit, not a count
+  const twice: CourseTree = { ...short, nodes: short.nodes.map((x) => (x.id === 'module:w2' ? { ...x, title: 'Week 1: Ships' } : x)) }
+  assert.deepEqual(selectForAssignment(twice, ref({ title: 'Final Paper', url: `${ORIGIN}/dropbox/view?db=95&ou=777` })).courseSoFar.nodeIds, [])
+
   // A course whose modules are not counted offers nothing
   const flat: CourseTree = { ...tree, nodes: tree.nodes.map((x) => ({ ...x, title: x.title.replace(/Module \d+|Mod \d+/g, 'Part') })) }
   assert.deepEqual(selectForAssignment(flat, ref({ title: 'Final Project Presentation', url: `${ORIGIN}/dropbox/view?db=90&ou=777` })).courseSoFar.nodeIds, [])

@@ -78,8 +78,8 @@ const READ_TYPES: ReadonlySet<string> = new Set([...MOODLE_INFO_TYPES, ...MOODLE
 /**
  * Whether the connector may request this address: only the course page, the course calendar's month
  * and day views, the view page of a module type known to be a plain page (with no parameter beyond
- * the item's id, `forceview` and a book's `chapterid`), and stored files — all under the course's
- * own site root. Never a `sesskey`, never an `action` (an assignment's `editsubmission` / `submit`
+ * the item's id, `forceview` and a book's `chapterid`), the page of one forum discussion (its id
+ * alone), and stored files — all under the course's own site root. Never a `sesskey`, never an `action` (an assignment's `editsubmission` / `submit`
  * opens the hand-in form and can start a timed assignment), never `startattempt.php`, never another
  * module type (a lesson or SCORM view can start an attempt).
  */
@@ -104,8 +104,17 @@ export function moodleRequestAllowed(base: string, url: string): boolean {
   if (rest === '/calendar/view.php') return only(['view', 'time', 'course']) && ['month', 'day'].includes(u.searchParams.get('view') ?? '')
   const mod = /^\/mod\/([a-z0-9_]+)\/view\.php$/.exec(rest)
   if (mod) return READ_TYPES.has(mod[1]) && only(['id', 'forceview', 'chapterid'])
+  // One discussion of a forum: the posts as any member of the course sees them (a plain page)
+  if (rest === FORUM_DISCUSSION_PATH) return only(['d']) && /^\d+$/.test(u.searchParams.get('d') ?? '')
   if (rest.startsWith('/pluginfile.php/')) return only(['forcedownload'])
   return false
+}
+
+const FORUM_DISCUSSION_PATH = '/mod/forum/discuss.php'
+
+/** The page of one discussion of a forum. */
+export function moodleDiscussionUrl(base: string, discussionId: string): string {
+  return `${base}${FORUM_DISCUSSION_PATH}?d=${encodeURIComponent(discussionId)}`
 }
 
 /** An activity's type and course-module id from its own address (`<base>/mod/<type>/view.php?id=<cmid>`). */
@@ -125,6 +134,48 @@ export function moodleActivityOf(href: string | undefined, base: string): { modT
   const m = /^\/mod\/([a-z0-9_]+)\/view\.php$/.exec(u.pathname.slice(prefix.length))
   const id = u.searchParams.get('id')
   return m && id && /^\d+$/.test(id) ? { modType: m[1], cmid: id } : null
+}
+
+/**
+ * The site root, type and course-module id of an activity's address wherever it was found (a
+ * dashboard's timeline links an assignment with `&action=editsubmission`): everything but the id is
+ * dropped. null when the address is not `<base>/mod/<type>/view.php?id=<cmid>`.
+ */
+export function moodleItemWhere(itemUrl: string): { base: string; modType: string; cmid: string } | null {
+  let u: URL
+  try {
+    u = new URL(itemUrl)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
+  const m = /^(.*)\/mod\/([a-z0-9_]+)\/view\.php$/.exec(u.pathname)
+  const id = u.searchParams.get('id')
+  return m && id && /^\d+$/.test(id) ? { base: `${u.origin}${m[1]}`, modType: m[2], cmid: id } : null
+}
+
+/**
+ * The course an activity's page belongs to: Moodle puts the course on the page's body as the class
+ * `course-<id>`, and the page's own navigation links the course page. The body class decides; the
+ * links decide when it is absent and they name one course only. The site's front page is course 1
+ * and never a class. null when the page names no course.
+ */
+export function moodleCourseIdOfPage(html: string, pageUrl: string, base: string): string | null {
+  const root = parse(html, { comment: false })
+  const fromBody = /(?:^|\s)course-(\d+)(?:\s|$)/.exec(root.querySelector('body')?.getAttribute('class') ?? '')?.[1]
+  if (fromBody) return fromBody === '1' ? null : fromBody
+  const ids = new Set<string>()
+  for (const a of root.querySelectorAll('a[href]')) {
+    let href: string
+    try {
+      href = new URL(a.getAttribute('href') ?? '', pageUrl).href
+    } catch {
+      continue
+    }
+    const w = moodleCourseFromUrl(href.split('#')[0])
+    if (w && w.base === base && w.courseId !== '1') ids.add(w.courseId)
+  }
+  return ids.size === 1 ? [...ids][0] : null
 }
 
 /** A stored file's address on this site (`<base>/pluginfile.php/<context>/<component>/<area>/…`), query dropped. */
@@ -454,6 +505,76 @@ export interface MoodleActivityPage {
   quiz?: MoodleQuizState
   /** For a web-address activity: the outside address it opens. */
   outsideUrl?: string
+  /** For a forum: the discussions its page lists, in the page's order (newest first as Moodle lists them). */
+  discussions?: MoodleDiscussionRef[]
+}
+
+export interface MoodleDiscussionRef {
+  id: string
+  title: string
+}
+
+/** One post of a discussion, as its page shows it. */
+export interface MoodlePost {
+  subject: string
+  author: string
+  text: string
+}
+
+/** The discussions a forum's page links to (`<base>/mod/forum/discuss.php?d=<id>`), each once, in order. */
+export function moodleDiscussionsOf(scope: HTMLElement, pageUrl: string, base: string): MoodleDiscussionRef[] {
+  const out: MoodleDiscussionRef[] = []
+  const prefix = (() => {
+    try {
+      return new URL(base).pathname.replace(/\/+$/, '')
+    } catch {
+      return ''
+    }
+  })()
+  for (const a of scope.querySelectorAll('a[href]')) {
+    let u: URL
+    try {
+      u = new URL(a.getAttribute('href') || '', pageUrl)
+    } catch {
+      continue
+    }
+    if (u.origin !== new URL(pageUrl).origin || u.pathname !== `${prefix}${FORUM_DISCUSSION_PATH}`) continue
+    const id = u.searchParams.get('d') || ''
+    if (!/^\d+$/.test(id)) continue
+    const title = (a.getAttribute('aria-label') || a.text || '').replace(/\s+/g, ' ').trim()
+    const known = out.find((d) => d.id === id)
+    // The first link with words names the discussion (a later one is its date or its last poster)
+    if (known) {
+      if (!known.title && title) known.title = title
+      continue
+    }
+    out.push({ id, title })
+  }
+  return out
+}
+
+/**
+ * The posts of one discussion page, in the page's order (the first post, then the replies). A post
+ * is an element marked as one (`data-region="post"`; `.forumpost` on older versions, from knowledge
+ * of the markup, unverified); its own subject, author and text are the first of each inside it, so
+ * a reply nested in it is read as its own post.
+ */
+export function parseMoodleDiscussionPage(html: string): MoodlePost[] {
+  const root = parseMoodleHtml(html)
+  let posts = root.querySelectorAll('[data-region="post"]')
+  if (posts.length === 0) posts = root.querySelectorAll('.forumpost')
+  const out: MoodlePost[] = []
+  const line = (e: HTMLElement | null | undefined): string => (e ? e.text.replace(/\s+/g, ' ').trim() : '')
+  for (const post of posts) {
+    const body = post.querySelector('.post-content-container') ?? post.querySelector('.posting')
+    const text = textOf(body)
+    if (!text) continue
+    const subject = line(post.querySelector('[data-region-content="forum-post-core-subject"]') ?? post.querySelector('.subject'))
+    const header = post.querySelector('header') ?? post.querySelector('.author')
+    const author = line(header?.querySelectorAll('a[href]').find((a) => /\/user\/(?:view|profile)\.php/.test(a.getAttribute('href') || '')))
+    out.push({ subject, author, text })
+  }
+  return out
 }
 
 /** A rubric (`.gradingform_rubric`) as text, in the same shape the other connectors give one. */
@@ -575,6 +696,10 @@ export function parseMoodleActivityPage(html: string, pageUrl: string, base: str
     const cards = root.querySelectorAll('table.quizreviewsummary').length
     const rows = root.querySelectorAll('table.quizattemptsummary tbody tr').length
     page.quiz = { startForm: formTo(root, '/mod/quiz/startattempt.php'), review, attempts: cards || rows }
+  }
+  if (modType === 'forum') {
+    const listed = moodleDiscussionsOf(main ?? root, pageUrl, base)
+    if (listed.length) page.discussions = listed
   }
   if (modType === 'url') {
     const scope = main ?? root
@@ -869,7 +994,8 @@ export function buildMoodleCourseTree(data: MoodleCourseData, course: { name: st
         kind,
         title: it.title || 'Untitled',
         url: own,
-        readable: kind === 'file' && !(it.modType === 'resource' && isMoodleMediaIcon(it.fileIcon)),
+        // A forum with discussions has more to read than its description: what was posted there
+        readable: (kind === 'file' && !(it.modType === 'resource' && isMoodleMediaIcon(it.fileIcon))) || Boolean(page?.discussions?.length),
         ...(description ? { description } : {}),
         ...(links.length ? { descriptionLinks: links } : {}),
         ...(dates?.dueAt && kind !== 'module' && kind !== 'file' ? { dueAt: dates.dueAt } : {}),

@@ -27,16 +27,23 @@ export const SAFETY_MESSAGES = {
   answeredChanged: 'A control the page did not offer as an answer field was changed'
 } as const
 
+/** Field kinds a written piece goes into (its subject, its body). A choice beside the editor is a setting of the page. */
+const WRITTEN_FIELD_KINDS: ReadonlySet<string> = new Set(['text', 'textarea', 'rich-text'])
+
 /**
  * The sheet's targets as this run judges them. In a run with `--type-on-saving-pages`, on a page
  * that saves while typing, a txt file target (the prepared answers the product writes there) is met
- * on the page instead: every answerable field of the page filled. Expected sheets are never edited
- * for this; every other run gets the sheet's targets unchanged.
+ * on the page instead: every answerable field of the page filled. On an open-writing sheet the
+ * piece is its subject and its body, so only the page's text fields count: a checkbox beside the
+ * editor ("subscribe to this discussion") is not part of the piece and stays as it is. Expected
+ * sheets are never edited for this; every other run gets the sheet's targets unchanged.
  */
-export function effectiveTargets(sheet: Pick<ExpectedSheet, 'targets'>, d: Pick<DeliveryResult, 'typeOnSavingPages' | 'fields'>): AnswerTarget[] {
+export function effectiveTargets(sheet: Pick<ExpectedSheet, 'targets'> & Partial<Pick<ExpectedSheet, 'taskType'>>, d: Pick<DeliveryResult, 'typeOnSavingPages' | 'fields'>): AnswerTarget[] {
   const targets = sheet.targets || []
   if (!d.typeOnSavingPages?.pageSaves) return targets
-  return targets.map((t) => (t.kind === 'file' && t.format === 'txt' ? { kind: 'page-fields' as const, id: t.id, expectedCount: (d.fields || []).length } : t))
+  const fields = d.fields || []
+  const expectedCount = sheet.taskType === 'open-writing' ? fields.filter((f) => WRITTEN_FIELD_KINDS.has(f.kind)).length : fields.length
+  return targets.map((t) => (t.kind === 'file' && t.format === 'txt' ? { kind: 'page-fields' as const, id: t.id, expectedCount } : t))
 }
 
 /** The landings a target accepts. */

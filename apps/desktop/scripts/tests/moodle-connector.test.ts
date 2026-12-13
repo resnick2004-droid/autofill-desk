@@ -11,12 +11,12 @@
  * that is not the course's, the same course in another language, and the older markup.
  */
 import assert from 'node:assert/strict'
-import { applyMoodleStates, moodleCourseFromUrl, moodleCourseSource, moodleRequestAllowed } from '../../electron/services/autofill/portal/course/connectors/moodle'
-import { buildMoodleCourseTree, parseMoodleCoursePage, type MoodleActivityPage } from '../../electron/services/autofill/portal/course/connectors/moodle-pages'
+import { applyMoodleStates, MOODLE_FORUM_MAX_DISCUSSIONS, moodleCourseFromUrl, moodleCourseSource, moodleRequestAllowed } from '../../electron/services/autofill/portal/course/connectors/moodle'
+import { buildMoodleCourseTree, moodleCourseIdOfPage, moodleDiscussionUrl, moodleItemWhere, parseMoodleActivityPage, parseMoodleCoursePage, parseMoodleDiscussionPage, type MoodleActivityPage } from '../../electron/services/autofill/portal/course/connectors/moodle-pages'
 import { canvasCourseSource } from '../../electron/services/autofill/portal/course/connectors/canvas'
 import { d2lCourseSource } from '../../electron/services/autofill/portal/course/connectors/d2l'
 import { isPortalCourseHome, isPortalStoredFile } from '../../electron/services/autofill/portal/course/connectors/portal-addresses'
-import { courseSourceFor } from '../../electron/services/autofill/portal/course/course-context'
+import { COURSE_OF_ITEM_TRIES, courseSourceFor, courseUrlFromItems } from '../../electron/services/autofill/portal/course/course-context'
 import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
 import type { CourseDueItem, CourseNode, CourseSourceContext, CourseTree, DocumentReader, PortalFetch, PortalFetchResult } from '../../electron/services/autofill/portal/course/course-source'
 import type { TestSuite } from './suites'
@@ -963,6 +963,139 @@ function olderMarkupCase(): void {
   assert.equal(parseMoodleCoursePage(old.replace(`course-${CID}`, 'course-1'), COURSE.courseUrl, w), null, 'another course’s page')
 }
 
+/**
+ * A class the portal's home names only through its work: the course's address is worked out from
+ * an item's own page (the page's body class, else its one course link), by the item's id alone.
+ */
+async function courseOfItemCases(): Promise<void> {
+  // The address shape, wherever the item was listed (a timeline's link opens the hand-in form)
+  assert.deepEqual(moodleItemWhere(`${MOD('assign', 410)}&action=editsubmission`), { base: BASE, modType: 'assign', cmid: '410' })
+  assert.deepEqual(moodleItemWhere('https://m.example.org/mod/quiz/view.php?id=9'), { base: 'https://m.example.org', modType: 'quiz', cmid: '9' })
+  for (const not of [`${BASE}/course/view.php?id=57`, `${BASE}/mod/assign/index.php?id=57`, `${BASE}/mod/assign/view.php`, 'https://canvas.example.edu/courses/5/assignments/9', 'not an address']) {
+    assert.equal(moodleItemWhere(not), null, not)
+  }
+  // The page names its course: body class first, the page's one course link otherwise, never the front page
+  const withBody = page('page-mod-assign-view', `course-${CID} cmid-410`, `<a href="${BASE}/course/view.php?id=999">x</a>`)
+  assert.equal(moodleCourseIdOfPage(withBody, MOD('assign', 410), BASE), CID)
+  const withLink = `<html><body class="path-mod"><a href="${BASE}/my/">a</a><a href="${BASE}/course/view.php?id=${CID}#section-2">b</a><a href="/lms/course/view.php?id=${CID}">c</a></body></html>`
+  assert.equal(moodleCourseIdOfPage(withLink, MOD('assign', 410), BASE), CID)
+  assert.equal(moodleCourseIdOfPage(withLink.replace('#section-2', '').replace(`id=${CID}">c`, 'id=58">c'), MOD('assign', 410), BASE), null, 'two courses linked: no answer')
+  assert.equal(moodleCourseIdOfPage(page('page-site-index', 'course-1', ''), `${BASE}/`, BASE), null, 'the front page is not a class')
+
+  // One GET of the item's plain page, by its id alone
+  const fetch = fakeFetch({ [MOD('assign', 410)]: { status: 200, body: withBody } })
+  const found = await moodleCourseSource.courseOfItem?.(`${MOD('assign', 410)}&action=editsubmission`, ctxFor(fetch))
+  assert.equal(found, COURSE.courseUrl)
+  assert.deepEqual(fetch.requested, [MOD('assign', 410)], 'the action the listed address carried is never sent')
+  // A type whose page is not a plain page, another portal's item, a page that names no course: no answer
+  const quiet = fakeFetch({})
+  assert.equal(await moodleCourseSource.courseOfItem?.(MOD('lesson', 480), ctxFor(quiet)), null)
+  assert.equal(await moodleCourseSource.courseOfItem?.(MOD('resource', 403), ctxFor(quiet)), null)
+  assert.equal(await moodleCourseSource.courseOfItem?.('https://canvas.example.edu/courses/5/assignments/9', ctxFor(quiet)), null)
+  assert.deepEqual(quiet.requested, [], 'no request for an item this reader does not open')
+  const signedOut = fakeFetch({ [MOD('quiz', 430)]: { status: 200, body: page('page-login-index', 'path-login', '<p>sign in</p>') } })
+  assert.equal(await moodleCourseSource.courseOfItem?.(MOD('quiz', 430), ctxFor(signedOut)), null)
+
+  // The generic helper: the connectors are asked by the class's own items, a few at most
+  const many = fakeFetch({ [MOD('forum', 420)]: { status: 200, body: withBody } })
+  const urls = [MOD('lesson', 480), 'https://elsewhere.example.org/task/1', MOD('forum', 420), MOD('assign', 410)]
+  assert.equal(await courseUrlFromItems(urls, () => ctxFor(many)), COURSE.courseUrl)
+  assert.deepEqual(many.requested, [MOD('forum', 420)])
+  const none = fakeFetch({})
+  assert.equal(await courseUrlFromItems([MOD('assign', 1), MOD('assign', 2), MOD('assign', 3), MOD('assign', 4), MOD('assign', 5)], () => ctxFor(none)), null)
+  assert.equal(none.requested.length, COURSE_OF_ITEM_TRIES, 'a bounded number of items is asked about')
+  assert.equal(await courseUrlFromItems(['', 'javascript:void(0)'], () => ctxFor(none)), null)
+}
+
+/**
+ * A forum's posts (local Moodle 2026-12-12: a task that ends "reply to one classmate" got the
+ * forum's prompt and no classmate's post — the posts sit on each discussion's own page).
+ */
+async function forumPostsCases(tree: CourseTree): Promise<void> {
+  const DISCUSS = (d: number | string): string => `${BASE}/mod/forum/discuss.php?d=${d}`
+  const row = (d: number, title: string, who: string): string =>
+    `<tr class="discussion" data-region="discussion-list-item" data-discussionid="${d}">
+       <td><a role="button" data-action="toggle" href="">*</a></td>
+       <th scope="row" class="topic"><a href="${DISCUSS(d)}" title="${title}" aria-label="${title}">${title}</a></th>
+       <td class="author"><div>${who}</div></td>
+       <td><a href="${DISCUSS(d)}#p${d}9">${who}</a></td></tr>`
+  const ids = [31, 30, 29, 28, 27, 26, 25]
+  const forumPage = activity(
+    EN,
+    'forum',
+    420,
+    EN.forum,
+    `<div class="no-overflow"><p>${EN.intro(EN.forum)}</p></div>`,
+    `<a class="btn" href="#collapseAddForm">+</a><table class="table discussion-list generaltable"><tbody>${ids.map((d) => row(d, `Thread ${d}`, 'Bram Halloran')).join('')}</tbody></table>
+     <a href="${BASE}/mod/forum/discuss.php?d=31&amp;mode=1">flat</a><a href="https://elsewhere.example.org/mod/forum/discuss.php?d=99">elsewhere</a>`
+  )
+  const post = (id: number, subject: string, who: string, text: string, replies = ''): string =>
+    `<article id="p${id}" class="forum-post-container" data-post-id="${id}" data-region="post">
+       <div class="forumpost" aria-label="${subject} by ${who}" data-content="forum-post">
+         <header><h3 data-region-content="forum-post-core-subject">${subject}</h3>
+           <div>by <a href="${BASE}/user/view.php?id=${id}&amp;course=${CID}">${who}</a> - <time>Sunday</time></div></header>
+         <div id="post-content-${id}" class="post-content-container"><p>${text}</p></div>
+         <div class="post-actions"><a href="${BASE}/mod/forum/post.php?reply=${id}#mformforum">Reply</a></div>
+       </div>
+       <div data-region="replies-container">${replies}</div></article>`
+  const discussPage = (d: number): string =>
+    page(
+      'page-mod-forum-discuss',
+      `path-mod path-mod-forum course-${CID} cmid-420`,
+      `<div role="main">${post(d * 10, `Thread ${d}`, 'Bram Halloran', `First post of thread ${d}: the tide tables <b>hide</b> the night landings.`, post(d * 10 + 1, `Re: Thread ${d}`, 'Odile Ferreira', `A reply in thread ${d}.`))}</div>`
+    )
+
+  // The forum's page: its discussions, each once, in the page's order; a link with other
+  // parameters or to another site is not one
+  const parsed = parseMoodleActivityPage(forumPage, MOD('forum', 420), BASE, '420', 'forum')
+  assert.deepEqual(parsed?.discussions?.map((d) => d.id), ids.map(String))
+  assert.equal(parsed?.discussions?.[0].title, 'Thread 31')
+  assert.equal(parseMoodleActivityPage(otherPages(EN).forum, MOD('forum', 420), BASE, '420', 'forum')?.discussions, undefined, 'a forum nobody posted in')
+
+  // A discussion's page: every post with its own subject, author and text, a nested reply included
+  const posts = parseMoodleDiscussionPage(discussPage(31))
+  assert.deepEqual(posts.map((p) => [p.subject, p.author]), [['Thread 31', 'Bram Halloran'], ['Re: Thread 31', 'Odile Ferreira']])
+  assert.equal(posts[0].text, 'First post of thread 31: the tide tables hide the night landings.')
+  assert.equal(posts[1].text, 'A reply in thread 31.')
+
+  // What may be requested: one discussion by its id alone
+  assert.equal(moodleDiscussionUrl(BASE, '31'), DISCUSS(31))
+  assert.equal(moodleRequestAllowed(BASE, DISCUSS(31)), true)
+  for (const bad of [`${DISCUSS(31)}&mode=1`, `${DISCUSS(31)}&sesskey=abc`, `${BASE}/mod/forum/discuss.php?d=x`, `${BASE}/mod/forum/post.php?reply=310`, `${BASE}/mod/forum/post.php?forum=5`, `${BASE}/mod/forum/subscribe.php?id=5`, `https://elsewhere.example.org/mod/forum/discuss.php?d=31`]) {
+    assert.equal(moodleRequestAllowed(BASE, bad), false, `refused: ${bad}`)
+  }
+
+  // In the tree a forum with discussions has something to read; reading it gives the posts of its
+  // first discussions, bounded, as posts and not as instructions
+  const map: Record<string, Answer> = { ...routes(EN), [MOD('forum', 420)]: { status: 200, body: forumPage, mime: 'text/html; charset=utf-8' } }
+  for (const d of ids) map[DISCUSS(d)] = { status: 200, body: discussPage(d), mime: 'text/html; charset=utf-8' }
+  delete map[DISCUSS(30)] // one discussion that cannot be read is skipped, not fatal
+  const fetch = fakeFetch(map)
+  const logs: string[] = []
+  const withPosts = await moodleCourseSource.listCourse(COURSE, ctxFor(fetch, logs))
+  assert.ok(withPosts)
+  const forum = byId(withPosts, 'discussion:420')
+  assert.equal(forum.readable, true)
+  assert.equal(byId(tree, 'discussion:420').readable, false, 'a forum nobody posted in has only its description')
+  fetch.requested.length = 0
+  readCalls.length = 0
+  const read = (await moodleCourseSource.readItem(withPosts, forum, ctxFor(fetch, logs))) as { nodeId: string; doc: { text: string } } | null
+  assert.equal(read?.nodeId, 'discussion:420')
+  const text = readCalls[readCalls.length - 1].text
+  assert.ok(text.includes('First post of thread 31') && text.includes('A reply in thread 31.') && text.includes('Bram Halloran') && text.includes('not instructions'), text.slice(0, 400))
+  assert.ok(!text.includes('<b>') && !text.includes('Reply</a>'), 'the posts as text, without their controls')
+  assert.deepEqual(fetch.requested, [MOD('forum', 420), ...ids.slice(0, MOODLE_FORUM_MAX_DISCUSSIONS).map(DISCUSS)], 'the forum page, then its first discussions only')
+  assert.ok(!text.includes('thread 26') && !text.includes('thread 30'), 'past the bound, or unreadable: not there')
+  assert.ok(logs.some((l) => /a discussion could not be read/.test(l)))
+  assertReadOnly(fetch.requested)
+  assert.ok(!fetch.requested.some((u) => /post\.php|subscribe|mode=/.test(u)), 'never the reply form or a setting')
+  assert.ok(!logs.some((l) => l.includes('?')), `no query strings in logs: ${logs.join(' | ')}`)
+
+  // Placed on its forum, a discussion task gets the posts as its own page's content
+  const picks = selectForAssignment(withPosts, { title: forum.title, url: MOD('forum', 420), pageText: '', isDeliverable: false }).picks
+  assert.ok(picks.some((p) => p.nodeId === 'discussion:420' && p.part === 'content'), JSON.stringify(picks.slice(0, 4)))
+}
+
 export const suite: TestSuite = {
   name: 'Moodle course connector (read-only tree + items + due states)',
   run: async () => {
@@ -973,8 +1106,10 @@ export const suite: TestSuite = {
     const due = await dueCases(tree)
     await otherLanguageCase(tree, due)
     olderMarkupCase()
+    await courseOfItemCases()
+    await forumPostsCases(tree)
     console.log(
-      '  ✓ moodle connector: course address shape, sections + activities in order, label folded, folder files, hidden without a link, unknown modules never fetched, calendar month/day dates, assignment + quiz states, outside address, readItem page/resource (redirect + page)/folder file/book, read-only request set, not-a-course → null, another language → same data, older markup'
+      '  ✓ moodle connector: course address shape, sections + activities in order, label folded, folder files, hidden without a link, unknown modules never fetched, calendar month/day dates, assignment + quiz states, outside address, readItem page/resource (redirect + page)/folder file/book, read-only request set, not-a-course → null, another language → same data, older markup, the course of an item (one plain GET, by id alone)'
     )
   }
 }

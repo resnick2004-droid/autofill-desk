@@ -269,10 +269,13 @@ function outsideLinksCase(): void {
     { text: 'Course home', href: `${ORIGIN}/course/501/home` },
     { text: 'Mail', href: 'mailto:prof@example.edu' },
     ...Array.from({ length: 10 }, (_, i) => ({ text: `Article ${i}`, href: `https://journal${i}.example.org/a?id=${i}` })),
-    { text: 'Again the board', href: 'https://board.example.org/b/labor-q' }
+    { text: 'Again the board', href: 'https://board.example.org/b/labor-q' },
+    // What the page's own frame links to (its footer, the editor's status line) is not material
+    { text: 'Built with EditKit', href: 'https://www.editkit.example.com/built-with', chrome: true }
   ]
   const sel = selectForAssignment(t, ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501`, pageText: 'Post.', pageLinks }))
   const hrefs = sel.outsideLinks.map((l) => l.href)
+  assert.ok(!hrefs.some((h) => h.includes('editkit')), 'a link in the page chrome is never an outside source')
   // Search results are a list of other pages, not material
   assert.equal(isOutsideMaterialLink({ text: 'Search for wage data', href: 'https://www.find.example.com/search?q=wages+by+state' }, COURSE_URL), false)
   assert.equal(isOutsideMaterialLink({ text: 'Videos', href: 'https://video.example.com/results?search_query=labor' }, COURSE_URL), false)

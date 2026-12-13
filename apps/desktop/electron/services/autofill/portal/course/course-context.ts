@@ -17,7 +17,7 @@ import { d2lCourseSource } from './connectors/d2l'
 import { moodleCourseSource } from './connectors/moodle'
 import { gatherCourseFirstContext } from './course-first-grounding'
 import type { CourseSnapshotStore } from './course-snapshot-store'
-import type { CourseFirstResult, CourseLink, CourseReadProgress, CourseSource, PortalFetch } from './course-source'
+import type { CourseFirstResult, CourseLink, CourseReadProgress, CourseSource, CourseSourceContext, PortalFetch } from './course-source'
 import { toDirectDocumentUrl } from '../documents/document-extractor'
 import { readDocument } from '../documents/document-reader'
 import type { GroundingBrowser } from '../fallback/grounding-browser'
@@ -83,7 +83,7 @@ export interface CourseContextRequest {
   pageUrl: string
   /** The address the checklist listed for the item, when the run has moved on from it. */
   itemUrl?: string
-  pageLinks?: Array<{ text: string; href: string }>
+  pageLinks?: Array<{ text: string; href: string; chrome?: boolean }>
   isDeliverable?: boolean
   /** The question the student gave for this task (portal/writing/question-ask.ts), packed first. */
   studentQuestion?: string
@@ -111,6 +111,38 @@ const REAL_FETCH_FACTORIES: PortalFetchFactories = {
   tab: (read) => createTabPortalFetch(read)
 }
 let fetchFactories: PortalFetchFactories = REAL_FETCH_FACTORIES
+
+/** Items asked about before giving up on a class's course address. */
+export const COURSE_OF_ITEM_TRIES = 3
+
+/**
+ * The course address of a class the portal's home page names only through its work (no link to the
+ * course there): asked of the connectors, by the addresses of the class's own items
+ * (`CourseSource.courseOfItem`). The first answer a connector then accepts as its course is used; a
+ * class whose items no connector knows keeps no address and is read the generic way.
+ */
+export async function courseUrlFromItems(
+  itemUrls: string[],
+  ctxFor: (itemUrl: string) => CourseSourceContext,
+  sources: CourseSource[] = COURSE_SOURCES
+): Promise<string | null> {
+  const urls = [...new Set(itemUrls.filter((u) => /^https?:\/\//i.test(u || '')))]
+  for (const source of sources) {
+    if (!source.courseOfItem) continue
+    for (const url of urls.slice(0, COURSE_OF_ITEM_TRIES)) {
+      const ctx = ctxFor(url)
+      if (ctx.signal.aborted) return null
+      let found: string | null = null
+      try {
+        found = await source.courseOfItem(url, ctx)
+      } catch {
+        found = null
+      }
+      if (found && source.canServe(found)) return found
+    }
+  }
+  return null
+}
 
 /** Tests: replace the fetch factories (null restores the real ones). */
 export function setPortalFetchFactoriesForTest(next: PortalFetchFactories | null): void {

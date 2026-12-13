@@ -604,6 +604,29 @@ function writingScorecardUnits(): void {
   assert.match(line('classify').reason, /open-writing/, `classify: ${line('classify').reason}`)
   assert.doesNotMatch(line('classify').reason, /paper|file-deliverable/)
   assert.equal(line('ground').result, 'pass', `ground: ${line('ground').reason}`)
+  // Local Moodle 2026-12-12: a post kept off a page that saves while typing said "no files built"
+  // and "no written output" beside the file it had written
+  assert.match(line('render').reason, /1 file written \(Discussion post draft/, `render: ${line('render').reason}`)
+  assert.equal(line('render').result, 'n/a')
+  assert.doesNotMatch(line('write').reason, /no written output/, `write: ${line('write').reason}`)
+
+  // Same run: answers for a page's one text box, kept in a file, scored "file-deliverable, paper"
+  const held = scoreStages(
+    evidenceFromTaskRun({
+      title: 'Week 1 Response',
+      completionMode: 'fill-and-review',
+      events: [{ event: 'task_open' }, { event: 'answers_prepared', cause: 'autosave', answers: 1, writing: false }],
+      deliverable: { kind: 'paper', files: [{ label: 'Prepared answers (.txt)', kind: 'docx' }], humanSteps: [] },
+      finalStatus: 'flagged',
+      note: "This page saves answers as soon as they're typed, so the app didn't enter them.",
+      filledCount: 0,
+      totalFields: 1
+    })
+  )
+  const heldLine = (stage: string) => held.lines.find((l) => l.stage === stage)!
+  assert.doesNotMatch(heldLine('classify').reason, /paper|file-deliverable/, `classify: ${heldLine('classify').reason}`)
+  assert.match(heldLine('render').reason, /1 file written \(Prepared answers/, `render: ${heldLine('render').reason}`)
+  assert.equal(heldLine('render').result, 'n/a')
 }
 
 /**

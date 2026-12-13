@@ -35,6 +35,9 @@ import {
 } from '../../rate-limit'
 import type { PortalScoutSnapshot } from '../types'
 import { UNCHECKED_ITEM_TYPE } from './mission-dedup'
+import { bucketByDueDate, parseLocalDueAt, UPCOMING_AFTER_MS } from './upcoming'
+
+export { UPCOMING_AFTER_MS }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The window: which course-data items the checklist lists
@@ -293,23 +296,21 @@ export function applyCourseDueAnnotations(
     if (!r) return it
     annotated++
     const importance = VALID_IMPORTANCE.has(r.importance as PortalItemImportance) ? (r.importance as PortalItemImportance) : it.importance
-    const bucket = ANNOTATION_BUCKETS.has(r.bucket as PortalItemBucket) ? (r.bucket as PortalItemBucket) : it.bucket
+    const dueMs = it.dueAt ? parseLocalDueAt(it.dueAt) : NaN
+    const judged = ANNOTATION_BUCKETS.has(r.bucket as PortalItemBucket) ? (r.bucket as PortalItemBucket) : it.bucket
+    // "Upcoming" is a fact of the date, not a judgement: a reply cannot set aside work due sooner
+    const bucket = bucketByDueDate(judged, it.dueAt, nowMs)
     const reason = typeof r.importanceReason === 'string' && r.importanceReason.trim() ? r.importanceReason.trim().slice(0, REASON_MAX_CHARS) : it.importanceReason
     const summary = typeof r.summary === 'string' ? r.summary.trim().slice(0, SUMMARY_MAX_CHARS) : it.summary
     return withLane({
       ...it,
-      importance: timeImportance(it.dueAt ? parseLocalDueAt(it.dueAt) : NaN, nowMs, importance),
+      importance: timeImportance(dueMs, nowMs, importance),
       importanceReason: reason,
       bucket,
       summary
     })
   })
   return { items: out, annotated }
-}
-
-function parseLocalDueAt(s: string): number {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s)
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime() : NaN
 }
 
 export interface AnnotateParams {
@@ -398,6 +399,12 @@ export interface ClassDueResult {
   served: boolean
   /** Addresses of the class's self-tracking lists (tree kind `checklist`): never offered as work. */
   checklistAddresses: string[]
+  /**
+   * Addresses of the class's activities the course data holds and the checklist does not list
+   * (done, exempt, no longer taken, hidden): the same activity read off the portal's home page is
+   * not work either.
+   */
+  settledAddresses: string[]
 }
 
 /** Every address of every self-tracking list (`checklist` node) in a tree. */
@@ -427,6 +434,25 @@ export function dropSelfTrackingItems(
   return { items: kept, dropped }
 }
 
+/**
+ * Drops scouted items (read off the portal's home page by the model) that are an activity the
+ * class's own data holds and does not list: handed in, exempt, no longer taken or hidden. The
+ * course data decides what is due for a class it answers for (AGENTS.md "What is due"); the home
+ * page's feed can still show such an item. Decided by the "same item" address rule only.
+ */
+export function dropSettledItems(items: PortalMissionItem[], addresses: string[]): { items: PortalMissionItem[]; dropped: PortalMissionItem[] } {
+  if (addresses.length === 0) return { items, dropped: [] }
+  const dropped: PortalMissionItem[] = []
+  const kept = items.filter((it) => {
+    if (it.courseDataId || !it.url) return true
+    const urls = [it.url, ...(it.altUrls ?? [])]
+    const settled = addresses.some((a) => urls.some((u) => isSameItemAddress(a, u)))
+    if (settled) dropped.push(it)
+    return !settled
+  })
+  return { items: kept, dropped }
+}
+
 /** Reads one class's due list through its connector. Never throws except on abort. */
 export async function readClassDue(
   source: CourseSource,
@@ -450,7 +476,11 @@ export async function readClassDue(
     read,
     listed,
     served: read.items !== null && read.activities > 0,
-    checklistAddresses: checklistAddressesOf(read.tree)
+    checklistAddresses: checklistAddressesOf(read.tree),
+    settledAddresses: (read.items ?? [])
+      .filter((i) => i.kind !== 'checklist' && !listed.includes(i))
+      .flatMap((i) => [i.url, ...(i.altUrls ?? [])])
+      .filter((u): u is string => Boolean(u))
   }
 }
 

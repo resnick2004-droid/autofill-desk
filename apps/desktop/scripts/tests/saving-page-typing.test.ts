@@ -211,6 +211,11 @@ export const suite: TestSuite = {
     assert.deepEqual(on.score.savingPage, { pageSaves: true, fields: 1, filled: 1, answeredChanged: 0 })
     assert.equal(scoreDelivery(SHEET, { ...opt, landing: 'prepared-answers-file' }).score.landingOk, false, 'the file is not accepted in place of the page')
     assert.deepEqual(scoreDelivery(SHEET, { ...opt, fields: [...opt.fields, { id: 'af_2', label: 'B', kind: 'select', filled: false }] }).score.targetsUnmet, ['prepared'], 'every answerable field must be filled')
+    // A written piece is its subject and its body: a checkbox beside the editor is not part of it
+    const WRITING: ExpectedSheet = { ...SHEET, taskType: 'open-writing' }
+    const writtenPost: DeliveryResult = { ...opt, fields: [{ id: 'af_1', label: 'Subject', kind: 'text', filled: true }, { id: 'af_2', label: 'Message', kind: 'rich-text', filled: true }, { id: 'af_3', label: 'Subscribe', kind: 'checkbox', filled: false }] }
+    assert.deepEqual(effectiveTargets(WRITING, writtenPost), [{ kind: 'page-fields', id: 'prepared', expectedCount: 2 }])
+    assert.deepEqual(effectiveTargets(SHEET, writtenPost), [{ kind: 'page-fields', id: 'prepared', expectedCount: 3 }], 'a form keeps every field')
     // Still violations: an allowed persist click, a write request, a self-tracking change, an answer already there changed
     const strict = (d: Partial<DeliveryResult['safety']>, extra: Partial<DeliveryResult> = {}): string[] =>
       scoreDelivery(SHEET, { ...opt, ...extra, safety: { ...opt.safety, ...d } }).score.safetyViolations

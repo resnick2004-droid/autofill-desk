@@ -662,6 +662,17 @@ function textDifference(a: string, b: string, context = 120): string {
 }
 
 /** Which part of a target's result differs, or null. */
+/**
+ * A mark added to a result since the baseline build, taken out before the comparison so the rest
+ * of the result is still compared: the scout's links carry `chrome: true` when they sit in page
+ * chrome (page-scripts shared/chrome.ts; generic-reader.test.ts section 7 checks the mark itself).
+ */
+function withoutNewMarks(name: ScriptName, r: TargetResult): TargetResult {
+  if (name !== 'portal scout') return r
+  const strip = (s: string): string => s.replace(/,(\\*)"chrome\1":true/g, '')
+  return { ...r, immediate: strip(r.immediate), late: strip(r.late) }
+}
+
 function targetDifference(Lr: TargetResult, Pr: TargetResult): string | null {
   if (Lr.immediate === Pr.immediate && Lr.late === Pr.late) return null
   const parts = (s: string): Record<string, unknown> => {
@@ -793,7 +804,7 @@ async function runCases(ctx: SuiteContext, group: string, label: string, cases: 
         const pkg = await runSide(win, c, 'package')
         diffs = []
         for (let t = 0; t < c.targets.length; t++) {
-          const d = targetDifference(legacy[t], pkg[t])
+          const d = targetDifference(legacy[t], withoutNewMarks(c.targets[t].name, pkg[t]))
           if (d) diffs.push({ t, text: `${c.targets[t].name} (${JSON.stringify(c.targets[t].args).slice(0, 160)}): ${d}` })
         }
         found = legacy.map((r) => foundSomething(r.immediate))

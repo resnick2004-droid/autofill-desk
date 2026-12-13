@@ -713,8 +713,13 @@ export function nameWrittenIn(name: string, raw: string): boolean {
 // The course so far
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A course counts its units when at least this many of its top-level modules carry a number. */
-const COUNTED_COURSE_MIN_UNITS = 3
+/**
+ * A course counts its units when at least this many of its top-level modules carry a number of
+ * their own in one counting ("Week 1", "Week 2"). Two is a count already: early in a term, or in a
+ * short course, two weeks are all there are (local Moodle 2026-12-12: a final paper asking for
+ * "both course readings" in a course of two weeks got one of them).
+ */
+const COUNTED_COURSE_MIN_UNITS = 2
 
 /** The first unit number a title carries in the course's own counting (week, or module/unit/…). */
 function unitNumberIn(title: string, counting: string): number | null {
@@ -740,13 +745,14 @@ function courseSoFarFor(
   free: (n: CourseNode) => boolean
 ): { nodeIds: string[]; upTo: number | null } {
   const top = t.nodes.filter((n) => n.kind === 'module' && !n.parentId)
-  const labels = new Map<string, number>()
+  // Numbers, not modules: two modules both called "Week 1" are one unit
+  const labels = new Map<string, Set<number>>()
   for (const m of top) {
     const ref = unitRefsIn(m.title)[0]
-    if (ref) labels.set(ref.label, (labels.get(ref.label) || 0) + 1)
+    if (ref) labels.set(ref.label, (labels.get(ref.label) ?? new Set<number>()).add(ref.n))
   }
-  const counting = [...labels.entries()].sort((x, y) => y[1] - x[1])[0]
-  if (!counting || counting[1] < COUNTED_COURSE_MIN_UNITS) return { nodeIds: [], upTo: null }
+  const counting = [...labels.entries()].sort((x, y) => y[1].size - x[1].size)[0]
+  if (!counting || counting[1].size < COUNTED_COURSE_MIN_UNITS) return { nodeIds: [], upTo: null }
   const label = counting[0]
   const numbered = top.map((m) => ({ m, n: unitNumberIn(m.title, label) })).filter((x): x is { m: CourseNode; n: number } => x.n !== null)
 
@@ -1176,7 +1182,8 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   if (linkScope) {
     for (const n of t.descendants(linkScope)) if (n.kind === 'link' && pickable(n) && n.url) pushLink({ text: n.title, href: n.url }, n.id)
   }
-  for (const l of a.pageLinks || []) pushLink(l, ASSIGNMENT_PAGE_ID)
+  // A link in the page's chrome (its menu, its footer, the editor's own bar) is not what the instructions point at
+  for (const l of a.pageLinks || []) if (!l.chrome) pushLink(l, ASSIGNMENT_PAGE_ID)
 
   // ── what the instructions name (reported, not picked: the picks above are unchanged by this).
   // The assignment's own instruction items are not "named material" even when the page shows
