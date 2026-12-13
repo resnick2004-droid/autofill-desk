@@ -79,6 +79,10 @@ import {
   revealWritingEditor,
   saveWritingDraft,
   writingFilledNote,
+  heldWritingBody,
+  WRITING_BODY_HELD_WHY,
+  writingBehindDialogNote,
+  writingBodyHeldNote,
   writingNoEditorNote,
   writingNoun,
   waitForOpenedWritingBox,
@@ -191,7 +195,7 @@ import {
 } from './browser/app-browser-start'
 import { createAppBrowserStartHost } from './browser/app-browser-start-host'
 import { createPagePopupRelay, type PagePopupRelay } from './browser/page-popup-relay'
-import { onUnsavedWorkProtected, PageDialogBlockedError } from './browser/page-dialog'
+import { buildOpenModalDialogScript, onUnsavedWorkProtected, PageDialogBlockedError, parseOpenModalDialog, type OpenModalDialog } from './browser/page-dialog'
 import { PAGE_SCROLL_PAGE_DOWN } from './browser/page-bundle.generated'
 import { pageScriptCall } from './browser/page-script-call'
 import {
@@ -1139,6 +1143,16 @@ export class AutoFillController {
    * (browser/autosave-guard.ts; policy `typeIntoAutosavingPage`). Returns the verdict to hold on, or
    * null to fill normally.
    */
+  /** A dialog the page has open over itself in this tab, or null (also when the tab cannot be asked). */
+  private async openModalDialogOn(tab: BrowserTabTarget): Promise<OpenModalDialog | null> {
+    try {
+      const found = parseOpenModalDialog(await executeInLockedTab(tab, buildOpenModalDialogScript()))
+      return found.open ? found : null
+    } catch {
+      return null
+    }
+  }
+
   private async detectAutosaveHold(tab: BrowserTabTarget, title: string, policy: ExecutionPolicy): Promise<AutosaveVerdict | null> {
     if (policy.typeIntoAutosavingPage) return null
     let verdict: AutosaveVerdict | null = null
@@ -1181,6 +1195,10 @@ export class AutoFillController {
     signal: AbortSignal
     /** Prepare Only: the editor was left closed on purpose (policy `clickEditorReveal` off). */
     preparedOnly?: boolean
+    /** The page has a dialog open over itself: the place to write may sit behind it (browser/page-dialog.ts). */
+    behindDialog?: OpenModalDialog | null
+    /** The place to write already holds text that was not sent: it was left as it is. */
+    bodyHeld?: boolean
   }): Promise<{ sources: Array<{ title: string; sourceKind: string }>; draft: string }> {
     const { item, task, snapshot, signal } = p
     const drafted: { sources: Array<{ title: string; sourceKind: string }>; draft: string } = { sources: [], draft: '' }
@@ -1189,7 +1207,9 @@ export class AutoFillController {
       p.preparedOnly ? 'info' : 'warn',
       p.preparedOnly
         ? `[Autopilot] Writing task, Prepare Only: drafting the ${noun} into a file — nothing on the page is touched.`
-        : `[Autopilot] Writing task: no editor found (${p.why}) — drafting the ${noun} for the student to paste.`
+        : p.bodyHeld
+          ? `[Autopilot] Writing task: ${p.why} — drafting the ${noun} into a file, the page's text is left as it is.`
+          : `[Autopilot] Writing task: no editor found (${p.why}) — drafting the ${noun} for the student to paste.`
     )
     this.setStatus('thinking')
     let grounding = ''
@@ -1272,8 +1292,20 @@ export class AutoFillController {
     }
     item.status = 'flagged'
     item.note =
-      p.preparedOnly && body.trim() ? preparedHoldNote('prepare-only', 0, true) : writingNoEditorNote(task, p.why, Boolean(body.trim()))
-    this.flightRecorder.record('writing_draft_only', { why: p.why, drafted: Boolean(body.trim()), chars: body.length })
+      p.preparedOnly && body.trim()
+        ? preparedHoldNote('prepare-only', 0, true)
+        : p.bodyHeld
+          ? writingBodyHeldNote(task, Boolean(body.trim()))
+          : p.behindDialog
+            ? writingBehindDialogNote(task, p.behindDialog.label, Boolean(body.trim()))
+            : writingNoEditorNote(task, p.why, Boolean(body.trim()))
+    this.flightRecorder.record('writing_draft_only', {
+      why: p.why,
+      drafted: Boolean(body.trim()),
+      chars: body.length,
+      ...(p.behindDialog ? { behindDialog: true } : {}),
+      ...(p.bodyHeld ? { bodyHeld: true } : {})
+    })
     item.note += await this.checkOpenWritingOutput(item, task, plan, subject, body, signal)
     this.broadcastMission()
     return drafted
@@ -6149,7 +6181,18 @@ export class AutoFillController {
             // One written piece: the page is ready when its editor is on it. A search box, a sort
             // list or a page number is no place to write (told by structure, in any language), so
             // such a page still has its editor to open.
-            const pieceReady = initialSnap ? writingPageReady(writingHere, initialSnap.fields) : null
+            // A place to write that already holds unsent text (the app's from an earlier run, or
+            // the student's) is not one to write on, and neither is a smaller box beside it. When
+            // it is a rich-text editor the editor is open: nothing is clicked to open another.
+            const heldHere = heldWritingBody(writingHere, initialSnap?.fields, initialSnap?.answeredControls)
+            if (heldHere.held && heldHere.rich) {
+              writingTask = writingHere
+              writingPromptText = initialSnap?.documentText || ''
+              writingNoEditorWhy = WRITING_BODY_HELD_WHY
+              this.log('info', `[Autopilot] Writing task: ${WRITING_BODY_HELD_WHY} — it is left as it is.`)
+              break
+            }
+            const pieceReady = heldHere.held ? false : initialSnap ? writingPageReady(writingHere, initialSnap.fields) : null
             const hasRealQuestionPage =
               Boolean(initialSnap) &&
               (pieceReady !== null
@@ -6644,14 +6687,24 @@ export class AutoFillController {
               // Open writing with no editor reachable: still draft it, save it, and say where it goes.
               // "No editor" for one written piece is "no place to write on the page": a search box or
               // a sort list left on it is not one (writingPageReady), and nothing was written yet.
+              const bodyHeld = writingWritten.length === 0 && heldWritingBody(writingTask, snapshot.fields, snapshot.answeredControls).held
               const noPlaceToWrite =
-                snapshot.fields.length === 0 || (writingWritten.length === 0 && writingPageReady(writingTask, snapshot.fields) === false)
+                snapshot.fields.length === 0 || (writingWritten.length === 0 && writingPageReady(writingTask, snapshot.fields) === false) || bodyHeld
               if (writingTask.isWriting && noPlaceToWrite && !todoChecklist) {
+                // A dialog the page opened over itself hides the place to write: say so, never answer it
+                const behindDialog = !bodyHeld && policy.clickEditorReveal ? await this.openModalDialogOn(activeTab) : null
+                if (bodyHeld) {
+                  writingNoEditorWhy = WRITING_BODY_HELD_WHY
+                } else if (behindDialog) {
+                  writingNoEditorWhy = `the page has a dialog open over it${behindDialog.label ? ` (“${behindDialog.label}”)` : ''}`
+                }
                 const drafted = await this.draftOpenWritingWithoutEditor({
                   item,
                   task: writingTask,
                   snapshot,
                   why: writingNoEditorWhy,
+                  behindDialog,
+                  bodyHeld,
                   apiKey,
                   model: settings.model,
                   profile: settings.profile,
@@ -6789,7 +6842,10 @@ export class AutoFillController {
                 }), {
                   // One piece, written once: a box left on the page after the body went in (a
                   // submission comments box) is never taken for the body on a later step
-                  bodyWritten: writingWritten.some((w) => w.kind === 'textarea' || w.kind === 'contenteditable')
+                  bodyWritten: writingWritten.some((w) => w.kind === 'textarea' || w.kind === 'contenteditable'),
+                  // Before anything was written: a body that holds unsent text is never replaced
+                  // by another box of the page
+                  answered: writingWritten.length === 0 ? snapshot.answeredControls : null
                 })
 
             const docSig = `${snapshot.url}|${targetFields.map((f) => `${f.label}:${f.previousWrongValue || ''}`).join('|')}|${

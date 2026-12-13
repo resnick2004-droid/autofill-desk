@@ -93,7 +93,7 @@ nothing from `electron/`):
   `embedded-frame-scan` (`buildEmbeddedFrameScanScript()` in `portal/fallback/embedded-frames.ts`);
   the per-question submit `question-submit-click` / `question-submit-probe` (`browser/step-submit.ts`);
   the transports' and app browser's probes `page-state`, `navigation-state`, `scroll-hydrate`,
-  `scroll-page-down`, `sign-in-probe` (`browser/app-browser-start.ts`), `unsaved-app-work`
+  `scroll-page-down`, `sign-in-probe` (`browser/app-browser-start.ts`), `unsaved-app-work`, `open-modal-dialog`
   (`browser/page-dialog.ts`); the tab fetch `portal-fetch-start` / `-status` / `-chunk` / `-forget`
   (`portal/course/portal-fetch-tab.ts`); `outside-page-text` and `account-menu-text`
   (`portal/course/course-context.ts`); the fallback readers `pdfjs-extract-start` /

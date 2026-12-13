@@ -4,6 +4,39 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — A dialog the page opens over itself, and a place to write that already holds text (plan E2)
+
+No owner decision; one is asked for at the end. Both are bucket D, found on a second Review First run
+of a typed-text assignment on the local Canvas (invented student), each fixed as a pattern.
+
+- **A dialog over the place to write.** The floor proposed in the entry below is built: a page
+  script finds a shown dialog element and judges it modal by structure and outcome. The first rule
+  (the dialog declares itself modal) passed its synthetic pages and **missed the real one**: Canvas's
+  "Restore auto-save?" dialog carries the dialog role and a name and no `aria-modal`. The rule that
+  holds on the real page: modal when declared (`:modal`, `aria-modal`, an alert dialog), or when the
+  page outside it is hidden from assistive technology or inert, or when the page behind it cannot be
+  reached by the pointer (the dialog or its backdrop covers the window). On the real page the last
+  two both hold. The task ends flagged with "The page is asking a question (“Restore auto-save?”)
+  before it shows where to write…", the draft is kept in a file, the dialog is still open afterwards.
+- **A place to write that already holds text.** A second run reused the tab that held the first
+  run's unsent text. The filled editor is not among the boxes to fill, so the app said it "couldn't
+  find where to write"; with the comments box beside it empty, the comments box would have been taken
+  for the body. Now the body is chosen among all multi-line boxes, filled or not; a body that holds
+  unsent text is left as it is, nothing else takes the piece, nothing is clicked to open a second
+  editor, and the note says so. Live: the editor's 422 characters and the empty comments box were
+  unchanged after the second run; the new draft was in a file.
+- **Measured.** Whole eval unchanged (29 cases: context 27/29, delivery 29/29 in all three modes;
+  synthetic 19/19); gate green; Canvas's own record for the student equal before and after (no
+  submission, no entry). `GET /browser/tab-dialog` on the dev harness shows what the probe made of
+  each dialog element (read only).
+- **Also seen.** A checklist saved by a build older than the hand-in field ran the same assignment as
+  a two-field form and typed four characters into the comments box. A fresh sweep gives the item its
+  hand-in type and the piece goes into the editor only; an old saved checklist is replaced by the
+  next sweep, so nothing was built for it.
+- **For the owner (product decisions, nothing blocked):** whether the app may ever answer a page's
+  own dialog (today: never); and whether "Do it again" should replace text of its own that is still
+  unsent in the tab (today: never overwritten, the new draft goes to a file).
+
 ## 2026-12-12 — Moodle, first runs of the app on the local test bed: what they found and the fixes (plan F2)
 
 No owner decision. The app (Review First, an invented student, the local Moodle 5.0) was run against

@@ -21,7 +21,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { deliverablesRoot } from '../deliver/deliverables-root'
 import { join } from 'node:path'
 import type { CourseHandIn, PortalDeliverableSummary } from '@copilot/shared'
-import type { DomFieldDescriptor, DomPageSnapshot } from '../../browser/types'
+import type { DomAnsweredControl, DomFieldDescriptor, DomPageSnapshot } from '../../browser/types'
 import { handInRoute } from '../course/hand-in'
 import { classifyControl } from '../safety/persist-gate'
 import { removeFieldMarker } from '../safety/non-answer-controls'
@@ -138,14 +138,17 @@ const BODY_LABEL_RE =
 const SUBJECT_LABEL_RE =
   /^\s*(?:subject|title|thread\s+(?:title|subject)|post\s+(?:title|subject)|entry\s+title|topic\s+title|heading|headline)\b/i
 
-const isProse = (f: DomFieldDescriptor): boolean => f.kind === 'textarea' || f.kind === 'contenteditable'
+/** What the body rule reads of a box: a box to fill and a box that already holds text carry the same facts. */
+type ProseBox = Pick<DomFieldDescriptor, 'kind' | 'label' | 'signals'>
+
+const isProse = (f: ProseBox): boolean => f.kind === 'textarea' || f.kind === 'contenteditable'
 
 /**
  * The body among multi-line boxes, by structure: the page's one rich-text editor when there is
  * exactly one; else the largest shown box (several editors: the largest of them). The label decides
  * only between boxes structure cannot tell apart (same size, or sizes not known), then the first.
  */
-function chooseBody(prose: DomFieldDescriptor[]): DomFieldDescriptor {
+function chooseBody<T extends ProseBox>(prose: T[]): T {
   const rich = prose.filter((f) => f.signals?.richText)
   if (rich.length === 1) return rich[0]
   const pool = rich.length > 1 ? rich : prose
@@ -166,6 +169,45 @@ export function findWritingEditor(fields: DomFieldDescriptor[]): WritingEditor |
   const body = chooseBody(prose)
   const subject = fields.find((f) => f.kind === 'text' && SUBJECT_LABEL_RE.test(`${f.label}`)) ?? null
   return { bodyId: body.id, subjectId: subject?.id ?? null, fieldIds: subject ? [subject.id, body.id] : [body.id] }
+}
+
+export interface HeldWritingBody {
+  /** The page's place to write this piece already holds text */
+  held: boolean
+  /** It is a rich-text editor: an editor that is open, whatever else the page offers */
+  rich: boolean
+}
+
+/**
+ * Whether the place to write a one-piece task already holds text that was not sent: the body is
+ * chosen by the same structural rule among ALL the page's multi-line boxes, the ones to fill and the
+ * ones already filled (the app's own text from an earlier run, or the student's). When the body is
+ * one that holds text, nothing on the page is a place to write this piece: not that box (its text is
+ * never overwritten) and not a smaller box beside it (a comments box). Pure.
+ */
+export function heldWritingBody(
+  task: OpenWritingTask,
+  fields: DomFieldDescriptor[] | null | undefined,
+  answered: DomAnsweredControl[] | null | undefined
+): HeldWritingBody {
+  const none = { held: false, rich: false }
+  if (!task.isWriting || task.kind === 'short-answer') return none
+  const shown = (f: ProseBox): boolean => isProse(f) && !f.signals?.visuallyHidden
+  const filled: ProseBox[] = (answered ?? []).filter(shown)
+  if (!filled.length) return none
+  const body = chooseBody<ProseBox>([...(fields ?? []).filter(shown), ...filled])
+  return filled.includes(body) ? { held: true, rich: Boolean(body.signals?.richText) } : none
+}
+
+/** Why nothing was typed, for the log and the run record. */
+export const WRITING_BODY_HELD_WHY = 'the place to write already holds text that was not sent'
+
+/** The note when the place to write already holds unsent text: it is left exactly as it is. */
+export function writingBodyHeldNote(task: OpenWritingTask, hasDraft: boolean): string {
+  const noun = writingNoun(task)
+  return hasDraft
+    ? `The place to write the ${noun} already holds text that was not sent, so it was left as it is. The new draft is in a file: paste it over the old text if you prefer it. Nothing was posted.`
+    : `The place to write the ${noun} already holds text that was not sent, so it was left as it is. Nothing was posted.`
 }
 
 /**
@@ -197,11 +239,17 @@ export function openedWritingBox(before: DomFieldDescriptor[] | null | undefined
  * holds several answers, so there the text-like restriction applies only while a writing editor is
  * on the page.
  */
-export function restrictToWritingFields<T extends DomFieldDescriptor>(task: OpenWritingTask, fields: T[], opts: { bodyWritten?: boolean } = {}): T[] {
+export function restrictToWritingFields<T extends DomFieldDescriptor>(
+  task: OpenWritingTask,
+  fields: T[],
+  opts: { bodyWritten?: boolean; answered?: DomAnsweredControl[] | null } = {}
+): T[] {
   if (!task.isWriting) return fields
   const textLike = (f: T): boolean => f.kind === 'text' || f.kind === 'textarea' || f.kind === 'contenteditable'
   if (task.kind === 'short-answer') return findWritingEditor(fields) ? fields.filter(textLike) : fields
   if (opts.bodyWritten) return []
+  // The body already holds unsent text: no other box on the page takes the piece in its place
+  if (heldWritingBody(task, fields, opts.answered).held) return []
   const editor = findWritingEditor(fields)
   if (!editor) return []
   return fields.filter((f) => editor.fieldIds.includes(f.id))
@@ -356,6 +404,18 @@ export function writingNoEditorNote(task: OpenWritingTask, why: string, hasDraft
   return hasDraft
     ? `Couldn't find where to write the ${noun} (${why}) — open it and paste the draft. Nothing was posted.`
     : `Couldn't find where to write the ${noun} (${why}) and couldn't draft it — nothing was posted.`
+}
+
+/**
+ * The note when the place to write sits behind a dialog the page opened over itself (a portal
+ * editor asking whether to restore auto-saved text): the student answers it, the app never does.
+ */
+export function writingBehindDialogNote(task: OpenWritingTask, dialogLabel: string, hasDraft: boolean): string {
+  const noun = writingNoun(task)
+  const named = dialogLabel ? ` (“${dialogLabel}”)` : ''
+  return hasDraft
+    ? `The page is asking a question${named} before it shows where to write the ${noun}. Answer it in the tab, then run this task again or paste the draft. Nothing was posted.`
+    : `The page is asking a question${named} before it shows where to write the ${noun}. Answer it in the tab, then run this task again. Nothing was posted.`
 }
 
 export interface RevealOps {

@@ -12,6 +12,7 @@ import {
   executeInLockedTab,
   openPortalSignInWindow
 } from './browser/transport'
+import { buildOpenModalDialogScript, parseOpenModalDialog } from './browser/page-dialog'
 import { buildTabFieldsScript, parseTabFieldsReport } from './browser/tab-fields'
 import { createAppBrowserStartHost } from './browser/app-browser-start-host'
 import { capturedHandIn } from './bench/course-capture'
@@ -389,6 +390,24 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           stamped: report.stamped,
           fields: report.fields
         })
+      }
+
+      // A dialog the page has open over itself in that same tab, and every dialog element the probe
+      // looked at (role, modal or not, shown or not, size; labels 60 characters at most). Read only.
+      if (req.method === 'GET' && urlPath === '/browser/tab-dialog') {
+        const tab = await appBrowserTabToInspect(autofill.getLastTaskTab())
+        if (!tab) return sendJson(404, { ok: false, error: 'No tab of the app browser is open on a web address' })
+        if (appBrowserTabHasPopup(tab)) {
+          return sendJson(409, { ok: false, error: 'A page pop-up is waiting for the student in that tab; nothing runs there until they answer it.' })
+        }
+        const raw = await executeInLockedTab(tab, buildOpenModalDialogScript())
+        let seen: unknown = []
+        try {
+          seen = (JSON.parse(String(raw)) as { seen?: unknown }).seen ?? []
+        } catch {
+          /* not the script's JSON: no dialog known */
+        }
+        return sendJson(200, { ok: true, tab: { tabId: tab.tabId, title: tab.title }, dialog: parseOpenModalDialog(raw), seen })
       }
 
       // The controls the app sees in that same tab and what the click gate makes of each: label (60

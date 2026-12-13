@@ -31,6 +31,9 @@ import {
   saveWritingDraft,
   withoutLeftAloneBoxes,
   writingFilledNote,
+  heldWritingBody,
+  writingBehindDialogNote,
+  writingBodyHeldNote,
   writingNoEditorNote,
   writingPageReady
 } from '../../electron/services/autofill/portal/writing/open-writing'
@@ -211,6 +214,44 @@ function writingDetectionUnits(): void {
   assert.match(ctx, /discussion post/)
   assert.ok(!ctx.includes('[[INPUT'), 'field markers never reach the writing prompt')
   assert.match(writingNoEditorNote(detectOpenWritingTask({ title: 'Discussion' }), 'x', true), /couldn't find where to write the discussion post.*paste the draft/i)
+  // The place to write sits behind a dialog the page opened: the student is told to answer it; the app never does
+  const behind = writingBehindDialogNote(detectOpenWritingTask({ title: 'Discussion' }), 'Restore draft?', true)
+  assert.match(behind, /asking a question \(“Restore draft\?”\) before it shows where to write the discussion post/)
+  assert.match(behind, /Answer it in the tab.*paste the draft.*Nothing was posted/)
+  assert.doesNotMatch(writingBehindDialogNote(detectOpenWritingTask({ title: 'Discussion' }), '', false), /“|paste/)
+
+  // A place to write that already holds unsent text (live on the local Canvas, 2026-12-12: a second
+  // run reused the tab that held the first run's text and said it "couldn't find where to write").
+  // The body is chosen among all multi-line boxes, filled or not; a held body is never overwritten
+  // and no smaller box beside it takes the piece.
+  {
+    const piece = detectOpenWritingTask({ title: 'Week 1 Response', handIn: ['text'] })
+    assert.ok(piece.isWriting && piece.kind !== 'short-answer')
+    const box = (id: string, kind: 'textarea' | 'contenteditable', label: string, signals: Record<string, unknown>) =>
+      ({ id, kind, label, required: false, signals }) as unknown as DomFieldDescriptor
+    const editorHeld = { kind: 'contenteditable' as const, label: 'Rich Text Area', signals: { richText: true, area: 90000 } }
+    const comments = box('c1', 'textarea', 'Comments...', { area: 6000 })
+    // The editor holds text, the comments box is empty: the comments box is not the place to write
+    assert.deepEqual(heldWritingBody(piece, [comments], [editorHeld]), { held: true, rich: true })
+    assert.deepEqual(restrictToWritingFields(piece, [comments], { answered: [editorHeld] }), [])
+    assert.deepEqual(restrictToWritingFields(piece, [comments]).map((f) => f.id), ['c1'], 'unchanged when the caller knows of no filled box')
+    // Both hold text (nothing to fill at all)
+    assert.equal(heldWritingBody(piece, [], [editorHeld, { kind: 'textarea', label: 'Comments...', signals: { area: 6000 } }]).held, true)
+    // The comments box holds text, the editor is open and empty: the editor is still the body
+    const editorOpen = box('e1', 'contenteditable', 'Rich Text Area', { richText: true, area: 90000 })
+    assert.deepEqual(heldWritingBody(piece, [editorOpen], [{ kind: 'textarea', label: 'Comments...', signals: { area: 6000 } }]), { held: false, rich: false })
+    assert.deepEqual(restrictToWritingFields(piece, [editorOpen], { answered: [{ kind: 'textarea', label: 'Comments...', signals: { area: 6000 } }] }).map((f) => f.id), ['e1'])
+    // A plain box that holds text and nothing else: held, but not known to be an open editor
+    assert.deepEqual(heldWritingBody(piece, [], [{ kind: 'textarea', label: 'Antwort', signals: { area: 40000 } }]), { held: true, rich: false })
+    // Filled controls that are no place to write (a search box, a hidden mirror of the editor) hold nothing
+    assert.equal(heldWritingBody(piece, [editorOpen], [{ kind: 'text', label: 'Search', signals: {} }]).held, false)
+    assert.equal(heldWritingBody(piece, [], [{ kind: 'textarea', label: 'mirror', signals: { visuallyHidden: true } }]).held, false)
+    // Not a one-piece task: the rule says nothing
+    assert.equal(heldWritingBody(detectOpenWritingTask({ title: 'Quiz 3' }), [], [editorHeld]).held, false)
+    const heldNote = writingBodyHeldNote(piece, true)
+    assert.match(heldNote, /already holds text that was not sent, so it was left as it is\. The new draft is in a file.*Nothing was posted/)
+    assert.doesNotMatch(writingBodyHeldNote(piece, false), /draft/)
+  }
   assert.match(writingFilledNote(detectOpenWritingTask({ title: 'Discussion' }), 2, true), /nothing was posted/)
 }
 

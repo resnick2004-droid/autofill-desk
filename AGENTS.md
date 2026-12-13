@@ -195,6 +195,20 @@ synthetic regression case so no other platform with that pattern can hit it agai
   is open no script runs in that tab. Never navigate away from text the app filled and the student
   hasn't sent (use a new tab); detect a frozen tab and tell the student what to click; never answer
   the pop-up for them (`browser/page-dialog.ts`)
+- Dialogs a page opens over itself (a portal editor asking "restore your auto-saved text?" before it
+  shows itself): everything behind one is out of the student's reach, so a place to write that sits
+  there is not found. A shown dialog element (`<dialog>`, the dialog or alertdialog role) is modal
+  when it says so (`:modal`, `aria-modal`, an alert dialog), when the page outside it is hidden from
+  assistive technology or inert, or when the page behind it cannot be reached by the pointer; no
+  words are read. The app says the page is asking a question and names the dialog, keeps the draft
+  in a file, and never answers it: one of its answers can discard text the student has not sent
+  (`page-scripts/src/browser/modal-dialog.ts`, `browser/page-dialog.ts`)
+- A place to write that already holds text (the app's own from an earlier run in a tab still open,
+  or the student's): the body is chosen among all the page's multi-line boxes, filled or not. A body
+  that holds unsent text is left exactly as it is and no smaller box beside it (a comments box)
+  takes the piece in its place; when that body is a rich-text editor nothing is clicked to open
+  another. The new draft goes to a file and the note says why (`portal/writing/open-writing.ts`
+  `heldWritingBody`)
 - Pages that save answers while you type (autosave code in the page's scripts, "saved at 12:03" /
   "saved automatically" status, autosave-labelled elements): during the test phase never type into
   them — prepare the answers in a file and flag the task (`browser/autosave-guard.ts`). A page can

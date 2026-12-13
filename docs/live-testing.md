@@ -52,6 +52,10 @@ curl -s http://127.0.0.1:17923/browser/tab-fields         # the answer fields th
   held by a page pop-up answers 409 (nothing runs there until the student answers it).
 - In-page code: the page-script entry `tab-fields` (`page-scripts/src/browser/tab-fields.ts`). Dev
   builds only, like the rest of the harness. Covered by `npm run test:transport` on a local page.
+- `curl -s http://127.0.0.1:17923/browser/tab-dialog` — a dialog the page has open over itself in
+  that same tab (`dialog.open`, its name) and what the probe made of every dialog element it saw:
+  role, declared modal or not, page outside hidden or not, page out of the pointer's reach or not,
+  shown or not, size. Read only; nothing is clicked.
 `POST /run-cengage` (an older scoped helper) runs **Review First** whatever mode it is sent, and when
 it is sent none: a harness run is an agent's run (`agentRunMode` in `portal/safety/persist-gate.ts`). Only
 the owner lifts that, by starting the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
