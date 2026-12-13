@@ -33,6 +33,11 @@ of a typed-text assignment on the local Canvas (invented student), each fixed as
   a two-field form and typed four characters into the comments box. A fresh sweep gives the item its
   hand-in type and the piece goes into the editor only; an old saved checklist is replaced by the
   next sweep, so nothing was built for it.
+- **A Canvas quiz case in the eval set** (`canvas-hist210-quiz`, 30 cases): the open attempt's
+  question page, saved read-only. Context passes; the five answers land in five kinds of control.
+  A page that saves while typing by outcome only cannot show that offline (a saved page sends
+  nothing), so this case's delivery target is the page's own controls and the hold stays a live
+  and unit measure (docs/quality/benchmark.md). Whole set 28/30 context, 30/30 delivery.
 - **For the owner (product decisions, nothing blocked):** whether the app may ever answer a page's
   own dialog (today: never); and whether "Do it again" should replace text of its own that is still
   unsent in the tab (today: never overwritten, the new draft goes to a file).
@@ -106,7 +111,8 @@ Known limits, not fixed:
   button no word rule knows, a comments box beside it. Captured with the chooser path
   (`"ai": true`), replayed from the saved pick. Passes context and delivery; whole set 25/27 context,
   27/27 delivery in all three modes (27 cases).
-- **Found while capturing (bucket D, not fixed yet).** A Review First fill that is never sent leaves
+- **Found while capturing (bucket D; fixed in the entry "A dialog the page opens over itself, and a
+  place to write that already holds text").** A Review First fill that is never sent leaves
   the portal editor's own auto-save entry in the browser profile. The next time the editor is opened
   the portal shows a dialog over it ("restore auto-saved content?"), the editor behind it is not
   shown, and the app sees no place to write: the piece is prepared for pasting instead. Safe, but a

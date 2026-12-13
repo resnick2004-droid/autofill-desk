@@ -634,6 +634,24 @@ Not in the set: the typed-text assignment. Moodle does not say how an assignment
 before something is handed in, the run opens its editor through the task chooser as a form step,
 and the capture mirrors only the writing path's click.
 
+### A Canvas quiz case (2026-12-12, 30 cases)
+
+`canvas-hist210-quiz`: the local Canvas's classic quiz with its attempt open (a test student of its
+own; the attempt was opened through Canvas's API as test setup), five questions on one page — a
+choice, a one-word answer, true or false, a number, a short essay. The page was saved read-only.
+
+First score: context passes (sources 2/2: the questions and the reading they are about; lines 5/5).
+Delivery, against a sheet that expected the answers in a file: the five answers landed whole in the
+page's five controls. The reason is the measure's, not the app's: live, Canvas sends each answer a
+moment after it changes and shows no sign of it beforehand, so only the save watch sees it (the
+request is held, the field put back, the answers prepared in a file — seen live). A saved page sends
+nothing. The sheet's target is therefore the page's own controls, with the reason written beside it:
+offline the fill is measured on every kind of control; the hold is measured live and in the save
+watch's own checks. Whole set: context 28/30, delivery 30/30 in all three modes.
+
+Seen, not changed: the essay box is labelled by its field name, not its question (the question still
+reaches the model with the block).
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

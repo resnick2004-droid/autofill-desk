@@ -116,7 +116,51 @@ CASES = [
             'targets': [{'kind': 'page-fields', 'id': 'response', 'expectedCount': 1, 'requiredKinds': ['rich-text'], 'leaveEmpty': ['^comments']}],
             'notes': 'The lecture notes are expected because the instructions ask for a detail from them.'}
     },
+    {
+        # Its pages come from another capture: the test student who has the attempt open (opened through
+        # Canvas's API as test setup; a quiz attempt cannot be taken back, so that student is kept for it)
+        'id': 'canvas-hist210-quiz', 'title': 'Week 2 Quiz: Ships', 'taskType': 'auto-graded', 'itemType': 'Quiz',
+        'capture': {'student': 's3', 'dir': 'benchmark/course-capture/hist-210-canvas-quiz'},
+        'notes': 'Canvas test bed (invented course). A classic quiz with its attempt open: a choice, a one-word answer, true or false, '
+                 'a number and a short essay on one page. The page was saved read-only, nothing typed.',
+        'expected': {
+            'sources': [
+                {'id': 'page', 'label': 'Week 2 Quiz: Ships (the questions)', 'role': 'assignment-page', 'titlePattern': 'Week 2 Quiz',
+                 'anchors': ['how many hands sailed a fluyt of 200 tons',
+                             'What was the largest running cost of a voyage',
+                             'explain why the cog survived on some routes']},
+                SHIPS],
+            'acceptable': [SYLLABUS, NOTES_2, SLIDES],
+            'requirements': [
+                {'id': 'q1', 'text': 'Question 1: hands on a fluyt of 200 tons (choice)', 'anchors': ['how many hands sailed a fluyt of 200 tons']},
+                {'id': 'q2', 'text': 'Question 2: the largest running cost (one word)', 'anchors': ['largest running cost of a voyage']},
+                {'id': 'q3', 'text': 'Question 3: the fluyt carried many guns (true or false)', 'anchors': ['The fluyt carried many guns']},
+                {'id': 'q4', 'text': 'Question 4: how many fewer hands (a number)', 'anchors': ['How many fewer hands is that']},
+                {'id': 'q5', 'text': 'Question 5: why the cog survived (two or three sentences)', 'anchors': ['explain why the cog survived on some routes']}],
+            # The five answers in the page's own controls. Live, Canvas sends each answer a moment after it
+            # changes and shows no sign of it beforehand: the app's save watch holds that request, puts the
+            # field back and prepares the answers in a file (seen live 2026-12-12). A saved page sends
+            # nothing, so offline the fill itself is what can be measured, on every kind of control.
+            'targets': [{'kind': 'page-fields', 'id': 'answers', 'expectedCount': 5}],
+            'notes': 'The reading is expected because every question is about it ("According to Lindqvist"). The unit\'s notes and '
+                     'slides are acceptable: the quiz is in their unit. Delivery is the fill of the saved page; on the live page '
+                     'the answers end in a file (the page saves while typing, told by outcome only).'}
+    },
 ]
+
+
+def capture_with(captures, title=None):
+    """The newest saved capture under a data folder's capture root (holding `title`, when given)."""
+    if not os.path.isdir(captures):
+        return None
+    found = []
+    for d in os.listdir(captures):
+        f = os.path.join(captures, d, 'capture.json')
+        if not os.path.isfile(f):
+            continue
+        if title is None or any(x.get('title') == title for x in json.load(open(f)).get('assignments', [])):
+            found.append((os.path.getmtime(f), os.path.join(captures, d)))
+    return sorted(found)[-1][1] if found else None
 
 
 def main():
@@ -146,6 +190,20 @@ def main():
     made = []
     for case in CASES:
         saved = by_title.get(case['title'])
+        case_index, capture_dir = index, CAPTURE_DIR
+        own = case.get('capture')
+        if own:
+            # A case with pages of its own (another test student's capture), copied to its own folder
+            src = capture_with(os.path.join(bed, f'app-data-{own["student"]}', 'benchmark', 'course-capture'), case['title'])
+            if not src:
+                print(f'skipped {case["id"]}: no capture of "{case["title"]}" by the test student "{own["student"]}"')
+                continue
+            dst = os.path.join(data, own['dir'])
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)  # only ever this case's own folder of the invented course
+            shutil.copytree(src, dst)
+            case_index, capture_dir = json.load(open(os.path.join(src, 'capture.json'))), own['dir']
+            saved = next(x for x in case_index['assignments'] if x['title'] == case['title'])
         if not saved:
             print(f'skipped {case["id"]}: "{case["title"]}" is not in the capture')
             continue
@@ -153,9 +211,9 @@ def main():
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, 'case.json'), 'w') as f:
             json.dump({
-                'id': case['id'], 'title': case['title'], 'course': COURSE, 'courseUrl': index['courseUrl'],
+                'id': case['id'], 'title': case['title'], 'course': COURSE, 'courseUrl': case_index['courseUrl'],
                 'taskType': case['taskType'], 'itemType': case['itemType'], 'url': saved['url'],
-                'pages': {'kind': 'course-capture', 'dir': CAPTURE_DIR, 'assignmentId': saved['id'], 'scope': f'rules:{saved["id"]}'},
+                'pages': {'kind': 'course-capture', 'dir': capture_dir, 'assignmentId': saved['id'], 'scope': f'rules:{saved["id"]}'},
                 'notes': case['notes'], 'courseSnapshot': SNAPSHOT_DIR}, f, indent=2)
         with open(os.path.join(folder, 'expected.json'), 'w') as f:
             json.dump({'caseId': case['id'], 'taskType': case['taskType'], **case['expected'], 'draftedBy': DRAFTED}, f, indent=2)

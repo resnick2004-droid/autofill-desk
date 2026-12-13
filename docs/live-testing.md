@@ -236,6 +236,11 @@ npm run testbed:canvas                                    # the app's Canvas rea
   3. `python3 apps/desktop/scripts/testbeds/canvas/make-cases.py` copies both into the eval set
      and writes each case's `case.json` and `expected.json` (the sheets are in that script);
   4. once per new case: `npm run eval -- --case <id> --record`, then `npm run eval -- --case <id>`.
+  The quiz case has pages of its own: the test student with the open attempt (`s3`; a fresh one
+  needs `seed.py --add-student <label>` and the attempt opened through Canvas's API as test setup)
+  runs the app (`CANVAS_TESTBED_STUDENT=s3 …/app.sh`), and the capture is sent with
+  `"label":"quiz"` and the address of the question page (`…/quizzes/<id>/take`, a GET that shows
+  an open attempt and starts none). `make-cases.py` copies that capture to its own folder.
 - `curl -s http://127.0.0.1:17971/browser/tab-actions` lists the controls of the tab the last task
   worked in with the click gate's verdict on each (effect, reason, whether Review First may click);
   it works on port 17923 too. Nothing is clicked.
