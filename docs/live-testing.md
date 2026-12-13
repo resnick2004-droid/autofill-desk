@@ -274,8 +274,16 @@ bash apps/desktop/scripts/testbeds/moodle/state.sh        # what Moodle has on r
   `POST /testbed/open-local`; the key is never printed.
 - `npm run testbed:moodle` signs the test student in through that page, reads the course, every
   readable item and the due list through the reader's own fetch seam, and prints one line per check
-  (32 on 2026-12-12). With `MOODLE_TESTBED_SNAPSHOT_DIR=<folder>` it also saves every answer as a
+  (33 on 2026-12-12). With `MOODLE_TESTBED_SNAPSHOT_DIR=<folder>` it also saves every answer as a
   course snapshot for an offline eval case.
+- **Moodle cases for the offline eval**, as for Canvas: (1) the snapshot,
+  `MOODLE_TESTBED_SNAPSHOT_DIR=~/moodle-testbed/snapshot npm run testbed:moodle`; (2) the task
+  pages, `POST /bench/course` on port 17972 with `"mode":"capture","ai":true` and the checklist
+  items' ids, titles, addresses and hand-in; (3)
+  `python3 apps/desktop/scripts/testbeds/moodle/make-cases.py` (the sheets are the Canvas script's:
+  same seed); (4) once per new case `npm run eval -- --case <id> --record`. For a course a
+  connector serves, a capture also runs the course-first lookup once through the recording browser
+  (read-only, no model), so the pages only that path reads are saved too.
 - `state.sh` is the check after any run of the app here: the record must equal what it was before
   (nothing saved, sent or started).
 - Stop it: `(cd ~/moodle-testbed && docker-compose stop)`. Start it again: `colima start &&

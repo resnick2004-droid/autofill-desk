@@ -158,7 +158,7 @@ Can run beside Part B: it needs no portal. The order below is the build order.
 | # | Task | Notes |
 |---|---|---|
 | F1 | Blackboard: find a free test course, build the read-only course reader, add eval cases, same scorecards. | L |
-| F2 | Moodle: open source, so a local or public demo site serves as test bed; same steps. | L |
+| F2 | Moodle: open source, so a local or public demo site serves as test bed; same steps. **Done 2026-12-12 on a local Moodle 5.0:** read-only reader (33/33 probe checks), the app run live in Review First against an expected sheet (all lines hold, Moodle's record unchanged), two eval cases passing. Open: a typed-text eval case (hand-in unknown before a hand-in), older Moodle versions, a real school's site. | L |
 | F3 | Outside tools seen across schools (homework platforms, video and post boards), by how often they appear in real courses. | ongoing |
 
 ### Part G — Ship

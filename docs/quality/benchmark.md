@@ -610,6 +610,30 @@ of a Review First task the student did not send meets the same dialog; today the
 prepared for pasting (safe, but not in the editor). Recorded in docs/decisions.md as an open
 pattern: a dialog the page opens over itself.
 
+### First Moodle cases (2026-12-12, 29 cases)
+
+Two cases from the local Moodle test bed (the invented course of the Canvas test bed, same seed
+texts, so the Canvas sheets are used as drafted): `moodle-hist210-paper` (a file hand-in with a
+handout, a rubric and a stated format) and `moodle-hist210-discussion` (a forum with a due date and
+one classmate's discussion; the editor saves drafts while typing, so the target is the draft file).
+
+First score, before any fix: paper — sources 4/5 (the first week's reading missing: the course has
+two counted weeks and the whole-course rule needed three), lines 9/9, delivery passes; forum —
+sources 2/3 (the classmate's post is on the discussion's own page, one link from the forum's),
+lines 4/4, delivery passes. Both gaps were fixed generally (docs/decisions.md "Moodle, first runs":
+two counted units are a count; a forum's posts are read by the reader). After: both cases pass
+context and delivery.
+
+Whole set: **context 27/29, delivery 29/29** in all three modes; sources 124/132, requirement lines
+249/251; synthetic 19/19. The two context failures are the same two (`econ320-pm-13-1`,
+`econ361-final-project`); the 27 earlier cases are unchanged. In a `--type-on-saving-pages` run the
+forum case first failed delivery on a "subscribe" checkbox beside the editor: on an open-writing
+sheet that mode now counts the page's text fields only.
+
+Not in the set: the typed-text assignment. Moodle does not say how an assignment is handed in
+before something is handed in, the run opens its editor through the task chooser as a form step,
+and the capture mirrors only the writing path's click.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

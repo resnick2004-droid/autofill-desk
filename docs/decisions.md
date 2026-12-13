@@ -4,6 +4,69 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Moodle, first runs of the app on the local test bed: what they found and the fixes (plan F2)
+
+No owner decision. The app (Review First, an invented student, the local Moodle 5.0) was run against
+an expected sheet written first: a sweep, a quiz, two typed-text assignments, a forum with a due
+date, a paper handed in as a PDF. After the fixes below every line of the sheet holds, and what
+Moodle has on record for the student equals the baseline (`testbeds/moodle/state.sh`: no hand-in,
+no post, no new attempt, no draft holding text).
+
+- **Sweep.** Five items in due order from the course's own data; the finished quiz, the handed-in
+  check-in and the hidden assignment are not listed.
+- **Quiz.** The start control (a POST form of hidden fields) is held by structure; the task says why.
+- **Typed text and the forum.** The editor is opened through the Review First gate; Moodle's editor
+  keeps a draft on the server while one types, the page's own script says so, and the piece is
+  prepared in a file with nothing typed. On Moodle that is every editor page.
+- **Paper.** A Word file in the stated format (double spaced, 12 point Times New Roman, one-inch
+  margins), "save as PDF" left as a step for the student, nothing uploaded.
+
+Seven root causes, each fixed generally (bucket A unless said):
+
+1. **A class the home page names only through its work.** Moodle's dashboard lists what is due
+   with no link to the course, so the class had no address and its checklist came from a model.
+   `CourseSource.courseOfItem`: the course an item belongs to, from the item's own plain page (one
+   GET at most, never a hand-in form). Asked of up to three of the class's items.
+2. **Work the course data says is done, still listed from the home page.** A home-page item that is
+   an activity the course data holds and does not list is dropped (`dropSettledItems`).
+3. **"Upcoming" decided by a model's arithmetic.** A paper due in 11 days was set aside twice (by
+   the annotation call and by the reading of the home page that the merge let through) and could
+   not be run. The date decides, in one place (`portal/mission/upcoming.ts`).
+4. **Links in the page's chrome taken as outside sources** (the editor's "powered by" line, the
+   portal's footer). The page reader marks a link that sits in a navigation, search, page-footer or
+   page-header landmark, a bar or menu of commands, or an editor's own frame
+   (`page-scripts/src/shared/chrome.ts`); selection leaves those out of outside sources.
+5. **A short course.** A final paper asking for "both course readings" in a course of two counted
+   weeks got one: the whole-course rule needed three counted units. Two units numbered differently
+   in one counting are a count.
+6. **A classmate's post one link away.** A forum's page lists its discussions; the posts are on each
+   discussion's page. The Moodle reader now reads a forum's first discussions as listed (5
+   discussions, 20 posts, 2,000 characters a post at most) as the forum item's own content, marked
+   as posts. One more address is allowed: `mod/forum/discuss.php?d=<id>`, that parameter alone.
+   Reading a discussion shows it as read to the student afterwards, as opening it does.
+7. **The scorecard (reporting only).** A file written on a writing task said "no files built"; answers
+   kept off a saving page scored the task as a paper. The run records `answers_prepared`; the
+   scorecard reports the file and judges the task by its fields.
+
+For the eval: the capture also runs the course-first lookup through the recording browser, so the
+pages only that path reads (an outside page a unit links to) are saved; in a `--type-on-saving-pages`
+run a written piece is met by the page's text fields (a "subscribe" checkbox beside the editor is
+not part of it); `testbeds/moodle/make-cases.py` puts two Moodle cases in the set (paper, forum).
+Whole set: **29 cases, context 27/29, delivery 29/29** in all three modes; synthetic 19/19.
+
+Known limits, not fixed:
+- Moodle does not say how an assignment is handed in before something is handed in: the item's
+  words decide, and a typed-text assignment then runs as a one-field form whose editor the task
+  chooser opens, not on the writing path. The capture mirrors only the writing path's click, so
+  that task has no eval case yet.
+- A timed assignment's "Begin assignment" is a GET that starts its timer: structure cannot tell it
+  from "Add submission". Never requested by the reader; a run could click it.
+- Whether the student has posted in a forum is not worked out; older Moodle markup, books,
+  workshops and restricted activities are covered by hand-written pages only.
+- **For the owner:** in Review First every Moodle editor page ends as a prepared file, because the
+  editor saves drafts while typing. Whether any mode should type into such pages is a product
+  decision (same question as on other saving pages).
+
 ## 2026-12-12 — Typed-text Canvas case in the eval set; open pattern: a dialog the page opens over itself
 
 - **Case.** `canvas-hist210-response` (local Canvas, invented course): typed text, the editor behind a

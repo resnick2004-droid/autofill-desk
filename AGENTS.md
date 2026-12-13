@@ -174,7 +174,8 @@ synthetic regression case so no other platform with that pattern can hit it agai
   to the assignment's place are added whole in the room left after everything else, never cut and
   never in place of a pick; the ones whose own or unit's title shares the words of the assignment's
   instructions go first ("the ethics-focused readings": a word counts by how few of the course's
-  titles carry it), then the shortest. The count is read from the modules' own titles
+  titles carry it), then the shortest. The count is read from the modules' own titles; two units
+  numbered differently in one counting ("Week 1", "Week 2") are a count already
   (`portal/course/course-select.ts` `courseSoFarFor`)
 - Package room (rules documents are bounded, readings are not: instructions, rubric, boards and the
   syllabus go in before readings, and readings of one rank share what is left)
@@ -222,6 +223,14 @@ synthetic regression case so no other platform with that pattern can hit it agai
   "Slides", a "Video Assignment" tool): the item's own title and the course's instructions for it
   decide what kind of task it is and what it names; the page's wider text decides only when they
   are silent
+- Links in a page's chrome (a navigation or search landmark, the page's own footer or header, a bar
+  or menu of commands, an editor's own frame with its "powered by" line): still a way to walk the
+  portal, never an outside source of the assignment. Read by structure and marked on each link the
+  page reader returns (`page-scripts/src/shared/chrome.ts`)
+- Boards whose posts sit one link from the board's page (a forum that lists its threads): the posts
+  are the board item's own content, read by the portal's connector within bounds and handed on as
+  posts, not instructions — a task that ends "reply to a classmate" needs them
+  (`portal/course/connectors/moodle.ts`)
 - Writer markup (a model answers with markdown, lists and LaTeX whatever it is told): the app reads
   it once into one structure and renders it in each target's own formatting — elements in a
   rich-text box, paragraphs, lists, links and runs in a Word file, runs on a slide. A plain box takes
@@ -271,8 +280,14 @@ synthetic regression case so no other platform with that pattern can hit it agai
   importance and a one-line summary to items it cannot add, remove or rename. An overdue item is
   listed only while the portal says it is open and still taken. A page that fails to load is tried
   once more, then shown as "could not be checked": never "nothing due". A self-tracking list is
-  never offered as work, at whichever of its addresses a page links it
-  (`portal/course/course-due-list.ts`, `portal/mission/course-due.ts`)
+  never offered as work, at whichever of its addresses a page links it. A class the portal's home
+  page names only through its work (no link to the course) gets its course address from one of its
+  items' own pages (`CourseSource.courseOfItem`, at most one plain GET). What the home page lists
+  for a served class is dropped when the course data holds that activity and does not list it
+  (done, closed, not open). "Upcoming" is a fact of the date (due more than 14 days away), never a
+  model's arithmetic: neither the annotation nor a reading of the home page can set aside work due
+  sooner (`portal/course/course-due-list.ts`, `portal/mission/course-due.ts`,
+  `portal/mission/upcoming.ts`)
 - Progress the student can picture (principle 11): every update carries where the work is — course,
   task N of M, step, item and page N of M, why it is slow — as structure (`AutoFillProgressWhere`),
   and the screens build their words from that, never by matching progress text
@@ -362,6 +377,8 @@ npm run quality:replay       # per-stage scorecard for saved real cases, offline
 npm run corpus:replay        # replay captured real portal pages through the extractors, offline
 npm run testbed:canvas       # the Canvas reader against the local open-source Canvas (GET only; needs the
                              # test bed running, docs/live-testing.md "Canvas test bed")
+npm run testbed:moodle       # the Moodle reader against the local open-source Moodle (GET only; docs/live-testing.md
+                             # "Moodle test bed")
 npm run eval                 # THE MEASURE: context + delivery scores on the whole private eval set,
                              # offline (saved pages, stand-in answers, 0 network). Options after `--`:
                              # --synthetic (built-in set, ~10 s, part of the gate) · --case <id> ·
