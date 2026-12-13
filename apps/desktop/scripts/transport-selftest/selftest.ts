@@ -24,6 +24,13 @@
  * typed value reaches the server, the heartbeat still does, the watch reports the held request, and
  * after the put-back the field holds its earlier value; a choice the same; a page that sends nothing
  * keeps the fill; after stop a request is no longer held; a tab that loads another page stops it.
+ *
+ * Network quiet (browser/request-hub.ts, after the save watch): a page whose shell has over 400
+ * characters of stable text and whose list and button are drawn only after a data request the local
+ * server answers after 1.5 s is ready only once they are on the page (a new tab and a navigation);
+ * a page holding a request the server never answers is still ready within the bound; a page that
+ * polls every 200 ms is ready; a save watch started and stopped does not stop the counting, and the
+ * counting does not break the watch (a request it holds back leaves the in-flight set).
  */
 import { app, BrowserWindow, webContents } from 'electron'
 import http from 'node:http'
@@ -55,7 +62,8 @@ import { portalFetchForTab } from '../../electron/services/autofill/portal/cours
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildTabFieldsScript, parseTabFieldsReport } from '../../electron/services/autofill/browser/tab-fields'
 import { applyBrowserDomAnswerAnimated } from '../../electron/services/autofill/browser/step-submit'
-import { startOwnedSaveWatch } from '../../electron/services/autofill/browser/transport-owned'
+import { ownedTabNetworkState, startOwnedSaveWatch } from '../../electron/services/autofill/browser/transport-owned'
+import { LONG_REQUEST_MS, NETWORK_QUIET_MAX_MS } from '../../electron/services/autofill/browser/request-hub'
 import { TypingSaveWatch } from '../../electron/services/autofill/browser/typing-save-watch'
 import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
 import type { DomAnswerAction } from '../../electron/services/autofill/browser/types'
@@ -356,6 +364,110 @@ async function phase1(A: string, B: string): Promise<void> {
 
   await schoolSignInAndPopups(A)
   await saveWatchChecks(A)
+  await networkQuietChecks(A)
+}
+
+/** Responses the local server holds open (the never-answered request), ended after the checks. */
+const heldOpen: http.ServerResponse[] = []
+let pulses = 0
+
+/** The shell of a page whose main content is drawn after a request: over 400 characters of stable text. */
+const SHELL = `<nav aria-label="Course"><ul><li>Home</li><li>Announcements</li><li>Modules</li><li>Discussions</li><li>Grades</li><li>People</li></ul></nav>${FILLER.repeat(5)}`
+
+/**
+ * Network quiet in the ready wait (browser/request-hub.ts, transport-owned.ts `waitForOwnedReady`),
+ * through the routing layer the app uses and the real session listeners.
+ */
+async function networkQuietChecks(A: string): Promise<void> {
+  const textOf = async (t: BrowserTabTarget): Promise<string> => routed.executeInLockedTab(t, 'document.body.innerText')
+  const drawn = (text: string): boolean => /Entry one of the thread/.test(text) && /Entry two of the thread/.test(text) && /\bReply\b/.test(text)
+
+  // 28. the shell is stable long before its data request answers (1.5 s): ready only once it is drawn
+  const t28 = Date.now()
+  const tab = await open(`${A}/thread`)
+  const took28 = Date.now() - t28
+  const text28 = await textOf(tab)
+  const shellLen = await routed.executeInLockedTab(tab, `String(document.body.innerText.length - document.getElementById('m').innerText.length)`)
+  check(
+    'a new tab is ready only after the data request that fills it answered and was drawn (list and button)',
+    drawn(text28) && Number(shellLen) > 400 && took28 >= 1500,
+    `${took28} ms, shell ${shellLen} chars, list and button ${drawn(text28) ? 'on the page' : 'MISSING'}`
+  )
+  // the same through a navigation of an open tab
+  const t28b = Date.now()
+  const nav = await routed.navigateBrowserTabAndWait(tab, `${A}/thread?again=1`, live(), 14_000)
+  const took28b = Date.now() - t28b
+  const text28b = nav ? await textOf(nav) : ''
+  check('a navigation is ready only after the data request answered and was drawn', Boolean(nav) && drawn(text28b) && took28b >= 1500, `${took28b} ms, ${drawn(text28b) ? 'drawn' : 'MISSING'}`)
+  destroy(tab)
+
+  // 29. a request the server never answers: still ready, within the bound
+  const t29 = Date.now()
+  const hang = await open(`${A}/hangs`)
+  const took29 = Date.now() - t29
+  const text29 = await textOf(hang)
+  const stillOpen = heldOpen.filter((r) => !r.writableEnded).length
+  check(
+    'a page holding a request the server never answers is still ready within the bound',
+    /Course page with a live channel/.test(text29) && stillOpen >= 1 && took29 < NETWORK_QUIET_MAX_MS + 3_000,
+    `${took29} ms (long request ${LONG_REQUEST_MS} ms, bound ${NETWORK_QUIET_MAX_MS} ms), ${stillOpen} request still open`
+  )
+  destroy(hang)
+  for (const r of heldOpen.splice(0)) if (!r.writableEnded) r.destroy()
+
+  // 30. a page that polls every 200 ms with quick answers: ready
+  const p0 = pulses
+  const t30 = Date.now()
+  const polls = await open(`${A}/polls`)
+  const took30 = Date.now() - t30
+  const text30 = await textOf(polls)
+  check(
+    'a page that polls every 200 ms with quick answers becomes ready',
+    /Polled count/.test(text30) && pulses > p0 && took30 < NETWORK_QUIET_MAX_MS + 3_000,
+    `${took30} ms, ${pulses - p0} polls answered meanwhile`
+  )
+  destroy(polls)
+
+  // 31. a save watch started and stopped does not stop the counting
+  const tab31 = await open(`${A}/sinav?sessiz=1`)
+  const w31 = startOwnedSaveWatch(tab31)
+  w31?.stop()
+  await routed.executeInLockedTab(tab31, `(function(){fetch('/slow').catch(function(){});return 'ok'})()`)
+  await sleep(300)
+  const during31 = ownedTabNetworkState(tab31)
+  await sleep(1_700)
+  const after31 = ownedTabNetworkState(tab31)
+  check(
+    'a save watch started and stopped does not stop the in-flight counting',
+    Boolean(w31) && during31?.inFlight === 1 && !during31.quiet && after31?.inFlight === 0 && after31.quiet,
+    `while the request is open ${JSON.stringify(during31)}, after it answered ${JSON.stringify(after31)}`
+  )
+
+  // 32. the counting does not break the watch: a request it holds back leaves the in-flight set
+  received.length = 0
+  const w32 = startOwnedSaveWatch(tab31)!
+  w32.addTokens(['Hücre zarı seçici'])
+  await routed.executeInLockedTab(
+    tab31,
+    `(function(){fetch('/slow').catch(function(){});fetch('/kayit',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({cevap1:'Hücre zarı seçici geçirgendir'}).toString()}).catch(function(){});return 'ok'})()`
+  )
+  await sleep(400)
+  const during32 = ownedTabNetworkState(tab31)
+  await sleep(1_600)
+  const after32 = ownedTabNetworkState(tab31)
+  const held32 = w32.held()
+  w32.stop()
+  check(
+    'with the counting on, the watch still holds back the request carrying the typed value',
+    held32.length === 1 && held32[0].url === `${A}/kayit` && !received.some((r) => decoded(r.body).includes('Hücre zarı')),
+    held32.map((h) => `${h.method} ${h.url}`).join(', ') || 'nothing held'
+  )
+  check(
+    'a request the watch held back leaves the in-flight set (only the open data request counts)',
+    during32?.inFlight === 1 && after32?.inFlight === 0,
+    `while the data request is open ${JSON.stringify(during32)}, after ${JSON.stringify(after32)}`
+  )
+  destroy(tab31)
 }
 
 /** What the local "course" server received from the page that sends by itself (bodies only, local). */
@@ -805,6 +917,50 @@ app.whenReady().then(async () => {
         res.writeHead(204)
         res.end()
       })
+    },
+    // Network quiet: a shell with stable text, its list and button drawn after a data request (1.5 s)
+    '/thread': html(
+      `<h1>Week 5 discussion</h1>${SHELL}<main id="m" aria-label="Thread"></main>
+       <script>
+       fetch('/thread-data').then(function (r) { return r.json() }).then(function (d) {
+         var m = document.getElementById('m'), ul = document.createElement('ul');
+         d.entries.forEach(function (e) { var li = document.createElement('li'); li.textContent = e; ul.appendChild(li) });
+         var b = document.createElement('button'); b.textContent = 'Reply';
+         m.appendChild(ul); m.appendChild(b);
+       });
+       </script>`,
+      'Week 5 discussion'
+    ),
+    '/thread-data': (_q, res) => {
+      setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ entries: ['Entry one of the thread', 'Entry two of the thread'] }))
+      }, 1_500)
+    },
+    // …a page holding a request the server never answers (a live channel)
+    '/hangs': html(
+      `<h1>Course page with a live channel</h1>${SHELL}<script>fetch('/never').catch(function () {})</script>`,
+      'Live channel'
+    ),
+    '/never': (_q, res) => {
+      heldOpen.push(res)
+    },
+    // …a page that polls every 200 ms, each answer quick
+    '/polls': html(
+      `<h1>Course page that polls</h1>${SHELL}<p id="n">Polled count: 0</p>
+       <script>var k = 0; setInterval(function () { fetch('/pulse').then(function () { document.getElementById('n').textContent = 'Polled count: ' + (++k) }).catch(function () {}) }, 200)</script>`,
+      'Polls'
+    ),
+    '/pulse': (_q, res) => {
+      pulses++
+      res.writeHead(204)
+      res.end()
+    },
+    '/slow': (_q, res) => {
+      setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end('{}')
+      }, 1_500)
     },
     '/hascookie': (req, res) => {
       const c = req.headers.cookie || ''

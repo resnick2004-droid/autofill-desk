@@ -29,7 +29,9 @@
  *  - Offline eval runs never drive it (`isEvalMode()`, same guard as AppleScript).
  *  - A save watch on a tab (`startOwnedSaveWatch`, browser/save-watch.ts): while the app writes,
  *    a request of that tab with a changing method that carries a value the app wrote is held back.
- *    The session's one `onBeforeRequest` listener exists only while a watch is on.
+ *    It is a delegate of the session's one `onBeforeRequest` listener, which the request hub owns.
+ *  - The request hub (browser/request-hub.ts) counts each tab's requests in flight that can change
+ *    what its page shows; a page is ready only once its tab is quiet (bounded, `waitForOwnedReady`).
  *  - `electron` is required lazily, behind a small injected host (`setOwnedBrowserHost`), so modules
  *    that import the routing layer load under plain node and tests can use fakes.
  */
@@ -64,6 +66,7 @@ import {
 } from './page-dialog'
 import { PAGE_PAGE_STATE, PAGE_SCROLL_HYDRATE } from './page-bundle.generated'
 import { pageScriptCall } from './page-script-call'
+import { appBrowserRequestHub, NETWORK_QUIET_MAX_MS, type BeforeRequestDelegate, type HubSession } from './request-hub'
 import { decideWatchedRequest, isChangingMethod, type HeldRequest } from './save-watch'
 import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
 import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
@@ -489,10 +492,13 @@ function track(win: BrowserWindow, openerTabId: string | null): OwnedTab {
     tab.lastActive = Date.now()
   })
   const wcId = wc.id
+  // Its requests are counted from the start (the session's listeners are installed with its first tab)
+  appBrowserRequestHub.trackTab((wc as { session?: HubSession }).session, wcId)
   // A save watch never outlives its page: stopped when the tab closes or loads another document
   wc.on('did-navigate', () => stopSaveWatchOf(wcId))
   win.on('closed', () => {
     stopSaveWatchOf(wcId)
+    appBrowserRequestHub.untrackTab(wcId)
     tabs.delete(tab.tabId)
     clearFrozenTab(key)
     const gone = tab.dialog
@@ -683,13 +689,19 @@ async function requestBodyText(ses: Session, parts: ReadonlyArray<{ bytes?: Buff
 }
 
 /**
- * The session's one request listener, installed while a watch is on (nothing else in the app
- * registers one on the portal session; the eval's and the replay's sessions are their own).
+ * The save watch's decision on each request of the session, while a watch is on: a delegate of the
+ * session's one `onBeforeRequest` listener, which the request hub owns (browser/request-hub.ts;
+ * nothing else in the app registers one on the portal session; the eval's and the replay's sessions
+ * are their own). A request it cancels leaves the hub's in-flight set.
  */
 function ensureSaveWatchListener(ses: Session): void {
   if (saveWatchSession === ses) return
   saveWatchSession = ses
-  ses.webRequest.onBeforeRequest((details, callback) => {
+  appBrowserRequestHub.setDelegate(ses as unknown as HubSession, saveWatchDecision(ses))
+}
+
+function saveWatchDecision(ses: Session): BeforeRequestDelegate {
+  return (details, callback) => {
     const w = details.webContentsId != null ? saveWatches.get(details.webContentsId) : undefined
     if (!w || !w.on || w.tokens.size === 0 || !isChangingMethod(details.method)) return callback({})
     void requestBodyText(ses, details.uploadData as ReadonlyArray<{ bytes?: Buffer; blobUUID?: string; file?: string }>)
@@ -702,17 +714,24 @@ function ensureSaveWatchListener(ses: Session): void {
         } else callback({})
       })
       .catch(() => callback({}))
-  })
+  }
 }
 
 function releaseSaveWatchListener(): void {
   if (saveWatches.size > 0 || !saveWatchSession) return
-  try {
-    saveWatchSession.webRequest.onBeforeRequest(null)
-  } catch {
-    // the session is gone
-  }
+  appBrowserRequestHub.setDelegate(saveWatchSession as unknown as HubSession, null)
   saveWatchSession = null
+}
+
+/**
+ * The tab's requests in flight that can change what its page shows (browser/request-hub.ts), and
+ * whether it is quiet. Null when it is not an open app tab.
+ */
+export function ownedTabNetworkState(target: { tabId: string }): { inFlight: number; quiet: boolean } | null {
+  const tab = liveTab(target)
+  if (!tab) return null
+  const n = appBrowserRequestHub.inFlight(tab.wc.id)
+  return { inFlight: n, quiet: n === 0 }
 }
 
 /**
@@ -929,8 +948,15 @@ async function pause(ms: number, signal: AbortSignal): Promise<void> {
 /**
  * Waits until the tab's page has settled: the browser is not loading, the document is complete,
  * the address is a web address (an empty start is still loading), no sign-in hand-off form or busy
- * marker, and the address and text length are the same on consecutive reads. Returns the tab as it
- * then is (as it last was on time-out). A page pop-up stops the wait (`rethrowDialog` throws it).
+ * marker, and the address and text length are the same on consecutive reads — AND the tab is quiet
+ * (browser/request-hub.ts: no request that can change what the page shows in flight, a long poll
+ * excepted), with the text stable again after it went quiet (the response has to be drawn). A page
+ * shell with plenty of stable text can still be waiting for the data that fills it.
+ *
+ * Bounded: once the text conditions are first met, waiting for the network may hold the return for
+ * at most `NETWORK_QUIET_MAX_MS` (a page that polls back to back is never quiet); then the text rule
+ * alone decides. Returns the tab as it then is (as it last was on time-out; `timeoutMs` still wins).
+ * A page pop-up stops the wait (`rethrowDialog` throws it).
  */
 async function waitForOwnedReady(
   target: BrowserTabTarget,
@@ -941,7 +967,11 @@ async function waitForOwnedReady(
   const deadline = Date.now() + timeoutMs
   let stableUrl = ''
   let stableTextLen = 0
+  // consecutive equal reads (the text rule), and those of them taken while the tab was quiet
   let stableHits = 0
+  let quietHits = 0
+  // when the text rule was first met on this address (0 = not yet): the network wait's bound
+  let textMetAt = 0
   let last = target
   while (!signal.aborted && Date.now() < deadline) {
     await pause(350, signal)
@@ -956,6 +986,7 @@ async function waitForOwnedReady(
     if (tab.wc.isLoading()) {
       stableUrl = ''
       stableHits = 0
+      quietHits = 0
       continue
     }
     try {
@@ -972,23 +1003,35 @@ async function waitForOwnedReady(
       if (st.ready !== 'complete' || !isLoadableAddress(curUrl) || st.hasAutoForm || st.busy) {
         stableUrl = ''
         stableHits = 0
+        quietHits = 0
         continue
       }
       last = { ...last, url: curUrl, title: st.title || last.title }
+      // read after the page state, so a request that ended before this read counts as ended
+      const quiet = appBrowserRequestHub.isQuiet(tab.wc.id)
       const settled = Math.abs(textLen - stableTextLen) <= 25
       if (curUrl === stableUrl && settled) {
         stableHits += 1
-        // The browser says loading is over; a near-empty page needs a few more quiet reads
-        if (stableHits >= (textLen > 40 ? 2 : 4)) return last
+        // not quiet: the count starts again, so the response is drawn before the page is ready
+        quietHits = quiet ? quietHits + 1 : 0
       } else {
+        if (curUrl !== stableUrl) textMetAt = 0
         stableUrl = curUrl
         stableTextLen = textLen
         stableHits = 1
+        quietHits = quiet ? 1 : 0
       }
+      // The browser says loading is over; a near-empty page needs a few more quiet reads
+      const needed = textLen > 40 ? 2 : 4
+      if (stableHits >= needed && !textMetAt) textMetAt = Date.now()
+      if (quietHits >= needed) return last
+      // a page that is never quiet (back-to-back polling): after the bound, the text rule alone
+      if (stableHits >= needed && Date.now() - textMetAt >= NETWORK_QUIET_MAX_MS) return last
     } catch (err) {
       if (err instanceof PageDialogBlockedError && rethrowDialog) throw err
       stableUrl = ''
       stableHits = 0
+      quietHits = 0
     }
   }
   return last
