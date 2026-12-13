@@ -4,6 +4,36 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-12 — Cold read after the recognition follow-up; a task's scorecard holds only its own events; live recheck of the result block
+
+- **Cold read (process.md §4).** With the saved recognitions set aside, the real scan-heavy course
+  was read again on the merged code (four engines, the time limit following the pages, one picture
+  asked ahead per engine): the first whole-course task took 385 s and all eight tasks of the course
+  505 s (673 s for the first task on one engine). Twenty scans were read whole and one stopped at
+  the 60-page limit (60 of 88), as designed; none was cut by time, so the read-again rule was not
+  exercised live. Every course document in the eight packages is identical to the one-engine read;
+  only the outside boards differ by a few characters, as they do between any two reads. The app
+  answered the dev harness in 60 ms at the median and 100 ms at worst (99 samples).
+- **Scorecard leak (bucket: reporting).** A discussion run straight after a paper was scored as a
+  file task with the paper's file: the scorecard took the events since one second before the
+  task's start, and the paper's last events fell inside that second. A task's events now start
+  after the last scorecard already reported (`eventsOfThisTask`, `quality/live-scorecard.ts`).
+  Seen live after the fix: paper "file-deliverable … 1 file", then discussion "open-writing",
+  "render: N/A — no files built".
+- **Dev read-out.** `GET /browser/tab-fields` listed only stamped controls; a read made after a
+  fill no longer stamps a text box that now holds text, so the filled Subject was missing. The
+  read-out also lists what carries the writer's mark (transport self-test check added).
+- **Live recheck (Review First, expected result written first, nothing posted or uploaded; the
+  portal's due-list tallies identical before and after).** Paper: format line, file check 4 of 4,
+  one coverage line, the save-as-PDF sentence. Discussion: Subject and Post filled, three real
+  paragraphs, no raw marks. Today: "3 to do" agrees in the header, the banner, the chip, the side
+  bar and the foot. The discussion took 5.5 minutes because the free model answered 503 (busy) and
+  the call waited and resumed; what the status bar said during that wait was not looked at.
+- **Gate on the merged tree:** tests and typecheck, synthetic 16/16, transport 57 of 57, whole
+  eval plain and messy unchanged (context 22/24, delivery 24/24, sources 105/113, requirement
+  lines 219/221), replays no FAIL, simulated student 8/8. The builders could not run the
+  synthetic eval themselves (the tool refused the command); it was run here on the merged tree.
+
 ## 2026-12-12 — A scan cut short is read again once; saved documents were never waiting; one slow answer not reproduced (plan B3, design record)
 
 After the four-engine live read (399 s, was 673 s) three things were looked at.
