@@ -25,6 +25,68 @@ add an entry here whenever a durable requirement is stated.
 - For test beds: an app data folder that has typed into a portal editor carries such entries; set
   the portal partition's local storage aside before a capture (done for the "en" test student).
 
+## 2026-12-12 — A Moodle course connector, read from the pages the student is shown (plan F2)
+
+No owner decision. The third `CourseSource` after D2L and Canvas: `portal/course/connectors/moodle.ts`
+(requests, entry points) and `moodle-pages.ts` (pure page reading, node-html-parser). Moodle's web
+service API needs a token a student does not have, so the connector reads the pages the student's
+signed-in tab is shown, GET only, as structure — element classes and attributes, Moodle's own
+identifiers (`modtype_<type>`, event types, status classes, `<body>` classes `course-<id>` /
+`cmid-<id>`) and address shapes — never the words a page prints: the same course with every label in
+another language gives the same ids, kinds, dates and states (tested). Built against pages of a
+local Moodle 5.0 test bed (an invented course, an invented student); nothing ran against a live site.
+
+- **What it reads.** `canServe`: `<base>/course/view.php?id=<n>` only (`<base>` may carry a path
+  prefix; a section page's id is not a course id). The tree: the course page (sections in order,
+  activities in order; a label has no page, so its text and links are folded into its section's
+  description after the section's summary; an activity shown without a link — restricted, not
+  available — is kept `hidden` and its page is never asked for), then the information page of each
+  assignment, workshop, forum, quiz, folder and web-address activity (about four at a time):
+  instructions (`#intro`), a rubric (`.gradingform_rubric`, as text in the other connectors' shape),
+  files the description carries (children), a folder's files (children, subfolders flattened, the id
+  taken from the file's path so a folder revision does not change it), a web address's outside
+  address (`.urlworkaround`, asked with `forceview=1` so Moodle prints it instead of redirecting).
+  `readItem`: a page's own content (the main region without activity header, completion, navigation
+  or "last modified"), a book chapter by chapter, a resource (Moodle's redirect to the stored file,
+  or the stored file its page embeds or links), a stored file. Kinds: assign/workshop → assignment,
+  forum → discussion, quiz → quiz, page/book/resource → file, folder → module, url → link, lti → tool,
+  a `checklist` plugin → checklist, anything else → other (never fetched, not readable). A resource
+  whose icon is Moodle's audio, video or picture icon is not readable.
+- **Where dates come from.** Pages print dates as localized text only, which is never parsed. The
+  course calendar gives them as numbers: the month view (`calendar/view.php?view=month&course=N`)
+  this month, the one before and the four after, each found through the page's own previous/next
+  links; then the day view of every day holding a `due` or `close` event of an activity of this
+  course, whose event cards carry the exact time (`[data-timestamp]`, else the `time` of the card's
+  day link). `due` → due date; `close` (a quiz's) → last date and, with no `due`, the due date;
+  `open`, `gradingdue` and cards of another course (`data-course-id`) are ignored. Moodle 5's
+  `course/overview.php` also carries numeric dates; it is not used (5.0+ only).
+- **Where states come from** (`listDue`). Assignment: `submissionstatussubmitted` → done; any other
+  status → not done; a GET form or link with `action=editsubmission` → the portal still takes work
+  (never requested); none of it, due date passed (or the status table's `overdue` cell) and not
+  handed in → closed. Quiz: a review link (`mod/quiz/review.php?attempt=`) or attempt summaries with
+  no start form → done; the POST form to `mod/quiz/startattempt.php` (never requested) → still
+  taken; no form after the close date → closed. A tree read moments before by the same connector
+  lends its pages to `listDue` (no second read); a saved tree has its states read again.
+- **Never requested** (one allow-list, `moodleRequestAllowed`, checked on every request): any
+  address with a `sesskey` or an `action` parameter (`editsubmission` opens the hand-in form and can
+  start a timed assignment; `submit` hands it in), `mod/quiz/startattempt.php`, the view page of any
+  module type not known to be a plain page (a lesson or SCORM view can start an attempt; an LTI view
+  launches the tool), any page outside the course's own site root. Allowed: the course page, the
+  course calendar's month and day views, the view pages of assign, workshop, forum, quiz, page, book,
+  resource, folder and url (id, `forceview`, a book's `chapterid` only), stored files.
+- **Known gaps.** The hand-in type of an assignment is known only once the student has handed
+  something in (the status table names the submission plugins then: online text, file); before
+  that it is left absent and the run falls back to the page's own signs. Accepted file types are
+  not read (they are on the edit form, which is never opened). A forum's per-student state (posted
+  or not) is not read. An announcements forum is a discussion like any other (it has no due date,
+  so it never reaches the checklist). Reading a page as the student is seen by Moodle as the student
+  viewing it: it can tick a "view" completion condition — inherent in reading as the student, and
+  not avoided beyond the never-requested list. Markup of older Moodle versions (3.x / 4.0: sections
+  and activities without `data-for`, `.summary`, `.contentwithoutlink`, one attempts table) is
+  accepted from knowledge and covered by a hand-written fixture, not by a real older site; the same
+  for a book's table of contents, a workshop's page, a web address shown embedded or framed, and
+  Moodle 5 subsections.
+
 ## 2026-12-12 — The eval replays an editor the task chooser opened
 
 No owner decision. On the local Canvas a typed-text assignment ("Week 1 Response", handed in as
