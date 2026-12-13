@@ -25,6 +25,7 @@ import {
   detectOpenWritingTask,
   findRevealControl,
   findWritingEditor,
+  openedWritingBox,
   restrictToWritingFields,
   revealWritingEditor,
   saveWritingDraft,
@@ -297,6 +298,48 @@ async function onePiecePageFlow(win: BrowserWindow): Promise<void> {
   assert.equal(state.cmt, '', 'the comments box stays empty')
   assert.match(state.ed, /First paragraph\.[\s\S]+Second paragraph\./)
   assert.equal(state.p, '', 'nothing sent')
+}
+
+// The place to write sits behind a control whose label no word rule knows (Arabic "Start the
+// assignment"): the task chooser's click is judged by its outcome
+const CHOOSER_OPENS_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><title>الأسبوع 5</title></head><body>
+<main>
+  <h1>الأسبوع 5</h1>
+  <p>Write 300 to 400 words on the reading.</p>
+  <input type="search" aria-label="بحث">
+  <button type="button" id="go" onclick="document.getElementById('f').hidden=false">ابدأ الواجب</button>
+  <button type="button" id="noop" onclick="window.__clicked='noop'">طباعة</button>
+  <form id="f" hidden onsubmit="event.preventDefault();window.__persisted='submit'">
+    <div><span id="lbl">نص الإجابة</span>
+      <div id="ed" contenteditable="true" aria-labelledby="lbl" style="min-height:200px;width:600px"></div></div>
+    <button type="submit">إرسال الواجب</button>
+  </form>
+</main><script>window.__persisted='';window.__clicked=''</script></body></html>`
+
+async function chooserOpensEditorFlow(win: BrowserWindow): Promise<void> {
+  // Pure outcome check: more shown multi-line boxes than before
+  const box = (id: string, hidden = false): DomFieldDescriptor => ({ id, kind: 'textarea', label: 'x', signals: hidden ? { visuallyHidden: true } : {} })
+  assert.equal(openedWritingBox([], [box('a')]), true)
+  assert.equal(openedWritingBox([box('a')], [box('b')]), false, 'ids are given anew on every read: counted, not compared')
+  assert.equal(openedWritingBox([], [box('a', true)]), false, 'a box that is not shown opens nothing')
+  assert.equal(openedWritingBox(undefined, [{ id: 's', kind: 'text', label: 'x' }]), false, 'a one-line box is not a place to write a piece')
+
+  await load(win, CHOOSER_OPENS_HTML)
+  const before = await snapshotOf(win)
+  const map = await opsFor(win).captureActionMap()
+  assert.equal(findRevealControl(map!.elements), null, 'no word rule knows this control')
+  const go = map!.elements.find((e) => e.label === 'ابدأ الواجب')!
+  const noop = map!.elements.find((e) => e.label === 'طباعة')!
+  for (const el of [go, noop]) assert.equal(gateControlClick(el, 'fill-and-review').allowed, true, `${el.label} passes the click gate`)
+  // A click that opens nothing: the draft path stays
+  assert.ok(JSON.parse(await win.webContents.executeJavaScript(buildClickNavElementScript(noop.id))).ok)
+  assert.equal(openedWritingBox(before.fields, (await snapshotOf(win)).fields), false)
+  // The click that opens the place to write
+  assert.ok(JSON.parse(await win.webContents.executeJavaScript(buildClickNavElementScript(go.id))).ok)
+  const after = await snapshotOf(win)
+  assert.equal(openedWritingBox(before.fields, after.fields), true)
+  assert.equal(after.fields.find((f) => f.id === findWritingEditor(after.fields)?.bodyId)?.kind, 'contenteditable')
+  assert.equal(await win.webContents.executeJavaScript('window.__persisted'), '', 'nothing sent')
 }
 
 // ── Synthetic forum page: generic markup invented for this test ─────────────────────────────────
@@ -629,6 +672,8 @@ export const suite: TestSuite = {
     const step = ctx.step ?? (() => undefined)
     step('onePiecePageFlow')
     await onePiecePageFlow(win)
+    step('chooserOpensEditorFlow')
+    await chooserOpensEditorFlow(win)
     step('answeredNonAnswerControlsFlow')
     await answeredNonAnswerControlsFlow(win)
     step('editorNeedsVisibleFlow')

@@ -70,6 +70,7 @@ import {
   buildWritingSolverContext,
   detectOpenWritingTask,
   findWritingEditor,
+  openedWritingBox,
   restrictToWritingFields,
   withoutLeftAloneBoxes,
   revealWritingEditor,
@@ -5947,6 +5948,9 @@ export class AutoFillController {
           // Subject already in the editor when the task started (kept, not rewritten)
           let writingExistingSubject = ''
           let writingRevealTried = false
+          // No compose or reply control known on a writing task: the multi-line boxes shown before the
+          // task chooser's click, to judge by outcome whether it opened a place to write
+          let chooserOpensEditor: DomPageSnapshot['fields'] | null = null
           // The editor was opened by the app (a click that persists nothing: Reply, Compose, New thread)
           let editorRevealed = false
           /** Opens a writing task's editor from `from`; returns the outcome and the tab it ended on. */
@@ -6100,6 +6104,9 @@ export class AutoFillController {
                 writingNoEditorWhy = rev.reason
                 break
               }
+              // Nothing known to open an editor: the task chooser below picks the control (any
+              // language, any label), through the same click gate; its click is judged by outcome
+              chooserOpensEditor = initialSnap?.fields ?? []
             }
 
             const preActionMap = await captureBrowserUniversalActionMap(activeTab)
@@ -6175,6 +6182,30 @@ export class AutoFillController {
                   `[Autopilot] Universal agent clicked "${clk.label || preDecision.elementId}" (${preDecision.reason})`
                 )
                 await delay(650, taskSignal)
+                if (chooserOpensEditor && writingHere.isWriting) {
+                  // A writing task: did the click open a place to write? A multi-line box that was not
+                  // there before is now shown (a page may draw it late: a few reads). If not, the
+                  // piece is drafted for pasting, as when nothing opens an editor.
+                  const before = chooserOpensEditor
+                  chooserOpensEditor = null
+                  let opened = false
+                  for (let poll = 0; poll < 6 && !opened && !taskSignal.aborted; poll++) {
+                    if (poll > 0) await delay(500, taskSignal)
+                    const now = await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
+                    opened = openedWritingBox(before, now?.fields)
+                  }
+                  const label = (clk.label || targetEl?.label || '').slice(0, 60)
+                  this.flightRecorder.record('writing_reveal', { outcome: opened ? 'revealed' : 'no-editor', control: label || null, by: 'task-chooser' })
+                  writingTask = writingHere
+                  if (opened) {
+                    editorRevealed = true
+                    this.log('info', `[Autopilot] Writing task: "${label}" opened a place to write.`)
+                    continue
+                  }
+                  writingNoEditorWhy = `"${label}" did not open a place to write`
+                  this.log('warn', `[Autopilot] Writing task: ${writingNoEditorWhy}.`)
+                  break
+                }
                 continue
               }
             }

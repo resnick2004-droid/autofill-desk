@@ -169,6 +169,15 @@ export function findWritingEditor(fields: DomFieldDescriptor[]): WritingEditor |
 }
 
 /**
+ * Whether a click opened a place to write, judged by its outcome: the page now shows more
+ * multi-line boxes than before (field ids are given anew on every read, so boxes are counted). Pure.
+ */
+export function openedWritingBox(before: DomFieldDescriptor[] | null | undefined, after: DomFieldDescriptor[] | null | undefined): boolean {
+  const shown = (fields: DomFieldDescriptor[] | null | undefined): number => (fields ?? []).filter((f) => isProse(f) && !f.signals?.visuallyHidden).length
+  return shown(after) > shown(before)
+}
+
+/**
  * For a writing task, the only things to fill are the piece's own boxes: never the "post
  * anonymously" / "subscribe" / rating controls that sit in the same form. A one-piece task (a post,
  * an entry, a reflection, a typed response) is written into its subject and its body only: any other
