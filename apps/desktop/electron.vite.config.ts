@@ -107,7 +107,26 @@ export default defineConfig({
     // stop at its first line with a module-not-found alert, while the dev app runs fine; the
     // packaged `--self-check` (`npm run package:check`) is what shows it.
     plugins: [
-      externalizeDepsPlugin({ exclude: ['@copilot/shared', 'pdfjs-dist', 'markdown-it', 'node-html-parser', '@google/genai', 'dotenv'] }),
+      externalizeDepsPlugin({
+        exclude: [
+          '@copilot/shared',
+          'pdfjs-dist',
+          'markdown-it',
+          'node-html-parser',
+          '@google/genai',
+          'dotenv',
+          'minisearch',
+          'pptxgenjs',
+          'echarts',
+          'katex',
+          '@citation-js/core',
+          '@citation-js/plugin-csl',
+          'write-good',
+          'mathjs',
+          'nerdamer',
+          'exceljs'
+        ]
+      }),
       pdfjsInMain(),
       tesseractBesideMain()
     ],

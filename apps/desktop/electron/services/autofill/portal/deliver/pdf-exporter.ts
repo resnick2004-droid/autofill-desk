@@ -118,12 +118,13 @@ export function renderTextWithKatexMath(raw: string): string {
     const isDisplay = displayExpr !== undefined
     if (expr) {
       try {
-        out += katex.renderToString(expr, {
+        const rendered = katex.renderToString(expr, {
           displayMode: isDisplay,
           output: 'mathml',
           throwOnError: false,
           strict: false
         })
+        out += `<span class="math-rendered" data-tex="${htmlEsc(m[0])}">${rendered}</span>`
       } catch {
         out += htmlEsc(m[0])
       }

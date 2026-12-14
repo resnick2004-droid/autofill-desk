@@ -512,11 +512,6 @@ export async function solveDomSnapshot({
     if (context.trim()) {
       staticParts.push('', '<reference_context>', context.trim(), '</reference_context>')
     }
-    // Not repeated in a call whose page excerpt already holds every line of it
-    const instructionsBlock = pageExcerptHolds(chunk.sliceText, snapshot.pageInstructions)
-      ? ''
-      : buildAssignmentInstructionsBlock(snapshot.pageInstructions)
-    if (instructionsBlock) staticParts.push('', instructionsBlock)
     const hasWrittenField = chunk.fields.some(
       (f) => f.kind === 'textarea' || f.kind === 'contenteditable' || f.kind === 'text'
     )
@@ -526,7 +521,13 @@ export async function solveDomSnapshot({
       if (block) staticParts.push('', block)
     }
     const cacheableContext = staticParts.join('\n')
-    const promptText = [
+    // Per-chunk conditional instructions stay in promptText so cacheableContext stays identical across chunks
+    const instructionsBlock = pageExcerptHolds(chunk.sliceText, snapshot.pageInstructions)
+      ? ''
+      : buildAssignmentInstructionsBlock(snapshot.pageInstructions)
+    const promptParts: string[] = []
+    if (instructionsBlock) promptParts.push(instructionsBlock, '')
+    promptParts.push(
       '<target_fields>',
       targetList,
       '</target_fields>',
@@ -536,7 +537,8 @@ export async function solveDomSnapshot({
       '</webpage_content>',
       '',
       'Solve every field in <target_fields> accurately and return JSON.'
-    ].join('\n')
+    )
+    const promptText = promptParts.join('\n')
 
     // Attach ANY PNG/JPEG/GIF/chart figures referenced inside this batch's text or option labels
     // (including cross-origin CDN images fetched cleanly from main process with zero CORS limits!)
