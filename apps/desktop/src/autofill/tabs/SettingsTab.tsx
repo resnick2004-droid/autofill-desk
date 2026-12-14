@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
 import {
   DEFAULT_COMPLETION_MODE_CHOICES,
@@ -125,9 +125,11 @@ export function SettingsTab({
   const [backupDraft, setBackupDraft] = useState('')
   const [backupBusy, setBackupBusy] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const handledFocusRef = useRef<number | null>(null)
 
   useEffect(() => {
-    if (!focus) return
+    if (!focus || handledFocusRef.current === focus.n) return
+    handledFocusRef.current = focus.n
     if (focus.section === 'advanced') setAdvancedOpen(true)
     // The school section is the top of the page: show the page from its heading
     const id =

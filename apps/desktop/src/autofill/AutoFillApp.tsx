@@ -115,6 +115,7 @@ export default function AutoFillApp(): React.JSX.Element {
 
   const logRef = useRef<HTMLDivElement | null>(null)
   const stickToBottom = useRef(true)
+  const prevMissionStatusRef = useRef<PortalMissionPlan['status'] | null>(null)
 
   const applyState = useCallback((next: AutoFillState) => {
     setState(next)
@@ -123,6 +124,7 @@ export default function AutoFillApp(): React.JSX.Element {
     setPermissions(next.permissions)
     setHistory(next.history)
     setMission(next.mission)
+    prevMissionStatusRef.current = next.mission?.status ?? null
     if (next.progress) setProgress(next.progress)
   }, [])
 
@@ -157,6 +159,8 @@ export default function AutoFillApp(): React.JSX.Element {
       setState((prev) => (prev ? { ...prev, schoolSignIn: nextSignIn } : prev))
     })
     const offMission = api.onMission((nextMission) => {
+      const prevStatus = prevMissionStatusRef.current
+      prevMissionStatusRef.current = nextMission?.status ?? null
       setMission(nextMission)
       if (
         !nextMission ||
@@ -167,7 +171,8 @@ export default function AutoFillApp(): React.JSX.Element {
       ) {
         setPortalScanning(false)
       }
-      if (nextMission?.status === 'awaiting-approval') {
+      // Only jump back to Today → To do when a scan just finished, never on routine item edits
+      if (prevStatus === 'scanning' && nextMission?.status === 'awaiting-approval') {
         setTab('today')
         setTodayView('list')
       }
@@ -548,7 +553,10 @@ export default function AutoFillApp(): React.JSX.Element {
               type="button"
               aria-current={tab === item.id ? 'page' : undefined}
               className={`dash-nav-item ${tab === item.id ? 'is-active' : ''}`}
-              onClick={() => setTab(item.id)}
+              onClick={() => {
+                setSettingsFocus(null)
+                setTab(item.id)
+              }}
             >
               <span className="dash-nav-icon">
                 <NavIcon name={item.id} />
@@ -569,8 +577,14 @@ export default function AutoFillApp(): React.JSX.Element {
               <span className="af-pill-dot" />
               {STATUS_LABELS[status]}
             </span>
-            {running && (
-              <button className="af-btn af-btn--quiet af-btn--sm af-btn--danger" onClick={() => void api.stopRun()}>
+            {(running || portalScanning) && (
+              <button
+                className="af-btn af-btn--quiet af-btn--sm af-btn--danger"
+                onClick={() => {
+                  setPortalScanning(false)
+                  void api.stopRun()
+                }}
+              >
                 Stop
               </button>
             )}
