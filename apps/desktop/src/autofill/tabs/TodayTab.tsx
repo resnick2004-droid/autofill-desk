@@ -785,7 +785,14 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 </button>
               </>
             )}
-            <button type="button" className="af-btn af-btn--sm af-btn--danger" onClick={() => void api.stopRun()}>
+            <button
+              type="button"
+              className="af-btn af-btn--sm af-btn--danger"
+              onClick={() => {
+                setPortalScanning(false)
+                void api.stopRun()
+              }}
+            >
               Stop
             </button>
           </div>

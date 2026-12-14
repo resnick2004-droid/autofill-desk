@@ -66,6 +66,7 @@ import { reportTaskScorecard } from './quality/live-scorecard'
 import { deliverablesRoot } from './portal/deliver/deliverables-root'
 import { classifyControl, gateControlClick, gateReadingWalkAddress, gateReadingWalkClick, gateTaskActionClick, navControlDescription, resolveReloadedNavElement, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
 import { applyDefaultCompletionMode, buildTaskResult, deliverableReadyNote, isDefaultCompletionMode, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
+import { isAbortLikeError, raceNullableWithAbort, settleScanningStatus, stopMissionImmediately, waitUntilSignedIn } from './portal/mission/run-control'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -406,8 +407,12 @@ export class AutoFillController {
   /** Signed in to the school in the app's own browser (browser/app-browser-start.ts) */
   private schoolSignIn: SchoolSignInPayload = { state: 'not-set-up', checking: false }
   private schoolSignInCheck: Promise<SchoolSignInState> | null = null
+  private schoolSignInAbort: AbortController | null = null
   /** The sign-in window the student signs in by hand (watched until it closes) */
   private signInWindowTab: BrowserTabTarget | null = null
+  private signInNavWake: (() => void) | null = null
+  /** Callbacks woken immediately whenever schoolSignIn flips to 'signed-in' (e.g. mid-run wait). */
+  private readonly signInWaiters = new Set<() => void>()
   /** Page pop-ups in the app's own browser, shown on the status bar (never answered by the app) */
   private popupRelay: PagePopupRelay | null = null
   private nextMissionId = 1
@@ -586,9 +591,34 @@ export class AutoFillController {
   }
 
   private setSchoolSignIn(state: SchoolSignInState, checking = false): void {
+    const becameSignedIn = state === 'signed-in' && this.schoolSignIn.state !== 'signed-in'
     if (this.schoolSignIn.state === state && this.schoolSignIn.checking === checking) return
     this.schoolSignIn = { state, checking }
     this.window.send(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_STATE, { ...this.schoolSignIn })
+    if (state === 'signed-in') {
+      for (const wake of [...this.signInWaiters]) {
+        try {
+          wake()
+        } catch {
+          // non-fatal waiter error
+        }
+      }
+      // Clear any stale "Sign in to your school to continue" banner on the status bar
+      if (becameSignedIn && this.overlay.getState().signInAction && !this.run) {
+        const settings = this.store.getSettings()
+        this.overlay.update({
+          stage: 'done',
+          title: 'Signed in',
+          detail: 'Ready to check for work or start your tasks',
+          completed: 0,
+          total: 0,
+          accent: settings.accent,
+          theme: settings.theme,
+          running: false,
+          signInAction: false
+        })
+      }
+    }
   }
 
   private appStartHost(): AppBrowserStartHost {
@@ -609,14 +639,16 @@ export class AutoFillController {
     if (isEvalMode() || isMockBrowserEnabled()) return Promise.resolve(this.schoolSignIn.state)
     this.setSchoolSignIn(this.schoolSignIn.state, true)
     const ctl = new AbortController()
+    this.schoolSignInAbort = ctl
     const timer = setTimeout(() => ctl.abort(), 45_000)
     const run = checkPortalSignIn(this.appStartHost(), home, ctl.signal)
       .then((r) => r.state)
       .catch(() => 'signed-out' as SchoolSignInState)
       .then((state) => {
         clearTimeout(timer)
+        if (this.schoolSignInAbort === ctl) this.schoolSignInAbort = null
         this.schoolSignInCheck = null
-        this.setSchoolSignIn(state)
+        this.setSchoolSignIn(ctl.signal.aborted ? this.schoolSignIn.state : state)
         this.flightRecorder.record('school_sign_in_checked', { state, site: registrableSite(home) })
         return state
       })
@@ -626,8 +658,8 @@ export class AutoFillController {
 
   /**
    * Opens the app browser's sign-in window at the school portal for the student to sign in by hand
-   * (only ever on the student's click). While it is open its page is checked for the sign-in now and
-   * then; when it closes, the portal is checked once more.
+   * (only ever on the student's click). While it is open its page is checked immediately after each
+   * navigation and on a 2 s fallback poll; when it closes, the portal is checked once more.
    */
   openSchoolSignIn(): { ok: boolean; error?: string } {
     if (isEvalMode()) return { ok: false, error: 'Not available during an offline eval run.' }
@@ -640,10 +672,25 @@ export class AutoFillController {
       void bringBrowserTabToFront(this.signInWindowTab)
       return { ok: true }
     }
-    const tab = openPortalSignInWindow(home, () => {
-      this.signInWindowTab = null
-      void this.checkSchoolSignIn()
-    })
+    let navTimer: ReturnType<typeof setTimeout> | null = null
+    const triggerNavCheck = (): void => {
+      if (navTimer) clearTimeout(navTimer)
+      navTimer = setTimeout(() => {
+        navTimer = null
+        this.signInNavWake?.()
+      }, 350)
+    }
+    const tab = openPortalSignInWindow(
+      home,
+      () => {
+        if (navTimer) clearTimeout(navTimer)
+        this.signInWindowTab = null
+        this.signInNavWake?.()
+        this.signInNavWake = null
+        void this.checkSchoolSignIn()
+      },
+      triggerNavCheck
+    )
     if (!tab) return { ok: false, error: 'The sign-in window could not be opened.' }
     this.signInWindowTab = tab
     this.log('info', `Sign-in window opened for ${this.getHostname(home)} — you sign in there yourself; AutoFill never sees your password.`)
@@ -651,11 +698,23 @@ export class AutoFillController {
     return { ok: true }
   }
 
-  /** While the sign-in window is open, reads its page every few seconds (reads only) and updates the state. */
+  /** While the sign-in window is open, reads its page after every navigation or every 2 s and updates state. */
   private async watchSignInWindow(tab: BrowserTabTarget, home: string): Promise<void> {
     const ctl = new AbortController()
+    const waitNavOrTick = (ms: number): Promise<void> =>
+      new Promise<void>((resolve) => {
+        const t = setTimeout(() => {
+          this.signInNavWake = null
+          resolve()
+        }, ms)
+        this.signInNavWake = () => {
+          clearTimeout(t)
+          this.signInNavWake = null
+          resolve()
+        }
+      })
     for (let i = 0; i < 600 && this.signInWindowTab?.tabId === tab.tabId; i++) {
-      await delay(2500)
+      await waitNavOrTick(i === 0 ? 1200 : 2000)
       if (this.signInWindowTab?.tabId !== tab.tabId) break
       const state = await signInStateOfTab(this.appStartHost(), home, tab, ctl.signal).catch(() => null)
       if (state && this.signInWindowTab?.tabId === tab.tabId) this.setSchoolSignIn(state)
@@ -3433,6 +3492,7 @@ export class AutoFillController {
     pacingMode: PortalPacingMode
     signal: AbortSignal
     progressLabel: string
+    maxHops?: number
   }): Promise<{
     baseTab: BrowserTabTarget
     plan: PortalMissionPlan | null
@@ -3442,14 +3502,21 @@ export class AutoFillController {
     /** The stop ended on a failed load (judged from outcomes, portal/mission/course-due.ts `stopLoadFailed`). */
     loadFailed?: boolean
   }> {
+    const EXTERNAL_DEST_BUDGET_MS = 45_000
+    const destDeadline = Date.now() + EXTERNAL_DEST_BUDGET_MS
+    const hopLimit = Math.max(1, Math.min(6, params.maxHops ?? 5))
+
     // 1) Check if the student ALREADY has this external platform open in another Chrome/Safari tab
-    const openMatch = await findMatchingOpenBrowserTab(params.baseTab, {
-      workUrl: params.startUrl,
-      workLabel: params.expectedPlatform,
-      excludePortalDomain: params.portalDomain
-    })
+    const openMatch = await raceNullableWithAbort(
+      findMatchingOpenBrowserTab(params.baseTab, {
+        workUrl: params.startUrl,
+        workLabel: params.expectedPlatform,
+        excludePortalDomain: params.portalDomain
+      }),
+      params.signal
+    )
     if (openMatch && !params.signal.aborted) {
-      const openCap = await captureExternalPortalScout(openMatch)
+      const openCap = await raceNullableWithAbort(captureExternalPortalScout(openMatch), params.signal)
       if (openCap && !isLoginWallSnapshot(openCap.scout)) {
         this.log(
           'info',
@@ -3526,10 +3593,11 @@ export class AutoFillController {
     const captureWithRetry = async (
       tab: BrowserTabTarget
     ): Promise<{ target: BrowserTabTarget; scout: PortalScoutSnapshot } | null> => {
-      let cap = await captureExternalPortalScout(tab)
+      if (params.signal.aborted) return null
+      let cap = await raceNullableWithAbort(captureExternalPortalScout(tab), params.signal)
       if (!cap && !params.signal.aborted) {
         await sleepMs(1400)
-        if (!params.signal.aborted) cap = await captureExternalPortalScout(tab)
+        if (!params.signal.aborted) cap = await raceNullableWithAbort(captureExternalPortalScout(tab), params.signal)
       }
       if (cap && !params.signal.aborted) {
         const txt = (cap.scout.pageText || '').replace(/\[[A-Z\s&-]+\]/g, '').trim()
@@ -3537,9 +3605,9 @@ export class AutoFillController {
           txt.length < 280 ||
           /\b(loading|redirecting|please wait|launching)\b/i.test(txt.slice(0, 220))
         if (looksSparselyHydrated) {
-          await sleepMs(2600)
+          await sleepMs(2200)
           if (!params.signal.aborted) {
-            const refreshed = await captureExternalPortalScout(cap.target)
+            const refreshed = await raceNullableWithAbort(captureExternalPortalScout(cap.target), params.signal)
             if (refreshed) cap = refreshed
           }
         }
@@ -3548,8 +3616,8 @@ export class AutoFillController {
     }
 
     const followedEmbedded = new Set<string>()
-    for (let hop = 0; hop < 6; hop++) {
-      if (params.signal.aborted) break
+    for (let hop = 0; hop < hopLimit; hop++) {
+      if (params.signal.aborted || Date.now() > destDeadline) break
       const cap = await captureWithRetry(activeExternalTab)
       if (!cap) {
         this.log(
@@ -3585,7 +3653,8 @@ export class AutoFillController {
         continue
       }
 
-      const actionMap = await captureBrowserUniversalActionMap(activeExternalTab)
+      const actionMap = await raceNullableWithAbort(captureBrowserUniversalActionMap(activeExternalTab), params.signal)
+      if (params.signal.aborted) break
       const decision = await decideExternalLaunchStep({
         apiKey: params.apiKey,
         backupApiKey: this.getBackupKey(),
@@ -4708,13 +4777,16 @@ export class AutoFillController {
       this.window.show()
       return { ok: true, state: this.getState(), mission: combined }
     } catch (error) {
-      if (run.signal.aborted) {
+      if (run.signal.aborted || isAbortLikeError(error)) {
+        if (settleScanningStatus(this.mission, true)) this.broadcastMission()
         return { ok: false, state: this.getState(), mission: this.mission, error: 'Class mapping stopped.' }
       }
+      if (settleScanningStatus(this.mission, false)) this.broadcastMission()
       const errMsg = describeError(error, settings.model)
       this.fail(errMsg, shortHudError(error))
       return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
     } finally {
+      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
       this.endPosition()
       this.unregisterAbortKey()
       this.run = null
@@ -4842,6 +4914,7 @@ export class AutoFillController {
       this.fail(errMsg, shortHudError(error))
       return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
     } finally {
+      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
@@ -4885,16 +4958,21 @@ export class AutoFillController {
       const savedHomeUrl = settings.portalHomeUrl
       // App-browser mode: start from the app's own tab on the portal (or a new one, not shown)
       const appStart = await this.appBrowserStart(run.signal, 'Checking for new work')
+      if (run.signal.aborted) return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
       if (appStart && 'error' in appStart) return { ok: false, mission: this.mission, error: appStart.error }
-      let captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
+      let captured = appStart
+        ? await raceNullableWithAbort(captureExternalPortalScout(appStart.tab), run.signal)
+        : await raceNullableWithAbort(captureExternalPortalScout(), run.signal)
+      if (run.signal.aborted) return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
       if (!captured && !appStart && savedHomeUrl && !run.signal.aborted) {
         this.log('info', `[Daily Sweep] Opening saved portal home (${this.getHostname(savedHomeUrl)})…`)
         void shell.openExternal(savedHomeUrl)
         await delay(1500, run.signal)
         if (!run.signal.aborted) {
-          captured = await captureExternalPortalScout()
+          captured = await raceNullableWithAbort(captureExternalPortalScout(), run.signal)
         }
       }
+      if (run.signal.aborted) return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
       if (!captured) {
         const msg = 'Open your school portal in Chrome, Safari, Brave, Edge, or Arc first.'
         this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
@@ -5120,7 +5198,8 @@ export class AutoFillController {
               model: settings.model,
               pacingMode: combined.pacingMode,
               signal: run.signal,
-              progressLabel: `Checking for new work (${i + 2}/${totalSteps})`
+              progressLabel: `Checking for new work (${i + 2}/${totalSteps})`,
+              maxHops: 3
             })
             activeTab = extRes.baseTab
           }
@@ -5137,7 +5216,8 @@ export class AutoFillController {
               model: settings.model,
               pacingMode: combined.pacingMode,
               signal: run.signal,
-              progressLabel: `Checking for new work (${i + 2}/${totalSteps})`
+              progressLabel: `Checking for new work (${i + 2}/${totalSteps})`,
+              maxHops: 3
             })
             activeTab = extRes.baseTab
             if (extRes.loadFailed && !extRes.loginNeeded && !run.signal.aborted) {
@@ -5178,7 +5258,7 @@ export class AutoFillController {
           const load = await loadWithOneRetry(async () => {
             const nav = await navigateBrowserTabAndWait(activeTab, dest.url, run.signal)
             if (nav) activeTab = nav
-            const cap = nav && !run.signal.aborted ? await captureExternalPortalScout(activeTab) : null
+            const cap = nav && !run.signal.aborted ? await raceNullableWithAbort(captureExternalPortalScout(activeTab), run.signal) : null
             return { value: cap, ...stopLoadFailed({ navigated: Boolean(nav), scout: cap?.scout ?? null }) }
           }, run.signal)
           if (run.signal.aborted) continue
@@ -5284,13 +5364,16 @@ export class AutoFillController {
       this.window.show()
       return { ok: true, mission: combined }
     } catch (error) {
-      if (run.signal.aborted) {
+      if (run.signal.aborted || isAbortLikeError(error)) {
+        if (settleScanningStatus(this.mission, true)) this.broadcastMission()
         return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
       }
+      if (settleScanningStatus(this.mission, false)) this.broadcastMission()
       const errMsg = describeError(error, settings.model)
       this.fail(errMsg, shortHudError(error))
       return { ok: false, mission: this.mission, error: errMsg }
     } finally {
+      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
       this.endPosition()
       this.unregisterAbortKey()
       this.run = null
@@ -5642,6 +5725,7 @@ export class AutoFillController {
       this.fail(errMsg, shortHudError(error))
       return { ok: false, mission: this.mission, error: errMsg }
     } finally {
+      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
@@ -5819,6 +5903,7 @@ export class AutoFillController {
       this.fail(errMsg, shortHudError(error))
       return { ok: false, mission: this.mission, error: errMsg }
     } finally {
+      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
@@ -6207,6 +6292,67 @@ export class AutoFillController {
           for (let launchHop = 0; launchHop < 4; launchHop++) {
             if (taskSignal.aborted) break
             const initialSnap = await recaptureBrowserDomSnapshot(activeTab)
+            // Mid-run sign-in wall recovery (app-browser mode): if the school portal logged the
+            // student out while opening this task, show the page, notify the student, and poll
+            // until they finish signing in — resuming automatically with no manual Pause/Resume.
+            if (launchHop === 0 && !isEvalMode() && this.appBrowserSelected() && settings.portalHomeUrl && !taskSignal.aborted) {
+              const homeUrl = settings.portalHomeUrl
+              const startHost = this.appStartHost()
+              const tabAuthState = await signInStateOfTab(startHost, homeUrl, activeTab, taskSignal).catch(() => null)
+              if (tabAuthState === 'signed-out' && !taskSignal.aborted) {
+                this.setSchoolSignIn('signed-out')
+                this.log('warn', `[Autopilot] "${item.title}": signed out of school portal — waiting for you to sign back in (will resume automatically).`)
+                item.note = 'Signed out — sign in to your school portal to resume automatically.'
+                this.broadcastMission()
+                void bringBrowserTabToFront(activeTab)
+                this.offerSchoolSignIn(SIGN_IN_TO_CONTINUE, item.title, true)
+                const waited = await waitUntilSignedIn({
+                  signal: taskSignal,
+                  pollMs: 1500,
+                  subscribeWake: (onWake) => {
+                    this.signInWaiters.add(onWake)
+                    return () => {
+                      this.signInWaiters.delete(onWake)
+                    }
+                  },
+                  probe: async () => {
+                    if (this.schoolSignIn.state === 'signed-in') return true
+                    const cur = await signInStateOfTab(startHost, homeUrl, activeTab!, taskSignal).catch(() => 'signed-out' as const)
+                    if (cur === 'signed-in') return true
+                    if (this.signInWindowTab) {
+                      const winState = await signInStateOfTab(startHost, homeUrl, this.signInWindowTab, taskSignal).catch(() => 'signed-out' as const)
+                      if (winState === 'signed-in') return true
+                    }
+                    return false
+                  }
+                })
+                if (waited !== 'signed-in' || taskSignal.aborted) {
+                  if (!taskSignal.aborted) {
+                    item.status = 'flagged'
+                    item.note = 'Sign in to your school portal, then click Do it again.'
+                    this.broadcastMission()
+                  }
+                  break
+                }
+                this.setSchoolSignIn('signed-in')
+                item.note = undefined
+                this.broadcastMission()
+                this.emitOverlay(
+                  'reading',
+                  `Task ${tIdx + 1}/${totalTasks} · ${item.course}`,
+                  `Signed in — resuming ${item.title}…`,
+                  completedTasks,
+                  totalTasks,
+                  true,
+                  undefined,
+                  undefined,
+                  { step: 'reading-assignment' }
+                )
+                const reloaded = await navigateBrowserTabAndWait(activeTab, effectiveUrl, taskSignal)
+                if (reloaded) activeTab = reloaded
+                continue
+              }
+            }
             if (initialSnap) {
               // A page that takes payment details: nothing is typed or clicked in any mode (policy
               // `makePayments`); paying is left to the student.
@@ -7894,13 +8040,27 @@ export class AutoFillController {
   }
 
   private abort(reason: string): void {
-    if (!this.run) return
-    // A call waiting for the student's answer to a page pop-up stops waiting (nothing is answered)
+    const hadRun = Boolean(this.run)
+    const hadSignInCheck = Boolean(this.schoolSignInAbort)
+    // Always unblock pending waits, pause flags, and stuck mission states even if this.run already cleared
+    this.missionPaused = false
     releasePopupWaits()
-    this.log('warn', `Aborted — ${reason}.`)
-    this.emitHud('Stopped', 'warn', 2000)
-    this.emitOverlay('stopped', 'Stopped', reason, 0, 0, false, 2400)
-    this.run.abort()
+    this.currentTaskAbort?.abort()
+    this.schoolSignInAbort?.abort()
+    if (this.run) {
+      this.run.abort()
+    }
+    const missionChanged = stopMissionImmediately(this.mission)
+    if (missionChanged) {
+      this.broadcastMission()
+    }
+    if (hadRun || hadSignInCheck || missionChanged || this.progress.active || this.status !== 'idle') {
+      this.log('warn', `Aborted — ${reason}.`)
+      this.endPosition()
+      this.emitHud('Stopped', 'warn', 2000)
+      this.emitOverlay('stopped', 'Stopped', reason, 0, 0, false, 2400)
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -8495,6 +8655,7 @@ export class AutoFillController {
       if (run.signal.aborted) return
       this.fail(describeError(error, settings.model), shortHudError(error))
     } finally {
+      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
       this.unregisterAbortKey()
       this.run = null
       if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')

@@ -146,14 +146,27 @@ export default function AutoFillApp(): React.JSX.Element {
     const offStatus = api.onStatus(({ status: next, running: isRun }) => {
       setStatus(next)
       setRunning(isRun)
+      if (!isRun) setPortalScanning(false)
       void api.getState().then(applyState)
     })
     const offProgress = api.onProgress(setProgress)
     const offLog = api.onLog((entry) => setLogs((prev) => [...prev.slice(-299), entry]))
     const offHistory = api.onHistory((nextHistory) => setHistory(nextHistory))
     const offPerms = api.onPermissions(setPermissions)
+    const offSignIn = api.onSchoolSignIn((nextSignIn) => {
+      setState((prev) => (prev ? { ...prev, schoolSignIn: nextSignIn } : prev))
+    })
     const offMission = api.onMission((nextMission) => {
       setMission(nextMission)
+      if (
+        !nextMission ||
+        nextMission.status === 'stopped' ||
+        nextMission.status === 'completed' ||
+        nextMission.status === 'error' ||
+        nextMission.status === 'awaiting-approval'
+      ) {
+        setPortalScanning(false)
+      }
       if (nextMission?.status === 'awaiting-approval') {
         setTab('today')
         setTodayView('list')
@@ -174,6 +187,7 @@ export default function AutoFillApp(): React.JSX.Element {
       offLog()
       offHistory()
       offPerms()
+      offSignIn()
       offMission()
       window.removeEventListener('focus', onFocus)
     }

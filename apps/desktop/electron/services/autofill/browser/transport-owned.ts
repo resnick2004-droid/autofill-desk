@@ -643,7 +643,11 @@ function openWindow(url: string, show: boolean, openerTabId: string | null = nul
  * Opens a VISIBLE window of the app browser at `url` (https only) for the student to sign in by hand,
  * in the same session every other app-browser tab uses. Returns the tab, or null.
  */
-export function openPortalSignInWindow(url: string, onClosed?: () => void): BrowserTabTarget | null {
+export function openPortalSignInWindow(
+  url: string,
+  onClosed?: () => void,
+  onNavigated?: () => void
+): BrowserTabTarget | null {
   if (isEvalMode()) return null
   let parsed: URL
   try {
@@ -654,6 +658,18 @@ export function openPortalSignInWindow(url: string, onClosed?: () => void): Brow
   if (parsed.protocol !== 'https:') return null
   const tab = openWindow(parsed.href, true)
   tab.lastActive = Date.now()
+  if (onNavigated) {
+    const notify = (): void => {
+      try {
+        onNavigated()
+      } catch {
+        // the caller's own failure
+      }
+    }
+    tab.wc.on('did-navigate', notify)
+    tab.wc.on('did-navigate-in-page', notify)
+    tab.wc.on('did-finish-load', notify)
+  }
   if (onClosed) {
     tab.win.on('closed', () => {
       try {
