@@ -465,7 +465,7 @@ export interface FormatCheck {
 export interface DeliveryFile {
   /** File name inside the case's `out/` folder. */
   name: string
-  format: DeliveryFileFormat | 'json' | 'other'
+  format: DeliveryFileFormat | 'pdf' | 'json' | 'other'
   bytes: number
   /** A .docx's layout as read from its parts (eval/delivery-observe.ts), for stated-format targets. */
   layout?: ObservedFileLayout

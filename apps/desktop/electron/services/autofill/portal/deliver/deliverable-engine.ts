@@ -5,6 +5,7 @@ import { deliverablesRoot } from './deliverables-root'
 import { basename, join } from 'path'
 import { deflateRawSync } from 'zlib'
 import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
+import { exportDeliverablePdf } from './pdf-exporter'
 import { buildStatedFormatBlock, docxLayoutFor, isNothingStated, type DocxLayout, type StatedFormat } from './stated-format'
 import { Type, type Schema } from '@google/genai'
 import type {
@@ -2393,7 +2394,8 @@ const DELIVERABLE_FILE_ENDINGS: Array<{ ending: string; kind: PortalDeliverableS
   { ending: 'Quick-Review Cues.md', kind: 'script' },
   { ending: 'Slides.pptx', kind: 'pptx' },
   { ending: 'Speaker Script.md', kind: 'script' },
-  { ending: 'Paper.docx', kind: 'docx' }
+  { ending: 'Paper.docx', kind: 'docx' },
+  { ending: 'Paper.pdf', kind: 'pdf' }
 ]
 
 /**
@@ -2556,6 +2558,55 @@ export function writeDeliverableFiles(
     files,
     humanSteps,
     ...(references ? { references } : {})
+  }
+}
+
+/**
+ * When the stated format asks to hand in a PDF and a paper `.docx` was built, renders a real
+ * print-ready `.pdf` directly alongside it via Electron's `printToPDF()` and attaches it to the
+ * summary. Keeps `writeDeliverableFiles` synchronous and degrades cleanly to the `.docx` +
+ * `convert-file` fallback when PDF rendering is unavailable.
+ */
+export async function maybeAttachPdfDeliverable(
+  bp: DeliverableBlueprint,
+  summary: PortalDeliverableSummary
+): Promise<PortalDeliverableSummary> {
+  if (bp.statedFormat?.fileType !== 'pdf') return summary
+  if (bp.kind !== 'paper' && bp.kind !== 'mixed' && bp.kind !== 'project') return summary
+  if (summary.files.some((f) => f.kind === 'pdf')) return summary
+  const docxFile = summary.files.find((f) => f.kind === 'docx')
+  if (!docxFile) return summary
+
+  const pdfPath = /\.docx$/i.test(docxFile.path)
+    ? docxFile.path.replace(/\.docx$/i, '.pdf')
+    : join(summary.folderPath, `${sanitizeFileName(bp.title)} - Paper.pdf`)
+  const res = await exportDeliverablePdf(bp, pdfPath)
+  if (!res.ok || !res.path) return summary
+
+  const pdfFile: PortalDeliverableSummary['files'][number] = {
+    label: 'Paper (.pdf)',
+    path: res.path,
+    kind: 'pdf'
+  }
+  try {
+    const stored = loadStoredBlueprint(summary.folderPath) as (StoredBlueprint & { files?: Array<{ name: string; kind: string }> }) | null
+    if (stored && Array.isArray(stored.files)) {
+      const pdfName = basename(res.path)
+      const nextFiles = stored.files.some((f) => f.name === pdfName && f.kind === 'pdf')
+        ? stored.files
+        : [...stored.files, { name: pdfName, kind: 'pdf' }]
+      writeFileSync(
+        join(summary.folderPath, DELIVERABLE_BLUEPRINT_FILE),
+        JSON.stringify({ ...stored, files: nextFiles }, null, 2),
+        'utf8'
+      )
+    }
+  } catch {
+    // Best-effort metadata sync only
+  }
+  return {
+    ...summary,
+    files: [...summary.files, pdfFile]
   }
 }
 
@@ -3683,7 +3734,9 @@ export async function generateDeliverableFromPage(params: {
           ? mockObj.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
           : buildDefaultHumanSteps(detection)
     }
-    return writeDeliverableFiles(applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
+    const checkedMock = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
+    const mockSummary = writeDeliverableFiles(checkedMock, course, baseDir, { contextFindings, assignmentTitle })
+    return maybeAttachPdfDeliverable(checkedMock, mockSummary)
   }
 
   // Phase 3 Multi-Stage Grounded Generation for Mixed / Project deliverables
@@ -3885,7 +3938,9 @@ export async function generateDeliverableFromPage(params: {
     }
   }
 
-  return writeDeliverableFiles(applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence), course, baseDir, { contextFindings, assignmentTitle })
+  const finalBlueprint = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
+  const finalSummary = writeDeliverableFiles(finalBlueprint, course, baseDir, { contextFindings, assignmentTitle })
+  return maybeAttachPdfDeliverable(finalBlueprint, finalSummary)
 }
 
 /**
@@ -3933,7 +3988,10 @@ export async function refineDeliverableFromFeedback(params: {
   const effectiveCourse = course || stored.courseName || ''
 
   const refineInstruction = String(refinementPrompt || '').trim()
-  if (!refineInstruction) return writeDeliverableFiles(existing, effectiveCourse, undefined, { exactFolderPath: folderPath })
+  if (!refineInstruction) {
+    const existingSummary = writeDeliverableFiles(existing, effectiveCourse, undefined, { exactFolderPath: folderPath })
+    return maybeAttachPdfDeliverable(existing, existingSummary)
+  }
 
   const courseMaterialsBlock = buildCourseMaterialsPromptBlock(courseContextBlock, courseSources)
   const voiceContextText = `${assignmentTitle}\n${refineInstruction}`
@@ -4076,8 +4134,9 @@ export async function refineDeliverableFromFeedback(params: {
     // Already matched by the first check (the student's Refine is not given the material again)
     ...(existing.referenceCheck ? { alreadyVerified: existing.citations } : {})
   })
-  return writeDeliverableFiles(checkedBlueprint, effectiveCourse, undefined, {
+  const refinedSummary = writeDeliverableFiles(checkedBlueprint, effectiveCourse, undefined, {
     exactFolderPath: folderPath
   })
+  return maybeAttachPdfDeliverable(checkedBlueprint, refinedSummary)
 }
 
