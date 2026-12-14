@@ -442,7 +442,7 @@ export function SettingsTab({
                     <div className="af-row-label">
                       <span>Failover keys</span>
                       <small>
-                        Optional (up to 5 extra keys). If one key hits a rate limit, work rotates immediately to the next healthy key instead of pausing. Works with any mix of Gemini, OpenRouter, OpenAI, or Claude keys.
+                        Optional (up to 5 extra keys). If one key hits a rate limit, work rotates immediately to the next healthy key instead of pausing. Works with any mix of Gemini, Groq (fast free scans), OpenRouter, OpenAI, or Claude keys.
                       </small>
                     </div>
                     <span className="af-muted">

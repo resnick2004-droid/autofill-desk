@@ -192,17 +192,21 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
 
   const intercept = async (req: LlmJsonRequest): Promise<LlmJsonResponse | null> => {
     const n = ++seq
-    const purpose = classifyLlmCall(req)
-    const hash = requestHash(req)
+    const combinedPrompt = req.cacheableContext?.trim()
+      ? `${req.cacheableContext}\n\n${req.promptText}`
+      : req.promptText
+    const evalReq = req.cacheableContext?.trim() ? { ...req, promptText: combinedPrompt } : req
+    const purpose = classifyLlmCall(evalReq)
+    const hash = requestHash(evalReq)
     let text = ''
     let answeredBy: RecordedLlmCall['answeredBy'] = 'stand-in'
     let model = 'eval-stand-in'
     let webSources: LlmWebSource[] | undefined = req.webSearch ? [] : undefined
 
     if (purpose === 'answer') {
-      const s = buildStandInResponse(req, purpose, n, opts.standInStyle ?? 'plain')
+      const s = buildStandInResponse(evalReq, purpose, n, opts.standInStyle ?? 'plain')
       text = s.text
-      const slotOf = s.parts.some((p) => p.fieldId) && opts.resolveSlots ? await opts.resolveSlots(req).catch(() => null) : null
+      const slotOf = s.parts.some((p) => p.fieldId) && opts.resolveSlots ? await opts.resolveSlots(evalReq).catch(() => null) : null
       if (slotOf) {
         for (const p of s.parts) {
           if (!p.fieldId || VIRTUAL_FIELD_IDS.has(p.fieldId)) continue
@@ -215,7 +219,7 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
       details.push(...s.parts)
     } else {
       const savedPick =
-        purpose === 'navigation' && opts.savedChooserClick && isOpenWritingEditorStep(req) ? await opts.savedChooserClick(req).catch(() => null) : null
+        purpose === 'navigation' && opts.savedChooserClick && isOpenWritingEditorStep(evalReq) ? await opts.savedChooserClick(evalReq).catch(() => null) : null
       const usesCassette = !savedPick && (listed.has(purpose) || CASSETTE_IF_PRESENT.includes(purpose))
       const entry = usesCassette ? cassette.entries[hash] : undefined
       const fixed = usesCassette ? cassette.byPurpose?.[purpose] : undefined
@@ -239,11 +243,11 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
         } catch (err) {
           if (req.signal?.aborted) throw err
           opts.onLog?.(`[Eval] live ${purpose} call failed (${err instanceof Error ? err.message.slice(0, 80) : 'error'}) — neutral stand-in used`)
-          text = buildStandInResponse(req, purpose, n).text
+          text = buildStandInResponse(evalReq, purpose, n).text
           misses += 1
         }
       } else {
-        text = buildStandInResponse(req, purpose, n).text
+        text = buildStandInResponse(evalReq, purpose, n).text
         if (listed.has(purpose)) misses += 1
       }
     }
@@ -254,7 +258,7 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
       ...(req.taskRole ? { taskRole: req.taskRole } : {}),
       tier: req.tier,
       systemInstruction: req.systemInstruction,
-      promptText: req.promptText,
+      promptText: combinedPrompt,
       imageCount: req.images?.length ?? 0,
       imageCaptions: (req.images ?? []).map((i) => i.caption || '').filter(Boolean),
       webSearch: Boolean(req.webSearch),

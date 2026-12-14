@@ -6,6 +6,7 @@
  */
 import { Type, type Schema } from '@google/genai'
 import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
+import { rankCandidatesBm25 } from '../course/local-search'
 import type { CourseContextSnippet } from '../course/course-context-store'
 import { isAdministrativeSource, isThinLectureShell, unitNumberOf } from '../course/course-span'
 import { isUnsafeNavLabel } from './ai-course-navigator'
@@ -180,8 +181,21 @@ export async function askRelevanceRanker(
   onLog?: (level: 'info' | 'warn', msg: string) => void,
   timeoutMs = RANKING_TIMEOUT_MS
 ): Promise<RelevanceChoice | null> {
-  if (!ranker || budget.remaining <= 0 || req.signal.aborted) return null
-  if (req.candidates.length === 0) return null
+  if (req.signal.aborted || req.candidates.length === 0) return null
+  // Fast zero-token local BM25 short-circuit (Wave 1 T3): when lexical relevance clearly separates
+  // the top candidates, skip the extra LLM ranking call entirely (saves RPM & latency).
+  if (req.candidates.length > req.want && !req.courseWide) {
+    const bm25 = rankCandidatesBm25(
+      `${req.assignmentTitle} ${req.prompt.slice(0, 1200)}`,
+      req.candidates.map((c) => ({ id: c.id, title: c.label, hint: c.detail })),
+      req.want
+    )
+    if (bm25.highConfidence && bm25.ids.length > 0) {
+      onLog?.('info', `[Ranker] Local BM25 selected ${bm25.ids.length} source(s) in <5ms (0 API calls, score ${bm25.topScore}).`)
+      return { ids: bm25.ids, reason: 'high-confidence local BM25 match' }
+    }
+  }
+  if (!ranker || budget.remaining <= 0) return null
   budget.remaining--
   const timeout = new AbortController()
   const onAbort = (): void => timeout.abort()

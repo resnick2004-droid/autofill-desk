@@ -80,13 +80,13 @@ function errorDetail(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   const code = raw.match(/"code"\s*:\s*(\d{3})/)?.[1] || raw.match(/\b(4\d\d|5\d\d)\b/)?.[1] || ''
   const msg = (raw.match(/"message"\s*:\s*"([^"]{0,120})/)?.[1] || raw).replace(
-    /(?:AIza[0-9A-Za-z_-]+|afd_(?:live|test)_[0-9A-Za-z_-]+|sk-(?:or-|ant-)?[0-9A-Za-z_-]+)/g,
+    /(?:AIza[0-9A-Za-z_-]+|gsk_[0-9A-Za-z_-]+|afd_(?:live|test)_[0-9A-Za-z_-]+|sk-(?:or-|ant-)?[0-9A-Za-z_-]+)/g,
     '[key]'
   )
   return `${code ? `${code} ` : ''}${msg.replace(/\s+/g, ' ').slice(0, 110)}`
 }
 
-export type LlmProvider = 'gemini' | 'openrouter' | 'openai' | 'anthropic' | 'hosted-proxy'
+export type LlmProvider = 'gemini' | 'openrouter' | 'openai' | 'anthropic' | 'groq' | 'hosted-proxy'
 export type EngineTier = 'turbo' | 'deep'
 export type LlmTaskRole = 'scan' | 'vision' | 'solve-turbo' | 'solve-deep' | 'deliverable'
 
@@ -142,6 +142,8 @@ const MODEL_PRICING_RULES: Array<{ match: RegExp; pricing: ModelPricingPer1M }> 
   { match: /^gemini-.*flash-lite/, pricing: { inputUsd: 0.1, cachedReadUsd: 0.01, cachedWriteUsd: 0.1, outputUsd: 0.4 } },
   { match: /^gemini-.*flash/, pricing: { inputUsd: 0.3, cachedReadUsd: 0.03, cachedWriteUsd: 0.3, outputUsd: 2.5 } },
   { match: /^gemini-(?:.*pro|4-neon)/, pricing: { inputUsd: 1.25, cachedReadUsd: 0.125, cachedWriteUsd: 1.25, outputUsd: 10.0 } },
+  { match: /^llama-3\.1-8b/, pricing: { inputUsd: 0.05, cachedReadUsd: 0.05, cachedWriteUsd: 0.05, outputUsd: 0.08 } },
+  { match: /^llama-3\.3-70b/, pricing: { inputUsd: 0.59, cachedReadUsd: 0.59, cachedWriteUsd: 0.59, outputUsd: 0.79 } },
 
   // Anthropic Claude tiers (Haiku, Sonnet, Opus)
   { match: /^claude-.*haiku/, pricing: { inputUsd: 1.0, cachedReadUsd: 0.1, cachedWriteUsd: 1.25, outputUsd: 5.0 } },
@@ -272,6 +274,7 @@ export interface LlmJsonResponse {
 export function detectProviderFromKey(apiKey: string): LlmProvider {
   const k = (apiKey || '').trim()
   if (/^afd_(?:live|test)_/i.test(k)) return 'hosted-proxy'
+  if (/^gsk_/i.test(k)) return 'groq'
   if (/^sk-or-/i.test(k)) return 'openrouter'
   if (/^sk-ant-/i.test(k)) return 'anthropic'
   if (/^sk-/i.test(k)) return 'openai'
@@ -288,6 +291,8 @@ export function providerDisplayName(provider: LlmProvider): string {
       return 'OpenAI'
     case 'anthropic':
       return 'Claude'
+    case 'groq':
+      return 'Groq'
     case 'hosted-proxy':
       return 'AutoFill Cloud'
   }
@@ -396,6 +401,9 @@ export function resolveModelForProvider(
           return 'claude-opus-5.5'
       }
       return 'claude-sonnet-5.5'
+    case 'groq':
+      if (role === 'scan') return 'llama-3.1-8b-instant'
+      return 'llama-3.3-70b-versatile'
     case 'hosted-proxy':
       switch (role) {
         case 'scan':
@@ -495,14 +503,16 @@ async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): P
 
 async function callOpenAiCompatible(
   req: LlmJsonRequest,
-  provider: 'openai' | 'openrouter',
+  provider: 'openai' | 'openrouter' | 'groq',
   apiKey: string,
   model: string
 ): Promise<LlmJsonResponse> {
   const defaultUrl =
     provider === 'openrouter'
       ? 'https://openrouter.ai/api/v1/chat/completions'
-      : 'https://api.openai.com/v1/chat/completions'
+      : provider === 'groq'
+        ? 'https://api.groq.com/openai/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions'
   const url = req.endpointOverride?.[provider] || defaultUrl
 
   const hasCacheable = Boolean(req.cacheableContext && req.cacheableContext.trim())
@@ -1022,7 +1032,19 @@ export async function routeStructuredJson(req: LlmJsonRequest): Promise<LlmJsonR
   const healthy = pool.filter(
     (entry) => getProviderCooldownRemainingMs(entry.provider, entry.key) === 0
   )
-  const ordered = healthy.length > 0 ? healthy : pool
+  let ordered = healthy.length > 0 ? healthy : pool
+  // Fast-triage optimization: for text-only `scan` calls (no images, no Google webSearch),
+  // prefer a healthy Groq key in the pool first (300+ tok/s off-Gemini quota) to preserve Gemini RPM.
+  if (
+    req.taskRole === 'scan' &&
+    !req.webSearch &&
+    (req.images?.length ?? 0) === 0
+  ) {
+    const groqHealthy = ordered.filter((e) => e.provider === 'groq')
+    if (groqHealthy.length > 0) {
+      ordered = [...groqHealthy, ...ordered.filter((e) => e.provider !== 'groq')]
+    }
+  }
 
   if (!ordered[0].isPrimary && pool[0]) {
     req.onFailover?.(

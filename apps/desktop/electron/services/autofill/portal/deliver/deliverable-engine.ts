@@ -3619,7 +3619,8 @@ export async function generateDeliverableFromPage(params: {
     systemInstruction: string,
     promptText: string,
     geminiSchema: Schema,
-    maxOutputTokens = 14_000
+    maxOutputTokens = 14_000,
+    cacheableContext?: string
   ): Promise<Record<string, unknown>> => {
     const MAX_WAITS = MAX_RATE_LIMIT_WAITS
     let rateLimitWaits = 0
@@ -3634,6 +3635,7 @@ export async function generateDeliverableFromPage(params: {
           taskRole: 'deliverable',
           geminiModelOverride: isGeminiPrimary ? activeGeminiModel : undefined,
           systemInstruction,
+          ...(cacheableContext && cacheableContext.trim() ? { cacheableContext } : {}),
           promptText,
           geminiSchema,
           thinkingLevel: 'MEDIUM',
@@ -3703,9 +3705,10 @@ export async function generateDeliverableFromPage(params: {
   if (isMockSolverEnabled()) {
     const mockObj = await callDeliverableStage(
       'You are the Academic Deliverable Builder inside AutoFill Desk. Return a complete JSON deliverable blueprint.',
-      `${sharedContextBlocks}\n\nGenerate the complete JSON blueprint now.`,
+      'Generate the complete JSON blueprint now.',
       DELIVERABLE_SCHEMA,
-      12_000
+      12_000,
+      sharedContextBlocks
     )
     const slides = Array.isArray(mockObj.slides)
       ? mockObj.slides.map(normalizeSlideSpec).filter((s): s is DeliverableSlideSpec => Boolean(s))
@@ -3756,9 +3759,10 @@ export async function generateDeliverableFromPage(params: {
 
     const stage1Obj = await callDeliverableStage(
       stage1System,
-      `${sharedContextBlocks}\n\nGenerate Stage 1 (7-9 visual slides + ~110-150 word speakerNotes per slide) as strict JSON now.`,
+      'Generate Stage 1 (7-9 visual slides + ~110-150 word speakerNotes per slide) as strict JSON now.',
       PRESENTATION_STAGE_SCHEMA,
-      14_000
+      14_000,
+      sharedContextBlocks
     )
 
     const deckTitle =
@@ -3797,7 +3801,6 @@ export async function generateDeliverableFromPage(params: {
     ].join('\n')
 
     const stage2Prompt = [
-      sharedContextBlocks,
       slideOutlineSummary
         ? `<stage1_presentation_outline>\nTitle: ${deckTitle}\nSubtitle: ${deckSubtitle}\n${slideOutlineSummary}\n</stage1_presentation_outline>`
         : '',
@@ -3810,7 +3813,8 @@ export async function generateDeliverableFromPage(params: {
       stage2System,
       stage2Prompt,
       PAPER_STAGE_SCHEMA,
-      16_000
+      16_000,
+      sharedContextBlocks
     )
 
     let sections = Array.isArray(stage2Obj.sections)
@@ -3885,9 +3889,10 @@ export async function generateDeliverableFromPage(params: {
 
     const obj = await callDeliverableStage(
       singleSystem,
-      `${sharedContextBlocks}\n\nGenerate the complete, high-depth JSON blueprint now.`,
+      'Generate the complete, high-depth JSON blueprint now.',
       DELIVERABLE_SCHEMA,
-      14_000
+      14_000,
+      sharedContextBlocks
     )
 
     const slides = Array.isArray(obj.slides)

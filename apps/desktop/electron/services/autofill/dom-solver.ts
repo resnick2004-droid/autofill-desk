@@ -505,28 +505,28 @@ export async function solveDomSnapshot({
       })
       .join('\n')
 
-    const parts: string[] = [
+    const staticParts: string[] = [
       `Page: ${snapshot.title} (${snapshot.url})`,
       ANSWER_STYLE_RULES[answerStyle]
     ]
     if (context.trim()) {
-      parts.push('', '<reference_context>', context.trim(), '</reference_context>')
+      staticParts.push('', '<reference_context>', context.trim(), '</reference_context>')
     }
     // Not repeated in a call whose page excerpt already holds every line of it
     const instructionsBlock = pageExcerptHolds(chunk.sliceText, snapshot.pageInstructions)
       ? ''
       : buildAssignmentInstructionsBlock(snapshot.pageInstructions)
-    if (instructionsBlock) parts.push('', instructionsBlock)
+    if (instructionsBlock) staticParts.push('', instructionsBlock)
     const hasWrittenField = chunk.fields.some(
       (f) => f.kind === 'textarea' || f.kind === 'contenteditable' || f.kind === 'text'
     )
     // A writing task's context already carries the voice (portal/writing/writing-style.ts): don't add it twice
     if (writingVoice && hasWrittenField && !context.includes('<writing_voice>')) {
       const { block } = buildWritingVoiceBlock(writingVoice, chunk.sliceText)
-      if (block) parts.push('', block)
+      if (block) staticParts.push('', block)
     }
-    parts.push(
-      '',
+    const cacheableContext = staticParts.join('\n')
+    const promptText = [
       '<target_fields>',
       targetList,
       '</target_fields>',
@@ -536,9 +536,7 @@ export async function solveDomSnapshot({
       '</webpage_content>',
       '',
       'Solve every field in <target_fields> accurately and return JSON.'
-    )
-
-    const promptText = parts.join('\n')
+    ].join('\n')
 
     // Attach ANY PNG/JPEG/GIF/chart figures referenced inside this batch's text or option labels
     // (including cross-origin CDN images fetched cleanly from main process with zero CORS limits!)
@@ -678,6 +676,7 @@ export async function solveDomSnapshot({
           geminiModelOverride: primaryProvider === 'gemini' ? activeModel : undefined,
           explicitModelOverride,
           systemInstruction: DOM_SYSTEM_INSTRUCTION,
+          cacheableContext,
           promptText,
           images: activeImages,
           geminiSchema: DOM_RESPONSE_SCHEMA,
