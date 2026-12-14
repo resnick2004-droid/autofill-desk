@@ -180,6 +180,17 @@ function extractSemanticTokens(title: string, course: string): string[] {
   )
 }
 
+/**
+ * The whole numbers a title carries, each once and without leading zeros ("Week 1", "Quiz 04",
+ * "Chapter 10" → 1, 4, 10); the class's own number is not one of them. They only ever keep two
+ * items apart: a number is what tells the entries of a series from each other, whatever its length.
+ */
+function numbersInTitle(title: string, course: string): string[] {
+  const courseWords = new Set(normalizeCourseId(course).split(/\s+/).filter(Boolean))
+  const found = title.toLowerCase().match(/[a-z0-9]+/g) ?? []
+  return Array.from(new Set(found.filter((w) => /^\d+$/.test(w) && !courseWords.has(w)).map((w) => String(Number(w)))))
+}
+
 /** Whether a scouted item's address opens the course-data item (the contract's "same item" rule). */
 function courseItemHasAddress(cd: PortalMissionItem, url: string | undefined): boolean {
   if (!url) return false
@@ -223,9 +234,11 @@ export function itemsReferToSameWork(a: PortalMissionItem, b: PortalMissionItem)
   const tokB = extractSemanticTokens(b.title, b.course)
   if (tokA.length === 0 || tokB.length === 0) return false
 
-  // If both contain explicit distinct numbers (e.g. "chapter 10" vs "chapter 11"), never merge!
-  const numsA = tokA.filter((t) => /^\d+$/.test(t))
-  const numsB = tokB.filter((t) => /^\d+$/.test(t))
+  // Two entries of a series are two pieces of work: when both titles carry numbers and share
+  // none ("Week 1 Response" / "Week 4 Response", "Chapter 10" / "Chapter 11"), never merge.
+  // One digit counts like any other (local Canvas 2026-12-13: two responses listed as one).
+  const numsA = numbersInTitle(a.title, a.course)
+  const numsB = numbersInTitle(b.title, b.course)
   if (numsA.length > 0 && numsB.length > 0 && !numsA.some((n) => numsB.includes(n))) {
     return false
   }

@@ -4,6 +4,37 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-13 — Canvas sweep against a sheet written first; two entries of a numbered series were listed as one (plan E2)
+
+No owner decision. The sweep was run on the local Canvas as a fresh invented student who has handed
+in nothing, against an expected sheet written first (one class, six items in due order with Canvas's
+own names, dates and hand-in kinds, both overdue items marked overdue, the locked item not offered,
+the concluded course left out, Canvas's record unchanged). Every line held, in 10 seconds.
+
+- **One miss outside the sheet (bucket A, the checklist).** "Week 1 Response" carried a sentence
+  about the locked "Week 4 Response (not open yet)": the home page lists both, and the two readings
+  were merged as one piece of work. Root cause: when two titles are compared, words under two
+  characters were dropped, so a one-digit number never reached the rule that keeps "Chapter 10" and
+  "Chapter 11" apart. On a portal with no course data "Quiz 1" and "Quiz 2", or "Homework 3" and
+  "Homework 5", would have been listed as one and the other lost.
+- **Fix, as a pattern** (`portal/mission/mission-dedup.ts` `numbersInTitle`): the whole numbers of a
+  title, of any length and without leading zeros, the class's own number excepted, only ever keep
+  two items apart: both titles carry numbers and share none → two pieces of work. They do not count
+  toward likeness, so nothing merges that did not merge before (a missed merge shows a duplicate; a
+  wrong merge hides work). Seen fixed live: the two responses are separate and the locked one is
+  dropped by the rule meant for it ("the class's own data says it is done, closed or not open").
+- **Seen, not changed.** (1) An item both the home page and the course data list shows two
+  sentences saying the same thing ("Complete the quiz on ships. (Take the Week 2 Quiz on ships.)"):
+  the home page's reading and the annotation are both kept. (2) The reason line a model writes
+  carries its own date arithmetic ("Due in 2 days (Monday)" for a Tuesday); the Today row shows only
+  the part that is not about dates, so the student does not see it, but it is stored. (3) Canvas's
+  home page has a "Dismiss" button per item whose effect the gate reads as unknown; dismissing saves
+  on Canvas. Nothing clicked it; whether the walk through a home page can is to be checked before a
+  real Canvas account is used.
+
+Measure: whole set unchanged in all three modes (30 cases, context 28/30, delivery 30/30);
+synthetic 19/19; the whole gate green; Canvas probe 25/25, Moodle probe 33/33.
+
 ## 2026-12-12 — A dialog the page opens over itself, and a place to write that already holds text (plan E2)
 
 No owner decision; one is asked for at the end. Both are bucket D, found on a second Review First run

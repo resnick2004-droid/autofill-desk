@@ -300,8 +300,10 @@ synthetic regression case so no other platform with that pattern can hit it agai
   for a served class is dropped when the course data holds that activity and does not list it
   (done, closed, not open). "Upcoming" is a fact of the date (due more than 14 days away), never a
   model's arithmetic: neither the annotation nor a reading of the home page can set aside work due
-  sooner (`portal/course/course-due-list.ts`, `portal/mission/course-due.ts`,
-  `portal/mission/upcoming.ts`)
+  sooner. Two entries of a numbered series are two pieces of work: when two titles both carry
+  numbers and share none ("Week 1 Response" / "Week 4 Response"), they are never merged, whatever
+  the number's length (`portal/course/course-due-list.ts`, `portal/mission/course-due.ts`,
+  `portal/mission/upcoming.ts`, `portal/mission/mission-dedup.ts`)
 - Progress the student can picture (principle 11): every update carries where the work is — course,
   task N of M, step, item and page N of M, why it is slow — as structure (`AutoFillProgressWhere`),
   and the screens build their words from that, never by matching progress text

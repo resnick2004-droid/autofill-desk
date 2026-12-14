@@ -478,6 +478,39 @@ function mergeCases(): void {
   const alert = uncheckedClassAlert({ courseName: COURSE.name, label: 'Invented Studies 101 (Course Page)', url: folderUrl(501), why: 'the page did not open', missionId: 7, index: 0 })
   assert.equal(deduplicatePortalItems([cd, alert]).length, 2)
   assert.equal(deduplicatePortalItems([alert, { ...alert, id: 'uc_9_1' }]).length, 1)
+
+  // Entries of a numbered series are separate work, whatever the number's length (local Canvas
+  // 2026-12-13: "Week 1 Response" and "Week 4 Response (not open yet)" were listed as one)
+  const read = (id: string, title: string, n: number): PortalMissionItem => ({ ...scout, id, title, url: `${ORIGIN}/elsewhere/${n}`, summary: `About ${title}.` })
+  const apart: Array<[string, string]> = [
+    ['Week 1 Response', 'Week 4 Response (not open yet)'],
+    ['Week 1 Response', 'Week 2 Response'],
+    ['Quiz 1', 'Quiz 2'],
+    ['Homework 3', 'Homework 5'],
+    ['Quiz 04', 'Quiz 5'],
+    ['Chapter 10 Homework', 'Chapter 11 Homework'],
+    ['Tarea 2', 'Tarea 3']
+  ]
+  for (const [one, other] of apart) {
+    assert.equal(deduplicatePortalItems([read('pm_1_1', one, 1), read('pm_1_2', other, 2)]).length, 2, `"${one}" and "${other}" are two pieces of work`)
+    assert.equal(deduplicatePortalItems([read('pm_1_2', other, 2), read('pm_1_1', one, 1)]).length, 2, `"${other}" and "${one}" are two pieces of work`)
+  }
+  // A course-data item and a home-page reading of another entry of its series stay apart too
+  const week4 = read('pm_1_9', 'Essay 4', 9)
+  assert.equal(deduplicatePortalItems([cd, week4]).length, 2, 'Essay 1 (course data) and a read Essay 4 are two')
+  // The same number still merges a reminder with its work, and a number on one side only keeps
+  // nothing apart
+  const together: Array<[string, string]> = [
+    ['Quiz 3', 'Reminder: Quiz 3'],
+    ['Week 2 Response', 'Week 2 Response reminder'],
+    ['Final Project Presentation', 'Final Project Presentation Announcement 2']
+  ]
+  for (const [one, other] of together) {
+    assert.equal(deduplicatePortalItems([read('pm_1_1', one, 1), read('pm_1_2', other, 2)]).length, 1, `"${one}" and "${other}" are one piece of work`)
+  }
+  // The class's own number is not a series number
+  const inClass = (id: string, title: string, n: number): PortalMissionItem => ({ ...read(id, title, n), course: 'ECON 321' })
+  assert.equal(deduplicatePortalItems([inClass('pm_1_1', 'ECON 321 Problem Set', 1), inClass('pm_1_2', 'Problem Set 321 reminder', 2)]).length, 1)
 }
 
 /** How the work is handed in rides from the course data onto the checklist item and survives a merge and a save. */
