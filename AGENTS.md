@@ -245,6 +245,18 @@ synthetic regression case so no other platform with that pattern can hit it agai
   are the board item's own content, read by the portal's connector within bounds and handed on as
   posts, not instructions — a task that ends "reply to a classmate" needs them
   (`portal/course/connectors/moodle.ts`)
+- A course's table of contents read as its outline on a portal with no connector (units that are
+  script-driven entries — `javascript:` anchors, tree items, disclosure buttons — or headings with
+  links under them): read through the browser in a new tab into the same course tree the connectors
+  give, each entry opened once, so the course-first selection runs on every portal and the
+  click-navigation lookup is the last resort. The safety rule is structural, never a word list: an
+  entry is clicked only when it is one of at least three such entries in one list or tree, nothing
+  that contains it is the page's banner or footer, a search landmark, a dialog, or a bar or menu of
+  commands, it keeps no state (`aria-pressed`, `aria-checked`), opens no pop-up, declares no
+  changing request and sends no form, and the student can see it — so sign-out, a language switch
+  and a "clear selection" command can never be reached, in any language; the click script re-reads
+  the page and refuses anything the read does not list (`page-scripts/src/course/outline.ts`,
+  `portal/course/outline-source.ts`)
 - Writer markup (a model answers with markdown, lists and LaTeX whatever it is told): the app reads
   it once into one structure and renders it in each target's own formatting — elements in a
   rich-text box, paragraphs, lists, links and runs in a Word file, runs on a slide. A plain box takes

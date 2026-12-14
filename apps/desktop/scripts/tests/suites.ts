@@ -62,6 +62,7 @@ import { suite as saveWatchSuite } from './save-watch.test'
 import { suite as requestHubSuite } from './request-hub.test'
 import { suite as handInSuite } from './hand-in.test'
 import { suite as chooserItemActsSuite } from './chooser-item-acts.test'
+import { suite as courseOutlineSuite } from './course-outline.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -132,5 +133,6 @@ export const SUITES: TestSuite[] = [
   saveWatchSuite,
   requestHubSuite,
   handInSuite,
-  chooserItemActsSuite
+  chooserItemActsSuite,
+  courseOutlineSuite
 ]

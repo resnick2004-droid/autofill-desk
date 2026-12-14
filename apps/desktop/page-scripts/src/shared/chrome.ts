@@ -9,15 +9,26 @@
  *  - a widget that runs as its own application (an editor with its toolbar and status line), never
  *    an application region that holds the page's main content.
  */
-const LANDMARK_CHROME = 'nav, [role="navigation"], [role="search"], [role="contentinfo"], [role="banner"]'
+const NAVIGATION_LANDMARK = 'nav, [role="navigation"]'
+const EDGE_LANDMARK = '[role="search"], [role="contentinfo"], [role="banner"]'
 const COMMAND_CHROME = '[role="toolbar"], [role="menubar"], [role="menu"], [role="tablist"]'
 const SECTIONING = 'article, aside, main, nav, section, [role="article"], [role="main"], [role="region"], [role="complementary"]'
 
-export function inPageChrome(el: Element | null | undefined): boolean {
+/**
+ * Page chrome other than a navigation landmark: the search landmark, the page's own footer or
+ * header, a bar or menu of commands, an editor's own frame. A course's table of contents is often
+ * a navigation landmark itself, so the reader of one (course/outline.ts) asks this.
+ */
+export function inPageChromeOutsideNavigation(el: Element | null | undefined): boolean {
   if (!el || !el.closest) return false
-  if (el.closest(LANDMARK_CHROME) || el.closest(COMMAND_CHROME)) return true
+  if (el.closest(EDGE_LANDMARK) || el.closest(COMMAND_CHROME)) return true
   const edge = el.closest('footer, header')
   if (edge && !(edge.parentElement && edge.parentElement.closest(SECTIONING))) return true
   const app = el.closest('[role="application"]')
   return Boolean(app && app.tagName !== 'BODY' && app.tagName !== 'HTML' && !app.querySelector('main, [role="main"]'))
+}
+
+export function inPageChrome(el: Element | null | undefined): boolean {
+  if (!el || !el.closest) return false
+  return Boolean(el.closest(NAVIGATION_LANDMARK)) || inPageChromeOutsideNavigation(el)
 }
