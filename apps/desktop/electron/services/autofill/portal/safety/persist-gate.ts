@@ -402,6 +402,49 @@ export function gateReadingWalkAddress(url: string): ClickGateDecision {
 }
 
 /**
+ * Click gate for a task-execution action (before-solve, writing-editor reveal, after-solve):
+ * refuses any elementId that the latest page read did not list so a hallucinated or stale tag
+ * can never bypass the gate as `unknown`.
+ */
+export function gateTaskActionClick(
+  el: UniversalNavElement | null | undefined,
+  mode: PortalCompletionMode
+): ClickGateDecision {
+  if (!el) return { allowed: false, effect: 'unknown', reason: 'Not clicking a control the page read does not list.' }
+  return gateControlClick(navControlDescription(el), mode)
+}
+
+/**
+ * Matches a previously chosen navigation element against a fresh action map captured after a page
+ * reload. Never falls back to a raw stale `E#` index: on a reloaded DOM, `E7` may now point at a
+ * different control (e.g. a Dismiss or Sign Out button). Requires a normalized label match.
+ */
+export function resolveReloadedNavElement(
+  freshMap: { elements: UniversalNavElement[] } | null | undefined,
+  target: { label?: string; elementId?: string },
+  reloaded: boolean
+): UniversalNavElement | null {
+  if (!freshMap?.elements?.length) return null
+  if (!reloaded && target.elementId) {
+    return freshMap.elements.find((e) => e.id === target.elementId) ?? null
+  }
+  const norm = (s: string) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\p{L}\p{N}]+/gu, ' ')
+      .trim()
+  const want = norm(target.label || '')
+  if (!want) return null
+  const exact = freshMap.elements.find((e) => norm(e.label) === want)
+  if (exact) return exact
+  const partial = freshMap.elements.filter((e) => {
+    const hay = norm(`${e.label} ${e.context || ''}`)
+    return hay.includes(want)
+  })
+  return partial.length === 1 ? partial[0] : null
+}
+
+/**
  * The mode of a run that an AGENT starts (the dev harness), as opposed to one the student starts in
  * the UI. Test-phase rule (AGENTS.md principle 7, hard limit 1): nothing is submitted on the real
  * account unless the owner says so for a named item — so a harness run is Review First whatever it
