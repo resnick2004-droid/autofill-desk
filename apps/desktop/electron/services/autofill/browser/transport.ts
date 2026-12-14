@@ -19,7 +19,7 @@ import type { PortalScoutSnapshot, UniversalActionMap } from '../portal/types'
 import type { OpenTabMatchHints } from './tab-match'
 import * as applescript from './transport-applescript'
 import * as owned from './transport-owned'
-import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
+import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome, OpenTabOptions } from './types'
 
 /** The thirteen operations every transport offers (signatures of browser/transport-applescript.ts). */
 export interface BrowserTransportBackend {
@@ -51,7 +51,8 @@ export interface BrowserTransportBackend {
     baseTarget: BrowserTabTarget,
     url: string,
     signal: AbortSignal,
-    timeoutMs?: number
+    timeoutMs?: number,
+    opts?: OpenTabOptions
   ): Promise<BrowserTabTarget | null>
 }
 
@@ -186,9 +187,10 @@ export function openNewBrowserTab(
   baseTarget: BrowserTabTarget,
   url: string,
   signal: AbortSignal,
-  timeoutMs?: number
+  timeoutMs?: number,
+  opts?: OpenTabOptions
 ): Promise<BrowserTabTarget | null> {
-  return forTarget(baseTarget).openNewBrowserTab(baseTarget, url, signal, timeoutMs)
+  return forTarget(baseTarget).openNewBrowserTab(baseTarget, url, signal, timeoutMs, opts)
 }
 
 /** The app browser's sign-in window (https only; the student signs in by hand). */

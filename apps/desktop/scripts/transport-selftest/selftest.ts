@@ -62,7 +62,7 @@ import { portalFetchForTab } from '../../electron/services/autofill/portal/cours
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildTabFieldsScript, parseTabFieldsReport } from '../../electron/services/autofill/browser/tab-fields'
 import { applyBrowserDomAnswerAnimated } from '../../electron/services/autofill/browser/step-submit'
-import { ownedTabNetworkState, startOwnedSaveWatch } from '../../electron/services/autofill/browser/transport-owned'
+import { ownedTabNetworkState, readingTabRefusals, startOwnedSaveWatch } from '../../electron/services/autofill/browser/transport-owned'
 import { LONG_REQUEST_MS, NETWORK_QUIET_MAX_MS } from '../../electron/services/autofill/browser/request-hub'
 import { TypingSaveWatch } from '../../electron/services/autofill/browser/typing-save-watch'
 import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
@@ -365,6 +365,63 @@ async function phase1(A: string, B: string): Promise<void> {
   await schoolSignInAndPopups(A)
   await saveWatchChecks(A)
   await networkQuietChecks(A)
+  await readingTabChecks(A, B)
+}
+
+/** What the local "outside tool" received as a launch (method and body, local). */
+const launches: Array<{ method: string; body: string }> = []
+
+/**
+ * Reading tabs (browser/reading-tabs.ts): a course entry that is the door to an outside tool
+ * sends the tool a form as soon as it is opened. A tab opened only to read must not let that
+ * form leave, from the tab or from a frame in it; its own site's requests still pass; a tab not
+ * opened to read hands over as before.
+ */
+async function readingTabChecks(A: string, B: string): Promise<void> {
+  const reading = async (url: string): Promise<BrowserTabTarget> => {
+    const t = await routed.openNewBrowserTab(ANCHOR, url, live(), 14_000, { readOnly: true })
+    if (!t) throw new Error(`could not open ${url}`)
+    return t
+  }
+  const text = async (t: BrowserTabTarget): Promise<string> => routed.executeInLockedTab(t, 'String(document.body ? document.body.innerText : "")').catch(() => '')
+
+  // the page hands over by itself: a form of hidden fields sent to another site
+  launches.length = 0
+  const before = readingTabRefusals().length
+  const top = await reading(`${A}/giris-kapisi`)
+  await sleep(1_200)
+  check('a reading tab does not hand the student over to an outside tool', launches.length === 0, `${launches.length} launch(es) received`)
+  const refused = readingTabRefusals().slice(before)
+  check('the refused request is kept, without its query', refused.length === 1 && refused[0].method === 'POST' && refused[0].to.includes('/arac') && !refused[0].to.includes('?'), JSON.stringify(refused.map((r) => `${r.method} ${r.to}`)))
+  // the browser leaves its error page at the tool's address: a second try from there is refused too
+  await routed
+    .executeInLockedTab(top, `(function(){try{fetch(${JSON.stringify(`${B}/arac`)},{method:'POST',mode:'no-cors',body:'ikinci=deneme'}).catch(function(){})}catch(e){}return 'ok'})()`)
+    .catch(() => '')
+  await sleep(600)
+  check('a second try from what the refused hand-off left behind is refused too', launches.length === 0, `${launches.length} launch(es) received`)
+  destroy(top)
+
+  // the same from a frame of the page
+  launches.length = 0
+  const framed = await reading(`${A}/cerceveli-kapi`)
+  await sleep(1_500)
+  check('nor from a frame in it', launches.length === 0, `${launches.length} launch(es) received`)
+  check('the page around the frame is still read', (await text(framed)).includes('Hafta 3'))
+  destroy(framed)
+
+  // a reading tab's requests to its own site pass (a portal page posts to itself to draw)
+  received.length = 0
+  const own = await reading(`${A}/kendi-istegi`)
+  await sleep(900)
+  check('a reading tab still sends its own site what the page needs', received.some((r) => r.path === '/kayit' && r.body.includes('sayfa=icerik')), `${received.length} request(s)`)
+  destroy(own)
+
+  // a tab not opened to read hands over as before (the app follows a tool launch on purpose)
+  launches.length = 0
+  const working = await open(`${A}/giris-kapisi`)
+  await sleep(1_200)
+  check('a tab that is not a reading tab hands over as before', launches.length >= 1 && (wcOf(working)?.mainFrame.url || '').startsWith(B), `${launches.length} launch(es) received`)
+  destroy(working)
 }
 
 /** Responses the local server holds open (the never-answered request), ended after the checks. */
@@ -901,6 +958,19 @@ app.whenReady().then(async () => {
        </script>`,
       'Sınav 1'
     ),
+    // Reading tabs: a course entry that is the door to an outside tool (a form of hidden fields
+    // sent on load), the same inside a frame, and a page that posts to its own site to draw
+    '/giris-kapisi': (q, res, u) =>
+      html(
+        `<form id="kapi" method="post" action="${B}/arac?oturum=77"><input type="hidden" name="kullanici" value="ogrenci-1"><input type="hidden" name="imza" value="abc"></form>
+         <script>document.getElementById('kapi').submit()</script>`,
+        'Yönlendiriliyor'
+      )(q, res, u),
+    '/cerceveli-kapi': html(`<h1>Hafta 3</h1>${FILLER}<iframe src="/giris-kapisi" title="Araç" width="600" height="300"></iframe>`, 'Hafta 3'),
+    '/kendi-istegi': html(
+      `<h1>Hafta 2</h1>${FILLER}<script>fetch('/kayit', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'sayfa=icerik' }).catch(function () {})</script>`,
+      'Hafta 2'
+    ),
     '/kayit': (req, res, u) => {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
@@ -986,6 +1056,16 @@ app.whenReady().then(async () => {
          <button type="submit">Sign in</button></form>`,
         'Sign in'
       )(q, res, u),
+    // The outside tool's launch address: counts what arrives
+    '/arac': (req: http.IncomingMessage, res: http.ServerResponse) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        if (req.method !== 'GET') launches.push({ method: String(req.method), body: Buffer.concat(chunks).toString('utf8') })
+        res.writeHead(200, { 'content-type': 'text/html' })
+        res.end(`<!doctype html><title>Araç</title><h1>Ödev 4</h1>${FILLER}`)
+      })
+    },
     '/tool': (req: http.IncomingMessage, res: http.ServerResponse) => {
       const had = /tool_session=1/.test(req.headers.cookie || '')
       res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'tool_session=1; Max-Age=600; Path=/; SameSite=None; Secure' })

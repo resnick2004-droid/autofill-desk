@@ -279,3 +279,14 @@ export interface DomSingleFillResult {
   value: string
   reason?: string
 }
+
+/** How a new tab is opened (`openNewBrowserTab`). */
+export interface OpenTabOptions {
+  /**
+   * The tab is opened only to read (course material, a table of contents, an outside page). In the
+   * app's own browser it then cannot send a changing request to another site (reading-tabs.ts): a
+   * course entry that is the door to an outside tool cannot hand the student over. The student's
+   * own browser has no such control; there the option changes nothing.
+   */
+  readOnly?: boolean
+}

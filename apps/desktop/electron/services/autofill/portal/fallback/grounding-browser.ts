@@ -46,7 +46,8 @@ function waitMs(ms: number, signal: AbortSignal): Promise<void> {
 
 /** The student's real browser (AppleScript transport). */
 export const liveGroundingBrowser: GroundingBrowser = {
-  open: (from, url, signal, timeoutMs) => openNewBrowserTab(from, url, signal, timeoutMs),
+  // Every tab a reader opens is a reading tab (browser/reading-tabs.ts)
+  open: (from, url, signal, timeoutMs) => openNewBrowserTab(from, url, signal, timeoutMs, { readOnly: true }),
   navigate: (tab, url, signal, timeoutMs) => navigateBrowserTabAndWait(tab, url, signal, timeoutMs),
   read: (tab, js) => executeInLockedTab(tab, js),
   act: (tab, js) => executeInLockedTab(tab, js),

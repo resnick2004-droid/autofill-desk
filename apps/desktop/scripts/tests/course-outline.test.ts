@@ -171,7 +171,7 @@ async function pageScriptCases(ctx: SuiteContext): Promise<void> {
   ctx.step?.('sections')
   const body =
     `<h1>Curso</h1><p><a href="${P}/programa">Programa</a></p>` +
-    `<h2>Semana 1</h2><ul><li><a href="${P}/s1/lectura">Lectura 1</a></li><li><a href="${P}/s1/diapositivas.pdf">Diapositivas</a></li></ul>` +
+    `<h2>Semana 1</h2><ul><li><a href="${P}/s1/lectura">Lectura 1</a></li><li><a href="${P}/s1/diapositivas.pdf">Diapositivas<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"> Se abre en una ventana nueva.</span></a></li></ul>` +
     `<div role="toolbar"><a href="${P}/imprimir">Imprimir</a></div><nav><a href="${P}/anterior">Anterior</a></nav>` +
     `<h2>Semana 2</h2><p><a href="${P}/s2/lectura">Lectura 2</a></p><h2 hidden>Oculta</h2>`
   const expected = [
@@ -181,7 +181,7 @@ async function pageScriptCases(ctx: SuiteContext): Promise<void> {
   ]
   await load(win, `<nav><a href="${P}/inicio">Inicio</a></nav><main>${body}</main><footer><a href="${P}/ayuda">Ayuda</a></footer>`)
   const light = await outlineOf(win)
-  assert.deepEqual(light.sections, expected, 'headings in order, each with its own links; links in page chrome left out')
+  assert.deepEqual(light.sections, expected, 'headings in order, each with its own links, titled by what they show (not by text kept for screen readers); links in page chrome left out')
   // The same markup inside a web component under main reads the same
   await load(win, `<nav><a href="${P}/inicio">Inicio</a></nav><main><div id="host"></div></main><script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(body)}</script>`)
   assert.deepEqual((await outlineOf(win)).sections, expected, 'through an open shadow root')

@@ -176,6 +176,8 @@ export class RequestHub {
   readonly ledger: RequestLedger
   private readonly sessions = new Map<HubSession, SessionState>()
   private readonly sessionOfTab = new Map<number, HubSession>()
+  /** Per tab: a guard asked about every request of that tab before anything else; true refuses it. */
+  private readonly guards = new Map<number, (details: Electron.OnBeforeRequestListenerDetails) => boolean>()
 
   constructor(now: () => number = Date.now) {
     this.ledger = new RequestLedger(now)
@@ -190,8 +192,23 @@ export class RequestHub {
     this.sessionOfTab.set(wcId, ses)
   }
 
+  /**
+   * Sets (or clears, with null) a tracked tab's guard: a request of that tab the guard answers true
+   * to is cancelled before it leaves, whatever the session's delegate would say (reading-tabs.ts).
+   * Gone with the tab.
+   */
+  setTabGuard(wcId: number, guard: ((details: Electron.OnBeforeRequestListenerDetails) => boolean) | null): void {
+    if (guard) this.guards.set(wcId, guard)
+    else this.guards.delete(wcId)
+  }
+
+  hasTabGuard(wcId: number): boolean {
+    return this.guards.has(wcId)
+  }
+
   /** The tab closed: its requests are forgotten; the session's last user removes the listeners. */
   untrackTab(wcId: number): void {
+    this.guards.delete(wcId)
     this.ledger.forgetTab(wcId)
     const ses = this.sessionOfTab.get(wcId)
     this.sessionOfTab.delete(wcId)
@@ -251,6 +268,20 @@ export class RequestHub {
       this.ledger.started(details)
     } catch {
       // bookkeeping only: the request goes on
+    }
+    const guard = typeof details.webContentsId === 'number' ? this.guards.get(details.webContentsId) : undefined
+    if (guard) {
+      let refuse = false
+      try {
+        refuse = guard(details)
+      } catch {
+        refuse = false
+      }
+      if (refuse) {
+        // a request the guard refuses never runs: it leaves the in-flight set now
+        this.ledger.ended(details.id)
+        return callback({ cancel: true })
+      }
     }
     const delegate = st.delegate
     if (!delegate) return callback({})

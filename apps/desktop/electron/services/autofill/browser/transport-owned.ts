@@ -66,10 +66,11 @@ import {
 } from './page-dialog'
 import { PAGE_PAGE_STATE, PAGE_SCROLL_HYDRATE } from './page-bundle.generated'
 import { pageScriptCall } from './page-script-call'
+import { readingTabRefuses, refusedSiteOf } from './reading-tabs'
 import { appBrowserRequestHub, NETWORK_QUIET_MAX_MS, type BeforeRequestDelegate, type HubSession } from './request-hub'
 import { decideWatchedRequest, isChangingMethod, type HeldRequest } from './save-watch'
 import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
-import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
+import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome, OpenTabOptions } from './types'
 
 export const APP_BROWSER_NAME = 'AutoFill Desk'
 export const APP_BROWSER_ENGINE: BrowserEngine = 'app'
@@ -295,6 +296,8 @@ interface OwnedTab {
   dialog: OwnedDialog | null
   /** When the page last raised a leave-page prompt (0 = never). */
   leavePromptAt: number
+  /** A reading tab (reading-tabs.ts): the address it was opened to read. */
+  readingFrom?: string
 }
 
 interface OwnedDialog {
@@ -473,6 +476,38 @@ function targetOf(tab: OwnedTab): BrowserTabTarget {
   return { appName: APP_BROWSER_NAME, engine: APP_BROWSER_ENGINE, windowId: tab.windowId, tabId: tab.tabId, url, title }
 }
 
+/** Changing requests reading tabs were kept from sending to another site, newest last (host and path only). */
+const refusedByReadingTabs: Array<{ at: number; method: string; to: string }> = []
+
+/** What reading tabs refused since the app started (dev harness, tests): method and address without its query. */
+export function readingTabRefusals(): ReadonlyArray<{ at: number; method: string; to: string }> {
+  return refusedByReadingTabs
+}
+
+/**
+ * Makes a tab a reading tab (reading-tabs.ts): it can send a changing request only to the site it
+ * was opened on or the site of the page it shows. A window the page opens is one too.
+ */
+function guardReadingTab(tab: OwnedTab, openedUrl: string): void {
+  const wc = tab.wc
+  tab.readingFrom = openedUrl
+  const refusedSites = new Set<string>()
+  appBrowserRequestHub.setTabGuard(wc.id, (d) => {
+    // The page the tab has loaded, not an address it is only on its way to
+    let topUrl = ''
+    try {
+      topUrl = wc.isDestroyed() ? '' : wc.mainFrame.url
+    } catch {
+      topUrl = ''
+    }
+    if (!readingTabRefuses({ method: d.method, url: d.url }, { openedUrl, topUrl, refusedSites })) return false
+    refusedSites.add(refusedSiteOf(d.url))
+    refusedByReadingTabs.push({ at: Date.now(), method: String(d.method).toUpperCase(), to: redactUrlForTrace(d.url) })
+    if (refusedByReadingTabs.length > 200) refusedByReadingTabs.shift()
+    return true
+  })
+}
+
 function track(win: BrowserWindow, openerTabId: string | null): OwnedTab {
   const wc = win.webContents
   const tab: OwnedTab = {
@@ -494,6 +529,9 @@ function track(win: BrowserWindow, openerTabId: string | null): OwnedTab {
   const wcId = wc.id
   // Its requests are counted from the start (the session's listeners are installed with its first tab)
   appBrowserRequestHub.trackTab((wc as { session?: HubSession }).session, wcId)
+  // A window a reading tab opens reads under the same rule
+  const openerReadsFrom = openerTabId ? tabs.get(openerTabId)?.readingFrom : undefined
+  if (openerReadsFrom) guardReadingTab(tab, openerReadsFrom)
   // A save watch never outlives its page: stopped when the tab closes or loads another document
   wc.on('did-navigate', () => stopSaveWatchOf(wcId))
   win.on('closed', () => {
@@ -1282,12 +1320,14 @@ export async function openNewBrowserTab(
   _baseTarget: BrowserTabTarget,
   url: string,
   signal: AbortSignal,
-  timeoutMs = 14_000
+  timeoutMs = 14_000,
+  opts?: OpenTabOptions
 ): Promise<BrowserTabTarget | null> {
   if (isEvalMode() || signal.aborted) return null
   if (!isLoadableAddress(url)) return null
   try {
     const tab = openWindow('', false)
+    if (opts?.readOnly) guardReadingTab(tab, url)
     const deadline = Date.now() + timeoutMs
     await loadInTab(tab, url, deadline, signal)
     const created: BrowserTabTarget = { ...targetOf(tab), url: targetOf(tab).url || url }

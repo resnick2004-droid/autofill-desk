@@ -4,6 +4,32 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-13 — A tab opened to read cannot hand the student over to an outside tool
+
+No owner decision; a safety floor under hard limit 1, found while checking the outline reader
+before its first walk on the real portal.
+
+- **What was found.** The generic outline reader (entry below) lists every address on the portal's
+  own site as something it can open and read. One of the two real courses it was about to walk has
+  an entry that is the door to an outside tool. The portal's connector knows that from the course
+  data and never opens it; the outline reader cannot know: the link looks like any other, and only
+  words or a site's own address forms would tell. Opened in a tab, such a page sends the tool a
+  form by itself. The older click-navigation lookup had the same exposure for the three items it
+  opened.
+- **The rule** (`browser/reading-tabs.ts`). Every tab a reader opens (`GroundingBrowser.open`) is a
+  reading tab: it can send a changing request (any method but GET / HEAD / OPTIONS) only to the
+  site it was opened on or the site of the page it shows. One to another site is refused before it
+  leaves, from the tab or from a frame in it, and that site stays refused for the tab (the browser
+  leaves its error page at the tool's address). A window such a tab opens reads under the same
+  rule. Tabs the app works in (filling, a tool launch followed on purpose) are untouched.
+- **Verified** in the real app browser with two local sites (`npm run test:transport`): a form of
+  hidden fields sent on load never reaches the other site, nor from a frame, nor on a second try;
+  the page's requests to its own site arrive; an ordinary tab hands over as before.
+- **Limits, stated.** The app's own browser only (the student's own browser gives no control over
+  a tab's requests). A tool reached by a plain link (GET) is still opened: HTTP calls that a read.
+  A reading the course serves through a tool launch is no longer read in a reading tab. Two
+  schools' sites under one registrable name count as one site (no public-suffix list ships).
+
 ## 2026-12-13 — A new install works in the app's own browser (roadmap A4)
 
 No owner decision beyond "go ahead" on the order (A4, then text-recognition packaging, after B6).

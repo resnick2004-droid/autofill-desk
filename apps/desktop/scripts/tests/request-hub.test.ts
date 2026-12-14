@@ -22,6 +22,7 @@ import {
   RequestLedger,
   type HubSession
 } from '../../electron/services/autofill/browser/request-hub'
+import { readingTabRefuses } from '../../electron/services/autofill/browser/reading-tabs'
 import type { TestSuite } from './suites'
 
 function clock(): { now: () => number; advance: (ms: number) => void } {
@@ -236,6 +237,69 @@ async function hubCases(): Promise<void> {
   hub.untrackTab(11)
 }
 
+/**
+ * Reading tabs (browser/reading-tabs.ts): a tab opened only to read sends a changing request only
+ * to the site it was opened on or the site of the page it shows. The rule, then the hub's per-tab
+ * guard that applies it before the session's delegate.
+ */
+function readingTabCases(): void {
+  const tab = { openedUrl: 'https://learn.school.example/course/7/unit/3', topUrl: 'https://learn.school.example/course/7/unit/3' }
+  const refuses = (method: string, url: string, t = tab): boolean => readingTabRefuses({ method, url }, t)
+  // an outside tool's launch: a form sent to another site, whatever the method's name
+  for (const m of ['POST', 'post', 'PUT', 'PATCH', 'DELETE']) assert.equal(refuses(m, 'https://homework.tool.example/launch?id=4'), true, m)
+  // reads go anywhere
+  for (const m of ['GET', 'HEAD', 'OPTIONS']) assert.equal(refuses(m, 'https://homework.tool.example/launch'), false, m)
+  // the portal's own requests, on any of its hosts
+  assert.equal(refuses('POST', 'https://learn.school.example/api/view'), false)
+  assert.equal(refuses('POST', 'https://files.school.example/track'), false, 'another host of the same site')
+  // an outside page the tab is showing may talk to itself; the opened site is still allowed (a sign-in round trip comes back to it)
+  const away = { openedUrl: tab.openedUrl, topUrl: 'https://boards.example.org/b/9' }
+  assert.equal(refuses('POST', 'https://api.example.org/posts', away), false)
+  assert.equal(refuses('POST', 'https://learn.school.example/saml/acs', away), false)
+  assert.equal(refuses('POST', 'https://homework.tool.example/launch', away), true)
+  // before the first page has loaded there is no top address: only the opened site passes
+  assert.equal(refuses('POST', 'https://homework.tool.example/launch', { openedUrl: tab.openedUrl, topUrl: '' }), true)
+  assert.equal(refuses('POST', 'https://learn.school.example/x', { openedUrl: tab.openedUrl, topUrl: '' }), false)
+  // a site once refused stays refused, even when the browser's error page stands at its address
+  const afterRefusal = { openedUrl: tab.openedUrl, topUrl: 'https://homework.tool.example/launch', refusedSites: new Set(['tool.example']) }
+  assert.equal(refuses('POST', 'https://homework.tool.example/launch', afterRefusal), true)
+  assert.equal(refuses('POST', 'https://learn.school.example/x', afterRefusal), false)
+  // country-code sites, local hosts, and what is not a web address
+  assert.equal(refuses('POST', 'https://tool.ac.uk/launch', { openedUrl: 'https://vle.uni.ac.uk/c/1', topUrl: '' }), true, 'two schools under one country suffix are two sites')
+  assert.equal(refuses('POST', 'http://localhost:4000/x', { openedUrl: 'http://127.0.0.1:3000/c', topUrl: 'http://127.0.0.1:3000/c' }), true)
+  assert.equal(refuses('POST', 'blob:https://learn.school.example/1-2-3'), false, 'nothing leaves the computer')
+
+  // the hub: the guard is asked before the delegate, only for its own tab, and is gone with the tab
+  const c = clock()
+  const hub = new RequestHub(c.now)
+  const f = fakeSession()
+  hub.trackTab(f.ses, 7)
+  hub.trackTab(f.ses, 8)
+  const seenByDelegate: number[] = []
+  hub.setDelegate(f.ses, (d, cb) => {
+    seenByDelegate.push(d.id)
+    cb({})
+  })
+  hub.setTabGuard(7, (d) => d.method === 'POST')
+  assert.equal(hub.hasTabGuard(7), true)
+  const answers: Array<Electron.CallbackResponse> = []
+  f.before()!(details(1, 'mainFrame', 7, 'POST'), (r) => answers.push(r))
+  assert.deepEqual(answers, [{ cancel: true }], 'refused before it leaves')
+  assert.deepEqual(seenByDelegate, [], 'the delegate is not asked about a refused request')
+  assert.equal(hub.inFlight(7), 0, 'a refused request is not in flight')
+  f.before()!(details(2, 'xhr', 7, 'GET'), (r) => answers.push(r))
+  f.before()!(details(3, 'mainFrame', 8, 'POST'), (r) => answers.push(r))
+  assert.deepEqual(answers.slice(1), [{}, {}], 'the tab’s reads pass; another tab is not guarded')
+  assert.deepEqual(seenByDelegate, [2, 3])
+  hub.setTabGuard(7, () => {
+    throw new Error('guard broke')
+  })
+  f.before()!(details(4, 'xhr', 7, 'POST'), (r) => answers.push(r))
+  assert.deepEqual(answers[3], {}, 'a guard that throws refuses nothing')
+  hub.untrackTab(7)
+  assert.equal(hub.hasTabGuard(7), false, 'gone with the tab')
+}
+
 export const suite: TestSuite = {
   name: 'Request hub (a page is ready once the requests that fill it have answered; bounded)',
   run: async (ctx) => {
@@ -245,5 +309,7 @@ export const suite: TestSuite = {
     ledgerCases()
     ctx.step?.('session binding')
     await hubCases()
+    ctx.step?.('reading tabs')
+    readingTabCases()
   }
 }

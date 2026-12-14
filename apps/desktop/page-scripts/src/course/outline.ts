@@ -206,7 +206,8 @@ function absoluteLink(a: Element): string {
 }
 
 function linkText(a: Element): string {
-  return clean((a as HTMLElement).innerText || a.textContent || a.getAttribute('aria-label') || a.getAttribute('title')).slice(0, MAX_LABEL)
+  // What the link shows: text kept for screen readers only ("opens in a new window") is no part of its title
+  return visibleLabel(a) || clean((a as HTMLElement).innerText || a.textContent).slice(0, MAX_LABEL)
 }
 
 /** The element an entry opens: the one it names (`aria-controls`, `aria-owns`), else its own item. */

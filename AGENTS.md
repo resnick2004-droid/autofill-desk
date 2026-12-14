@@ -286,6 +286,14 @@ synthetic regression case so no other platform with that pattern can hit it agai
   only hidden inputs and buttons. HTTP says it is not a read, so it saves whatever its label says, in
   any language ("take the quiz" starts an attempt); one aimed at another site is a hand-off to an
   outside tool and stays navigation (`page-scripts/src/shared/change-request.ts`)
+- Reading tabs (a course entry that is the door to an outside tool looks like any other entry, at an
+  address on the portal's own site, and hands the student over by sending the tool a form the moment
+  it is opened — on a homework tool that can open an assignment or start an attempt): nothing tells
+  the two apart before the page is opened, so the outcome is bounded. A tab a reader opens can send a
+  changing request (anything but GET / HEAD / OPTIONS) only to the site it was opened on or the site
+  of the page it shows; one to any other site is refused before it leaves, from the tab or a frame in
+  it, and that site stays refused for the tab. The app's own browser only: the student's own browser
+  gives no such control (`browser/reading-tabs.ts`, `request-hub.ts` `setTabGuard`)
 - Controls that keep a state (a toggle — `aria-pressed`, `aria-checked` — such as a vote, a pin, a
   "done" mark): they save whatever their label says, in any language; a control that only shows or
   hides part of the page (`aria-expanded`) is reading. The label lists stay as the floor: on real

@@ -8,7 +8,7 @@ import {
   buildUniversalActionMapScript
 } from '../portal/mission/page-scripts'
 import type { PortalScoutSnapshot, UniversalActionMap } from '../portal/types'
-import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
+import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome, OpenTabOptions } from './types'
 import {
   buildUnsavedAppWorkScript,
   classifyFrozenTab,
@@ -783,7 +783,9 @@ export async function openNewBrowserTab(
   baseTarget: BrowserTabTarget,
   url: string,
   signal: AbortSignal,
-  timeoutMs = 14_000
+  timeoutMs = 14_000,
+  // The student's own browser gives no control over a tab's requests: `readOnly` changes nothing here
+  _opts?: OpenTabOptions
 ): Promise<BrowserTabTarget | null> {
   if (isMockBrowserEnabled()) return mockBrowser.navigate(url, signal, timeoutMs)
   if (process.platform !== 'darwin' || signal.aborted) return null
