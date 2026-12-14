@@ -669,17 +669,19 @@ interface ScannedDocOcrContext {
   onLog?: (level: 'info' | 'warn', msg: string) => void
 }
 
-async function fetchAttachmentInTab(
+/**
+ * A document's bytes as the browser can get them, for the click-navigation lookup and for the
+ * outline reader (portal/course/outline-source.ts): a cloud share link is read as the file it
+ * shares; a file on the tab's own site is fetched in the tab (the student's session); a file on
+ * another site is fetched directly, never with the session. Never throws: `reason` says why not.
+ * `url` is the address really fetched.
+ */
+export async function fetchAttachmentBytes(
   browser: GroundingBrowser,
   tabTarget: BrowserTabTarget,
   attachmentUrl: string,
-  ocr?: ScannedDocOcrContext
-): Promise<{ text: string; mime: string } | null> {
-  lastAttachmentFetchFailure = ''
-  const fail = (reason: string): null => {
-    lastAttachmentFetchFailure = reason
-    return null
-  }
+  signal?: AbortSignal
+): Promise<{ ok: true; url: string; fetched: BrowserAttachmentFetchResult } | { ok: false; reason: string }> {
   // A cloud-document share link (Google Docs/Drive, Dropbox) opens an editor page: read the file.
   attachmentUrl = toDirectDocumentUrl(attachmentUrl) ?? attachmentUrl
   const tabOrigin = getOrigin(tabTarget.url)
@@ -691,15 +693,36 @@ async function fetchAttachmentInTab(
       // Course files are often served from another domain (cloud storage / CDN signed links, e.g.
       // an LMS's converted-document bucket). The student's session is never sent there: fetch the
       // file directly, and accept it only if it really is a document (see fetchPublicDocument).
-      parsed = await browser.fetchPublic(attachmentUrl, ocr?.signal)
-      if (!parsed.ok) return fail(`document on another site (${attOrigin || 'unknown'}): ${parsed.error || 'not readable'}`)
+      parsed = await browser.fetchPublic(attachmentUrl, signal)
+      if (!parsed.ok) return { ok: false, reason: `document on another site (${attOrigin || 'unknown'}): ${parsed.error || 'not readable'}` }
     } else {
       const raw = await browser.fetchInTab(tabTarget, attachmentUrl, buildBrowserAttachmentFetchScript(attachmentUrl))
-      if (!raw) return fail('empty script result (likely too large for the browser bridge)')
+      if (!raw) return { ok: false, reason: 'empty script result (likely too large for the browser bridge)' }
       parsed = JSON.parse(raw) as BrowserAttachmentFetchResult
-      if (!parsed.ok) return fail(parsed.error || 'fetch not ok')
+      if (!parsed.ok) return { ok: false, reason: parsed.error || 'fetch not ok' }
     }
+    return { ok: true, url: attachmentUrl, fetched: parsed }
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message.slice(0, 160) : 'unknown error' }
+  }
+}
 
+async function fetchAttachmentInTab(
+  browser: GroundingBrowser,
+  tabTarget: BrowserTabTarget,
+  attachmentUrl: string,
+  ocr?: ScannedDocOcrContext
+): Promise<{ text: string; mime: string } | null> {
+  lastAttachmentFetchFailure = ''
+  const fail = (reason: string): null => {
+    lastAttachmentFetchFailure = reason
+    return null
+  }
+  const got = await fetchAttachmentBytes(browser, tabTarget, attachmentUrl, ocr?.signal)
+  if (!got.ok) return fail(got.reason)
+  attachmentUrl = got.url
+  const parsed = got.fetched
+  try {
     const hint = parsed.mime && !ATTACHMENT_EXT_REGEX.test(attachmentUrl)
       ? parsed.mime
       : `${attachmentUrl} ${parsed.mime || ''}`
@@ -771,7 +794,7 @@ function buildPdfJsExtractPollScript(): string {
 }
 
 /** Extracts a viewed PDF's text through the page's own pdf.js viewer. Bounded to ~14s. */
-async function extractPdfViaViewer(
+export async function extractPdfViaViewer(
   browser: GroundingBrowser,
   tab: BrowserTabTarget,
   documentUrl: string,
@@ -807,6 +830,109 @@ async function extractPdfViaViewer(
  */
 export function buildMaterialPageExtractorScript(): string {
   return pageScriptCall(PAGE_MATERIAL_PAGE, { shareLinks: SHARED_DOCUMENT_LINK_SOURCES })
+}
+
+/** A page's text is never cut by its reader below this (the browser bridge carries 32 MB). */
+const WHOLE_PAGE_MAX_CHARS = 4_000_000
+
+/**
+ * The same read with the page's text returned whole (the lookup below keeps the reader's own
+ * 18,000-character cap): for a reader that must hand a page on uncut
+ * (portal/course/outline-source.ts).
+ */
+export function buildWholeMaterialPageScript(): string {
+  return pageScriptCall(PAGE_MATERIAL_PAGE, { shareLinks: SHARED_DOCUMENT_LINK_SOURCES, maxChars: WHOLE_PAGE_MAX_CHARS })
+}
+
+/** What the material page read returns (page-scripts/src/grounding/material-page.ts). */
+export interface MaterialPageRead {
+  /** The document a file viewer on the page displays. */
+  documentUrl?: string
+  url?: string
+  title?: string
+  hasPassword?: boolean
+  transcriptText?: string
+  bodyText?: string
+  downloadHref?: string
+  iframeSrc?: string
+  iframeText?: string
+  docLinks?: Array<{ text: string; href: string; share: boolean; labelled: boolean }>
+}
+
+/** Which part of a material page turned out to be its content. */
+export type MaterialPagePart = 'viewed-document' | 'viewer' | 'transcript' | 'download' | 'frame' | 'frame-text' | 'body'
+
+export interface MaterialPageContent<D> {
+  /** null: nothing on the page is content. */
+  part: MaterialPagePart | null
+  text: string
+  /** The document read, when the content is one that was fetched (viewed-document, download, frame). */
+  document?: D
+  /** The address the text came from. */
+  from: string
+}
+
+/** A fetched document counts as the page's content from this many characters of text. */
+const MATERIAL_DOCUMENT_MIN_CHARS = 100
+/** Page text below this is a calendar or metadata stub, not a reading (the click-navigation lookup's floor). */
+const MATERIAL_PAGE_TEXT_MIN_CHARS = 260
+
+/**
+ * Which part of a course material page is its content, in the one order both readers of such a
+ * page use (the click-navigation lookup below and portal/course/outline-source.ts): the document a
+ * file viewer wraps (fetched, else read out of the viewer), a transcript, the file behind a
+ * download link or a document frame when the page itself says little, the frame's text, the
+ * page's own text. A page that is only a viewer around a document nobody could read has no
+ * content: its buttons are not the reading. How a document is fetched and read is the caller's.
+ */
+export async function resolveMaterialPageContent<D extends { text: string }>(p: {
+  page: MaterialPageRead
+  /** The page's own address. */
+  pageUrl: string
+  /** Fetches and reads one document; null when it could not be. */
+  fetchDocument: (url: string) => Promise<D | null>
+  /** Reads the viewed document out of the page's own viewer. */
+  readViaViewer: (documentUrl: string) => Promise<{ text: string; reason: string }>
+  /** Told, before anything else is tried, that the viewed document could be read neither way. */
+  onViewerUnreadable?: (documentUrl: string, viewerReason: string) => void
+  /** Frame or page text shorter than this is no content (default: the lookup's floor). */
+  minPageTextChars?: number
+}): Promise<MaterialPageContent<D>> {
+  const { page } = p
+  const minPageText = p.minPageTextChars ?? MATERIAL_PAGE_TEXT_MIN_CHARS
+  const fetched = async (url: string): Promise<D | null> => {
+    const doc = await p.fetchDocument(url)
+    return doc && doc.text.length >= MATERIAL_DOCUMENT_MIN_CHARS ? doc : null
+  }
+  // A file viewer (pdf.js / LMS previewer) wraps the real document: fetch the file itself
+  if (page.documentUrl) {
+    const viewed = await fetched(page.documentUrl)
+    if (viewed) return { part: 'viewed-document', text: viewed.text, document: viewed, from: page.documentUrl }
+    const viaViewer = await p.readViaViewer(page.documentUrl)
+    if (viaViewer.text.length >= MATERIAL_DOCUMENT_MIN_CHARS) return { part: 'viewer', text: viaViewer.text, from: page.documentUrl }
+    p.onViewerUnreadable?.(page.documentUrl, viaViewer.reason || 'too little text')
+  }
+  // The page is only a viewer shell around that document: its chrome text is not the reading
+  const viewerShellOnly = Boolean(page.documentUrl)
+  const thinBody = !page.bodyText || page.bodyText.length < 300
+
+  if (page.transcriptText && page.transcriptText.length >= 120) {
+    return { part: 'transcript', text: page.transcriptText, from: p.pageUrl }
+  }
+  if (viewerShellOnly) return { part: null, text: '', from: p.pageUrl }
+  if (page.downloadHref && thinBody) {
+    const embedded = await fetched(page.downloadHref)
+    if (embedded) return { part: 'download', text: embedded.text, document: embedded, from: p.pageUrl }
+  }
+  // Embedded LMS content-viewer iframe (D2L/Canvas/Blackboard wrap readings in an <iframe>)
+  if (page.iframeSrc && thinBody) {
+    const framed = await fetched(page.iframeSrc)
+    if (framed) return { part: 'frame', text: framed.text, document: framed, from: p.pageUrl }
+  }
+  if (page.iframeText && page.iframeText.length >= minPageText) return { part: 'frame-text', text: page.iframeText, from: p.pageUrl }
+  // Raised floor (260) so tiny calendar/metadata stubs never masquerade as real readings
+  if (page.bodyText && page.bodyText.length >= minPageText) return { part: 'body', text: page.bodyText, from: p.pageUrl }
+  return { part: null, text: '', from: p.pageUrl }
 }
 
 interface LinkedDocCandidate {
@@ -857,7 +983,8 @@ export function pickLinkedInstructionDocs(
 const COURSE_INDEX_LINK_REGEX =
   /^\s*(content|modules?|syllabus|files|readings?|course\s*materials?|lessons?|weekly|resources?|lectures?)\s*$/i
 
-function findCourseIndexLink(links: PortalScoutLink[], currentUrl: string): PortalScoutLink | null {
+/** The link on a course page that leads to the course's index of material (its content or modules page), on the same site. */
+export function findCourseIndexLink(links: PortalScoutLink[], currentUrl: string): PortalScoutLink | null {
   const curClean = currentUrl.split('#')[0].replace(/\/+$/, '')
   const curOrigin = getOrigin(currentUrl)
   const priorityOrder = ['modules', 'content', 'syllabus', 'readings', 'course materials', 'files', 'lessons', 'resources']
@@ -1862,18 +1989,7 @@ export async function gatherReactiveCourseContext(params: {
             try {
               const rawPage = await browser.read(tempTab, buildMaterialPageExtractorScript())
               if (!rawPage) return
-              const pageData = JSON.parse(rawPage) as {
-                documentUrl?: string
-                url?: string
-                title?: string
-                hasPassword?: boolean
-                transcriptText?: string
-                bodyText?: string
-                downloadHref?: string
-                iframeSrc?: string
-                iframeText?: string
-                docLinks?: Array<{ text: string; href: string; share: boolean; labelled: boolean }>
-              }
+              const pageData = JSON.parse(rawPage) as MaterialPageRead
               if (pageData.hasPassword) return
               linkedDocQueue.push(
                 ...pickLinkedInstructionDocs(pageData.docLinks || [], target.link.href, pageData.documentUrl)
@@ -1882,71 +1998,30 @@ export async function gatherReactiveCourseContext(params: {
                   .map((d) => ({ ...d, parentTitle: target.link.text }))
               )
 
+              // Which part of the page is its content: the order shared with the outline reader
+              // (resolveMaterialPageContent)
+              const pageTab = tempTab
+              let fetchFailure = ''
+              const content = await resolveMaterialPageContent<{ text: string; mime: string }>({
+                page: pageData,
+                pageUrl: target.link.href,
+                fetchDocument: async (url) => {
+                  const file = await fetchAttachmentInTab(browser, pageTab, url, ocrFor(target.link.text))
+                  fetchFailure = lastAttachmentFetchFailure
+                  return file
+                },
+                readViaViewer: (documentUrl) => extractPdfViaViewer(browser, pageTab, documentUrl, signal),
+                onViewerUnreadable: (documentUrl, viewerReason) =>
+                  onLog?.(
+                    'warn',
+                    `[Grounding] Tier 2 could not read the document inside the viewer at ${redactUrlForTrace(documentUrl)} (download: ${fetchFailure || 'too little text'}; viewer: ${viewerReason})`
+                  )
+              })
               let finalKind: CourseContextSourceKind = target.kind
-              let extractedText = ''
-              let extractedFrom = target.link.href
-
-              // A file viewer (pdf.js / LMS previewer) wraps the real document: fetch the file itself
-              if (pageData.documentUrl) {
-                const viewedFile = await fetchAttachmentInTab(browser, tempTab, pageData.documentUrl, ocrFor(target.link.text))
-                if (viewedFile && viewedFile.text.length >= 100) {
-                  extractedText = viewedFile.text
-                  extractedFrom = pageData.documentUrl
-                  if (/\.pptx?(?:$|[?#])/i.test(pageData.documentUrl)) finalKind = 'slides'
-                } else {
-                  const fetchFailure = lastAttachmentFetchFailure || 'too little text'
-                  const viaViewer = await extractPdfViaViewer(browser, tempTab, pageData.documentUrl, signal)
-                  if (viaViewer.text.length >= 100) {
-                    extractedText = viaViewer.text
-                    extractedFrom = pageData.documentUrl
-                  } else {
-                    onLog?.(
-                      'warn',
-                      `[Grounding] Tier 2 could not read the document inside the viewer at ${redactUrlForTrace(pageData.documentUrl)} (download: ${fetchFailure}; viewer: ${viaViewer.reason || 'too little text'})`
-                    )
-                  }
-                }
-              }
-              // The page is only a viewer shell around that document: its chrome text is not the reading
-              const viewerShellOnly = Boolean(pageData.documentUrl) && !extractedText
-
-              if (extractedText) {
-                // already resolved from the viewer's underlying file
-              } else if (pageData.transcriptText && pageData.transcriptText.length >= 120) {
-                finalKind = 'transcript'
-                extractedText = pageData.transcriptText
-              } else if (
-                !viewerShellOnly &&
-                pageData.downloadHref &&
-                (!pageData.bodyText || pageData.bodyText.length < 300)
-              ) {
-                const embeddedFile = await fetchAttachmentInTab(browser, tempTab, pageData.downloadHref, ocrFor(target.link.text))
-                if (embeddedFile && embeddedFile.text.length >= 100) {
-                  extractedText = embeddedFile.text
-                }
-              }
-
-              // Embedded LMS content-viewer iframe (D2L/Canvas/Blackboard wrap readings in an <iframe>)
-              if (
-                !extractedText &&
-                !viewerShellOnly &&
-                pageData.iframeSrc &&
-                (!pageData.bodyText || pageData.bodyText.length < 300)
-              ) {
-                const framedFile = await fetchAttachmentInTab(browser, tempTab, pageData.iframeSrc, ocrFor(target.link.text))
-                if (framedFile && framedFile.text.length >= 100) {
-                  extractedText = framedFile.text
-                }
-              }
-
-              if (!extractedText && !viewerShellOnly && pageData.iframeText && pageData.iframeText.length >= 260) {
-                extractedText = pageData.iframeText
-              }
-
-              // Raised floor (260) so tiny calendar/metadata stubs never masquerade as real readings
-              if (!extractedText && !viewerShellOnly && pageData.bodyText && pageData.bodyText.length >= 260) {
-                extractedText = pageData.bodyText
-              }
+              const extractedText = content.text
+              const extractedFrom = content.from
+              if (content.part === 'viewed-document' && /\.pptx?(?:$|[?#])/i.test(pageData.documentUrl || '')) finalKind = 'slides'
+              if (content.part === 'transcript') finalKind = 'transcript'
 
               // A "Lecture Video and Slides" label guessed 'transcript'; only a transcript actually
               // read makes it one — page text around the player is a reading (and may be a thin shell)

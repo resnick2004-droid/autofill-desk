@@ -127,6 +127,13 @@ export interface CaptureIndex {
   live?: Record<string, Record<string, { verdict: string; sources: string[]; log?: string[] }>>
   /** `${scope}::${normalized page url}` → saved after-click states of that page (eval item tab) */
   itemActs?: Record<string, ItemAct[]>
+  /**
+   * A run of this capture read the course's table of contents as its outline
+   * (portal/course/outline-source.ts; set by the recorder when it sees that read), so a replay may
+   * read it the same way. Absent in captures made before 2026-12-13: their replays never try the
+   * outline reader (they hold none of its clicks) and run as they always did.
+   */
+  outline?: boolean
 }
 
 /** Label comparison for item acts: Unicode-normalised, case- and whitespace-insensitive equality. */
@@ -462,7 +469,8 @@ export class CourseCaptureStore {
         fetchInTab: prev?.fetchInTab ?? {},
         fetchPublic: prev?.fetchPublic ?? {},
         live: prev?.live ?? {},
-        itemActs: prev?.itemActs ?? {}
+        itemActs: prev?.itemActs ?? {},
+        ...(prev?.outline ? { outline: true } : {})
       }
     } else {
       this.index = JSON.parse(readFileSync(indexPath, 'utf8')) as CaptureIndex
@@ -692,7 +700,11 @@ export function createRecordingBrowser(
       if (moved) await snap(moved, url)
       return moved
     },
-    read: (tab, js) => inner.read(tab, js),
+    read: (tab, js) => {
+      // The outline reader's own read of a table of contents: this capture can replay that walk
+      if (!store.index.outline && actIdentity(js) === 'PAGE_COURSE_OUTLINE.run()') store.index.outline = true
+      return inner.read(tab, js)
+    },
     async act(tab, js) {
       const result = await inner.act(tab, js)
       const pageKey = current.get(tabId(tab)) ?? normalizeCaptureUrl(tab.url)

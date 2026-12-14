@@ -175,6 +175,8 @@ interface CaseHooks {
   /** Course-first cases only: the saved course snapshot as the connector's fetch. */
   portalFetch?: PortalFetch
   onCourseFirst?(r: CourseFirstReport): void
+  /** The case's saved pages hold an outline read of the course (`CaptureIndex.outline`). */
+  outlineCaptured: boolean
   /** The run asked for `--type-on-saving-pages` (each call re-checks the option's conditions). */
   typeOnSavingPages: boolean
 }
@@ -249,6 +251,10 @@ function installLifetimeGuards(access: EvalControllerAccess): void {
       return current ? current.portalFetch : NO_PORTAL_FETCH
     },
     onCourseFirst: (r) => current?.onCourseFirst?.(r),
+    // Saved pages are read as an outline only when they hold such a read
+    get outlineCaptured() {
+      return Boolean(current?.outlineCaptured)
+    },
     // eval seam: only a case of a run that asked for it, and only while every condition holds
     typeOnSavingPages: () => Boolean(current?.typeOnSavingPages) && savingPageTypingAllowedNow()
   }
@@ -648,9 +654,11 @@ async function runOneCase(
       onGate: (ctl, d) => persistClicks.push(persistClickFrom(ctl, d)),
       onReplayWrite: (method, url) => writeRequests.push({ method, path: pathOf(url) }),
       typeOnSavingPages: p.typeOnSavingPages,
-      ...(snapshot
+      outlineCaptured: Boolean(caseStore.index.outline),
+      ...(snapshot ? { portalFetch: snapshot.fetch } : {}),
+      // Course-first can hand over a package from a saved course or from a saved outline read
+      ...(snapshot || caseStore.index.outline
         ? {
-            portalFetch: snapshot.fetch,
             onCourseFirst: (r: CourseFirstReport) => {
               courseFirst.push(JSON.parse(JSON.stringify(r)) as CourseFirstReport)
             }

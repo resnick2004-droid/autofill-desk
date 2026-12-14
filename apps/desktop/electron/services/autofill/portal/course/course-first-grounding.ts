@@ -494,43 +494,56 @@ async function gather(
   const budget = Math.max(0, Math.floor(p.budgetChars ?? COURSE_PACKAGE_CHAR_BUDGET))
   const courseName = p.course.name
 
-  // ── 1. The connector and the tree
-  const source = p.sources.find((s) => {
+  // ── 1. The reader and the tree: every reader that serves the address, in order, until one
+  // gives a tree (the connectors first, then the generic outline reader). A saved tree is used
+  // only with the reader that wrote it, and a fresh one only when no earlier reader gives a tree.
+  const serving = p.sources.filter((s) => {
     try {
       return s.canServe(p.course.courseUrl)
     } catch {
       return false
     }
   })
-  if (!source) {
+  if (serving.length === 0) {
     log('info', 'no course reader serves this portal; the older lookup will be used')
     return null
   }
   const saved = p.store.loadTree(courseName)
-  let tree: CourseTree | null = null
-  if (saved && saved.sourceId === source.id && now() - saved.readAt < COURSE_TREE_MAX_AGE_MS) {
-    tree = saved
-    log('info', `using the saved course tree (${saved.nodes.length} items, read ${Math.round((now() - saved.readAt) / 60000)} min ago)`)
-  } else {
+  const writer = saved ? serving.find((s) => s.id === saved.sourceId) : undefined
+  let found: { source: CourseSource; tree: CourseTree } | null = null
+  for (const [i, candidate] of serving.entries()) {
+    if (saved && candidate === writer && now() - saved.readAt < COURSE_TREE_MAX_AGE_MS) {
+      found = { source: candidate, tree: saved }
+      log('info', `using the saved course tree (${saved.nodes.length} items, read ${Math.round((now() - saved.readAt) / 60000)} min ago)`)
+      break
+    }
     let fresh: CourseTree | null = null
     progress({ kind: 'tree' })
     try {
-      fresh = await source.listCourse(p.course, p.ctx)
+      fresh = await candidate.listCourse(p.course, p.ctx)
     } catch (e) {
       log('warn', `reading the course tree failed (${errText(e)})`)
     }
     if (fresh && Array.isArray(fresh.nodes)) {
-      tree = { ...fresh, courseName, courseUrl: fresh.courseUrl || p.course.courseUrl }
-      if (!p.store.saveTree(tree)) log('warn', 'the course tree could not be saved on this computer')
-      log('info', `read the course tree through ${source.id}: ${tree.nodes.length} items`)
-    } else if (saved) {
-      tree = saved
+      const read: CourseTree = { ...fresh, courseName, courseUrl: fresh.courseUrl || p.course.courseUrl }
+      if (!p.store.saveTree(read)) log('warn', 'the course tree could not be saved on this computer')
+      log('info', `read the course tree through ${candidate.id}: ${read.nodes.length} items`)
+      found = { source: candidate, tree: read }
+      break
+    }
+    if (p.ctx.signal.aborted) break
+    if (i + 1 < serving.length) log('info', `${candidate.id} gave no course tree; trying ${serving[i + 1].id}`)
+  }
+  if (!found) {
+    if (saved && writer) {
+      found = { source: writer, tree: saved }
       log('warn', `the course tree could not be read again; using the saved one from ${Math.round((now() - saved.readAt) / 3600000)} h ago`)
     } else {
       log('warn', 'the course tree could not be read and none is saved; the older lookup will be used')
       return null
     }
   }
+  const { source, tree } = found
 
   // ── 2. Place and select
   const byId = new Map(tree.nodes.map((n) => [n.id, n]))

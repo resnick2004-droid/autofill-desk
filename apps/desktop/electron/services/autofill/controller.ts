@@ -969,11 +969,13 @@ export class AutoFillController {
   /**
    * Course-first lookup for one assignment page (docs/roadmap.md R2): the course read once as a
    * tree, the assignment placed in it, its instructions and its unit's material selected by rule.
-   * Null when the portal has no connector or the course could not be read. One lookup per page and
-   * run: recognising the task and grounding it both use the same result.
+   * The portal's connector reads the course when there is one; on every other portal, and when the
+   * connector gives nothing, the generic outline reader does (portal/course/outline-source.ts).
+   * Null when the course has no address or no reader could read it. One lookup per page and run:
+   * recognising the task and grounding it both use the same result.
    */
   private courseFirstFor(args: Parameters<typeof gatherReactiveCourseContext>[0]): Promise<CourseFirstResult | null> {
-    if (!args.courseUrl || !courseSourceFor(args.courseUrl)) return Promise.resolve(null)
+    if (!args.courseUrl) return Promise.resolve(null)
     // The item being worked on keeps the address the checklist listed, wherever the run has gone
     // since (an outside tool in its own tab): its place in the course is found from that address.
     const itemUrl = this.courseFirstItem && this.courseFirstItem.title === args.assignmentTitle ? this.courseFirstItem.url : ''
@@ -1005,6 +1007,8 @@ export class AutoFillController {
         browser: this.evalOverrides?.groundingBrowser ?? liveGroundingBrowser, // eval seam (docs/quality/process.md §0)
         portalFetch: this.evalOverrides?.portalFetch, // eval seam: the case's saved course answers every request
         allowLiveFetch: live,
+        // eval seam: saved pages are read as an outline only when they hold such a read
+        outline: live || Boolean(this.evalOverrides?.outlineCaptured),
         // Live only: a board that draws its posts only when shown is put on screen, read, and what
         // was in front is put back; a page with no readable text is read from a picture of it.
         ...(live
@@ -1047,9 +1051,9 @@ export class AutoFillController {
   }
 
   /**
-   * Course material for one assignment: the course-first selection when the portal has a connector
-   * and it found something; otherwise the click-navigation lookup, unchanged (the fallback for
-   * every other portal).
+   * Course material for one assignment: the course-first selection when a reader (the portal's
+   * connector, else the generic outline reader) read the course and it found something; otherwise
+   * the click-navigation lookup, unchanged (the last resort).
    *
    * FALLBACK ONLY: the click-navigation lookup's model helpers (relevance ranker, course navigator,
    * grounding judge — portal/fallback/reactive-grounding.ts) run only on that second branch. Once
@@ -2262,10 +2266,11 @@ export class AutoFillController {
         this.log('info', `[Bench]   live (${mode}): ${res.verdict} — ${res.reasons.join('; ')} (${res.sources.length} source(s), ${Math.round(res.ms / 1000)}s)`)
       }
       capture.save()
-      // A course a connector serves: the course-first lookup reads pages the click-navigation above
-      // never visits (an outside page the assignment's unit links to). Run it once through the same
-      // recording browser, read-only and with no model, so a replay finds those pages too
-      if (courseSourceFor(courseUrl)) {
+      // The course-first lookup reads pages the click-navigation above never visits (an outside page
+      // the assignment's unit links to; on a portal with no connector, the walk through the
+      // course's table of contents — outline-source.ts). Run it once through the same recording
+      // browser, read-only and with no model, so a replay finds those pages and clicks too
+      if (/^https?:\/\//i.test(courseUrl)) {
         const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-capture-'))
         try {
           const cf = await runCourseFirstProbeCase({ browser, fromTab, assignment: a, course, courseUrl, store: new CourseSnapshotStore(storeDir), signal: ctl.signal })

@@ -10,13 +10,26 @@
 export interface MaterialPageArgs {
   /** Share-link patterns (RegExp sources, matched case-insensitively against a link's address). */
   shareLinks?: string[]
+  /**
+   * Most characters returned of the page's text, of a transcript and of a frame's text. Absent:
+   * 18,000 (what the click-navigation lookup reads). A reader that hands the page on whole gives
+   * a larger number.
+   */
+  maxChars?: number
 }
+
+const DEFAULT_MAX_CHARS = 18000
 
 const DOC_EXT = /\.(pdf|docx?|pptx?|txt|rtf)(?:$|[?#])/i
 const DOC_LABEL =
   /\b(instructions?|guidelines?|rubric|prompt|assignment\s+(?:sheet|details|description)|requirements|grading\s+criteria|project\s+(?:description|details|overview))\b/i
 /** Landmarks first; `#content` / `.content-body` are generic container names, not a product's. */
 const MAIN_CONTENT_SELECTOR = 'main, [role="main"], article, #content, .content-body'
+
+/** The element that holds the page's own content: its main landmark (see above), else the body. */
+export function mainContentRoot(): Element | null {
+  return document.querySelector(MAIN_CONTENT_SELECTOR) || document.body
+}
 
 interface DocLink {
   text: string
@@ -98,7 +111,7 @@ export function materialPage(args?: MaterialPageArgs): string {
   // The page's own content: its main landmark (or an article), else the conventional content
   // container names, else the whole body. No product's class names (the portals that had them put
   // them inside their main landmark, which comes first in document order).
-  const mainEl: any = document.querySelector(MAIN_CONTENT_SELECTOR) || document.body
+  const mainEl: any = mainContentRoot()
   const bodyText = cleanMultiline(mainEl ? mainEl.innerText || mainEl.textContent || '' : '')
 
   let downloadHref = ''
@@ -197,16 +210,18 @@ export function materialPage(args?: MaterialPageArgs): string {
     })
   })
 
+  const stated = Number(args && args.maxChars)
+  const maxChars = stated >= 1 ? Math.floor(stated) : DEFAULT_MAX_CHARS
   return JSON.stringify({
     documentUrl: documentUrl,
     url: window.location.href,
     title: document.title || '',
     hasPassword: hasPassword,
-    transcriptText: transcriptText.slice(0, 18000),
-    bodyText: bodyText.slice(0, 18000),
+    transcriptText: transcriptText.slice(0, maxChars),
+    bodyText: bodyText.slice(0, maxChars),
     downloadHref: downloadHref,
     iframeSrc: iframeSrc,
-    iframeText: iframeText.slice(0, 18000),
+    iframeText: iframeText.slice(0, maxChars),
     docLinks: docLinks
   })
 }

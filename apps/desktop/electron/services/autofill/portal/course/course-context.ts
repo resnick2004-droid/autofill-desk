@@ -1,9 +1,11 @@
 /**
  * The course-first lookup as the controller calls it (docs/roadmap.md R2): wires the connector(s),
  * the read-only fetch through the signed-in tab, the whole-document reader, the saved course and
- * the reading ladder for outside pages into one call. Returns null whenever this path cannot serve
- * the course (no connector for the portal, the course could not be read) — the caller then uses the
- * click-navigation lookup (portal/fallback/reactive-grounding.ts), unchanged.
+ * the reading ladder for outside pages into one call. The readers are the portal's connector, when
+ * one knows the course address, then the generic outline reader (outline-source.ts), which reads
+ * the course's table of contents through the browser on any portal. Returns null whenever no
+ * reader could read the course — the caller then uses the click-navigation lookup
+ * (portal/fallback/reactive-grounding.ts), unchanged.
  *
  * Read-only throughout: GET requests through the tab (or, for a tab of the app's own browser, through
  * that browser's signed-in session with no tab), pages opened in new background tabs and closed
@@ -16,6 +18,7 @@ import { canvasCourseSource } from './connectors/canvas'
 import { d2lCourseSource } from './connectors/d2l'
 import { moodleCourseSource } from './connectors/moodle'
 import { gatherCourseFirstContext } from './course-first-grounding'
+import { createOutlineSource } from './outline-source'
 import type { CourseSnapshotStore } from './course-snapshot-store'
 import type { CourseFirstResult, CourseLink, CourseReadProgress, CourseSource, CourseSourceContext, PortalFetch } from './course-source'
 import { toDirectDocumentUrl } from '../documents/document-extractor'
@@ -62,8 +65,15 @@ export interface CourseContextDeps {
   browser: GroundingBrowser
   /** Answers every connector request instead of the tab (offline runs). */
   portalFetch?: PortalFetch
-  /** False in an offline run: without `portalFetch` nothing is requested and the result is null. */
+  /** False in an offline run: without `portalFetch` no connector is asked anything. */
   allowLiveFetch: boolean
+  /**
+   * Whether the generic outline reader (outline-source.ts) may read the course through `browser`
+   * when no connector gives a tree. Absent: as `allowLiveFetch` (live: yes). An offline run says
+   * yes only when its saved pages hold such a read (`CaptureIndex.outline`): saved pages that
+   * never saw the walk have none of its clicks, so they run as they did before the reader existed.
+   */
+  outline?: boolean
   /** Puts a tab on screen; resolves to a function that puts back what was in front. Live only. */
   showTab?: (tab: BrowserTabTarget) => Promise<(() => Promise<void>) | null>
   /** Reads the visible tab as a picture (one model request). Live only. */
@@ -185,16 +195,26 @@ function documentLinkReader(browser: GroundingBrowser) {
   }
 }
 
+/** The fetch of a read no connector takes part in: it answers nothing (the outline reader reads through the browser). */
+const NO_CONNECTOR_FETCH: PortalFetch = {
+  get: async () => ({ ok: false, status: 0, mime: '', bytes: null, error: 'no connector serves this course' })
+}
+
 export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseContextDeps): Promise<CourseFirstResult | null> {
   const log = deps.onLog
-  if (!req.courseUrl || !courseSourceFor(req.courseUrl)) return null
+  if (!req.courseUrl) return null
   const { browser } = deps
+  // The readers that may serve this course: the portal's connector when one knows the address
+  // and its requests can be answered, then the generic outline reader through the browser
+  const connector = courseSourceFor(req.courseUrl)
+  const outline = (deps.outline ?? deps.allowLiveFetch) ? createOutlineSource({ browser, tab: req.tabTarget }) : null
+  const connectorCanFetch = Boolean(connector) && (Boolean(deps.portalFetch) || deps.allowLiveFetch)
+  if (!connectorCanFetch && !(outline && outline.canServe(req.courseUrl))) return null
 
   // The read-only fetch: the offline answerer, else a tab on the portal's own site
   let fetch: PortalFetch | null = deps.portalFetch ?? null
   let ownTab: BrowserTabTarget | null = null
-  if (!fetch) {
-    if (!deps.allowLiveFetch) return null
+  if (!fetch && connectorCanFetch) {
     let tab: BrowserTabTarget | null = req.tabTarget
     if (originOf(req.pageUrl) !== originOf(req.courseUrl)) {
       // The assignment is open on another site (an outside homework tool): the course's data can
@@ -249,8 +269,8 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
         pageLinks: req.pageLinks,
         isDeliverable: Boolean(req.isDeliverable)
       },
-      sources: COURSE_SOURCES,
-      ctx: { fetch, readDocument, signal: req.signal, onLog: (lvl, msg) => log?.(lvl, `[Course] ${msg}`) },
+      sources: [...(connectorCanFetch ? COURSE_SOURCES : []), ...(outline ? [outline] : [])],
+      ctx: { fetch: fetch ?? NO_CONNECTOR_FETCH, readDocument, signal: req.signal, onLog: (lvl, msg) => log?.(lvl, `[Course] ${msg}`) },
       store: deps.store,
       readOutside,
       ...(req.studentQuestion ? { studentQuestion: req.studentQuestion } : {}),

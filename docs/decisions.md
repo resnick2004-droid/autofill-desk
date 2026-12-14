@@ -16,6 +16,44 @@ browser there. Unit check added (`task-modes.test.ts`). Evidence for the route i
 runs through the app's own browser on the real portal and on the local Canvas and Moodle (entries
 below). Not done: a mock end-to-end run through the app's own browser; AppleScript is not removed.
 
+## 2026-12-13 — A course's table of contents read as its outline on any portal (plan B6)
+
+No owner decision; the fix planned in the entry below. Built and covered by unit tests only: not yet
+run on a real portal, and the whole eval has not been run on it.
+
+- **What it is.** A generic, read-only `CourseSource` (id `outline`, `portal/course/outline-source.ts`)
+  that reads the course's table of contents through the browser into the tree the connectors give.
+  Course-first now asks every reader that serves the address, in order — the portal's connector,
+  then the outline reader — until one gives a tree; the click-navigation lookup runs only when none
+  does or the tree has nothing for the task. Its model helpers are still never called once
+  course-first handed over a package (`fallback-helper`).
+- **The safety rule is structure, not words** (`page-scripts/src/course/outline.ts`). Measured on the
+  real D2L content page beforehand: the units are script-driven anchors in a list inside a
+  navigation landmark, while "Log Out" and the language switch are script-driven anchors in the
+  header's own list and "Clear Selection" stands alone in main. So an entry is listed, and can be
+  clicked, only as one of at least three such entries in one list or tree, outside the page's
+  banner, footer, search, dialogs and bars or menus of commands, keeping no state, opening no
+  pop-up, declaring no changing request, sending no form, and shown. The click script goes through
+  the same reading as the list and refuses any place or text the list does not hold.
+- **How units get their items.** The links inside what an entry opens (the element it controls, or
+  its own list item); and the links the page shows after the click outside page chrome. A link
+  shown in every state is furniture. A page that opens on the unit viewed last is handled by who
+  made a link appear, not by what was on the page first.
+- **Choices made** (each could have gone the other way): a portal page listed in a unit is a `file`
+  the reader opens and reads, so it counts as the unit's material — the outline cannot tell a
+  reading page from another activity's page; an address on another site is a `link`; ids come from
+  titles and addresses, so they hold across reads; an entry that says it is open (`aria-expanded`)
+  is not clicked; the course's index page (the existing index-link rule, no new words) is preferred
+  over the course home whenever it gives two units; nothing due is listed by this reader.
+- **Offline runs.** A capture's recorder marks the capture when it sees an outline read
+  (`CaptureIndex.outline`); a replay tries the outline reader only on a marked capture. Captures
+  made before today hold none of its clicks, so they run exactly as they did.
+- **Known limits.** Sub-units one level deep; 40 units and 60 clicks a read; an entry whose content
+  appears more than about two seconds after the click is saved thin by the recorder; entries known
+  only by a click handler (no `href`) are not seen in a replay (saved pages lose handlers); a home
+  page made of headed link lists that are not units (announcements, upcoming) would read as an
+  outline when the course has no index page.
+
 ## 2026-12-13 — Owner: a failing case is fixed, never accepted; four sample sheets confirmed (plan B6, A3)
 
 - **B6 is not an accepted gap.** Owner: "We should not pass anything regarding failing assignments,

@@ -29,6 +29,12 @@ export interface EvalOverrides {
    */
   onCourseFirst?: (r: CourseFirstReport) => void
   /**
+   * True when the case's saved pages hold a read of the course's table of contents by the generic
+   * outline reader (`CaptureIndex.outline`): only then may the item path read the saved course
+   * that way. False or absent: the outline reader is not tried, as before it existed.
+   */
+  outlineCaptured?: boolean
+  /**
    * The eval option `--type-on-saving-pages` (eval/saving-page-typing.ts): true when this run asked
    * for it AND every condition of the option holds right now. Read only by the autosave hold
    * (`detectAutosaveHold`) once a page is known to save while typing; absent in every other run.
