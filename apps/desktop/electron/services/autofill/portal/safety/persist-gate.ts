@@ -374,6 +374,22 @@ export function gateControlClick(c: ControlDescription, mode: PortalCompletionMo
 }
 
 /**
+ * A walk that only reads (the sweep crossing from the portal into an outside tool to see what is
+ * due there). Whatever mode the student chose for tasks, such a walk clicks nothing that saves,
+ * posts, starts an attempt, pays or opens a place to write: it is held to the strictest mode. A
+ * control the page read does not list is not clicked at all.
+ */
+export function gateReadingWalkClick(el: UniversalNavElement | null | undefined): ClickGateDecision {
+  if (!el) return { allowed: false, effect: 'unknown', reason: 'Not clicking a control the page read does not list.' }
+  return gateControlClick(navControlDescription(el), 'prepare-only')
+}
+
+/** The same walk opening an address a page links: a link target that changes state (sign-out, a quiz start) is not opened. */
+export function gateReadingWalkAddress(url: string): ClickGateDecision {
+  return gateControlClick({ label: '', role: 'link', tag: 'a', href: url }, 'prepare-only')
+}
+
+/**
  * The mode of a run that an AGENT starts (the dev harness), as opposed to one the student starts in
  * the UI. Test-phase rule (AGENTS.md principle 7, hard limit 1): nothing is submitted on the real
  * account unless the owner says so for a named item — so a harness run is Review First whatever it

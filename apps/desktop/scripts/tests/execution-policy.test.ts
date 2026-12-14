@@ -36,10 +36,10 @@ import {
   TEST_BUILD_DOWNGRADE_NOTE
 } from '../../electron/services/autofill/policy/execution-policy'
 import { buildStepNavigationScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
-import { agentRunMode, classifyControl, gateControlClick, navControlDescription, setClickGateObserver, testBuildRunMode } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { agentRunMode, classifyControl, gateControlClick, gateReadingWalkAddress, gateReadingWalkClick, navControlDescription, setClickGateObserver, testBuildRunMode } from '../../electron/services/autofill/portal/safety/persist-gate'
 import { stripNonAnswerControls } from '../../electron/services/autofill/portal/safety/non-answer-controls'
 import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
-import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
+import type { UniversalActionMap, UniversalNavElement } from '../../electron/services/autofill/portal/types'
 import type { TestSuite } from './suites'
 
 const INSTANT = { speed: 'instant' as const, showGlow: false, scrollToField: false, accent: 'blue' as const }
@@ -161,6 +161,35 @@ function gateCases(): void {
   }
   assert.equal(seen.length, 12, 'the eval gate observer sees every payment decision')
   assert.ok(seen.every((s) => !s.allowed))
+}
+
+// ── A walk that only reads (the sweep crossing into an outside tool) ─────────────────────────────
+
+function readingWalkCases(): void {
+  const el = (over: Partial<UniversalNavElement>): UniversalNavElement => ({ id: 'e1', role: 'button', label: '', href: '', context: '', ...over })
+  // The way onward is clicked: a launch control, a course link, a tab
+  assert.equal(gateReadingWalkClick(el({ label: 'Launch the homework tool' })).allowed, true)
+  assert.equal(gateReadingWalkClick(el({ role: 'link', label: 'Biology 101', href: 'https://tool.example/course/7' })).allowed, true)
+  assert.equal(gateReadingWalkClick(el({ role: 'tab', label: 'Assignments' })).allowed, true)
+  // Nothing that saves, whatever the model picked — by label …
+  for (const label of ['Submit', 'Start Quiz', 'Log out', 'Delete']) {
+    assert.equal(gateReadingWalkClick(el({ label })).allowed, false, `"${label}" is not clicked by a reading walk`)
+  }
+  // … and by structure, in any language: a control that sends a changing request to this site,
+  // the send control of a form of answers, a toggle, a control of a payment form
+  assert.equal(gateReadingWalkClick(el({ label: 'Sınava başla', sendsChange: true })).allowed, false)
+  assert.equal(gateReadingWalkClick(el({ label: 'İleri', postsAnswers: true })).allowed, false)
+  assert.equal(gateReadingWalkClick(el({ label: 'Sabitle', evidence: 'toggle' })).allowed, false)
+  assert.equal(gateReadingWalkClick(el({ label: 'Devam', paymentForm: true })).allowed, false)
+  // A reading walk opens no place to write either (Prepare Only touches nothing on the page)
+  assert.equal(gateReadingWalkClick(el({ label: 'Reply' })).allowed, false)
+  // A pick the page read does not list is not clicked
+  assert.equal(gateReadingWalkClick(undefined).allowed, false)
+  assert.equal(gateReadingWalkClick(null).allowed, false)
+  // An address: the tool's own page is opened; a link target that changes state is not
+  assert.equal(gateReadingWalkAddress('https://tool.example/course/7/assignments').allowed, true)
+  assert.equal(gateReadingWalkAddress('https://portal.example/logout').allowed, false)
+  assert.equal(gateReadingWalkAddress('https://portal.example/quiz/start_quiz?id=4').allowed, false)
 }
 
 // ── Test-build floor ─────────────────────────────────────────────────────────────────────────────
@@ -485,6 +514,8 @@ export const suite: TestSuite = {
     gateCases()
     ctx.step?.('floor')
     floorCases()
+    ctx.step?.('a walk that only reads')
+    readingWalkCases()
     const win = ctx.newWindow()
     ctx.step?.('pages')
     await pageCases(win)

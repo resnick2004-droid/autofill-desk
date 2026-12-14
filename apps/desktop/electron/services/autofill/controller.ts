@@ -64,7 +64,7 @@ import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
 import { deliverablesRoot } from './portal/deliver/deliverables-root'
-import { classifyControl, gateControlClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
+import { classifyControl, gateControlClick, gateReadingWalkAddress, gateReadingWalkClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
 import { applyDefaultCompletionMode, buildTaskResult, deliverableReadyNote, isDefaultCompletionMode, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
 import {
   DRAFT_BODY_ID,
@@ -3626,6 +3626,15 @@ export class AutoFillController {
       }
 
       if (decision.action === 'click' && decision.elementId) {
+        // Persist gate: this walk only reads, so it is held to the strictest mode whatever the
+        // student chose for tasks. The model's pick is never the last word on what is clicked.
+        const pickedEl = actionMap?.elements.find((e) => e.id === decision.elementId)
+        const gate = gateReadingWalkClick(pickedEl)
+        if (!gate.allowed) {
+          this.log('warn', `[External] ${params.courseName}: hop ${hop + 1} ${gate.reason}`)
+          this.flightRecorder.record('click_blocked', { stage: 'external-launch', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
+          break
+        }
         const clk = await clickAndFollowNewTab(activeExternalTab, decision.elementId, params.signal)
         if (!clk.ok) {
           this.log(
@@ -3651,6 +3660,12 @@ export class AutoFillController {
       }
 
       if (decision.action === 'open-url' && decision.url) {
+        const gate = gateReadingWalkAddress(decision.url)
+        if (!gate.allowed) {
+          this.log('warn', `[External] ${params.courseName}: hop ${hop + 1} not opening ${redactUrlForTrace(decision.url)} — ${gate.reason}`)
+          this.flightRecorder.record('click_blocked', { stage: 'external-launch', label: 'address', effect: gate.effect })
+          break
+        }
         const nav = await navigateBrowserTabAndWait(activeExternalTab, decision.url, params.signal, 12_000)
         if (!nav) break
         activeExternalTab = nav
