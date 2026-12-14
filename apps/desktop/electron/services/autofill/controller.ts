@@ -64,7 +64,7 @@ import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
 import { deliverablesRoot } from './portal/deliver/deliverables-root'
-import { classifyControl, gateControlClick, gateReadingWalkAddress, gateReadingWalkClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
+import { classifyControl, gateControlClick, gateReadingWalkAddress, gateReadingWalkClick, gateTaskActionClick, navControlDescription, resolveReloadedNavElement, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
 import { applyDefaultCompletionMode, buildTaskResult, deliverableReadyNote, isDefaultCompletionMode, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
 import {
   DRAFT_BODY_ID,
@@ -3855,24 +3855,37 @@ export class AutoFillController {
     let finalScout = firstCap.scout
     if (analysis.needsFollowUp && !params.signal.aborted) {
       if (analysis.workUrl && analysis.workUrl.split('#')[0] !== firstCap.scout.url.split('#')[0]) {
-        const nav = await navigateBrowserTabAndWait(activeTarget, analysis.workUrl, params.signal)
-        if (nav) {
-          activeTarget = nav
-          const secondCap = await captureExternalPortalScout(activeTarget)
-          if (secondCap) {
-            activeTarget = secondCap.target
-            finalScout = secondCap.scout
+        const addrGate = gateReadingWalkAddress(analysis.workUrl)
+        if (!addrGate.allowed) {
+          this.log('warn', `[CourseMap] ${params.courseName}: not opening ${redactUrlForTrace(analysis.workUrl)} — ${addrGate.reason}`)
+          this.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: 'address', effect: addrGate.effect })
+        } else {
+          const nav = await navigateBrowserTabAndWait(activeTarget, analysis.workUrl, params.signal)
+          if (nav) {
+            activeTarget = nav
+            const secondCap = await captureExternalPortalScout(activeTarget)
+            if (secondCap) {
+              activeTarget = secondCap.target
+              finalScout = secondCap.scout
+            }
           }
         }
       } else if (analysis.nextClickElementId) {
-        const clk = await clickBrowserNavElement(activeTarget, analysis.nextClickElementId, params.signal)
-        if (clk.ok) {
-          activeTarget = { ...activeTarget, url: clk.url }
-          await delay(900, params.signal)
-          const secondCap = await captureExternalPortalScout(activeTarget)
-          if (secondCap) {
-            activeTarget = secondCap.target
-            finalScout = secondCap.scout
+        const pickedEl = actionMap?.elements.find((e) => e.id === analysis.nextClickElementId)
+        const clkGate = gateReadingWalkClick(pickedEl)
+        if (!clkGate.allowed) {
+          this.log('warn', `[CourseMap] ${params.courseName}: ${clkGate.reason}`)
+          this.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: (pickedEl?.label || '').slice(0, 60), effect: clkGate.effect })
+        } else {
+          const clk = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal)
+          if (clk.ok) {
+            activeTarget = { ...activeTarget, url: clk.url }
+            await delay(900, params.signal)
+            const secondCap = await captureExternalPortalScout(activeTarget)
+            if (secondCap) {
+              activeTarget = secondCap.target
+              finalScout = secondCap.scout
+            }
           }
         }
       }
@@ -4535,19 +4548,32 @@ export class AutoFillController {
           }
           const freshMap = await captureBrowserUniversalActionMap(activeTab)
           const normTarget = this.normalizeCourseTag(course.name)
-          const matchedEl = freshMap?.elements.find((e) => {
-            const normLabel = this.normalizeCourseTag(`${e.label} ${e.context}`)
-            return normTarget && normLabel.includes(normTarget)
-          })
+          const matchedEl =
+            freshMap?.elements.find((e) => {
+              const normLabel = this.normalizeCourseTag(`${e.label} ${e.context}`)
+              return normTarget && normLabel.includes(normTarget)
+            }) ?? resolveReloadedNavElement(freshMap, { label: course.name, elementId: course.elementId }, true)
           if (matchedEl?.href) {
-            resolvedCourseUrl = matchedEl.href
+            const addrGate = gateReadingWalkAddress(matchedEl.href)
+            if (addrGate.allowed) {
+              resolvedCourseUrl = matchedEl.href
+            } else {
+              this.log('warn', `[CourseMap] ${course.name}: not opening ${redactUrlForTrace(matchedEl.href)} — ${addrGate.reason}`)
+              this.flightRecorder.record('click_blocked', { stage: 'map-classes', label: matchedEl.label.slice(0, 60), effect: addrGate.effect })
+            }
           } else {
-            const idToClick = matchedEl?.id || course.elementId
-            const clk = await clickBrowserNavElement(activeTab, idToClick, run.signal)
-            if (clk.ok) {
-              activeTab = { ...activeTab, url: clk.url }
-              await delay(900, run.signal)
-              resolvedCourseUrl = clk.url
+            // Never fall back to a stale course.elementId after reload; require a fresh gated match.
+            const clkGate = gateReadingWalkClick(matchedEl)
+            if (!clkGate.allowed) {
+              this.log('warn', `[CourseMap] ${course.name}: ${clkGate.reason}`)
+              this.flightRecorder.record('click_blocked', { stage: 'map-classes', label: (matchedEl?.label || course.name).slice(0, 60), effect: clkGate.effect })
+            } else {
+              const clk = await clickBrowserNavElement(activeTab, matchedEl!.id, run.signal)
+              if (clk.ok) {
+                activeTab = { ...activeTab, url: clk.url }
+                await delay(900, run.signal)
+                resolvedCourseUrl = clk.url
+              }
             }
           }
         }
@@ -5300,6 +5326,7 @@ export class AutoFillController {
 
     const visited = new Set<string>([params.portalUrl.split('#')[0]])
     const targets: Array<{ label: string; url?: string; elementId?: string }> = []
+    let latestPortalMap: Awaited<ReturnType<typeof captureBrowserUniversalActionMap>> = null
 
     for (const r of learnedRoutes) {
       if (visited.has(r.url)) continue
@@ -5314,6 +5341,7 @@ export class AutoFillController {
       }
 
       const actionMap = await captureBrowserUniversalActionMap(activeTarget)
+      latestPortalMap = actionMap
       if (actionMap && !actionMap.safetyFlag && !params.signal.aborted) {
         const picked = await decideDiscoveryTargets({
           apiKey: params.apiKey,
@@ -5362,18 +5390,33 @@ export class AutoFillController {
 
       let reachedUrl = ''
       if (t.url) {
+        const addrGate = gateReadingWalkAddress(t.url)
+        if (!addrGate.allowed) {
+          this.log('warn', `[Discovery] Not opening ${redactUrlForTrace(t.url)} — ${addrGate.reason}`)
+          this.flightRecorder.record('click_blocked', { stage: 'discovery', label: t.label.slice(0, 60), effect: addrGate.effect })
+          continue
+        }
         const loaded = await navigateBrowserTabAndWait(activeTarget, t.url, params.signal)
         if (!loaded || params.signal.aborted) continue
         activeTarget = loaded
         reachedUrl = loaded.url
       } else if (t.elementId) {
+        let reloaded = false
         if (activeTarget.url.split('#')[0] !== params.portalUrl.split('#')[0]) {
           const back = await navigateBrowserTabAndWait(activeTarget, params.portalUrl, params.signal)
           if (!back || params.signal.aborted) continue
           activeTarget = back
-          await captureBrowserUniversalActionMap(activeTarget)
+          latestPortalMap = await captureBrowserUniversalActionMap(activeTarget)
+          reloaded = true
         }
-        const clicked = await clickBrowserNavElement(activeTarget, t.elementId, params.signal)
+        const pickedEl = resolveReloadedNavElement(latestPortalMap, { elementId: t.elementId, label: t.label }, reloaded)
+        const clkGate = gateReadingWalkClick(pickedEl)
+        if (!clkGate.allowed) {
+          this.log('warn', `[Discovery] ${t.label}: ${clkGate.reason}`)
+          this.flightRecorder.record('click_blocked', { stage: 'discovery', label: (pickedEl?.label || t.label).slice(0, 60), effect: clkGate.effect })
+          continue
+        }
+        const clicked = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal)
         if (!clicked.ok || params.signal.aborted) continue
         reachedUrl = clicked.url
         activeTarget = { ...activeTarget, url: reachedUrl }
@@ -6120,10 +6163,18 @@ export class AutoFillController {
             from: BrowserTabTarget
           ): Promise<{ rev: Awaited<ReturnType<typeof revealWritingEditor>>; tab: BrowserTabTarget }> => {
             let revealTab: BrowserTabTarget = from
+            let lastRevealMap: Awaited<ReturnType<typeof captureBrowserUniversalActionMap>> = null
             const rev = await revealWritingEditor({
-              captureActionMap: () => captureBrowserUniversalActionMap(revealTab),
+              captureActionMap: async () => (lastRevealMap = await captureBrowserUniversalActionMap(revealTab)),
               click: async (id) => {
-                const c = await clickAndFollowNewTab(revealTab, id, taskSignal)
+                const pickedEl = lastRevealMap?.elements.find((e) => e.id === id)
+                const gate = gateTaskActionClick(pickedEl, policy.mode)
+                if (!gate.allowed) {
+                  this.log('warn', `[Autopilot] Writing reveal blocked: ${gate.reason}`)
+                  this.flightRecorder.record('click_blocked', { stage: 'writing-reveal', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
+                  return { ok: false }
+                }
+                const c = await clickAndFollowNewTab(revealTab, pickedEl!.id, taskSignal)
                 if (c.ok) revealTab = c.target
                 if (c.ok && c.openedNewTab) openedDedicatedTab = true
                 return c
@@ -6326,8 +6377,8 @@ export class AutoFillController {
             if (preDecision.action === 'click' && preDecision.elementId) {
               const targetEl = preActionMap.elements.find((e) => e.id === preDecision.elementId)
               // Persist gate (policy): Review First / Prepare Only never click a control that saves,
-              // posts or starts an attempt; no mode clicks a control that pays.
-              const gate = gateControlClick(navControlDescription(targetEl), policy.mode)
+              // posts or starts an attempt; no mode clicks a control that pays or an unlisted id.
+              const gate = gateTaskActionClick(targetEl, policy.mode)
               if (!gate.allowed) {
                 this.log('warn', `[Autopilot] ${gate.reason}`)
                 this.flightRecorder.record('click_blocked', { stage: 'before-solve', label: (targetEl?.label || '').slice(0, 60), effect: gate.effect })
@@ -7459,7 +7510,7 @@ export class AutoFillController {
                 break
               }
               const nextEl = postMap.elements.find((e) => e.id === nextDecision.elementId)
-              const nextGate = gateControlClick(navControlDescription(nextEl), policy.mode)
+              const nextGate = gateTaskActionClick(nextEl, policy.mode)
               if (nextDecision.action === 'click' && nextDecision.elementId && !nextGate.allowed) {
                 this.log('warn', `[Autopilot] ${nextGate.reason}`)
                 if (nextGate.finalSubmitLeft) finalSubmitLeft = true
