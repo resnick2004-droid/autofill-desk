@@ -19,12 +19,14 @@ import { describeWhere, formatElapsed } from '../progress-words'
 import {
   DUE_GROUP_LABELS,
   DUE_GROUP_ORDER,
+  completedSummaryOf,
   dueGroupOf,
   importanceChipOf,
   isItemDone,
   laneOf,
   plainDue,
   relativeTime,
+  rowChipsOf,
   startButtonOf,
   startCountWords,
   lastRunWords,
@@ -33,7 +35,6 @@ import {
   toDoWords,
   statusOf,
   tasksToStart,
-  typeChipOf,
   whatAppDoes,
   type DueGroupKey
 } from '../today-model'
@@ -548,13 +549,9 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const renderDeliverableTools = (keyPrefix: string, title: string, deliverable: PortalDeliverableSummary, course = ''): React.JSX.Element =>
     renderDeliverable(keyPrefix, title, deliverable, course, true)
 
-  // Kind and importance each have their own chip; neither repeats the title (today-model.ts)
-  const kindChip = (item: PortalMissionItem): React.JSX.Element | null => {
-    const label = typeChipOf(item)
-    return label ? <Chip>{label}</Chip> : null
-  }
-  const importanceChip = (item: PortalMissionItem): React.JSX.Element | null => {
-    const chip = importanceChipOf(item, typeChipOf(item))
+  const alertImportanceChip = (item: PortalMissionItem): React.JSX.Element | null => {
+    const due = plainDue(item, nowDate)
+    const chip = importanceChipOf(item, null, due === 'No date' ? '' : due)
     return chip ? <Chip tone={chip.tone}>{chip.label}</Chip> : null
   }
 
@@ -564,6 +561,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     const isOpen = Boolean(expanded[item.id])
     const status = statusOf(item, mission?.status)
     const group = dueGroupOf(item, nowDate)
+    const chips = rowChipsOf(item, nowDate)
     const isCurrent = mission?.currentItemId === item.id
     const lockRow = isMissionRunning && isCurrent
     const hasSummary = Boolean(item.summary && item.summary.toLowerCase() !== item.title.toLowerCase() && item.summary !== item.importanceReason)
@@ -609,10 +607,15 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             >
               {item.title}
             </button>
-            <span className="task-chips">
-              {kindChip(item)}
-              {importanceChip(item)}
-            </span>
+            {chips.length > 0 && (
+              <span className="task-chips">
+                {chips.map((c) => (
+                  <Chip key={c.kind} tone={c.tone}>
+                    {c.label}
+                  </Chip>
+                ))}
+              </span>
+            )}
           </div>
           <div className="task-meta">
             <span className="task-course">{item.course || 'General'}</span>
@@ -884,8 +887,35 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     }
   }
 
+  const completedSummary = completedSummaryOf(visibleDone)
+  const renderCompletedSummary = (): React.JSX.Element | null => {
+    if (!completedSummary) return null
+    return (
+      <div className="done-summary-line">
+        <span>{completedSummary.label}</span>
+        <span className="sep" aria-hidden="true">
+          ·
+        </span>
+        <button
+          type="button"
+          className="af-link-btn af-link--muted done-summary-action"
+          onClick={() => setView('done')}
+        >
+          {completedSummary.actionLabel}
+        </button>
+      </div>
+    )
+  }
+
   const renderList = (): React.JSX.Element | null => {
-    if (empty) return renderEmpty()
+    if (empty) {
+      return (
+        <>
+          {renderEmpty()}
+          {(empty === 'nothing-due' || empty === 'no-match') && renderCompletedSummary()}
+        </>
+      )
+    }
     if (!mission) return null
     return (
       <>
@@ -911,6 +941,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             </section>
           ))}
         </div>
+        {renderCompletedSummary()}
         {!isMissionRunning && redoConfirm && (
           <ModeConfirm
             tasks={[redoConfirm]}
@@ -1025,7 +1056,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                     <div className="task-main">
                       <div className="task-title-line">
                         <span className="task-title task-title--plain">{item.title}</span>
-                        {importanceChip(item)}
+                        {alertImportanceChip(item)}
                       </div>
                       <div className="task-meta">
                         <span className="task-course">{item.course || 'General'}</span>
@@ -1159,7 +1190,11 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             return (
               <div key={item.id} className="task-row">
                 <div className="task-check" aria-hidden="true">
-                  ✓
+                  {item.status === 'skipped' ? (
+                    <span className="task-check-skipped">–</span>
+                  ) : (
+                    <span className="task-check-done">✓</span>
+                  )}
                 </div>
                 <div className="task-main">
                   <div className="task-title-line">
@@ -1178,23 +1213,25 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 <div className="task-side">
                   {st && <Chip tone={st.tone}>{st.label}</Chip>}
                   <span className="task-due">{plainDue(item, nowDate)}</span>
-                  <button
-                    type="button"
-                    className="af-btn af-btn--quiet af-btn--sm"
-                    title="Move back to the list"
-                    onClick={() => patchItem(item.id, { status: 'pending' })}
-                  >
-                    Reopen
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn ap-icon-btn--danger"
-                    title="Remove for good"
-                    aria-label={`Remove ${item.title}`}
-                    onClick={() => void removeItems([item.id], `Removed “${item.title}”`)}
-                  >
-                    ×
-                  </button>
+                  <div className="task-actions">
+                    <button
+                      type="button"
+                      className="af-btn af-btn--quiet af-btn--sm"
+                      title="Move back to the list"
+                      onClick={() => patchItem(item.id, { status: 'pending' })}
+                    >
+                      Reopen
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn ap-icon-btn--danger"
+                      title="Remove for good"
+                      aria-label={`Remove ${item.title}`}
+                      onClick={() => void removeItems([item.id], `Removed “${item.title}”`)}
+                    >
+                      ×
+                    </button>
+                  </div>
                 </div>
                 {hasTaskResult(item) && (
                   <div className="task-extra">
