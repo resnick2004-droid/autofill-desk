@@ -23,8 +23,10 @@ import { isEvalMode } from './services/autofill/eval/eval-mode'
 import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
 import { configureSavedRecognition, shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
+import { pruneManagedStorage } from './services/autofill/storage/storage-hygiene'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
+import { installCrashGuard } from './services/crash-guard'
 import {
   registerGlobalShortcuts,
   unregisterGlobalShortcuts,
@@ -51,6 +53,15 @@ if (selfCheckDataDir) {
 // Scans recognised on this computer are kept (by file content and engine version) so a course's
 // readings are recognised once; AUTOFILL_OCR_CACHE_DIR, when set (the eval), is used instead
 configureSavedRecognition({ dir: join(app.getPath('userData'), 'ocr-results') })
+
+// Sanitized, secret-redacted crash logs (0o600 rotated) for uncaught errors in normal app runs
+const crashGuard =
+  !SELF_CHECK && !isEvalMode()
+    ? installCrashGuard({
+        logDir: join(app.getPath('userData'), 'crash-logs'),
+        appVersion: app.getVersion()
+      })
+    : null
 
 const config = loadAppConfig()
 const store = new PreferencesStore()
@@ -337,6 +348,13 @@ app.whenReady().then(() => {
   if (!evalRun) {
     trayManager.init()
     autofillWindow.show()
+    setTimeout(() => {
+      try {
+        pruneManagedStorage({ userDataDir: app.getPath('userData') })
+      } catch {
+        // Non-fatal storage hygiene pass
+      }
+    }, 15_000).unref()
   }
 
   const clampWindow = (): void => windowManager.clampToDisplays()
@@ -359,6 +377,7 @@ app.on('will-quit', () => {
   devHarnessServer?.close()
   trayManager?.dispose()
   unregisterGlobalShortcuts()
+  crashGuard?.uninstall()
 })
 
 // macOS: clicking the dock icon (shown while AutoFill Desk is open) brings the window back

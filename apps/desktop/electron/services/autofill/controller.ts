@@ -6168,7 +6168,9 @@ export class AutoFillController {
               captureActionMap: async () => (lastRevealMap = await captureBrowserUniversalActionMap(revealTab)),
               click: async (id) => {
                 const pickedEl = lastRevealMap?.elements.find((e) => e.id === id)
-                const gate = gateTaskActionClick(pickedEl, policy.mode)
+                const gate = pickedEl
+                  ? gateControlClick(navControlDescription(pickedEl), policy.mode)
+                  : gateTaskActionClick(pickedEl, policy.mode)
                 if (!gate.allowed) {
                   this.log('warn', `[Autopilot] Writing reveal blocked: ${gate.reason}`)
                   this.flightRecorder.record('click_blocked', { stage: 'writing-reveal', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
@@ -6378,7 +6380,9 @@ export class AutoFillController {
               const targetEl = preActionMap.elements.find((e) => e.id === preDecision.elementId)
               // Persist gate (policy): Review First / Prepare Only never click a control that saves,
               // posts or starts an attempt; no mode clicks a control that pays or an unlisted id.
-              const gate = gateTaskActionClick(targetEl, policy.mode)
+              const gate = targetEl
+                ? gateControlClick(navControlDescription(targetEl), policy.mode)
+                : gateTaskActionClick(targetEl, policy.mode)
               if (!gate.allowed) {
                 this.log('warn', `[Autopilot] ${gate.reason}`)
                 this.flightRecorder.record('click_blocked', { stage: 'before-solve', label: (targetEl?.label || '').slice(0, 60), effect: gate.effect })
@@ -7510,7 +7514,9 @@ export class AutoFillController {
                 break
               }
               const nextEl = postMap.elements.find((e) => e.id === nextDecision.elementId)
-              const nextGate = gateTaskActionClick(nextEl, policy.mode)
+              const nextGate = nextEl
+                ? gateControlClick(navControlDescription(nextEl), policy.mode)
+                : gateTaskActionClick(nextEl, policy.mode)
               if (nextDecision.action === 'click' && nextDecision.elementId && !nextGate.allowed) {
                 this.log('warn', `[Autopilot] ${nextGate.reason}`)
                 if (nextGate.finalSubmitLeft) finalSubmitLeft = true
