@@ -6,6 +6,7 @@ import { basename, join } from 'path'
 import { deflateRawSync } from 'zlib'
 import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
 import { exportDeliverablePdf } from './pdf-exporter'
+import { buildRichPptxBuffer } from './pptx-builder'
 import { buildStatedFormatBlock, docxLayoutFor, isNothingStated, type DocxLayout, type StatedFormat } from './stated-format'
 import { Type, type Schema } from '@google/genai'
 import type {
@@ -2572,6 +2573,20 @@ export async function maybeAttachPdfDeliverable(
   bp: DeliverableBlueprint,
   summary: PortalDeliverableSummary
 ): Promise<PortalDeliverableSummary> {
+  // Upgrade generated `.pptx` decks with PptxGenJS domain-matched themes & native editable charts
+  // (keeps sync `writeDeliverableFiles` intact as an instant fallback).
+  const pptxFile = summary.files.find((f) => f.kind === 'pptx')
+  if (pptxFile && bp.slides.length > 0) {
+    try {
+      const rich = await buildRichPptxBuffer(bp, { course: bp.subtitle })
+      if (rich.buffer.length > 4096) {
+        writeFileSync(pptxFile.path, rich.buffer)
+      }
+    } catch {
+      // Non-fatal: sync `.pptx` written by writeDeliverableFiles remains intact
+    }
+  }
+
   if (bp.statedFormat?.fileType !== 'pdf') return summary
   if (bp.kind !== 'paper' && bp.kind !== 'mixed' && bp.kind !== 'project') return summary
   if (summary.files.some((f) => f.kind === 'pdf')) return summary

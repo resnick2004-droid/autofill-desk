@@ -12,6 +12,7 @@
  */
 import { mkdirSync, writeFileSync } from 'fs'
 import { dirname } from 'path'
+import katex from 'katex'
 import { parseInlineMarkup, parseMarkup, runsPlainText, type MarkupBlock, type MarkupRun } from '../../format/markup'
 import type { DeliverableBlueprint, DeliverableSectionSpec } from './deliverable-engine'
 import { isMonospaceFace } from './format-faces'
@@ -97,8 +98,46 @@ function visiblePlainText(text: string): string {
   return runsPlainText(parseInlineMarkup(String(text || '')), { links: true })
 }
 
+/**
+ * Renders LaTeX math spans (`$$...$$` display or `$...$` inline) into native Chromium MathML
+ * via KaTeX (`output: 'mathml'`) — zero external fonts or network requests, 100% offline CSP safe.
+ * Skips plain currency values like `$50` or `$1,200.00`.
+ */
+export function renderTextWithKatexMath(raw: string): string {
+  const s = String(raw || '')
+  if (!s.includes('$')) return htmlEsc(s)
+  const re = /\$\$([\s\S]+?)\$\$|\$(?!\s)(?!\d+(?:[.,]\d+)*(?:\s|$|[),.;:!?]))([^$\n]+?)(?<!\s)\$/g
+  let out = ''
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(s)) !== null) {
+    out += htmlEsc(s.slice(last, m.index))
+    const displayExpr = m[1]
+    const inlineExpr = m[2]
+    const expr = (displayExpr ?? inlineExpr ?? '').trim()
+    const isDisplay = displayExpr !== undefined
+    if (expr) {
+      try {
+        out += katex.renderToString(expr, {
+          displayMode: isDisplay,
+          output: 'mathml',
+          throwOnError: false,
+          strict: false
+        })
+      } catch {
+        out += htmlEsc(m[0])
+      }
+    } else {
+      out += htmlEsc(m[0])
+    }
+    last = m.index + m[0].length
+  }
+  out += htmlEsc(s.slice(last))
+  return out
+}
+
 function renderSingleRunHtml(run: MarkupRun): string {
-  let out = htmlEsc(run.text)
+  let out = run.code ? htmlEsc(run.text) : renderTextWithKatexMath(run.text)
   if (run.code) out = `<code>${out}</code>`
   if (run.strike) out = `<del>${out}</del>`
   if (run.italic) out = `<em>${out}</em>`
