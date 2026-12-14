@@ -9,6 +9,7 @@ import type {
 import { parseSolverJsonWithRepair } from './calc-engine'
 import { detectProviderFromKey, generateStructuredJson } from './llm-router'
 import { isMockSolverEnabled } from './mock-solver'
+import { computeStylometricFingerprint, formatStylometricDirective } from './portal/writing/stylometry'
 
 const DEFAULT_AVOID_WORDS = [
   'delve',
@@ -302,6 +303,13 @@ export function buildWritingVoiceBlock(
     cadenceLines.push(
       `- Typical sentence openers/transitions (echo naturally, never force repetitively): ${m.commonStarters.join(', ')}.`
     )
+  }
+
+  const stylometricDirective = formatStylometricDirective(
+    computeStylometricFingerprint(profile.samples.map((s) => s.response))
+  )
+  if (stylometricDirective) {
+    cadenceLines.push(stylometricDirective)
   }
 
   const exemplarText = samples

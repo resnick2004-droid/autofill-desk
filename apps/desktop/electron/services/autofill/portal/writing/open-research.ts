@@ -18,6 +18,11 @@
 import { Type, type Schema } from '@google/genai'
 import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
 import { MAX_RESEARCH_SOURCES, buildResearchBlock, type OutsideResearch, type ResearchSource } from './outside-research'
+import {
+  detectRequestedCitationStyle,
+  formatCitationEntry,
+  type CitationStyle
+} from './citation-engine'
 
 export const OPEN_RESEARCH_FETCH_TIMEOUT_MS = 8_000
 const MAX_QUERIES = 3
@@ -151,8 +156,24 @@ function initials(name: string): string {
     .join(' ')
 }
 
-/** APA-style citation built from the database record (never from model text). */
-export function openCitation(c: OpenCandidate): string {
+/** Citation built from the database record (never from model text); supports APA/MLA/Chicago/Harvard/IEEE/Vancouver. */
+export function openCitation(c: OpenCandidate, style?: CitationStyle): string {
+  if (style && style !== 'apa') {
+    const doiMatch = c.url.match(/doi\.org\/(10\.\d{4,9}\/\S+)/i)
+    return formatCitationEntry(
+      {
+        id: c.id,
+        title: c.title,
+        authors: c.kind === 'encyclopedia' ? ['Wikipedia'] : c.authors,
+        year: c.year,
+        venue: c.venue,
+        doi: doiMatch?.[1],
+        url: c.url,
+        kind: c.kind === 'encyclopedia' ? 'encyclopedia' : 'article-journal'
+      },
+      style
+    )
+  }
   if (c.kind === 'encyclopedia') return `Wikipedia. (n.d.). ${c.title}. ${c.url}`
   const names = c.authors.slice(0, 3).map((a) => `${surname(a)}, ${initials(a)}`.replace(/,\s*$/, ''))
   const authorText =
@@ -333,6 +354,7 @@ export async function researchOpenSources(params: {
       })
     )
     const picks = Array.isArray(picked?.picks) ? (picked!.picks as Array<{ id?: unknown; facts?: unknown }>) : []
+    const requestedStyle = detectRequestedCitationStyle(params.instructions)
     const sources: ResearchSource[] = []
     let droppedFacts = 0
     let encyclopedias = 0
@@ -352,7 +374,7 @@ export async function researchOpenSources(params: {
         year: c.year,
         url: c.url,
         facts: supported.slice(0, 3),
-        citation: openCitation(c)
+        citation: openCitation(c, requestedStyle)
       })
     }
     if (sources.length === 0) {

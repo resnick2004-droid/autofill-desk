@@ -20,6 +20,8 @@ import type {
 import type { DomPageSnapshot } from '../../browser/types'
 import { parseSolverJsonWithRepair } from '../../calc-engine'
 import { detectOpenWritingTask } from '../writing/open-writing'
+import { formatGenreBlueprintBlock, selectGenreBlueprint } from '../writing/genre-blueprints'
+import { lintAcademicProse } from '../writing/prose-linter'
 import { isAdministrativeSource, unitNumberOf } from '../course/course-span'
 import { COURSE_PACKAGE_CHAR_BUDGET } from '../course/course-source'
 import { fileKindOfTypes, handInRoute, type HandInRoute } from '../course/hand-in'
@@ -3450,13 +3452,19 @@ async function polishPaperSectionsWithVoice(params: {
     .map((sec) => `## ${sec.heading}\n\n${sec.paragraphs.join('\n\n')}`)
     .join('\n\n')
 
+  const lint = lintAcademicProse(serialized)
+  const lintGuidance =
+    lint.feedback.length > 0
+      ? `\nLocal prose craft fixes to apply in this same pass:\n${lint.feedback.map((f) => `- ${f}`).join('\n')}`
+      : ''
+
   try {
     const polished = await polishWithVoiceFidelity({
       apiKey: params.apiKey,
       backupApiKey: params.backupApiKey,
       model: params.model,
       draftText: serialized,
-      promptContext: `${params.promptContext}\nKeep every "## Heading" line verbatim and keep the exact same ${sections.length} sections.`,
+      promptContext: `${params.promptContext}${lintGuidance}\nKeep every "## Heading" line verbatim and keep the exact same ${sections.length} sections.`,
       writingVoice,
       courseContextBlock: params.courseContextBlock,
       kind: 'paper',
@@ -3592,6 +3600,9 @@ export async function generateDeliverableFromPage(params: {
 
   const voiceContextText = `${assignmentTitle}\n${topicHint || ''}\n${snapshot.documentText.slice(0, 3500)}`
   const voiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
+  const genreBlock = formatGenreBlueprintBlock(
+    selectGenreBlueprint(course, assignmentTitle, snapshot.documentText, detection.kind)
+  )
   const topicAngleBlock = topicHint?.trim()
     ? `<student_topic_angle>\n${topicHint.trim()}\n</student_topic_angle>`
     : ''
@@ -3805,6 +3816,7 @@ export async function generateDeliverableFromPage(params: {
     const stage2System = [
       'You are the Academic Deliverable Builder inside AutoFill Desk (Stage 2 of 2: Full-Depth Academic Paper).',
       'Write a cohesive, publication-grade university paper aligned with the Stage 1 presentation outline, the assignment rubric, <student_topic_angle>, and <course_materials>.',
+      genreBlock,
       SUBSTANCE_RULES,
       'PAPER DEPTH STANDARDS:',
       '- Produce 5-7 thorough, logically progressing academic sections (e.g., Introduction & Central Thesis, Course/Theoretical Framework, Deep Empirical/Textual Analysis, Case/Comparative Synthesis, Counterarguments & Limitations, Conclusion & Implications).',
@@ -3874,6 +3886,7 @@ export async function generateDeliverableFromPage(params: {
       ].join('\n'),
       paper: [
         'DELIVERABLE TARGET: Standalone Full-Depth Academic Paper / Essay / Report.',
+        genreBlock,
         '- Produce 5-7 thorough, logically structured academic sections in "sections" with 2-3 substantive paragraphs per section (~90-150 words per paragraph).',
         '- Integrate specific frameworks, readings, and terminology from <course_materials> whenever provided, plus substantive counterarguments, concrete evidence, and formatted academic citations.',
         '- You may leave "slides" as an empty array [] and invest full output depth into rich academic prose.'
