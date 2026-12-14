@@ -39,7 +39,14 @@ export function plainDue(item: PortalMissionItem, now: Date): string {
   const day = startOfDay(d)
   const today = startOfDay(now)
   const date = d.toLocaleDateString([], { month: 'short', day: 'numeric' })
-  if (ts < now.getTime()) return day === today ? `Overdue · ${timeOf(d)}` : `Overdue · ${date}`
+  if (ts < now.getTime()) {
+    if (isItemDone(item)) {
+      return d.getFullYear() === now.getFullYear()
+        ? date
+        : d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
+    }
+    return day === today ? `Overdue · ${timeOf(d)}` : `Overdue · ${date}`
+  }
   if (day === today) return `Today, ${timeOf(d)}`
   if (day === today + DAY) return `Tomorrow, ${timeOf(d)}`
   if (day < today + 7 * DAY) return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
@@ -222,6 +229,79 @@ export function startCountWords(toStart: number, stillToStart: number, waiting: 
   return wait ? `${head} · ${wait}` : head
 }
 
+// ---------------------------------------------------------------- completed summary (calm visibility)
+
+export interface CompletedSummary {
+  /** Finished items living in Done (`completed` + `skipped`). */
+  total: number
+  completed: number
+  skipped: number
+  /** Quiet label before the link, e.g. "3 already completed", "2 skipped", "2 already completed, 1 skipped". */
+  label: string
+  /** Clickable link text that opens the Done view. */
+  actionLabel: string
+  /** Combined single-line copy, e.g. "3 already completed · Show in Done". */
+  line: string
+}
+
+/**
+ * Quiet one-line summary for the bottom of the To do view when finished items live in Done, so
+ * already-completed work is never silently missing. Returns null when nothing is done or skipped.
+ */
+export function completedSummaryOf(items: PortalMissionItem[]): CompletedSummary | null {
+  let completed = 0
+  let skipped = 0
+  for (const i of items) {
+    if (i.status === 'completed') completed += 1
+    else if (i.status === 'skipped') skipped += 1
+  }
+  const total = completed + skipped
+  if (total === 0) return null
+  const label =
+    completed > 0 && skipped > 0
+      ? `${completed} already completed, ${skipped} skipped`
+      : completed > 0
+        ? `${completed} already completed`
+        : `${skipped} skipped`
+  const actionLabel = 'Show in Done'
+  return {
+    total,
+    completed,
+    skipped,
+    label,
+    actionLabel,
+    line: `${label} · ${actionLabel}`
+  }
+}
+
+// ---------------------------------------------------------------- narrow-window row layout
+
+export type RowLayoutMode = 'inline' | 'stacked'
+
+/** Window width (px) at or below which Today uses narrow-window spacing and stacked controls. */
+export const NARROW_WINDOW_MAX_PX = 860
+/** `.task-list` inline width (px) at or below which task & class rows stack controls under title/meta. */
+export const NARROW_LIST_MAX_PX = 820
+
+/** Whether a task or class row stacks its right-side controls underneath at this `.task-list` width. */
+export function rowLayoutForListWidth(listWidthPx: number): RowLayoutMode {
+  return listWidthPx <= NARROW_LIST_MAX_PX ? 'stacked' : 'inline'
+}
+
+/** Estimates `.task-list` inner width for a given app window width, matching autofill.css breakpoints. */
+export function listWidthForWindowWidth(windowWidthPx: number): number {
+  const sidebar = windowWidthPx <= 980 ? 176 : 208
+  const contentPadX = windowWidthPx <= NARROW_WINDOW_MAX_PX ? 32 : windowWidthPx <= 980 ? 48 : 64
+  const listMax = 1040
+  return Math.max(0, Math.min(listMax, windowWidthPx - sidebar - contentPadX) - 2)
+}
+
+/** Row layout mode at a given app window width (720–960px → stacked; 1200px → inline). */
+export function rowLayoutForWindowWidth(windowWidthPx: number): RowLayoutMode {
+  if (windowWidthPx <= NARROW_WINDOW_MAX_PX) return 'stacked'
+  return rowLayoutForListWidth(listWidthForWindowWidth(windowWidthPx))
+}
+
 // ---------------------------------------------------------------- the row's chips
 
 /** The kind of work a task is, read from the item's own structure (course data, lane, what was made). */
@@ -238,6 +318,14 @@ export const WORK_KIND_WORDS: Record<WorkKind, string> = {
   exam: 'Exam',
   'outside-tool': 'Outside tool'
 }
+
+export interface RowChip {
+  kind: 'type' | 'importance'
+  label: string
+  tone: ChipTone
+}
+
+export const MAX_ROW_CHIPS = 2
 
 /**
  * The kind of work, from the item's own kind: the course data's activity kind (`courseDataId` is
@@ -273,45 +361,133 @@ export function workKindOf(item: PortalMissionItem): WorkKind | null {
   return null
 }
 
-/** True when `text` says nothing the title does not: equal to it, or contained in it (case aside). */
-function repeatsTitle(text: string, title: string): boolean {
-  const t = text.trim().toLowerCase()
-  const head = title.trim().toLowerCase()
-  return !t || t === head || head.includes(t)
+const NON_SPACED_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
+
+/** Timing/urgency words already communicated by the due date column and Overdue/Today headings. */
+const DUE_TIMING_RE =
+  /^(?:due\b|past\s+due\b|overdue\b|late\b|missing\b|urgent\b|closes?\b|closing\b|deadline\b|in\s+\d+\s*(?:m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|wk|wks|week|weeks)\b|today\b|tonight\b|tomorrow\b|\d+\s*(?:m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)\s+(?:left|remaining|ago)\b)/i
+
+/** Bare calendar date strings (e.g. "Dec 9", "Fri, Dec 11", "12/9") that belong in the due column, not a chip. */
+const BARE_DATE_RE =
+  /^(?:(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\.?(?:,?\s+(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.?\s+\d{1,2}(?:,?\s+\d{4})?)?|(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.?\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)$/i
+
+/** Placeholder item types that add no useful signal on a task row. */
+const GENERIC_ITEM_TYPES = new Set(['task', 'item', 'other', 'unknown', 'general', 'none', 'n/a'])
+
+function foldToken(w: string): string {
+  if (w.length >= 5 && w.endsWith('zzes')) return w.slice(0, -3)
+  if (w.length >= 5 && w.endsWith('ies')) return `${w.slice(0, -3)}y`
+  if (w.length >= 5 && /(?:ch|sh|x|z)es$/.test(w)) return w.slice(0, -2)
+  if (w.length >= 4 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is')) {
+    return w.slice(0, -1)
+  }
+  return w
+}
+
+function normalizeTokens(text: string): string[] {
+  const matches = text.normalize('NFKC').toLowerCase().match(/\p{L}+|\p{N}+%?/gu)
+  return matches ? matches.map(foldToken) : []
+}
+
+/**
+ * True when `candidate` adds nothing beyond `reference`: empty, identical, CJK substring, or every
+ * normalized word/number token of `candidate` already appears in `reference` (case & plural aside).
+ */
+function repeatsText(candidate: string, reference: string): boolean {
+  const cand = candidate.normalize('NFKC').trim().toLowerCase()
+  const ref = reference.normalize('NFKC').trim().toLowerCase()
+  if (!cand) return true
+  if (!ref) return false
+  if (cand === ref) return true
+  if (NON_SPACED_SCRIPT_RE.test(cand) && ref.includes(cand)) return true
+  const candTokens = normalizeTokens(cand)
+  if (candTokens.length === 0) return ref.includes(cand)
+  const refTokens = new Set(normalizeTokens(ref))
+  return candTokens.every((t) => refTokens.has(t))
+}
+
+function cleanChipLabel(raw: string): string {
+  const s = raw.replace(/\s+/g, ' ').trim()
+  if (!s) return ''
+  // Capitalize all-lowercase labels ("homework" -> "Homework") while keeping acronyms and non-Latin text untouched
+  if (s === s.toLowerCase() && s !== s.toUpperCase()) {
+    return s[0].toUpperCase() + s.slice(1)
+  }
+  return s
+}
+
+function isTimingOrDue(text: string, dueText?: string, dueLabel?: string): boolean {
+  const trimmed = text.trim()
+  if (DUE_TIMING_RE.test(trimmed) || BARE_DATE_RE.test(trimmed)) return true
+  if (dueText && dueText !== 'No date' && repeatsText(trimmed, dueText)) return true
+  if (dueLabel && repeatsText(trimmed, dueLabel)) return true
+  return false
 }
 
 /**
  * The type chip. When the course's own data says how the work is handed in, the kind of work it
  * gives comes first ("Written answer" says more than the portal's "Assignment"); else the item's
- * own type, unless it repeats the title ("Final Project" on a row titled "Final Project"), then the
- * kind of work; none when everything repeats the title.
+ * own type, unless it repeats the title or due date ("Final Project" on a row titled "Final Project",
+ * "Presentation" on "FINAL PROJECT PRESENTATION"), then the kind of work; none when everything
+ * repeats the title or due text.
  */
-export function typeChipOf(item: PortalMissionItem): string | null {
+export function typeChipOf(item: PortalMissionItem, dueText?: string): string | null {
+  const isRedundant = (s: string): boolean =>
+    !s || repeatsText(s, item.title) || isTimingOrDue(s, dueText, item.dueLabel)
   const kind = workKindOf(item)
   const words = kind ? WORK_KIND_WORDS[kind] : ''
-  const kindSaysMore = Boolean(words) && !repeatsTitle(words, item.title)
+  const kindSaysMore = Boolean(words) && !isRedundant(words)
   if (kindSaysMore && (item.handIn?.length ?? 0) > 0) return words
-  const own = String(item.itemType || '').trim()
-  if (own && !repeatsTitle(own, item.title)) return own
+  const own = cleanChipLabel(String(item.itemType || ''))
+  if (own && !GENERIC_ITEM_TYPES.has(own.toLowerCase()) && !isRedundant(own)) return own
   return kindSaysMore ? words : null
 }
 
 /**
- * The importance chip, in its own slot: shown for high and critical work. Its words are the reason
- * when the reason is short and says something the title and the type chip do not; else the level.
+ * The importance chip, in its own slot: shown for high and critical work. Its words are the first
+ * short segment of `importanceReason` that says something the title, due date and type chip do not.
+ * When `high` is triggered solely by due timing (e.g. "Overdue" / "Due soon") and the row already
+ * shows a due date, no redundant chip is emitted.
  */
 export function importanceChipOf(
   item: PortalMissionItem,
-  typeChip: string | null
+  typeChip: string | null,
+  dueText?: string
 ): { label: string; tone: 'danger' | 'warn' } | null {
   if (item.importance !== 'critical' && item.importance !== 'high') return null
   const tone = item.importance === 'critical' ? 'danger' : 'warn'
   const level = item.importance === 'critical' ? 'Major' : 'Important'
-  const reason = (item.importanceReason || '')
-    .split('·')
+  const segments = (item.importanceReason || '')
+    .split(/[·|;—]/)
     .map((s) => s.trim())
-    .find((s) => s && !/^(due\b|in \d|today|tonight|tomorrow|overdue)/i.test(s))
-  if (!reason || reason.length > 32 || repeatsTitle(reason, item.title)) return { label: level, tone }
-  if (typeChip && reason.toLowerCase() === typeChip.toLowerCase()) return { label: level, tone }
-  return { label: reason, tone }
+    .filter(Boolean)
+  const nonTiming = segments.filter((s) => !isTimingOrDue(s, dueText, item.dueLabel))
+  const hasDueShown = Boolean((dueText && dueText !== 'No date') || (item.dueLabel && item.dueLabel.trim()))
+  // Routine "high" items flagged only because they are overdue or due soon: the due date already says it
+  if (item.importance === 'high' && segments.length > 0 && nonTiming.length === 0 && hasDueShown) {
+    return null
+  }
+  const picked = nonTiming.find(
+    (s) => s.length <= 32 && !repeatsText(s, item.title) && (!typeChip || !repeatsText(s, typeChip))
+  )
+  if (picked) return { label: cleanChipLabel(picked), tone }
+  if (repeatsText(level, item.title) || (typeChip && repeatsText(level, typeChip))) return null
+  return { label: level, tone }
+}
+
+/**
+ * All inline chips rendered beside a task's title: at most two (kind + importance), strictly
+ * deduplicated against the title, the formatted due date, and each other.
+ */
+export function rowChipsOf(item: PortalMissionItem, now: Date): RowChip[] {
+  const due = plainDue(item, now)
+  const dueRef = due === 'No date' ? '' : due
+  const chips: RowChip[] = []
+  const kind = typeChipOf(item, dueRef)
+  if (kind) chips.push({ kind: 'type', label: kind, tone: 'neutral' })
+  const imp = importanceChipOf(item, kind, dueRef)
+  if (imp && (!kind || !repeatsText(imp.label, kind))) {
+    chips.push({ kind: 'importance', label: imp.label, tone: imp.tone })
+  }
+  return chips.slice(0, MAX_ROW_CHIPS)
 }
