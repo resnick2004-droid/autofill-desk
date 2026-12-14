@@ -159,8 +159,9 @@ export function statedFormatFaults(sheet: Pick<ExpectedSheet, 'targets'>, d: Del
       }
     }
     if (x.convertTo) {
+      const builtDirectly = (d.files || []).some((f) => f.format === x.convertTo && f.bytes > 0)
       const step = (d.studentSteps || []).some((s) => s.kind === 'convert-file' && s.from === t.format && s.to === x.convertTo)
-      if (!step) out.push(`${t.id}: ${t.format} to ${x.convertTo} step`)
+      if (!builtDirectly && !step) out.push(`${t.id}: ${t.format} to ${x.convertTo} step`)
     }
   }
   return [...new Set(out)]

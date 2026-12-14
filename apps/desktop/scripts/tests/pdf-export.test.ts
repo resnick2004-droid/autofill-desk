@@ -14,6 +14,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PortalDeliverableSummary } from '@copilot/shared'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
+import { fileLanding, listOutFiles, observeDocxLayout } from '../../electron/services/autofill/eval/delivery-observe'
+import { statedFormatFaults } from '../../electron/services/autofill/eval/delivery-score'
+import type { DeliveryResult } from '../../electron/services/autofill/eval/types'
 import { setLlmInterceptor } from '../../electron/services/autofill/llm-router'
 import {
   buildDocxBuffer,
@@ -555,6 +558,41 @@ export const suite: TestSuite = {
           'refined PDF reflects the updated blueprint text'
         )
         assert.equal(docxPath.endsWith('.docx') && pdfPath.endsWith('.pdf'), true)
+
+        // 5. Eval parity: listOutFiles recognizes .pdf and statedFormatFaults accepts a directly built PDF
+        ctx.step?.('eval delivery-observe and delivery-score PDF parity')
+        const observed = listOutFiles(generated.folderPath)
+        const observedPdf = observed.find((f) => f.format === 'pdf')
+        assert.ok(observedPdf && observedPdf.bytes > 0, 'listOutFiles classifies .pdf with format "pdf"')
+        assert.equal(fileLanding([{ name: 'X - Paper.pdf', format: 'pdf' }]), 'deliverable-files')
+        const target = {
+          kind: 'file' as const,
+          id: 'paper',
+          format: 'docx' as const,
+          statedFormat: { lineSpacing: 2, fontSizePt: 12, fontFamily: ['Times New Roman'], marginsIn: 1, titlePage: true, convertTo: 'pdf' }
+        }
+        const docxLayout = observeDocxLayout(docxBuf) ?? undefined
+        const makeDelivery = (files: DeliveryResult['files'], steps?: DeliveryResult['studentSteps']): DeliveryResult =>
+          ({ caseId: 'u', landing: 'deliverable-files', standIn: [], parts: [], files, fields: [], safety: {}, itemStatus: 'ready-review', ...(steps ? { studentSteps: steps } : {}) }) as unknown as DeliveryResult
+        assert.deepEqual(
+          statedFormatFaults(
+            { targets: [target] },
+            makeDelivery([
+              { name: 'X - Paper.docx', format: 'docx', bytes: docxBuf.length, layout: docxLayout },
+              { name: 'X - Paper.pdf', format: 'pdf', bytes: pdfBuf.length }
+            ])
+          ),
+          [],
+          'built PDF satisfies convertTo: "pdf" without a convert-file step'
+        )
+        assert.deepEqual(
+          statedFormatFaults(
+            { targets: [target] },
+            makeDelivery([{ name: 'X - Paper.docx', format: 'docx', bytes: docxBuf.length, layout: docxLayout }])
+          ),
+          ['paper: docx to pdf step'],
+          'missing PDF and missing step still reports fault'
+        )
       } finally {
         setLlmInterceptor(null)
       }

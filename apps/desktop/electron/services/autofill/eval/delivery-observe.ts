@@ -178,6 +178,7 @@ const TEXT_FORMATS: DeliveryFileFormat[] = ['pptx', 'docx', 'md', 'txt']
 function formatOf(name: string): DeliveryFile['format'] {
   const ext = extname(name).slice(1).toLowerCase()
   if ((TEXT_FORMATS as string[]).includes(ext)) return ext as DeliveryFileFormat
+  if (ext === 'pdf') return 'pdf'
   return ext === 'json' ? 'json' : 'other'
 }
 
