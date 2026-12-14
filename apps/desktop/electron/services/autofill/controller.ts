@@ -1008,8 +1008,10 @@ export class AutoFillController {
         browser: this.evalOverrides?.groundingBrowser ?? liveGroundingBrowser, // eval seam (docs/quality/process.md §0)
         portalFetch: this.evalOverrides?.portalFetch, // eval seam: the case's saved course answers every request
         allowLiveFetch: live,
-        // eval seam: saved pages are read as an outline only when they hold such a read
-        outline: live || Boolean(this.evalOverrides?.outlineCaptured),
+        // eval seam: saved pages are read as an outline only when they hold such a read. The mock
+        // browser has one page and no second tab: a reader that opens the course beside the
+        // student's work would carry that page away, so it is not run there
+        outline: (live && !isMockBrowserEnabled()) || Boolean(this.evalOverrides?.outlineCaptured),
         // Live only: a board that draws its posts only when shown is put on screen, read, and what
         // was in front is put back; a page with no readable text is read from a picture of it.
         ...(live
