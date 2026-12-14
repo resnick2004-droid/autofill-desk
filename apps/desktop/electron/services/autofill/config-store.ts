@@ -163,7 +163,9 @@ const DEFAULTS: AutoFillConfigFile = {
   portalHomeUrl: '',
   hideWindowWhileFilling: true,
   listenerEnabled: false,
-  browserTransport: 'student-browser',
+  // A new install works in the app's own browser (roadmap A4): nothing to set up in the student's
+  // browser, the sign-in is one step of the first run. A saved choice is kept as it is.
+  browserTransport: 'app-browser',
   defaultCompletionMode: 'fill-and-review'
 }
 

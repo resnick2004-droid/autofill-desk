@@ -4,6 +4,18 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-13 — A new install works in the app's own browser (roadmap A4)
+
+No owner decision beyond "go ahead" on the order (A4, then text-recognition packaging, after B6).
+Until now a new install defaulted to the student's own browser, which needs a portal tab open and
+the browser's permission for scripts from other apps: not zero setup (principle 5). The default is
+now the app's own browser (`config-store.ts`); a saved choice is kept and an unknown value falls
+back to the default. First run therefore shows step 2 (sign in on the school's own page) and still
+offers "Use my own browser instead". The simulated student takes that path and chooses its own
+browser there. Unit check added (`task-modes.test.ts`). Evidence for the route itself: Review First
+runs through the app's own browser on the real portal and on the local Canvas and Moodle (entries
+below). Not done: a mock end-to-end run through the app's own browser; AppleScript is not removed.
+
 ## 2026-12-13 — Owner: a failing case is fixed, never accepted; four sample sheets confirmed (plan B6, A3)
 
 - **B6 is not an accepted gap.** Owner: "We should not pass anything regarding failing assignments,

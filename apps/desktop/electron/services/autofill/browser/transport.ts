@@ -6,8 +6,8 @@
  *    any other target goes to the AppleScript transport, untouched. An 'app' tab never reaches
  *    AppleScript and a student-browser tab never reaches the app browser.
  *  - Calls that name no tab (`detectActiveBrowserTab`, `captureExternalPortalScout` without a target)
- *    follow the active-transport setting (`browserTransport` in config.json, default the student's
- *    browser). While the mock browser or an offline eval run is on they go to the AppleScript module,
+ *    follow the active-transport setting (`browserTransport` in config.json; a new install's is
+ *    the app's own browser, config-store.ts). While the mock browser or an offline eval run is on they go to the AppleScript module,
  *    exactly as before (it serves the mock and refuses AppleScript in eval mode).
  *  - Calls that name a browser instead of a tab (`listBrowserWindowTabs`, `classifyAppleScriptError`)
  *    go to the browser they name: the app browser for 'AutoFill Desk' / engine 'app'.
@@ -83,6 +83,10 @@ export function setTransportBackendsForTest(next: Partial<typeof REAL> | null): 
   backends = next ? { ...REAL, ...next } : REAL
 }
 
+/**
+ * What this module routes by until the controller applies the saved setting at start (and in unit
+ * tests that never start one). Not the product's default: that is config-store.ts `DEFAULTS`.
+ */
 export const DEFAULT_BROWSER_TRANSPORT: BrowserTransport = 'student-browser'
 let active: BrowserTransport = DEFAULT_BROWSER_TRANSPORT
 

@@ -6,7 +6,7 @@
  * take; a finished task's result is built from the run's facts, not its note. Zero network.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PortalMissionItem } from '@copilot/shared'
@@ -107,6 +107,14 @@ function configCases(): void {
     assert.equal(new AutoFillConfigStore('', file).getSettings().defaultCompletionMode, 'prepare-only', 'the choice is saved')
     const bad = store.update({ defaultCompletionMode: 'submit-steps' as never })
     assert.equal(bad.defaultCompletionMode, 'prepare-only', 'Step-by-Step is not accepted as a default')
+    // A new install works in the app's own browser (roadmap A4); a saved choice is kept; a value
+    // that is no browser falls back to the default
+    assert.equal(store.getSettings().browserTransport, 'app-browser', "a new install uses the app's own browser")
+    assert.equal(store.update({ browserTransport: 'student-browser' }).browserTransport, 'student-browser')
+    assert.equal(new AutoFillConfigStore('', file).getSettings().browserTransport, 'student-browser', "the student's own choice is saved and kept")
+    const other = join(dir, 'other.json')
+    writeFileSync(other, JSON.stringify({ browserTransport: 'telepathy' }))
+    assert.equal(new AutoFillConfigStore('', other).getSettings().browserTransport, 'app-browser')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -276,7 +276,8 @@ async function run(): Promise<void> {
 
       // First run (plan C3): a fresh profile goes through the three-step setup in place of Today and
       // reaches a checklist without ever opening Settings (the engine key of step 1 aside: a student's
-      // build carries it). Own browser, so step 2 (sign in) is skipped: the open portal tab is the session.
+      // build carries it). Step 2 offers the sign-in in the app's own browser (the default); this student
+      // chooses their own browser there, so the open portal tab is the session.
       const onToday = (): Promise<boolean> =>
         uiEval<boolean>(`(document.querySelector('.dash-nav-item[aria-current="page"]')?.textContent || '').trim().startsWith('Today')`)
       const settingsOpened: string[] = []
@@ -303,6 +304,15 @@ async function run(): Promise<void> {
       if (!refused) issues.push('Setup step 1 did not say plainly that "my school portal" is not an address.')
       await typeAddress(`127.0.0.1:${PORTAL_PORT}/portal/home`)
       await clickButtonByText('Continue', 'desk', true)
+      // A new install works in the app's own browser (roadmap A4): step 2 asks for the sign-in
+      // there. This simulated student keeps their own browser, through the choice the step offers.
+      await waitFor(
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 2 of 3') && document.body.innerText.includes('Sign in to your school')`),
+        "setup step 2 (sign in, in the app's own browser by default)",
+        8_000
+      )
+      shots.push(await screenshot('02a-setup-sign-in', 'desk'))
+      await clickButtonByText('Use my own browser instead', 'desk', true)
       await waitFor(
         () => uiEval<boolean>(`document.body.innerText.includes('Step 3 of 3') && document.body.innerText.includes('Not needed with your own browser')`),
         'setup step 3 (sign-in skipped with the own browser)',
