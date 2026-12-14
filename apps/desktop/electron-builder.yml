@@ -6,10 +6,25 @@ directories:
   buildResources: build
   output: release
 
+# Only the app itself: `out/` also holds the test and bench bundles and their screenshots.
 files:
-  - out/**/*
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
   - package.json
   - "!node_modules/**/*"
+
+# Worker threads and WebAssembly are loaded from real files, not from inside the archive: the
+# text-recognition engine and its model (electron.vite.config.ts `tesseractBesideMain`), the
+# page-picture thread with the code it shares with the main bundle, and pdf.js's data.
+# `"<app>" --self-check` (electron/self-check.ts) proves a packaged build still reads a scanned page.
+asarUnpack:
+  - out/main/tess/**
+  - out/main/tessdata/**
+  - out/main/ocr-pictures-worker.js
+  - out/main/chunks/**
+  - out/main/pdfjs-wasm/**
+  - out/main/pdfjs-cmaps/**
 
 protocols:
   - name: HUD Copilot Auth

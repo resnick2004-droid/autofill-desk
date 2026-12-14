@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import { app, clipboard, screen } from 'electron'
 import {
@@ -32,9 +34,17 @@ import {
 import { PreferencesStore } from './services/store'
 import { AppTrayManager } from './services/tray'
 import { HudWindowManager } from './services/window'
+import { runSelfCheck } from './self-check'
 
-// Isolated dev-only userData path for automated Simulated Student walkthroughs
-if (!app.isPackaged && process.env.AUTOFILL_DEV_USER_DATA) {
+// `--self-check` (electron/self-check.ts) works in a data folder of its own, made for the run and
+// removed after it: a packaged app's default folder is the student's, and the check reads and
+// writes nothing of theirs. Set before anything below opens a file.
+const SELF_CHECK = process.argv.includes('--self-check')
+const selfCheckDataDir = SELF_CHECK ? mkdtempSync(join(tmpdir(), 'autofill-self-check-')) : null
+if (selfCheckDataDir) {
+  app.setPath('userData', selfCheckDataDir)
+} else if (!app.isPackaged && process.env.AUTOFILL_DEV_USER_DATA) {
+  // Isolated dev-only userData path for automated Simulated Student walkthroughs
   app.setPath('userData', process.env.AUTOFILL_DEV_USER_DATA)
 }
 
@@ -216,7 +226,8 @@ function copyLatestAnswer(): void {
 }
 
 // Single-instance lock & deep-link OAuth protocol handling (Windows/Linux)
-const gotSingleInstanceLock = app.requestSingleInstanceLock()
+// `--self-check` runs beside an open copy of the app and takes no lock
+const gotSingleInstanceLock = SELF_CHECK || app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
 }
@@ -237,6 +248,18 @@ app.on('open-url', (event, url) => {
 app.whenReady().then(() => {
   if (process.platform === 'darwin') {
     app.dock?.hide()
+  }
+  if (SELF_CHECK) {
+    // Checks the parts shipped as files, prints the result and exits: no window, tray or shortcut
+    void runSelfCheck().then((code) => {
+      try {
+        if (selfCheckDataDir) rmSync(selfCheckDataDir, { recursive: true, force: true })
+      } catch {
+        // the system clears its temp folder
+      }
+      app.exit(code)
+    })
+    return
   }
 
   app.setAsDefaultProtocolClient(config.protocolScheme)

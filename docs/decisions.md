@@ -4,6 +4,73 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-13 — The packaged app could not start, and could not read a scan; now checked by a command (plan C11)
+
+No owner decision ("go ahead" on text-recognition packaging). Found by building an unsigned copy
+locally and running it; nothing was signed for distribution, uploaded or installed.
+
+- **What was wrong, in the order it showed.** (1) The packager could not run at all: it needs an
+  exact Electron version and the project states a range. (2) The packed app stopped at its first
+  line with a module-not-found alert: the package ships no node_modules, and two packages the main
+  process loads at run time (the model SDK and the env loader) were not folded into the bundle.
+  (3) Text recognition did not start: the engine's thread script, its WebAssembly cores and the
+  English model were not shipped; then, once copied, the engine's own dependency list was longer
+  than the hand-kept one, and its 7.0 release asks for the full cores even for LSTM-only work.
+  None of this shows in the dev app, the tests or the eval: they all load from node_modules.
+- **What changed.** Both packages are folded into the bundle. The build copies tesseract.js with
+  every package it depends on (walked from its own package.json, not a list), all its cores and the
+  English model beside the bundle, kept outside the archive. The engine records why it did not
+  start. The package carries only the app (`out/main`, `out/preload`, `out/renderer`): it was also
+  shipping the test bundles and the simulated student's screenshots.
+- **How it is checked from now on.** `"<app>" --self-check` draws a page of text as a picture,
+  reads it with the shipped engine and exits 0 or 1; it shows no window, works in a data folder of
+  its own (made for the run, removed after) and uses no key and no network. `npm run package:check`
+  builds, packs an unsigned copy into the temp folder, runs that copy's self-check and removes it.
+  Result on this Mac (arm64): the packed copy starts and reads the drawn page, 3 of 3 lines.
+- **One slip, stated.** Before the self-check had its own data folder, three packed runs started
+  in the default folder, which is the owner's real one (a packed app ignores the dev-only folder
+  setting). Two stopped at the module error before opening anything; one ran the check. Chromium's
+  own profile folders there were touched (`blob_storage`, `Session Storage`, `Extension State`);
+  `config.json` and every app file were not. The dev app was running and stayed healthy.
+- **Not done, owner's call.** The package is still named "HUD Copilot" (`productName`, `appId`,
+  the protocol scheme) with no icon; signing and notarizing need the owner's certificates (G2);
+  a Windows copy has not been built (G1); no friend has installed one (C11).
+
+## 2026-12-13 — The outline reader measured against the connectors on two portals (plan B6)
+
+Owner, same day: the aim is a general capability, not two assignments that pass. So the measure
+of the generic outline reader is whether it gives the same course as a connector does, on portals
+it was not written against. A dev-only option (`reader: "outline"` on `/bench/course-first` and
+`/bench/course`) leaves the connector out for one run; the probe reports each reader's tree as
+titles; `look: true` reads the table of contents the reader would walk and clicks nothing, to be
+done first on any portal it has not walked. Expected results were written before the runs.
+
+- **Local Canvas** (invented course, five modules): same units in the same order, same items;
+  read from the modules page's headings, no click. Differences: text headers inside a module
+  become sub-units (same items); what no module lists is not in the outline (the syllabus, an
+  assignment in no module, wiki pages); other activities' pages in a counted unit come in as
+  course material (the outline cannot tell a reading from an activity).
+- **Local Moodle**, first run: same four units, but poor — three general patterns, each fixed by
+  structure with an invented test page, no site markup:
+  1. *A contents tree made of ordinary links.* Every activity was taken for a unit and clicked (21
+     clicks, each a navigation). Now a tree item that is a link to an address and states no
+     open/closed state is an item of the entry above it; a unit that is a link is listed and never
+     clicked, and what it holds is read where it stands, folded or not.
+  2. *A syllabus page taken for the course's index.* With no table of contents on either page, the
+     index page's headings now count only when they give at least as many units as the course page.
+  3. *An address that answers with a file.* An address on the course's own site is asked for by GET
+     first and read as the file it answers with; a page that answers is then opened as before.
+  Also: a link's title is what it shows (text kept for screen readers was glued to titles), and a
+  unit heading's own link is the unit's address, not one of its items.
+- **Local Moodle, after:** same four units, every item, no click, 7 s (was 90 s); the handout, the
+  syllabus and the reading the instructions name are read (two of them were not before).
+- **Real D2L: not run.** Before it could be, the reading-tab rule below was needed (one of the two
+  courses holds an outside-tool entry), and then the owner's session in the app's own browser had
+  ended; an agent never signs in. The two click-navigation cases therefore still fail (28 of 30).
+- **Still open, named:** what no unit lists (a syllabus kept outside the modules) is not found by
+  the outline; activity pages inside counted units are packed as material; a folder inside a unit
+  is one item until it is read.
+
 ## 2026-12-13 — A tab opened to read cannot hand the student over to an outside tool
 
 No owner decision; a safety floor under hard limit 1, found while checking the outline reader
@@ -44,8 +111,8 @@ below). Not done: a mock end-to-end run through the app's own browser; AppleScri
 
 ## 2026-12-13 — A course's table of contents read as its outline on any portal (plan B6)
 
-No owner decision; the fix planned in the entry below. Built and covered by unit tests only: not yet
-run on a real portal, and the whole eval has not been run on it.
+No owner decision; the fix planned in the entry below. As built it was covered by unit tests only;
+what the first runs on other portals found and changed is in the entry above.
 
 - **What it is.** A generic, read-only `CourseSource` (id `outline`, `portal/course/outline-source.ts`)
   that reads the course's table of contents through the browser into the tree the connectors give.

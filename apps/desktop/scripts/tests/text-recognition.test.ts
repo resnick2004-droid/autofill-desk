@@ -19,6 +19,7 @@ import { deflateSync } from 'node:zlib'
 import { pageMark, PAGE_MARK_RE } from '../../electron/services/autofill/portal/course/course-source'
 import { imagePageNumbers, pageFurnitureLines, pageOwnText, readDocument } from '../../electron/services/autofill/portal/documents/document-reader'
 import {
+  besideBundle,
   OCR_LIMITS,
   recognizePdfPages,
   shutdownTextRecognition,
@@ -148,6 +149,18 @@ async function run(step: (name: string) => void): Promise<void> {
   const scan = readFileSync(join(dir, 'scanned-reading.pdf'))
   const truthPages = readFileSync(join(dir, 'scanned-reading.txt'), 'utf8').split(/^=== page ===$/m)
   assert.equal(truthPages.length, 4)
+
+  step('where the engine\'s files are looked for in a packaged app')
+  // In a packaged app the bundle sits inside the archive; a thread script and a WebAssembly file
+  // are loaded from real files, kept outside it: that place is tried first
+  const packed = join('/Applications', 'X.app', 'Contents', 'Resources', 'app.asar', 'out', 'main')
+  const unpacked = join('/Applications', 'X.app', 'Contents', 'Resources', 'app.asar.unpacked', 'out', 'main')
+  assert.deepEqual(besideBundle(packed, 'tessdata'), [join(unpacked, 'tessdata'), join(packed, 'tessdata'), join(unpacked, '..', 'tessdata'), join(packed, '..', 'tessdata')])
+  // In development there is no archive: the bundle's own folder, then its parent
+  const dev = join('/repo', 'apps', 'desktop', 'out', 'main')
+  assert.deepEqual(besideBundle(dev, 'tess', 'node_modules', 'tesseract.js'), [join(dev, 'tess', 'node_modules', 'tesseract.js'), join(dev, '..', 'tess', 'node_modules', 'tesseract.js')])
+  // A folder that only starts with the archive's name is not the archive
+  assert.deepEqual(besideBundle(join('/x', 'app.asar.old', 'main'), 'f'), [join('/x', 'app.asar.old', 'main', 'f'), join('/x', 'app.asar.old', 'f')])
 
   step('the fixture has no text layer beyond the scanner stamp')
   const docsBefore = textRecognitionStats().documents

@@ -15,6 +15,7 @@
     "build": "npm run build:shared && npm run build:desktop && npm run build:api && npm run build:web",
     "build:shared": "npm run build --workspace=@copilot/shared",
     "build:desktop": "npm run build --workspace=@copilot/desktop",
+    "package:check": "node apps/desktop/scripts/package-check/run.mjs",
     "build:api": "npm run build --workspace=@copilot/api",
     "build:web": "npm run build --workspace=@copilot/web",
     "build:page-scripts": "node apps/desktop/scripts/page-scripts/build.mjs",

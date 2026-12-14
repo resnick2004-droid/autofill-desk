@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync } from 'fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -32,9 +32,85 @@ function pdfjsInMain(): Plugin {
   }
 }
 
+/**
+ * Text recognition (portal/documents/text-recognition.ts) in a packaged app, which ships no
+ * node_modules: the engine runs in worker threads from its own script and loads a WebAssembly
+ * core and the English model from disk, so none of it can be folded into the bundle. The pieces it
+ * loads are copied next to the bundle as they are and found there at run time:
+ *  - `out/main/tess/node_modules/`: tesseract.js (its `src`), the cores of tesseract.js-core
+ *    (plain, SIMD, relaxed SIMD, each full and LSTM-only; the engine picks one by what the processor has)
+ *    and every package tesseract.js depends on, with what those depend on (the thread script loads
+ *    them at its first line; a hand-kept list went stale against the engine's own);
+ *  - `out/main/tessdata/eng.traineddata.gz`: the English model.
+ * electron-builder.yml keeps both folders outside the archive (`asarUnpack`).
+ */
+/** Packages of the engine that are not copied whole: its own `src` and its cores are picked above; one only runs at install. */
+const TESS_NOT_WHOLE = new Set(['tesseract.js', 'tesseract.js-core', 'opencollective-postinstall'])
+
+/** The folder of an installed package, found as Node finds it from `from` (a package may hide its package.json from `require.resolve`). */
+function packageDir(pkg: string, from: string): string | null {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const candidate = join(dir, 'node_modules', pkg)
+    if (existsSync(join(candidate, 'package.json'))) return candidate
+    if (dirname(dir) === dir) return null
+  }
+}
+
+/**
+ * Copies a package and everything it depends on, each once, flat into `modules`: what the engine's
+ * thread script loads at its first line is its whole dependency list, and in a packaged app there
+ * is no other node_modules to fall back on. A dependency that is not installed (an optional one)
+ * is left out.
+ */
+function copyWithDependencies(pkg: string, from: string, modules: string, done: Set<string>): void {
+  if (done.has(pkg)) return
+  const dir = packageDir(pkg, from)
+  if (!dir) return
+  done.add(pkg)
+  if (!TESS_NOT_WHOLE.has(pkg)) cpSync(dir, join(modules, pkg), { recursive: true, filter: (src) => !src.slice(dir.length).split(/[\\/]/).includes('node_modules') })
+  const meta = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
+  for (const dep of Object.keys(meta.dependencies || {})) copyWithDependencies(dep, dir, modules, done)
+}
+
+function tesseractBesideMain(): Plugin {
+  return {
+    name: 'tesseract-beside-main',
+    writeBundle(options) {
+      if (!options.dir) return
+      const modules = join(options.dir, 'tess', 'node_modules')
+      const libDir = packageDir('tesseract.js', __dirname)
+      const coreDir = packageDir('tesseract.js-core', libDir || __dirname)
+      const dataDir = packageDir('@tesseract.js-data/eng', __dirname)
+      if (!libDir || !coreDir || !dataDir) throw new Error('text recognition: tesseract.js, tesseract.js-core or the English model is not installed')
+      const lib = join(modules, 'tesseract.js')
+      mkdirSync(lib, { recursive: true })
+      cpSync(join(libDir, 'package.json'), join(lib, 'package.json'))
+      cpSync(join(libDir, 'src'), join(lib, 'src'), { recursive: true })
+      const core = join(modules, 'tesseract.js-core')
+      mkdirSync(core, { recursive: true })
+      cpSync(join(coreDir, 'package.json'), join(core, 'package.json'))
+      // Every core with its WebAssembly file: which one the engine loads depends on the processor
+      // and on the engine's own version (7.0 asks for the full cores even for LSTM-only work). Not
+      // the `.wasm.js` copies: those are for places with no file to read
+      for (const f of readdirSync(coreDir)) if (/^tesseract-core.*\.(js|wasm)$/.test(f) && !f.endsWith('.wasm.js')) cpSync(join(coreDir, f), join(core, f))
+      copyWithDependencies('tesseract.js', __dirname, modules, new Set())
+      mkdirSync(join(options.dir, 'tessdata'), { recursive: true })
+      cpSync(join(dataDir, '4.0.0_best_int', 'eng.traineddata.gz'), join(options.dir, 'tessdata', 'eng.traineddata.gz'))
+    }
+  }
+}
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@copilot/shared', 'pdfjs-dist', 'markdown-it', 'node-html-parser'] }), pdfjsInMain()],
+    // The packaged app ships no node_modules (electron-builder.yml): every package the main
+    // process loads at run time is folded into the bundle here. One left out makes the packaged app
+    // stop at its first line with a module-not-found alert, while the dev app runs fine; the
+    // packaged `--self-check` (`npm run package:check`) is what shows it.
+    plugins: [
+      externalizeDepsPlugin({ exclude: ['@copilot/shared', 'pdfjs-dist', 'markdown-it', 'node-html-parser', '@google/genai', 'dotenv'] }),
+      pdfjsInMain(),
+      tesseractBesideMain()
+    ],
     build: {
       outDir: 'out/main',
       rollupOptions: {

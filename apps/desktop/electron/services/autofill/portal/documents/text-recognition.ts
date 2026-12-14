@@ -329,10 +329,25 @@ function pump(): void {
   }
 }
 
+/**
+ * Where a file shipped next to the bundle can be: the bundle's own folder and its parent, each
+ * first as it sits outside a packaged app's archive (`app.asar.unpacked`, electron-builder.yml
+ * `asarUnpack`): a worker thread and a WebAssembly file are loaded from real files.
+ */
+export function besideBundle(from: string, ...parts: string[]): string[] {
+  const out: string[] = []
+  for (const base of [from, join(from, '..')]) {
+    const outside = base.replace(/([\\/])app\.asar(?=[\\/]|$)/, '$1app.asar.unpacked')
+    if (outside !== base) out.push(join(outside, ...parts))
+    out.push(join(base, ...parts))
+  }
+  return out
+}
+
 /** The English model: shipped next to the bundle (`tessdata/`), else the npm package's folder. */
 function findLanguageDir(): string | null {
   const file = 'eng.traineddata.gz'
-  const candidates: string[] = [join(__dirname, 'tessdata'), join(__dirname, '..', 'tessdata')]
+  const candidates: string[] = besideBundle(__dirname, 'tessdata')
   try {
     candidates.push(join(require.resolve('@tesseract.js-data/eng/package.json'), '..', '4.0.0_best_int'))
   } catch {
@@ -349,7 +364,9 @@ function findLanguageDir(): string | null {
  */
 function findWorkerScript(): string | null {
   const rel = join('src', 'worker-script', 'node', 'index.js')
-  const candidates: string[] = []
+  // A packaged app ships no node_modules: the engine's own files sit next to the bundle
+  // (`tess/node_modules/`, electron.vite.config.ts `tesseractBesideMain`)
+  const candidates: string[] = besideBundle(__dirname, 'tess', 'node_modules', 'tesseract.js', rel)
   try {
     candidates.push(join(require.resolve('tesseract.js/package.json'), '..', rel))
   } catch {
@@ -402,20 +419,45 @@ function settleWithin<T>(p: Promise<T>, ms: number): Promise<T | null> {
   })
 }
 
+/** Why the last engine that did not start did not ('' when none failed): for the self-check and the log, never the student. */
+let lastStartFailure = ''
+
+/** Why text recognition last failed to start, in a few words ('' when it has not failed). */
+export function textRecognitionStartFailure(): string {
+  return lastStartFailure
+}
+
+const errorWords = (e: unknown): string => (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 200)
+
 async function startEngine(): Promise<Engine | null> {
   const langPath = findLanguageDir()
   const workerPath = findWorkerScript()
-  if (!langPath || !workerPath) return null
+  if (!langPath || !workerPath) {
+    lastStartFailure = !workerPath ? 'the engine\'s thread script was not found' : 'the English model was not found'
+    return null
+  }
   counters.engineStarts++
   let T: TesseractModule
   try {
-    const mod = (await import('tesseract.js')) as TesseractModule & { default?: TesseractModule }
+    // Loaded from where its thread script was found, so the two are always the same copy (in a
+    // packaged app the one next to the bundle: there is no other)
+    let mod: (TesseractModule & { default?: TesseractModule }) | null = null
+    try {
+      mod = createRequire(workerPath)('tesseract.js') as TesseractModule & { default?: TesseractModule }
+    } catch {
+      mod = (await import('tesseract.js')) as TesseractModule & { default?: TesseractModule }
+    }
     T = typeof mod.createWorker === 'function' ? mod : (mod.default as TesseractModule)
-    if (!T || typeof T.createWorker !== 'function') return null
-  } catch {
+    if (!T || typeof T.createWorker !== 'function') {
+      lastStartFailure = 'the engine\'s library loaded without its start function'
+      return null
+    }
+  } catch (e) {
+    lastStartFailure = `the engine's library could not be loaded (${errorWords(e)})`
     return null
   }
   routeWorkerErrors()
+  let threadError = ''
   const creating = T.createWorker('eng', T.OEM.LSTM_ONLY, {
     workerPath,
     langPath,
@@ -423,12 +465,18 @@ async function startEngine(): Promise<Engine | null> {
     gzip: true,
     logger: () => {},
     // Without a handler tesseract.js throws a failed job's error inside its message listener.
-    errorHandler: () => {}
+    errorHandler: (e: unknown) => {
+      if (!threadError) threadError = errorWords(e)
+    }
+  })
+  creating.catch((e: unknown) => {
+    if (!threadError) threadError = errorWords(e)
   })
   const worker = await settleWithin(creating, OCR_LIMITS.startMs)
   if (!worker) {
     // Never started in time: stop it if it ever does.
     creating.then((w) => w.terminate()).catch(() => {})
+    lastStartFailure = threadError ? `the engine's thread stopped (${threadError})` : 'the engine did not start in time'
     return null
   }
   const thread = ((worker as unknown as { worker?: NodeWorker }).worker ?? null) as NodeWorker | null
@@ -457,6 +505,7 @@ async function startEngine(): Promise<Engine | null> {
     if (!ok) throw new Error('setParameters')
   } catch {
     stopEngine(engine)
+    lastStartFailure = 'the engine started but did not take its settings'
     return null
   }
   holdProcess(engine, false)
@@ -585,7 +634,7 @@ function tidy(text: string): string {
 export const PICTURE_WORKER_FILE = 'ocr-pictures-worker.js'
 
 function findPictureWorkerScript(): string | null {
-  const candidates = [join(__dirname, PICTURE_WORKER_FILE), join(__dirname, '..', PICTURE_WORKER_FILE)]
+  const candidates = besideBundle(__dirname, PICTURE_WORKER_FILE)
   return candidates.find((p) => existsSync(p)) ?? null
 }
 

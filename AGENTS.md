@@ -255,8 +255,15 @@ synthetic regression case so no other platform with that pattern can hit it agai
   commands, it keeps no state (`aria-pressed`, `aria-checked`), opens no pop-up, declares no
   changing request and sends no form, and the student can see it — so sign-out, a language switch
   and a "clear selection" command can never be reached, in any language; the click script re-reads
-  the page and refuses anything the read does not list (`page-scripts/src/course/outline.ts`,
-  `portal/course/outline-source.ts`)
+  the page and refuses anything the read does not list. A contents tree made of ordinary links is
+  read where it stands and never clicked: a tree item that is a link to an address and says
+  nothing about being open or closed is an item of the entry above it, and a unit that is a link
+  is listed, not opened. With no table of contents on either page, the course page's own headed
+  units count before an index page that has fewer. An address on the course's own site is asked
+  for by GET first: it can answer with a file whatever it is called. A unit heading's own link is
+  the unit's address, not one of its items. The reader is measured against a connector's tree of
+  the same course (`reader: "outline"` on the bench routes, docs/live-testing.md), never by one
+  assignment (`page-scripts/src/course/outline.ts`, `portal/course/outline-source.ts`)
 - Writer markup (a model answers with markdown, lists and LaTeX whatever it is told): the app reads
   it once into one structure and renders it in each target's own formatting — elements in a
   rich-text box, paragraphs, lists, links and runs in a Word file, runs on a slide. A plain box takes
@@ -419,6 +426,10 @@ npm run testbed:canvas       # the Canvas reader against the local open-source C
                              # test bed running, docs/live-testing.md "Canvas test bed")
 npm run testbed:moodle       # the Moodle reader against the local open-source Moodle (GET only; docs/live-testing.md
                              # "Moodle test bed")
+npm run package:check        # the packaged app: build, pack an unsigned copy into the temp folder, run that
+                             # copy's own `--self-check` (it starts, and reads a scanned page), remove it.
+                             # Run after touching electron.vite.config.ts, electron-builder.yml, a
+                             # dependency of the main process, or text recognition's files
 npm run eval                 # THE MEASURE: context + delivery scores on the whole private eval set,
                              # offline (saved pages, stand-in answers, 0 network). Options after `--`:
                              # --synthetic (built-in set, ~10 s, part of the gate) · --case <id> ·
@@ -461,6 +472,13 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
   the order documents are read in is checked by a cold read of a real scan-heavy course, compared
   source by source with the last one (docs/quality/process.md §4). A recognition time limit is a
   guard only (it follows the pages to read); the page limit is what bounds a long scan.
+- **The packaged app has no node_modules.** Every package the main process loads at run time is
+  folded into the bundle (`externalizeDepsPlugin` `exclude` in `electron.vite.config.ts`), and what
+  cannot be folded in (the text-recognition engine's thread script, its WebAssembly cores, the
+  English model) is copied beside the bundle and kept outside the archive (`asarUnpack`). The dev
+  app, the tests and the eval all load from node_modules, so none of them can see a package left
+  out: only `npm run package:check` can. An installed copy checks itself with
+  `"<app>" --self-check` (no window, its own data folder, no key, no network).
 - Scanned pages are decoded in a worker thread built as its own file (`ocr-pictures-worker.js`,
   next to the main bundle; `npm run build:ocr-worker` for the test bundle). Without the file the
   pictures are made in the calling thread: slower to respond, same text.
