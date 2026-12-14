@@ -75,6 +75,11 @@ export interface OutlineEntry {
   selected: boolean
   /** From `aria-expanded`, when the entry or its item carries it. */
   expanded?: boolean
+  /**
+   * True when the entry is, or is labelled by, a link to an address: a click on it would leave the
+   * page, so it is never clicked. What it holds is read where it stands.
+   */
+  navigates?: boolean
   /** Nesting, from 0: `aria-level`, else how deep the item sits in its tree. */
   level: number
   /** The links shown inside what the entry opens: the element it controls, else its own item. */
@@ -210,6 +215,30 @@ function linkText(a: Element): string {
   return visibleLabel(a) || clean((a as HTMLElement).innerText || a.textContent).slice(0, MAX_LABEL)
 }
 
+/** Whether `a` sits in a group nested inside the tree item (one of its children, not its label). */
+function insideOwnGroup(a: Element, item: Element): boolean {
+  const g = a.closest('[role="group"]')
+  return Boolean(g) && g !== item && item.contains(g as Element)
+}
+
+/** Whether a tree item is, or is labelled by, a link to an address (not one of its children's links). */
+function addressedLabel(el: Element): boolean {
+  if (String(el.tagName).toUpperCase() === 'A') return absoluteLink(el) !== ''
+  const anchors = el.querySelectorAll('a[href]')
+  for (let i = 0; i < anchors.length; i++) {
+    const a = anchors[i]
+    if (a.closest('[role="treeitem"]') === el && !insideOwnGroup(a, el) && absoluteLink(a) !== '') return true
+  }
+  return false
+}
+
+/** Whether a tree item says it can be open or closed: on itself or on its own list item. */
+function statesOpenOrClosed(el: Element, container: Element): boolean {
+  if (el.hasAttribute('aria-expanded')) return true
+  const item = el.closest(ITEM_SELECTOR)
+  return Boolean(item) && item !== el && container.contains(item as Element) && (item as Element).hasAttribute('aria-expanded')
+}
+
 /** The element an entry opens: the one it names (`aria-controls`, `aria-owns`), else its own item. */
 function openedRegion(el: Element, container: Element): Element | null {
   const named = clean(el.getAttribute('aria-controls') || el.getAttribute('aria-owns')).split(' ')
@@ -269,6 +298,11 @@ function collectGroups(): FoundGroup[] {
       const container = el.closest('[role="tree"]') || (el.parentElement ? el.parentElement.closest(LIST_SELECTOR) : null)
       if (!container || container === el) continue
       if (inNeverRegion(el) || outOfReach(el) || actsOnThePage(el)) continue
+      // A tree item that is, or is labelled by, a link to an address stays a link whatever role it
+      // carries. One that says nothing about being open or closed holds nothing: it is an item of
+      // the entry above it, read as that entry's link. One that does is a unit, listed and never clicked.
+      const navigates = roleOf(el) === 'treeitem' && addressedLabel(el)
+      if (navigates && !statesOpenOrClosed(el, container)) continue
       const text = visibleLabel(el)
       if (!text) continue
       const g = groupOf(container)
@@ -288,6 +322,7 @@ function collectGroups(): FoundGroup[] {
       const expanded = state('aria-expanded')
       if (expanded === 'true') entry.expanded = true
       else if (expanded === 'false') entry.expanded = false
+      if (navigates) entry.navigates = true
       g.entries.push(entry)
     }
   }
@@ -309,7 +344,11 @@ function readEntryLinks(group: FoundGroup): void {
     for (let k = 0; k < anchors.length && group.entries[i].links.length < MAX_ENTRY_LINKS; k++) {
       const a = anchors[k]
       const href = absoluteLink(a)
-      if (!href || seen[href] || a === group.entries[i].el || !isRendered(a)) continue
+      if (!href || seen[href] || a === group.entries[i].el) continue
+      // What a folded unit that is never clicked holds is read where it stands, shown or not
+      if (!isRendered(a) && !(group.entries[i].navigates && group.entries[i].expanded === false)) continue
+      // The unit's own label is not one of its items
+      if (group.entries[i].navigates && a.closest('[role="treeitem"]') === group.entries[i].el && !insideOwnGroup(a, group.entries[i].el)) continue
       let deeper = false
       for (let j = 0; j < regions.length && !deeper; j++) {
         const other = regions[j]
@@ -338,7 +377,17 @@ function readSections(): OutlineSection[] {
   if (!main) return out
   let current: OutlineSection = { heading: '', level: 0, links: [] }
   const seen: { [href: string]: number } = {}
+  /** The address the current heading itself links to ('' when it links nowhere). */
+  let own = ''
   const push = function (): void {
+    // A heading that is a link and has other links under it is a unit: its own address is the
+    // unit's, not one of its items. A heading with nothing else under it keeps its link (it is an item)
+    if (own && current.links.length > 1) {
+      current.links = current.links.filter(function (l) {
+        return l.href !== own
+      })
+    }
+    own = ''
     if (out.length < MAX_SECTIONS && (current.heading || current.links.length > 0)) out.push(current)
   }
   const inChrome = function (el: Element): boolean {
@@ -361,6 +410,7 @@ function readSections(): OutlineSection[] {
     if (!text) return
     seen[href] = 1
     current.links.push({ text: text, href: href })
+    if (!own && current.links.length === 1 && composedSome(el, function (n) { return Boolean(n.closest('h1, h2, h3, h4, h5, h6, [role="heading"]')) })) own = href
   }
   walkComposed(main, visit, { left: MAX_SECTION_ELEMENTS })
   push()
@@ -393,6 +443,7 @@ export function courseOutline(): string {
         entries: g.entries.map(function (e) {
           const entry: OutlineEntry = { text: e.text, selected: e.selected, level: e.level, links: e.links }
           if (e.expanded !== undefined) entry.expanded = e.expanded
+          if (e.navigates) entry.navigates = true
           return entry
         })
       }
@@ -435,7 +486,8 @@ export function courseOutlineOpen(args: CourseOutlineOpenArgs): string {
     if (!text || !(group >= 0) || !(index >= 0) || Math.floor(group) !== group || Math.floor(index) !== index) return 'missing'
     const g = collectGroups()[group]
     const entry = g ? g.entries[index] : undefined
-    if (!entry || entry.text !== text) return 'missing'
+    // An entry that is a link to an address is never clicked: the click would leave the page
+    if (!entry || entry.text !== text || entry.navigates) return 'missing'
     try {
       entry.el.scrollIntoView({ block: 'center' })
     } catch (e) {}

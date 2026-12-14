@@ -125,6 +125,21 @@ async function pageScriptCases(ctx: SuiteContext): Promise<void> {
   assert.equal(await openEntry(win, 0, 4, 'Semana 1'), 'missing', 'the text must be the one that stands at that place')
   assert.deepEqual(await hitsOf(win), { s3: 1 })
 
+  ctx.step?.('a tree whose entries are links')
+  // A course index drawn as a tree of ordinary links: the units say they are open or closed, the
+  // activities under them are plain links. Nothing here is to be clicked: every click would leave the page
+  const linkedUnit = (n: number, open: boolean, items: string[]): string =>
+    `<div role="treeitem" aria-level="1" aria-expanded="${open}" aria-owns="u${n}"><a href="${P}/kurs#bolum-${n}">Bölüm ${n}</a></div>` +
+    `<div role="group" id="u${n}"${open ? '' : ' hidden'}>${items.map((t, i) => `<a role="treeitem" aria-level="2" href="${P}/etkinlik/${n}${i}">${t}</a>`).join('')}</div>`
+  await load(win, `${HITS}<nav aria-label="Ders dizini"><div role="tree">${linkedUnit(1, true, ['Ders notu 1', 'Okuma 1'])}${linkedUnit(2, false, ['Ders notu 2'])}${linkedUnit(3, true, [])}</div></nav><main><h1>Tarih 210</h1><p>Hoş geldiniz.</p></main>`)
+  const linkedAt = String(await win.webContents.executeJavaScript('location.href'))
+  const linked = await outlineOf(win)
+  assert.equal(linked.groups.length, 1)
+  assert.deepEqual(linked.groups[0].entries.map((e) => `${e.level}:${e.text}:${e.navigates === true}`), ['0:Bölüm 1:true', '0:Bölüm 2:true', '0:Bölüm 3:true'], 'the units are listed; an activity that is a link is no entry')
+  assert.deepEqual(linked.groups[0].entries.map((e) => e.links.map((l) => l.text)), [['Ders notu 1', 'Okuma 1'], ['Ders notu 2'], []], 'each unit holds its activities as links, a folded unit too; its own label is not one of them')
+  for (const [i, t] of ['Bölüm 1', 'Bölüm 2', 'Bölüm 3'].entries()) assert.equal(await openEntry(win, 0, i, t), 'missing', 'an entry that is a link to an address is never clicked')
+  assert.equal(await win.webContents.executeJavaScript('location.href'), linkedAt, 'the page was not left')
+
   ctx.step?.('controls that keep a state, groups too small, hidden entries')
   await load(win, `${HITS}<main><ul>${anchor('Tema 1', 't1')}${anchor('Tema 2', 't2')}${anchor('Fijar', 'pin', 'aria-pressed="false"')}${anchor('Tema 3', 't3')}${anchor('Descargar', 'dl', 'download')}</ul></main>`)
   const kept = await outlineOf(win)
@@ -173,11 +188,14 @@ async function pageScriptCases(ctx: SuiteContext): Promise<void> {
     `<h1>Curso</h1><p><a href="${P}/programa">Programa</a></p>` +
     `<h2>Semana 1</h2><ul><li><a href="${P}/s1/lectura">Lectura 1</a></li><li><a href="${P}/s1/diapositivas.pdf">Diapositivas<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"> Se abre en una ventana nueva.</span></a></li></ul>` +
     `<div role="toolbar"><a href="${P}/imprimir">Imprimir</a></div><nav><a href="${P}/anterior">Anterior</a></nav>` +
-    `<h2>Semana 2</h2><p><a href="${P}/s2/lectura">Lectura 2</a></p><h2 hidden>Oculta</h2>`
+    `<h2><a href="${P}/s2">Semana 2</a></h2><p><a href="${P}/s2/lectura">Lectura 2</a></p><h2 hidden>Oculta</h2>` +
+    `<h2><a href="${P}/s3/unica">Semana 3</a></h2>`
   const expected = [
     { heading: 'Curso', level: 1, links: [{ text: 'Programa', href: `${P}/programa` }] },
     { heading: 'Semana 1', level: 2, links: [{ text: 'Lectura 1', href: `${P}/s1/lectura` }, { text: 'Diapositivas', href: `${P}/s1/diapositivas.pdf` }] },
-    { heading: 'Semana 2', level: 2, links: [{ text: 'Lectura 2', href: `${P}/s2/lectura` }] }
+    // a heading that is a link: with items under it the link is the unit's own address, alone it is an item
+    { heading: 'Semana 2', level: 2, links: [{ text: 'Lectura 2', href: `${P}/s2/lectura` }] },
+    { heading: 'Semana 3', level: 2, links: [{ text: 'Semana 3', href: `${P}/s3/unica` }] }
   ]
   await load(win, `<nav><a href="${P}/inicio">Inicio</a></nav><main>${body}</main><footer><a href="${P}/ayuda">Ayuda</a></footer>`)
   const light = await outlineOf(win)
@@ -305,6 +323,40 @@ async function startCourseServer(): Promise<CourseServer> {
     '/single': () => ({ type: 'text/html', body: page('One unit', `<main><h1>Course</h1><h2>Everything</h2><ul><li><a href="${state.base}/page/lecture-1">Lecture 1</a></li><li><a href="${state.base}/page/lecture-2">Lecture 2</a></li></ul></main>`) }),
     '/signin': () => ({ type: 'text/html', body: page('Sign in', '<main><form method="post" action="/session"><input name="user"><input type="password" name="pw"><button>Go</button></form></main>') }),
     '/plain': () => ({ type: 'text/html', body: page('HIS 201', `<nav><a href="${state.base}/plain/content">Content</a> <a href="${state.base}/plain/grades">Grades</a></nav><main><h1>HIS 201</h1><p>Welcome to the course.</p></main>`) }),
+    // A course index drawn as a tree of ordinary links; one activity's address answers with a file
+    '/linked': () => ({
+      type: 'text/html',
+      body: page(
+        'HIS 300',
+        `<nav aria-label="Course index"><div role="tree">` +
+          [1, 2, 3]
+            .map(
+              (n) =>
+                `<div role="treeitem" aria-level="1" aria-expanded="true" aria-owns="g${n}"><a href="${state.base}/linked#section-${n}">Part ${n}</a></div>` +
+                `<div role="group" id="g${n}"><a role="treeitem" aria-level="2" href="${state.base}/page/lecture-${n === 3 ? 4 : n}">Notes ${n}</a>` +
+                (n === 1 ? `<a role="treeitem" aria-level="2" href="${state.base}/mod/resource/view?id=7">Reading on cork</a>` : '') +
+                '</div>'
+            )
+            .join('') +
+          `</div></nav><main><h1>HIS 300</h1><p>Welcome.</p></main>`
+      )
+    }),
+    '/mod/resource/view': () => ({ type: 'text/plain', body: READING_1.repeat(3) }),
+    // No table of contents anywhere: the course page's own headings give four units, its
+    // "Syllabus" page has headings and links too
+    '/headed': () => ({
+      type: 'text/html',
+      body: page(
+        'GEO 120',
+        `<nav><a href="${state.base}/headed/syllabus">Syllabus</a></nav><main><h1>GEO 120</h1>` +
+          [1, 2, 3, 4].map((n) => `<h2>Topic ${n}</h2><ul><li><a href="${state.base}/page/lecture-${n === 3 ? 1 : n}?t=${n}">Notes ${n}</a></li></ul>`).join('') +
+          '</main>'
+      )
+    }),
+    '/headed/syllabus': () => ({
+      type: 'text/html',
+      body: page('Syllabus', `<main><h1>Syllabus</h1><h2>Books</h2><p><a href="${state.base}/files/reading-1.txt">Reader</a></p><h2>Policies</h2><p><a href="${state.base}/page/lecture-2">Late work</a></p></main>`)
+    }),
     '/plain/content': () => ({
       type: 'text/html',
       body: page(
@@ -460,6 +512,22 @@ async function sourceCases(ctx: SuiteContext, srv: CourseServer): Promise<void> 
     'a tree as titles only, to set two readers of one course side by side'
   )
   assert.equal(summarizeCourseTree(tree).reader, 'outline')
+
+  ctx.step?.('a course index made of links: read without a click')
+  const linkedLogs: string[] = []
+  const linkedTree = await source.listCourse({ name: 'HIS 300', courseUrl: `${srv.base}/linked` }, sourceCtx(linkedLogs))
+  assert.ok(linkedTree, linkedLogs.join(' / '))
+  assert.deepEqual(shape(linkedTree), ['module:Part 1:-', 'file:Notes 1:Part 1', 'file:Reading on cork:Part 1', 'module:Part 2:-', 'file:Notes 2:Part 2', 'module:Part 3:-', 'file:Notes 3:Part 3'])
+  assert.ok(linkedLogs.some((l) => /3 unit\(s\), 0 click\(s\)/.test(l)), linkedLogs.join(' / '))
+  // an address with no file name that answers with a file is read as that file
+  const cork = await source.readItem(linkedTree, linkedTree.nodes.find((n) => n.title === 'Reading on cork')!, sourceCtx([]))
+  assert.ok(cork && cork.doc.text.includes('Robert Hooke') && cork.doc.quality === 'text', 'the file an address answers with is read')
+  allClosed('after the linked course')
+
+  ctx.step?.('headings on the course page count before a syllabus page with fewer')
+  const headed = await source.listCourse({ name: 'GEO 120', courseUrl: `${srv.base}/headed` }, sourceCtx([]))
+  assert.deepEqual(headed!.nodes.filter((n) => n.kind === 'module').map((n) => n.title), ['Topic 1', 'Topic 2', 'Topic 3', 'Topic 4'])
+  allClosed('after the headed course')
 
   ctx.step?.('stopped mid-walk')
   const stop = new AbortController()

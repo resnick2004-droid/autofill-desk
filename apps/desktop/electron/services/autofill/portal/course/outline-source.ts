@@ -73,6 +73,8 @@ export interface OutlineEntryRead {
   text: string
   selected: boolean
   expanded?: boolean
+  /** The entry is a link to an address: never clicked, what it holds is read where it stands. */
+  navigates?: boolean
   level: number
   links: OutlineLinkRead[]
 }
@@ -135,6 +137,7 @@ export function parseCourseOutline(raw: string): CourseOutlineRead | null {
         text: String(e.text),
         selected: e.selected === true,
         ...(typeof e.expanded === 'boolean' ? { expanded: e.expanded } : {}),
+        ...(e.navigates === true ? { navigates: true } : {}),
         level: Number.isFinite(Number(e.level)) ? Math.max(0, Math.floor(Number(e.level))) : 0,
         links: linksOf(e.links)
       }))
@@ -371,7 +374,7 @@ export interface OutlineLook {
   /** How many units the page's own headings would give. */
   sections: number
   /** The entries of the group the walk would take, in order; `top` marks the ones it opens as units. */
-  entries: Array<{ text: string; level: number; top: boolean; expanded?: boolean }>
+  entries: Array<{ text: string; level: number; top: boolean; expanded?: boolean; navigates?: boolean }>
 }
 
 export interface OutlineSource extends CourseSource {
@@ -490,8 +493,9 @@ export function createOutlineSource(deps: {
       }
       hint = at.group
       keep(unit, at.entry.links)
-      // An entry that says it is open already is not clicked: a click would fold it
-      if (at.entry.expanded !== true && clicks < OUTLINE_LIMITS.maxClicks) {
+      // An entry that says it is open already is not clicked: a click would fold it. Nor is one
+      // that is a link to an address: a click would leave the page
+      if (at.entry.expanded !== true && !at.entry.navigates && clicks < OUTLINE_LIMITS.maxClicks) {
         clicks++
         let result = ''
         try {
@@ -608,7 +612,10 @@ export function createOutlineSource(deps: {
       const index = scout ? findCourseIndexLink(scout.links, home.url || course.courseUrl) : null
       const indexTab = index && !ctx.signal.aborted ? await open(index.href) : null
       const indexOutline = indexTab ? await readOutline(indexTab) : null
-      if (indexTab && indexOutline && !indexOutline.hasPassword && (indexOutline.groups.length > 0 || unitSections(indexOutline) >= 2)) {
+      // With no table of contents on either page, the index page's headings count only when they
+      // give at least as many units as this page's own (a syllabus page has headings too)
+      const indexUnits = indexOutline ? unitSections(indexOutline) : 0
+      if (indexTab && indexOutline && !indexOutline.hasPassword && (indexOutline.groups.length > 0 || (indexUnits >= 2 && indexUnits >= unitSections(homeOutline)))) {
         on = { tab: indexTab, outline: indexOutline }
         log('info', 'reading the table of contents on the course’s own index page')
       }
@@ -665,7 +672,7 @@ export function createOutlineSource(deps: {
         groups: on.outline.groups.map((g) => g.entries.length),
         sections: unitSections(on.outline),
         entries: group
-          ? group.entries.map((e) => ({ text: e.text.slice(0, 60), level: e.level, top: e.level === topLevel, ...(e.expanded !== undefined ? { expanded: e.expanded } : {}) }))
+          ? group.entries.map((e) => ({ text: e.text.slice(0, 60), level: e.level, top: e.level === topLevel, ...(e.expanded !== undefined ? { expanded: e.expanded } : {}), ...(e.navigates ? { navigates: true } : {}) }))
           : []
       }
     } catch {
@@ -736,8 +743,10 @@ export function createOutlineSource(deps: {
     const url = node.url || ''
     if (!node.readable || !/^https?:\/\//i.test(url) || ctx.signal.aborted) return null
     try {
-      // A stored document: fetched with the student's session from a tab on its own site
-      if (isDocumentLink(url)) {
+      // A stored document: fetched with the student's session from a tab on its own site. An
+      // address on the course's own site is asked the same way first: it can answer with a file
+      // whatever it is called, and a page that answers is then opened and read as a page
+      if (isDocumentLink(url) || originOf(url) === originOf(tree.courseUrl)) {
         let via: BrowserTabTarget | null = deps.tab
         let own: BrowserTabTarget | null = null
         if (originOf(deps.tab.url) !== originOf(url) && originOf(url) === originOf(tree.courseUrl)) {
