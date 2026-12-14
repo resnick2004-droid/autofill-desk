@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'fs'
 import { createServer, type IncomingMessage, type Server } from 'http'
 import { dirname } from 'path'
-import { app } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import type { PortalCompletionMode } from '@copilot/shared'
 import type { HudWindowManager } from '../window'
 import {
@@ -80,6 +80,24 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         return hudWindow?.getWebContents() ?? null
       case 'browser':
         return mockBrowser.getWebContents()
+    }
+  }
+
+  // A picture of one of the app's own windows. A window that another one covers, or that is not
+  // shown, can have no drawn frame to copy (the capture then fails with a compositor error): it
+  // is shown without taking the keyboard, asked to draw again, and captured once more.
+  const captureWindowPage = async (wc: Electron.WebContents): Promise<Electron.NativeImage> => {
+    try {
+      return await wc.capturePage()
+    } catch (firstError) {
+      const win = BrowserWindow.fromWebContents(wc)
+      if (!win || win.isDestroyed()) throw firstError
+      if (win.isMinimized()) win.restore()
+      win.showInactive()
+      win.moveTop()
+      wc.invalidate()
+      await new Promise((r) => setTimeout(r, 400))
+      return wc.capturePage()
     }
   }
 
@@ -482,7 +500,7 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
         if (!payload.outPath) {
           return sendJson(400, { ok: false, error: 'outPath is required' })
         }
-        const image = await wc.capturePage()
+        const image = await captureWindowPage(wc)
         mkdirSync(dirname(payload.outPath), { recursive: true })
         writeFileSync(payload.outPath, image.toPNG())
         return sendJson(200, { ok: true, outPath: payload.outPath, size: image.getSize() })
