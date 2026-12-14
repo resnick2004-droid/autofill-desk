@@ -479,6 +479,9 @@ fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regressi
   app, the tests and the eval all load from node_modules, so none of them can see a package left
   out: only `npm run package:check` can. An installed copy checks itself with
   `"<app>" --self-check` (no window, its own data folder, no key, no network).
+  A folded-in package can ask for an optional add-on that is not installed (the Gemini client's
+  WebSocket library does): the build gives it a stand-in that stops the dev app at start. Such an
+  add-on is left outside the bundle (`rollupOptions.external`); `package:check` fails on a stand-in.
 - Scanned pages are decoded in a worker thread built as its own file (`ocr-pictures-worker.js`,
   next to the main bundle; `npm run build:ocr-worker` for the test bundle). Without the file the
   pictures are made in the calling thread: slower to respond, same text.

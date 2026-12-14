@@ -27,6 +27,14 @@ locally and running it; nothing was signed for distribution, uploaded or install
   its own (made for the run, removed after) and uses no key and no network. `npm run package:check`
   builds, packs an unsigned copy into the temp folder, runs that copy's self-check and removes it.
   Result on this Mac (arm64): the packed copy starts and reads the drawn page, 3 of 3 lines.
+- **What the packed check could not see, found the same evening.** Folding the Gemini client into
+  the bundle made the dev app (`npm run dev`) stop at its first line: the client's WebSocket library
+  asks for two optional speed-ups inside a try, they are not installed, and the build put a stand-in
+  in their place that throws in a dev build and is empty in a packed one. The packed check passed;
+  the dev app that had been running was started before the change. Fixed by leaving the two outside
+  the bundle, so the library's own try handles their absence in both builds, and `package:check`
+  now fails when the bundle holds any such stand-in (seen failing on the old configuration: 8).
+  After a change to the build configuration the dev app is started once as well.
 - **One slip, stated.** Before the self-check had its own data folder, three packed runs started
   in the default folder, which is the owner's real one (a packed app ignores the dev-only folder
   setting). Two stopped at the module error before opening anything; one ran the check. Chromium's

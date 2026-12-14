@@ -114,6 +114,11 @@ export default defineConfig({
     build: {
       outDir: 'out/main',
       rollupOptions: {
+        // Two optional speed-ups of the WebSocket library the Gemini client carries. They are not
+        // installed, and the library asks for each inside a try and goes on without it. Left as
+        // they are asked for, that is what happens; folded in, the dev build stops at its first
+        // line ("Could not resolve bufferutil") and the packed build gets an empty stand-in
+        external: ['bufferutil', 'utf-8-validate'],
         input: {
           index: resolve(__dirname, 'electron/main.ts'),
           // The page-picture thread of text recognition (portal/documents/text-recognition.ts finds

@@ -37,6 +37,14 @@ const builder = join(root, 'node_modules', '.bin', process.platform === 'win32' 
 console.log('building the app…')
 execFileSync(npm, ['run', 'build:desktop'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] })
 
+// A package folded into the bundle that asks for an optional add-on which is not installed gets a
+// stand-in from the build: empty in this build, and a line that stops the app at start in the dev
+// build (`npm run dev`), which this check never runs. Its presence is the sign in both.
+const mainBundle = readFileSync(join(root, 'apps', 'desktop', 'out', 'main', 'index.js'), 'utf8')
+if (mainBundle.includes('__viteOptionalPeerDep')) {
+  fail('the bundle holds a stand-in for an optional package that is not installed: the dev build stops on it at start. Leave that package outside the bundle (rollupOptions.external in electron.vite.config.ts)')
+}
+
 console.log(`packing an unsigned copy (Electron ${electronVersion})…`)
 try {
   execFileSync(
