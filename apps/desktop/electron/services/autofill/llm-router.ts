@@ -213,7 +213,10 @@ function finalizeUsage(model: string, raw: LlmUsageStats): LlmUsageStats {
 
 export interface LlmJsonRequest {
   apiKey: string
+  /** Single backup key OR newline/comma-separated failover keys (automatically split into an ordered key pool). */
   backupApiKey?: string
+  /** Optional explicit ordered array of failover keys (merged with `backupApiKey`). */
+  backupApiKeys?: readonly string[]
   tier: EngineTier
   /** Task-aware routing role so cheap fast models scan portals while frontier models solve STEM/vision */
   taskRole?: LlmTaskRole
@@ -410,6 +413,9 @@ export function resolveModelForProvider(
   }
 }
 
+const GEMINI_TIMEOUT_FAST_MS = 60_000
+const GEMINI_TIMEOUT_DEEP_MS = 120_000
+
 async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): Promise<LlmJsonResponse> {
   const baseUrl = req.endpointOverride?.gemini
   const client = new GoogleGenAI(baseUrl ? { apiKey, httpOptions: { baseUrl } } : { apiKey })
@@ -425,25 +431,42 @@ async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): P
   parts.push({ text: req.promptText })
 
   const level = req.thinkingLevel === 'MEDIUM' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW
-  const response = await client.models.generateContent({
-    model,
-    contents: [{ role: 'user', parts }],
-    config: {
-      systemInstruction: req.systemInstruction,
-      temperature: 0,
-      maxOutputTokens: req.maxOutputTokens ?? 16384,
-      ...(req.webSearch
-        ? { tools: [{ googleSearch: {} }] }
-        : {
-            responseMimeType: 'application/json',
-            ...(req.geminiSchema ? { responseSchema: req.geminiSchema } : {})
-          }),
-      ...(/gemini-(?:[3-9]|\d{2,})/.test(model) || /-latest$/.test(model)
-        ? { thinkingConfig: { thinkingLevel: level } }
-        : {}),
-      abortSignal: req.signal
+  const timeoutMs =
+    req.tier === 'deep' || req.taskRole === 'deliverable' || req.taskRole === 'solve-deep'
+      ? GEMINI_TIMEOUT_DEEP_MS
+      : GEMINI_TIMEOUT_FAST_MS
+  const timeoutCtl = new AbortController()
+  const timeoutId = setTimeout(() => timeoutCtl.abort(new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs)
+  const combinedSignal = AbortSignal.any([req.signal, timeoutCtl.signal])
+  let response: Awaited<ReturnType<typeof client.models.generateContent>>
+  try {
+    response = await client.models.generateContent({
+      model,
+      contents: [{ role: 'user', parts }],
+      config: {
+        systemInstruction: req.systemInstruction,
+        temperature: 0,
+        maxOutputTokens: req.maxOutputTokens ?? 16384,
+        ...(req.webSearch
+          ? { tools: [{ googleSearch: {} }] }
+          : {
+              responseMimeType: 'application/json',
+              ...(req.geminiSchema ? { responseSchema: req.geminiSchema } : {})
+            }),
+        ...(/gemini-(?:[3-9]|\d{2,})/.test(model) || /-latest$/.test(model)
+          ? { thinkingConfig: { thinkingLevel: level } }
+          : {}),
+        abortSignal: combinedSignal
+      }
+    })
+  } catch (err) {
+    if (timeoutCtl.signal.aborted && !req.signal.aborted) {
+      throw new Error(`HTTP 504 timeout: Gemini did not respond within ${Math.round(timeoutMs / 1000)}s`)
     }
-  })
+    throw err
+  } finally {
+    clearTimeout(timeoutId)
+  }
 
   const text = response.text || ''
   const finishReason = String(response.candidates?.[0]?.finishReason || '')
@@ -901,6 +924,59 @@ export async function generateStructuredJson(req: LlmJsonRequest): Promise<LlmJs
   return routeStructuredJson(req)
 }
 
+/** Splits primary + single/multi backup key inputs into a deduplicated ordered failover pool. */
+export function parseApiKeyPool(
+  primaryKey: string,
+  backupApiKey?: string,
+  backupApiKeys?: readonly string[]
+): Array<{ key: string; provider: LlmProvider; isPrimary: boolean }> {
+  const seen = new Set<string>()
+  const out: Array<{ key: string; provider: LlmProvider; isPrimary: boolean }> = []
+  const push = (raw: string, isPrimary: boolean): void => {
+    const key = (raw || '').trim()
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    out.push({ key, provider: detectProviderFromKey(key), isPrimary })
+  }
+  push(primaryKey, true)
+  if (backupApiKey) {
+    for (const part of backupApiKey.split(/[\r\n,;\s]+/)) {
+      push(part, false)
+    }
+  }
+  if (backupApiKeys) {
+    for (const part of backupApiKeys) {
+      push(part, false)
+    }
+  }
+  return out
+}
+
+const SCAN_CACHE_TTL_MS = 90_000
+const SCAN_CACHE_MAX_ENTRIES = 24
+const scanResponseCache = new Map<string, { expiresAt: number; response: LlmJsonResponse }>()
+
+function scanCacheKeyFor(req: LlmJsonRequest): string | null {
+  if (req.taskRole !== 'scan' || req.webSearch || req.endpointOverride || (req.images?.length ?? 0) > 0) {
+    return null
+  }
+  const raw = `${req.tier}|${req.systemInstruction}|${req.cacheableContext || ''}|${req.promptText}`
+  let h1 = 2166136261
+  let h2 = 5381
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw.charCodeAt(i)
+    h1 ^= ch
+    h1 = Math.imul(h1, 16777619)
+    h2 = ((h2 << 5) + h2) ^ ch
+  }
+  return `${raw.length}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`
+}
+
+/** Clears the short-TTL read-only scan deduplication cache (tests). */
+export function clearScanDedupeCacheForTests(): void {
+  scanResponseCache.clear()
+}
+
 /** The router itself (mock solver or real providers), without the eval interceptor. */
 export async function routeStructuredJson(req: LlmJsonRequest): Promise<LlmJsonResponse> {
   const startedAt = Date.now()
@@ -925,78 +1001,100 @@ export async function routeStructuredJson(req: LlmJsonRequest): Promise<LlmJsonR
   if (isMockSolverEnabled()) {
     return emitUsage(await mockGenerateStructuredJson(req))
   }
-  const primaryKey = req.apiKey.trim()
-  const backupKey = (req.backupApiKey || '').trim()
-  const primaryProvider = detectProviderFromKey(primaryKey)
-  const hasDistinctBackup = Boolean(backupKey) && backupKey !== primaryKey
-  const backupProvider = hasDistinctBackup ? detectProviderFromKey(backupKey) : null
 
-  const dispatchBackup = async (): Promise<LlmJsonResponse> => {
-    if (!backupProvider) {
-      throw new Error('No distinct backup provider configured')
+  // Short-TTL deduplication for identical read-only scan prompts (0 API calls on duplicate sweeps)
+  const scanKey = scanCacheKeyFor(req)
+  if (scanKey) {
+    const hit = scanResponseCache.get(scanKey)
+    if (hit && hit.expiresAt > Date.now()) {
+      return emitUsage({ ...hit.response })
     }
-    if (!req.endpointOverride) {
-      await paceRequestForKey(backupProvider, backupKey, req.signal)
-    }
-    try {
-      const fallbackRes = await dispatchSingleProvider(req, backupKey, false)
-      return { ...fallbackRes, usedBackup: true }
-    } catch (backupErr) {
-      if (isRateLimitError(backupErr) && !isDailyQuotaError(backupErr) && !req.webSearch) {
-        recordProviderRateLimit(backupProvider, backupKey, computeRateLimitWaitMs(backupErr, 0))
-      }
-      throw backupErr
-    }
+    if (hit) scanResponseCache.delete(scanKey)
   }
 
-  // If primary key is in active 429 cooldown and a healthy backup key exists, route directly to backup
-  if (
-    hasDistinctBackup &&
-    backupProvider &&
-    !req.signal.aborted &&
-    getProviderCooldownRemainingMs(primaryProvider, primaryKey) > 0 &&
-    !getProviderCooldownRemainingMs(backupProvider, backupKey)
-  ) {
+  const pool = parseApiKeyPool(req.apiKey, req.backupApiKey, req.backupApiKeys)
+  if (pool.length === 0) {
+    throw new Error('No API key configured')
+  }
+
+  // Partition into healthy keys first (not in active 429 cooldown), then cooling keys.
+  // Daily-capped Gemini keys are skipped inside dispatchSingleProvider (0 network requests, emits skipped-daily-cap telemetry).
+  const healthy = pool.filter(
+    (entry) => getProviderCooldownRemainingMs(entry.provider, entry.key) === 0
+  )
+  const ordered = healthy.length > 0 ? healthy : pool
+
+  if (!ordered[0].isPrimary && pool[0]) {
     req.onFailover?.(
-      primaryProvider,
-      backupProvider,
-      'Primary key in active rate-limit cooldown — routed directly to backup'
+      pool[0].provider,
+      ordered[0].provider,
+      'Primary key in active rate-limit cooldown — routed directly to next healthy key'
     )
-    return emitUsage(await dispatchBackup())
   }
 
-  try {
-    if (!req.endpointOverride) {
-      await paceRequestForKey(primaryProvider, primaryKey, req.signal)
-    }
-    return emitUsage(await dispatchSingleProvider(req, primaryKey, true))
-  } catch (err) {
-    // A daily cap is tracked per model (see dispatchSingleProvider), not as a whole-key cooldown.
-    // A refused search-tool call says nothing about the key's ordinary quota: no cooldown.
-    if (isRateLimitError(err) && !isDailyQuotaError(err) && !req.webSearch) {
-      recordProviderRateLimit(primaryProvider, primaryKey, computeRateLimitWaitMs(err, 0))
-    }
+  let lastErr: unknown
+  let earliestDailyReset = 0
+  let dailyExhaustedCount = 0
 
-    const canFailover =
-      hasDistinctBackup &&
-      Boolean(backupProvider) &&
-      !req.signal.aborted &&
-      (isRateLimitError(err) || isTransientOverload(err))
-    if (!canFailover) throw err
-
-    req.onFailover?.(
-      primaryProvider,
-      backupProvider!,
-      err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)
-    )
+  for (let i = 0; i < ordered.length; i++) {
+    if (req.signal.aborted) throw new Error('Aborted')
+    const entry = ordered[i]
     try {
-      return emitUsage(await dispatchBackup())
-    } catch (backupErr) {
-      // Both keys used up for the day: report the earliest moment either one comes back.
-      if (err instanceof DailyQuotaExhaustedError && backupErr instanceof DailyQuotaExhaustedError) {
-        throw new DailyQuotaExhaustedError(Math.min(err.resetAt, backupErr.resetAt), 'primary and backup keys')
+      if (!req.endpointOverride) {
+        await paceRequestForKey(entry.provider, entry.key, req.signal)
       }
-      throw backupErr
+      const res = await dispatchSingleProvider(
+        req,
+        entry.key,
+        entry.isPrimary,
+        entry.isPrimary ? 'primary' : 'backup'
+      )
+      const finalRes: LlmJsonResponse = { ...res, usedBackup: !entry.isPrimary }
+      if (scanKey) {
+        if (scanResponseCache.size >= SCAN_CACHE_MAX_ENTRIES) {
+          const oldestKey = scanResponseCache.keys().next().value
+          if (oldestKey) scanResponseCache.delete(oldestKey)
+        }
+        scanResponseCache.set(scanKey, { expiresAt: Date.now() + SCAN_CACHE_TTL_MS, response: finalRes })
+      }
+      return emitUsage(finalRes)
+    } catch (err) {
+      lastErr = err
+      if (err instanceof DailyQuotaExhaustedError) {
+        dailyExhaustedCount += 1
+        earliestDailyReset = earliestDailyReset ? Math.min(earliestDailyReset, err.resetAt) : err.resetAt
+      } else if (isRateLimitError(err) && !isDailyQuotaError(err) && !req.webSearch) {
+        recordProviderRateLimit(entry.provider, entry.key, computeRateLimitWaitMs(err, 0))
+      }
+
+      const nextEntry = ordered[i + 1]
+      const canFailover =
+        Boolean(nextEntry) &&
+        !req.signal.aborted &&
+        (isRateLimitError(err) || isTransientOverload(err))
+      if (!canFailover) {
+        if (dailyExhaustedCount === ordered.length && earliestDailyReset > 0) {
+          throw new DailyQuotaExhaustedError(
+            earliestDailyReset,
+            ordered.length > 1 ? `all ${ordered.length} saved keys` : 'primary key'
+          )
+        }
+        throw err
+      }
+
+      req.onFailover?.(
+        entry.provider,
+        nextEntry!.provider,
+        err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)
+      )
     }
   }
+
+  if (dailyExhaustedCount === ordered.length && earliestDailyReset > 0) {
+    throw new DailyQuotaExhaustedError(
+      earliestDailyReset,
+      ordered.length > 1 ? `all ${ordered.length} saved keys` : 'primary key'
+    )
+  }
+  throw lastErr
 }

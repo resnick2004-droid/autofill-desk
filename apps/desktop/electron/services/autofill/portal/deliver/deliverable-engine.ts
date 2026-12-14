@@ -27,6 +27,7 @@ import { isMockSolverEnabled } from '../../mock-solver'
 import {
   computeRateLimitWaitMs,
   transientRetryDelayMs,
+  MAX_RATE_LIMIT_WAITS,
   MAX_TRANSIENT_RETRIES,
   isRateLimitError,
   isTransientOverload,
@@ -3620,7 +3621,7 @@ export async function generateDeliverableFromPage(params: {
     geminiSchema: Schema,
     maxOutputTokens = 14_000
   ): Promise<Record<string, unknown>> => {
-    const MAX_WAITS = 3
+    const MAX_WAITS = MAX_RATE_LIMIT_WAITS
     let rateLimitWaits = 0
     let overloadAttempts = 0
     while (true) {

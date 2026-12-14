@@ -90,6 +90,9 @@ interface AutoFillConfigFile {
   /** Optional backup key (OpenRouter / OpenAI / Anthropic / 2nd Gemini) for instant 429 failover */
   backupApiKeyEncrypted?: string
   backupApiKey?: string
+  /** Ordered failover key pool (up to 5 additional keys, individually safeStorage-encrypted) */
+  backupApiKeysEncrypted?: string[]
+  backupApiKeys?: string[]
   profile: string
   profileName: string
   operatingMode: AppOperatingMode
@@ -172,7 +175,7 @@ const DEFAULTS: AutoFillConfigFile = {
 export class AutoFillConfigStore {
   private data: AutoFillConfigFile | null = null
   private cachedApiKey: string | null = null
-  private cachedBackupApiKey: string | null = null
+  private cachedBackupApiKeys: string[] | null = null
 
   /**
    * `filePath` is an eval seam (docs/quality/process.md §0): eval record mode reads the student's
@@ -208,6 +211,12 @@ export class AutoFillConfigStore {
       backupApiKeyEncrypted:
         typeof parsed.backupApiKeyEncrypted === 'string' ? parsed.backupApiKeyEncrypted : undefined,
       backupApiKey: typeof parsed.backupApiKey === 'string' ? parsed.backupApiKey : undefined,
+      backupApiKeysEncrypted: Array.isArray(parsed.backupApiKeysEncrypted)
+        ? parsed.backupApiKeysEncrypted.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : undefined,
+      backupApiKeys: Array.isArray(parsed.backupApiKeys)
+        ? parsed.backupApiKeys.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : undefined,
       profile: typeof parsed.profile === 'string' ? parsed.profile : DEFAULTS.profile,
       profileName:
         typeof parsed.profileName === 'string' && parsed.profileName.trim()
@@ -452,48 +461,134 @@ export class AutoFillConfigStore {
   }
 
   getBackupApiKey(): { key: string; source: AutoFillApiKeySource } {
-    const stored = this.readStoredBackupApiKey()
-    if (stored) return { key: stored, source: 'config' }
-    const envBackup = (process.env.BACKUP_API_KEY || process.env.OPENROUTER_API_KEY || '').trim()
-    if (envBackup) return { key: envBackup, source: 'env' }
+    const pool = this.getBackupApiKeys()
+    if (pool.length > 0) return pool[0]
     return { key: '', source: 'none' }
+  }
+
+  /**
+   * Returns the full ordered failover key pool (stored keys first, then optional env backup keys),
+   * deduplicated and capped at 5 failover keys (+ primary = up to 6 total keys).
+   */
+  getBackupApiKeys(): Array<{ key: string; source: AutoFillApiKeySource }> {
+    const out: Array<{ key: string; source: AutoFillApiKeySource }> = []
+    const seen = new Set<string>()
+    const add = (k: string, source: AutoFillApiKeySource): void => {
+      const trimmed = k.trim()
+      if (!trimmed || seen.has(trimmed)) return
+      seen.add(trimmed)
+      out.push({ key: trimmed, source })
+    }
+    for (const stored of this.readStoredBackupApiKeys()) {
+      add(stored, 'config')
+    }
+    const envRaw = [process.env.BACKUP_API_KEY || '', process.env.OPENROUTER_API_KEY || ''].join('\n')
+    for (const token of envRaw.split(/[\r\n,]+/)) {
+      if (token.trim()) add(token.trim(), 'env')
+    }
+    return out.slice(0, 5)
+  }
+
+  /** Appends one or more newline/comma-separated failover keys to the encrypted pool (max 5). */
+  addBackupApiKeys(rawInput: string): void {
+    const incoming = rawInput
+      .split(/[\r\n,;\s]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 8)
+    if (incoming.length === 0) return
+    const primary = this.getApiKey().key.trim()
+    const existing = this.readStoredBackupApiKeys()
+    const merged: string[] = []
+    const seen = new Set<string>(primary ? [primary] : [])
+    for (const k of [...existing, ...incoming]) {
+      if (!k || seen.has(k)) continue
+      seen.add(k)
+      merged.push(k)
+      if (merged.length >= 5) break
+    }
+    this.writeStoredBackupApiKeys(merged)
+  }
+
+  /** Removes a stored failover key by its 0-based index in the saved list. */
+  removeBackupApiKey(index: number): void {
+    const existing = this.readStoredBackupApiKeys()
+    if (index < 0 || index >= existing.length) return
+    const next = existing.filter((_, i) => i !== index)
+    this.writeStoredBackupApiKeys(next)
   }
 
   setBackupApiKey(rawKey: string): void {
     const key = rawKey.trim()
-    const current = this.load()
     if (!key) {
-      this.data = { ...current, backupApiKeyEncrypted: undefined, backupApiKey: undefined }
-    } else if (safeStorage.isEncryptionAvailable()) {
+      this.writeStoredBackupApiKeys([])
+      return
+    }
+    this.addBackupApiKeys(key)
+  }
+
+  private writeStoredBackupApiKeys(keys: string[]): void {
+    const current = this.load()
+    const clean = keys.map((k) => k.trim()).filter(Boolean).slice(0, 5)
+    if (clean.length === 0) {
       this.data = {
         ...current,
-        backupApiKeyEncrypted: safeStorage.encryptString(key).toString('base64'),
-        backupApiKey: undefined
+        backupApiKeyEncrypted: undefined,
+        backupApiKey: undefined,
+        backupApiKeysEncrypted: undefined,
+        backupApiKeys: undefined
+      }
+    } else if (safeStorage.isEncryptionAvailable()) {
+      const enc = clean.map((k) => safeStorage.encryptString(k).toString('base64'))
+      this.data = {
+        ...current,
+        backupApiKeyEncrypted: enc[0],
+        backupApiKey: undefined,
+        backupApiKeysEncrypted: enc,
+        backupApiKeys: undefined
       }
     } else {
-      this.data = { ...current, backupApiKeyEncrypted: undefined, backupApiKey: key }
+      this.data = {
+        ...current,
+        backupApiKeyEncrypted: undefined,
+        backupApiKey: clean[0],
+        backupApiKeysEncrypted: undefined,
+        backupApiKeys: clean
+      }
     }
-    this.cachedBackupApiKey = key || null
+    this.cachedBackupApiKeys = clean
     this.persist()
   }
 
-  private readStoredBackupApiKey(): string {
-    if (this.cachedBackupApiKey !== null) return this.cachedBackupApiKey
-    const { backupApiKeyEncrypted, backupApiKey } = this.load()
-
-    let key = ''
-    if (backupApiKeyEncrypted && safeStorage.isEncryptionAvailable()) {
-      try {
-        key = safeStorage.decryptString(Buffer.from(backupApiKeyEncrypted, 'base64'))
-      } catch (error) {
-        console.warn('[AutoFill] Could not decrypt saved backup API key:', error)
-      }
-    } else if (backupApiKey) {
-      key = backupApiKey
+  private readStoredBackupApiKeys(): string[] {
+    if (this.cachedBackupApiKeys !== null) return this.cachedBackupApiKeys
+    const { backupApiKeysEncrypted, backupApiKeys, backupApiKeyEncrypted, backupApiKey } = this.load()
+    const out: string[] = []
+    const seen = new Set<string>()
+    const push = (k: string): void => {
+      const t = k.trim()
+      if (!t || seen.has(t)) return
+      seen.add(t)
+      out.push(t)
     }
-
-    this.cachedBackupApiKey = key
-    return key
+    const encList = backupApiKeysEncrypted?.length
+      ? backupApiKeysEncrypted
+      : backupApiKeyEncrypted
+        ? [backupApiKeyEncrypted]
+        : []
+    if (encList.length > 0 && safeStorage.isEncryptionAvailable()) {
+      for (const blob of encList) {
+        try {
+          push(safeStorage.decryptString(Buffer.from(blob, 'base64')))
+        } catch (error) {
+          console.warn('[AutoFill] Could not decrypt saved backup API key:', error)
+        }
+      }
+    } else {
+      const plainList = backupApiKeys?.length ? backupApiKeys : backupApiKey ? [backupApiKey] : []
+      for (const k of plainList) push(k)
+    }
+    this.cachedBackupApiKeys = out
+    return out
   }
 }
 

@@ -373,6 +373,8 @@ export class AutoFillController {
   private readonly progressOut = new ProgressThrottle({ intervalMs: 250 })
   /** The work in progress when a rate-limit pause began, put back when the pause is over */
   private beforePause: { where: AutoFillProgressWhere; emit: [AutoFillOverlayState['stage'], string, string, number, number] } | null = null
+  /** The work in progress when the student clicked Pause, put back unchanged on Resume (keeps elapsed timer) */
+  private beforeUserPause: { where: AutoFillProgressWhere; emit: [AutoFillOverlayState['stage'], string, string, number, number] } | null = null
   private pauseTimer: ReturnType<typeof setTimeout> | null = null
   private lastWorkEmit: [AutoFillOverlayState['stage'], string, string, number, number] | null = null
   /** True while `resendProgress` sends the last update again: the position is not touched */
@@ -807,6 +809,7 @@ export class AutoFillController {
     const settings = this.store.getSettings()
     const apiKey = this.store.getApiKey()
     const backupKey = this.store.getBackupApiKey()
+    const backupKeys = this.store.getBackupApiKeys()
     return {
       platform: process.platform,
       apiKey: {
@@ -821,6 +824,12 @@ export class AutoFillController {
           ? providerDisplayName(detectProviderFromKey(backupKey.key))
           : undefined
       },
+      backupApiKeys: backupKeys.map((entry, index) => ({
+        index,
+        source: entry.source,
+        hint: maskApiKey(entry.key),
+        provider: providerDisplayName(detectProviderFromKey(entry.key))
+      })),
       profile: settings.profile,
       profileName: settings.profileName,
       operatingMode: settings.operatingMode,
@@ -1536,8 +1545,8 @@ export class AutoFillController {
   // ── end zero-setup voice + writing style ──────────────────────────────────────────────────────────
 
   private getBackupKey(): string | undefined {
-    const k = this.store.getBackupApiKey().key.trim()
-    return k || undefined
+    const keys = this.store.getBackupApiKeys().map((entry) => entry.key.trim()).filter(Boolean)
+    return keys.length > 0 ? keys.join('\n') : undefined
   }
 
   notifyStealthStateChanged(): void {
@@ -1639,8 +1648,22 @@ export class AutoFillController {
 
   saveBackupApiKey(apiKey: string): AutoFillState {
     this.store.setBackupApiKey(apiKey)
-    const provider = apiKey.trim() ? providerDisplayName(detectProviderFromKey(apiKey)) : ''
-    this.log('success', provider ? `Backup ${provider} failover key saved.` : 'Backup failover key removed.')
+    const count = this.store.getBackupApiKeys().length
+    this.log('success', apiKey.trim() ? `Failover key saved (${count} failover key${count === 1 ? '' : 's'} active).` : 'Failover keys cleared.')
+    return this.getState()
+  }
+
+  addBackupApiKey(rawKey: string): AutoFillState {
+    this.store.addBackupApiKeys(rawKey)
+    const count = this.store.getBackupApiKeys().length
+    this.log('success', `Failover key pool updated (${count} failover key${count === 1 ? '' : 's'} ready).`)
+    return this.getState()
+  }
+
+  removeBackupApiKey(index: number): AutoFillState {
+    this.store.removeBackupApiKey(index)
+    const count = this.store.getBackupApiKeys().length
+    this.log('info', `Removed failover key (${count} remaining).`)
     return this.getState()
   }
 
@@ -3074,14 +3097,46 @@ export class AutoFillController {
     this.missionPaused = !this.missionPaused
     this.mission.status = this.missionPaused ? 'paused' : 'running'
     this.broadcastMission()
-    this.emitOverlay(
-      this.missionPaused ? 'stopped' : 'solving',
-      this.missionPaused ? 'Paused' : 'Resuming…',
-      this.missionPaused ? 'Click Resume in AutoFill Desk to continue' : this.mission.portalTitle,
-      0,
-      0,
-      !this.missionPaused
-    )
+    if (this.missionPaused) {
+      if (this.position.active && this.position.stepNow !== 'waiting') {
+        const at = this.position.current()
+        if (at && this.lastWorkEmit) {
+          this.beforeUserPause = { where: at, emit: this.lastWorkEmit }
+        }
+      }
+      this.emitOverlay(
+        'stopped',
+        'Paused',
+        'Click Resume in AutoFill Desk to continue',
+        0,
+        0,
+        false
+      )
+    } else {
+      const saved = this.beforeUserPause ?? this.beforePause
+      this.beforeUserPause = null
+      if (saved && this.position.active) {
+        // Restore the exact step and original start timestamp so elapsed seconds never reset to 0s
+        this.position.restore(saved.where)
+        const [stage, title, detail, completed, total] = saved.emit
+        this.resending = true
+        try {
+          this.emitOverlay(stage, title, detail, completed, total, true)
+        } finally {
+          this.resending = false
+        }
+      } else {
+        const activeItem = this.mission.items.find((i) => i.id === this.mission?.currentItemId)
+        this.emitOverlay(
+          'solving',
+          activeItem ? `${activeItem.course} · ${activeItem.title}` : 'Resuming…',
+          activeItem ? 'Continuing where you left off' : this.mission.portalTitle,
+          0,
+          0,
+          true
+        )
+      }
+    }
     return this.mission
   }
 
@@ -5026,20 +5081,49 @@ export class AutoFillController {
       const startUrl = captured.scout.url
       this.missionTabTarget = activeTab
 
-      let combined: PortalMissionPlan = await scoutPortalDashboard({
-        apiKey,
-        backupApiKey: this.getBackupKey(),
-        model: settings.model,
-        scout: captured.scout,
-        writingVoice: this.voiceStore.getProfile(),
-        pacingMode: this.mission?.pacingMode ?? 'balanced',
-        missionId: this.nextMissionId++,
-        signal: run.signal,
-        onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
-        }
-      })
+      // Skip the redundant home-page LLM scout whenever every enabled class in the student's
+      // course map is already served by a read-only course-data connector (or is external/in-person).
+      // Saves an entire large free-tier LLM call on every sweep!
+      const enabledCourses = this.courseMap.list().filter((c) => c.enabled)
+      const allServedWithoutHomeScout =
+        enabledCourses.length > 0 &&
+        enabledCourses.some((c) => Boolean(c.courseUrl && courseSourceFor(c.courseUrl))) &&
+        enabledCourses.every(
+          (c) =>
+            c.location === 'in-person' ||
+            c.location === 'external' ||
+            Boolean(c.courseUrl && courseSourceFor(c.courseUrl))
+        )
+
+      let combined: PortalMissionPlan = allServedWithoutHomeScout
+        ? {
+            id: this.nextMissionId++,
+            portalTitle: captured.scout.title || this.getHostname(startUrl) || 'School Portal',
+            portalUrl: startUrl,
+            scannedAt: Date.now(),
+            status: 'scanning',
+            currentItemId: null,
+            summary: '',
+            pacingMode: this.mission?.pacingMode ?? 'balanced',
+            items: []
+          }
+        : await scoutPortalDashboard({
+            apiKey,
+            backupApiKey: this.getBackupKey(),
+            model: settings.model,
+            scout: captured.scout,
+            writingVoice: this.voiceStore.getProfile(),
+            pacingMode: this.mission?.pacingMode ?? 'balanced',
+            missionId: this.nextMissionId++,
+            signal: run.signal,
+            onRateLimitWait: (sec) => {
+              this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+              this.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+            }
+          })
+      if (allServedWithoutHomeScout) {
+        this.log('info', '[Daily Sweep] Reading all classes directly from course data (skipped redundant home-page AI scan).')
+      }
 
       const discovered = (combined as PortalMissionPlan & {
         discoveredCourses?: Array<{ name: string; courseUrl: string }>
@@ -9328,7 +9412,16 @@ export class AutoFillController {
   private emitPause(sec: number, title: string, detail: string, completed: number, total: number, running: boolean): void {
     if (this.position.active && this.position.stepNow !== 'waiting') {
       const at = this.position.current()
-      this.beforePause = at && this.lastWorkEmit ? { where: at, emit: this.lastWorkEmit } : null
+      if (at) {
+        const fallbackEmit: [AutoFillOverlayState['stage'], string, string, number, number] = this.lastWorkEmit ?? [
+          at.step === 'finding-work' ? 'reading' : 'solving',
+          at.course && at.task ? `${at.course} · ${at.task}` : title.replace(/\s*·\s*resuming.*$/i, ''),
+          'Resuming automatically…',
+          completed,
+          total
+        ]
+        this.beforePause = { where: at, emit: fallbackEmit }
+      }
     }
     this.emitOverlay('retrying', title, detail, completed, total, running, undefined, undefined, {
       step: 'waiting',
@@ -9340,10 +9433,26 @@ export class AutoFillController {
       this.pauseTimer = null
       const back = this.beforePause
       this.beforePause = null
-      if (!back || !this.position.active || this.position.stepNow !== 'waiting') return
-      this.position.restore(back.where)
-      const [stage, t, d, c, n] = back.emit
-      this.emitOverlay(stage, t, d, c, n, true)
+      if (!this.run || this.missionPaused) return
+      // Clear any stale "resuming in Ns…" countdown text left on the active checklist item
+      const activeItem = this.mission?.items.find((i) => i.id === this.mission?.currentItemId)
+      if (activeItem?.note && /resuming in\s+\d/i.test(activeItem.note)) {
+        activeItem.note = undefined
+        this.broadcastMission()
+      }
+      if (!this.position.active || this.position.stepNow !== 'waiting') return
+      if (back) {
+        this.position.restore(back.where)
+        const [stage, t, d, c, n] = back.emit
+        this.resending = true
+        try {
+          this.emitOverlay(stage, t, d, c, n, true)
+        } finally {
+          this.resending = false
+        }
+      } else {
+        this.emitOverlay('solving', 'Resuming…', 'Continuing your task automatically', completed, total, true)
+      }
     }, Math.max(1, sec) * 1000 + 250)
     this.pauseTimer.unref?.()
   }
@@ -9357,6 +9466,7 @@ export class AutoFillController {
   /** The run or sweep is over: no position on later updates. */
   private endPosition(): void {
     this.endPause()
+    this.beforeUserPause = null
     this.lastWorkEmit = null
     this.position.clear()
   }

@@ -11,6 +11,8 @@ export const AUTOFILL_CHANNELS = {
   CLEAR_API_KEY: 'autofill:clear-api-key',
   SAVE_BACKUP_API_KEY: 'autofill:save-backup-api-key',
   CLEAR_BACKUP_API_KEY: 'autofill:clear-backup-api-key',
+  ADD_BACKUP_API_KEY: 'autofill:add-backup-api-key',
+  REMOVE_BACKUP_API_KEY: 'autofill:remove-backup-api-key',
   SAVE_PROFILE: 'autofill:save-profile',
   SAVE_OPTIONS: 'autofill:save-options',
   SET_HOTKEY: 'autofill:set-hotkey',
@@ -833,6 +835,13 @@ export interface AutoFillState {
     hint: string
     provider?: string
   }
+  /** Ordered failover key pool (encrypted in OS keychain; rotates automatically on 429/daily cap) */
+  backupApiKeys?: Array<{
+    index: number
+    source: AutoFillApiKeySource
+    hint: string
+    provider?: string
+  }>
   profile: string
   profileName: string
   operatingMode: AppOperatingMode
@@ -922,6 +931,8 @@ export interface AutoFillBridgeApi {
   clearApiKey: () => Promise<AutoFillState>
   saveBackupApiKey: (apiKey: string) => Promise<AutoFillState>
   clearBackupApiKey: () => Promise<AutoFillState>
+  addBackupApiKey: (apiKey: string) => Promise<AutoFillState>
+  removeBackupApiKey: (index: number) => Promise<AutoFillState>
   saveProfile: (profile: string) => Promise<AutoFillResult>
   saveOptions: (patch: AutoFillOptionsPatch) => Promise<AutoFillState>
   setHotkey: (accelerator: string) => Promise<AutoFillResult & { hotkey: string }>

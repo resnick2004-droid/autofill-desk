@@ -148,14 +148,23 @@ export function SettingsTab({
     if (!trimmed) return
     setBackupBusy(true)
     try {
-      applyState(await api.saveBackupApiKey(trimmed))
+      applyState(await api.addBackupApiKey(trimmed))
       setBackupDraft('')
     } finally {
       setBackupBusy(false)
     }
   }
 
-  const removeBackupKey = async (): Promise<void> => {
+  const removeBackupKeyAt = async (index: number): Promise<void> => {
+    setBackupBusy(true)
+    try {
+      applyState(await api.removeBackupApiKey(index))
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  const removeAllBackupKeys = async (): Promise<void> => {
     setBackupBusy(true)
     try {
       applyState(await api.clearBackupApiKey())
@@ -431,40 +440,66 @@ export function SettingsTab({
                 <div className="row-block">
                   <div className="af-row">
                     <div className="af-row-label">
-                      <span>Backup key</span>
-                      <small>Optional. If the main key is busy, work carries on with this one instead of pausing.</small>
+                      <span>Failover keys</span>
+                      <small>
+                        Optional (up to 5 extra keys). If one key hits a rate limit, work rotates immediately to the next healthy key instead of pausing. Works with any mix of Gemini, OpenRouter, OpenAI, or Claude keys.
+                      </small>
                     </div>
                     <span className="af-muted">
-                      {state.backupApiKey && state.backupApiKey.source !== 'none'
-                        ? `${state.backupApiKey.provider || 'Set'} · ${state.backupApiKey.hint}`
-                        : 'Not set'}
+                      {(state.backupApiKeys?.length ?? 0) > 0
+                        ? `${state.backupApiKeys!.length} saved`
+                        : 'None'}
                     </span>
                   </div>
-                  <form
-                    className="af-inline"
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      void saveBackupKey()
-                    }}
-                  >
-                    <input
-                      className="af-input"
-                      type={showKey ? 'text' : 'password'}
-                      aria-label="Backup key"
-                      placeholder="Optional backup key"
-                      value={backupDraft}
-                      onChange={(e) => setBackupDraft(e.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                    <button type="submit" className="af-btn" disabled={backupBusy || !backupDraft.trim()}>
-                      Save backup
-                    </button>
-                  </form>
-                  {state.backupApiKey?.source === 'config' && (
+                  {(state.backupApiKeys?.length ?? 0) > 0 && (
+                    <div className="af-key-pool" style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
+                      {state.backupApiKeys!.map((entry) => (
+                        <div key={`${entry.index}-${entry.hint}`} className="af-row" style={{ padding: '4px 0' }}>
+                          <span className="af-muted">
+                            <strong>#{entry.index + 1}</strong> · {entry.provider || 'Key'} · <code>{entry.hint}</code>
+                            {entry.source === 'env' ? ' (env)' : ''}
+                          </span>
+                          {entry.source === 'config' && (
+                            <button
+                              type="button"
+                              className="af-btn af-btn--quiet af-btn--sm"
+                              onClick={() => void removeBackupKeyAt(entry.index)}
+                              disabled={backupBusy}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {(state.backupApiKeys?.length ?? 0) < 5 && (
+                    <form
+                      className="af-inline"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void saveBackupKey()
+                      }}
+                    >
+                      <input
+                        className="af-input"
+                        type={showKey ? 'text' : 'password'}
+                        aria-label="Add failover key"
+                        placeholder="Paste 1 key (or comma-separated keys) to add"
+                        value={backupDraft}
+                        onChange={(e) => setBackupDraft(e.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <button type="submit" className="af-btn" disabled={backupBusy || !backupDraft.trim()}>
+                        Add key
+                      </button>
+                    </form>
+                  )}
+                  {(state.backupApiKeys?.filter((k) => k.source === 'config').length ?? 0) > 1 && (
                     <p className="af-hint">
-                      <button type="button" className="af-link" onClick={() => void removeBackupKey()} disabled={backupBusy}>
-                        Remove backup key
+                      <button type="button" className="af-link" onClick={() => void removeAllBackupKeys()} disabled={backupBusy}>
+                        Remove all saved failover keys
                       </button>
                     </p>
                   )}
