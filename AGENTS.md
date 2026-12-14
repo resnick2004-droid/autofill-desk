@@ -253,7 +253,9 @@ synthetic regression case so no other platform with that pattern can hit it agai
   entry is clicked only when it is one of at least three such entries in one list or tree, nothing
   that contains it is the page's banner or footer, a search landmark, a dialog, or a bar or menu of
   commands, it keeps no state (`aria-pressed`, `aria-checked`), opens no pop-up, declares no
-  changing request and sends no form, and the student can see it — so sign-out, a language switch
+  changing request and sends no form, it shows its own title (an icon named only for screen
+  readers is a command), it is not named after another link of its own list item (a command on
+  that item, "Dismiss <title>"), and the student can see it — so sign-out, a language switch
   and a "clear selection" command can never be reached, in any language; the click script re-reads
   the page and refuses anything the read does not list. A contents tree made of ordinary links is
   read where it stands and never clicked: a tree item that is a link to an address and says
@@ -261,7 +263,8 @@ synthetic regression case so no other platform with that pattern can hit it agai
   is listed, not opened. With no table of contents on either page, the course page's own headed
   units count before an index page that has fewer. An address on the course's own site is asked
   for by GET first: it can answer with a file whatever it is called. A unit heading's own link is
-  the unit's address, not one of its items. The reader is measured against a connector's tree of
+  the unit's address, not one of its items. What a click reveals belongs to the narrowest view
+  that showed it, so an entry that shows the whole course at once owns nothing a unit shows. The reader is measured against a connector's tree of
   the same course (`reader: "outline"` on the bench routes, docs/live-testing.md), never by one
   assignment (`page-scripts/src/course/outline.ts`, `portal/course/outline-source.ts`)
 - Writer markup (a model answers with markdown, lists and LaTeX whatever it is told): the app reads
@@ -306,8 +309,9 @@ synthetic regression case so no other platform with that pattern can hit it agai
   hides part of the page (`aria-expanded`) is reading. The label lists stay as the floor: on real
   pages structure alone cannot tell what saves (measured, docs/decisions.md 2026-12-12)
 - A command on a listed item (a to-do list's "put away" button beside each item's link, a remove
-  or hide button in a row): a button, in an entry of a list or table, whose name is the text of a
-  link of that entry plus at most two more words. The link is the way to the item, so the button
+  or hide button in a row, an announcement's dismiss icon): a button, or a link with no address,
+  in an entry of a list or table, whose name holds the text of a link of that entry and more
+  words. The link is the way to the item, so the button
   does something else to it and the page does not say what: it is taken to save, in any language,
   when the labels say nothing; a label that names opening or an editor still decides, and a control
   that opens a menu or part of the page says so itself (`page-scripts/src/portal/action-map.ts`

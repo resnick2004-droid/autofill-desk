@@ -4,6 +4,47 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-13 — The outline reader on the real D2L: look first, two walks, one eval (plan B6)
+
+Owner signed in to the app's own browser. Expected result and stop rules were written first.
+
+- **Look 1 stopped the run, as meant.** With no click made, the reader listed five "Dismiss
+  <announcement> from widget" controls on the course home page as the table of contents: script-driven
+  icons, one per announcement. Clicking them would have dismissed the announcements. Fixed by
+  structure, any language: an entry of a table of contents shows its own title (an icon named only
+  for screen readers is not one; text placed off the page is not shown), and a script-driven
+  control named after another link of its own list item is a command on that item. The click
+  gate's item-command rule got the same widening (script-driven links, any wording): on D2L such
+  a control read as "a link" and therefore as navigation.
+- **Look 2.** The reader then found the course's contents page by itself: 20 entries, 19 units
+  and the contents tool's own "Table of Contents" view. That entry is navigation in the same tree
+  and saves nothing, but opened first it would have owned every item. Rule: a revealed link
+  belongs to the narrowest view that showed it. The expected sheet was amended before the walk.
+- **The walks (read-only).** ECON/WGSS-361: 20 clicks for 20 listed entries, 209 items in 20
+  units, "Table of Contents" 0 items. ECON-320: 21 clicks for 21 entries, 84 items. After each:
+  still signed in, the due list identical, everything read on the portal's own site, no warning,
+  no outside tool reached.
+- **The one eval: the two cases do not pass through the outline yet.** Whole-set number not
+  obtained on the outline captures (the second case stalled the run); every case that ran before
+  it passed (19 of 19). The two case files were put back, so the standing measure is unchanged
+  (context 28 of 30, delivery 30 of 30). What the logs show, each a general gap of the reader on
+  a portal with no connector, none specific to these assignments:
+  1. *Kinds of entry are unknown.* Every entry on the portal's site is taken for a readable
+     document, so quizzes, to-do lists and the midterm went in as course material (about 25 of 40
+     sources on ECON-320). The connectors know an entry's kind; the outline has to learn it (the
+     address an entry lands on, the checklist's own items, a page that holds a hand-in).
+  2. *The task is not found in the outline* when the checklist knows it under another address
+     and title than the contents entry ("placed by none" on ECON-320): placement needs the address
+     an entry leads to.
+  3. *A page the instructions mention by name was not found*, so the task stopped to ask the
+     student for the question. With the connector's tree the same page is found by title.
+  4. *A document read that does not end, and does not stop when asked.* On ECON/WGSS-361 the
+     readings of the course so far include scans the eval has never recognised; the read ran past
+     the case's time limit and ignored the stop request for ten minutes. A stop must stop: this is
+     a defect for a student pressing Stop as well.
+- **Not done on purpose:** no second capture round. The saved captures hold the pages, so gaps
+  1 to 3 can be worked and measured offline; gap 4 needs the cold-read check of process.md §4.
+
 ## 2026-12-13 — What may click on a page that is only being read; Canvas's "Dismiss" answered (plan E2)
 
 The open question from the Canvas sweep: the home page has a "Dismiss" button beside every to-do
@@ -21,10 +62,10 @@ walk click it? Checked every place the app clicks, then the page itself on the l
   it. Nothing in the markup declares a request. What the page does say: each is a button in an
   entry of a list, named with the text of that entry's own link plus one word. The link is the way
   to the item, so the button is something else done to it. Rule: such a button is taken to save
-  when the labels say nothing about it, in any language. Kept narrow on purpose: at most two words
-  beyond the link's text (a sentence that only mentions a link's text, "Reply to the post from
-  <name>", is not one), not a control that says it opens a menu or part of the page, and a label
-  that names opening or an editor still decides.
+  when the labels say nothing about it, in any language. Not a control that says it opens a menu or part of the page, and a label
+  that names opening or an editor still decides. (First kept to two words beyond the link's text;
+  the real D2L page the same night names its control with three, so any wording counts: the
+  entry above.)
 - **Seen on the page.** Local Canvas home page, invented students: all seven buttons now read
   "saves" and are held in Review First, in English and in Arabic (the button's word is Arabic, in
   no list); the 23 links and the two disclosures are unchanged. Nothing was clicked.
