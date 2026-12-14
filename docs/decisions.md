@@ -62,14 +62,19 @@ done first on any portal it has not walked. Expected results were written before
      first and read as the file it answers with; a page that answers is then opened as before.
   Also: a link's title is what it shows (text kept for screen readers was glued to titles), and a
   unit heading's own link is the unit's address, not one of its items.
-- **Local Moodle, after:** same four units, every item, no click, 7 s (was 90 s); the handout, the
-  syllabus and the reading the instructions name are read (two of them were not before).
+- **Local Moodle, after:** same four units, every item, no click, 6 s (was 90 s); the handout, the
+  syllabus and the reading the instructions name are read (two of them were not before). The
+  package is still thinner than the connector's for the final paper (5 sources against 11): an
+  outside link in the paper's unit counts as that unit's own material, so the documents of the
+  course so far are not added.
 - **Real D2L: not run.** Before it could be, the reading-tab rule below was needed (one of the two
   courses holds an outside-tool entry), and then the owner's session in the app's own browser had
   ended; an agent never signs in. The two click-navigation cases therefore still fail (28 of 30).
 - **Still open, named:** what no unit lists (a syllabus kept outside the modules) is not found by
   the outline; activity pages inside counted units are packed as material; a folder inside a unit
-  is one item until it is read.
+  is one item until it is read; an outside link in a unit is taken for the unit's own material
+  (the Moodle difference above); the walk through script-driven entries has run on invented pages
+  only.
 
 ## 2026-12-13 — A tab opened to read cannot hand the student over to an outside tool
 
