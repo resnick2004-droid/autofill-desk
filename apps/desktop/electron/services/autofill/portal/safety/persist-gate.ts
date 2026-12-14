@@ -72,7 +72,7 @@ export interface ControlDescription {
    * is called; a `disclosure` (`aria-expanded`) shows or hides part of the page, so a control whose
    * label says nothing is a reveal. Absent: no such state.
    */
-  evidence?: 'toggle' | 'disclosure'
+  evidence?: 'toggle' | 'disclosure' | 'item-command'
 }
 
 /**
@@ -240,7 +240,9 @@ const PERSIST_HREF_RE = new RegExp(
  *  4. `sendsChange` — the control sends a changing request to this site: an English "Show more",
  *     "View" or "Open" label (reveal / navigate) does not override it;
  *  5. `evidence: 'toggle'` — persist; 6. `evidence: 'disclosure'` — reveal, only when nothing else
- *     spoke (it can never undo 3–5, which return first).
+ *     spoke (it can never undo 3–5, which return first);
+ *  7. `evidence: 'item-command'` — persist, only when the labels say nothing (a label that names
+ *     opening, viewing or an editor still decides).
  */
 export function classifyControl(c: ControlDescription): ControlClassification {
   const cls = classifyByLabel(c)
@@ -274,6 +276,13 @@ export function classifyControl(c: ControlDescription): ControlClassification {
   // labels say nothing about; a label that names a saving action still decides.
   if (c.evidence === 'disclosure' && cls.effect === 'unknown') {
     return { effect: 'reveal', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" shows or hides part of the page` }
+  }
+  // Structure first: a bare command on a listed item that has its own link. The link is the way to
+  // the item; the button does something else to it (puts it away, removes it, marks it) and nothing
+  // on the page says what, in any language. Treated as changing something: it settles only a
+  // control the labels say nothing about.
+  if (c.evidence === 'item-command' && cls.effect === 'unknown') {
+    return { effect: 'persist', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" is a command on a listed item that has its own link` }
   }
   return cls
 }

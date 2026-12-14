@@ -4,6 +4,34 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-13 — What may click on a page that is only being read; Canvas's "Dismiss" answered (plan E2)
+
+The open question from the Canvas sweep: the home page has a "Dismiss" button beside every to-do
+item, dismissing saves on Canvas, and the click gate read the button's effect as unknown. Could a
+walk click it? Checked every place the app clicks, then the page itself on the local Canvas.
+
+- **A walk with no gate, found and closed.** The sweep's walk from the portal into an outside
+  homework tool clicked the control the model picked, and opened the address it picked, with only
+  a line in the prompt against saving controls. It now asks the click gate as the strictest mode
+  (Prepare Only) for every click and every address, whatever mode the student chose for tasks; a
+  pick the page read does not list is not clicked. The other clicks were already gated: the
+  reveal step of the sweep (reveal only), the task chooser before answering, the editor reveal.
+- **The button itself, by structure.** Seven "Dismiss <item>" buttons on the local Canvas home
+  page, each read as unknown, each one Review First would have clicked had the task chooser picked
+  it. Nothing in the markup declares a request. What the page does say: each is a button in an
+  entry of a list, named with the text of that entry's own link plus one word. The link is the way
+  to the item, so the button is something else done to it. Rule: such a button is taken to save
+  when the labels say nothing about it, in any language. Kept narrow on purpose: at most two words
+  beyond the link's text (a sentence that only mentions a link's text, "Reply to the post from
+  <name>", is not one), not a control that says it opens a menu or part of the page, and a label
+  that names opening or an editor still decides.
+- **Seen on the page.** Local Canvas home page, invented students: all seven buttons now read
+  "saves" and are held in Review First, in English and in Arabic (the button's word is Arabic, in
+  no list); the 23 links and the two disclosures are unchanged. Nothing was clicked.
+- **Still not told apart.** A per-item button named with a bare word ("Dismiss", "×") carries no
+  item text and stays with the label lists; on real pages structure alone cannot tell what saves
+  (2026-12-12). The gate's own floor of words is unchanged.
+
 ## 2026-12-13 — The packaged app could not start, and could not read a scan; now checked by a command (plan C11)
 
 No owner decision ("go ahead" on text-recognition packaging). Found by building an unsigned copy

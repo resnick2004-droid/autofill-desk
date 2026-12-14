@@ -61,7 +61,7 @@ export interface UniversalNavElement {
    * (`aria-pressed` / `aria-checked`: it switches a state the page keeps) or a disclosure
    * (`aria-expanded`: it shows or hides part of the page). Absent: no such state.
    */
-  evidence?: 'toggle' | 'disclosure'
+  evidence?: 'toggle' | 'disclosure' | 'item-command'
 }
 
 export interface UniversalActionMap {

@@ -489,6 +489,63 @@ async function ariaEvidenceCases(win: BrowserWindow): Promise<void> {
   assert.deepEqual([allowed('Fijar', 'fill-and-review'), allowed('Hecho', 'prepare-only'), allowed('Lecturas', 'fill-and-review'), allowed('Fijar', 'fill-and-submit')], [false, false, true, true])
 }
 
+/**
+ * A bare command on a listed item that has its own link (a to-do list's "put away" button beside
+ * each item's link): the page does not say what it does, the link is the way to the item, so a mode
+ * that does not save leaves it. Read from structure; the labels are in no word list.
+ */
+async function itemCommandCases(win: BrowserWindow): Promise<void> {
+  // the gate, pure
+  const cmd = { label: 'Kaldır Hafta 1 Yanıtı', role: 'button', evidence: 'item-command' as const }
+  assert.equal(classifyControl({ label: cmd.label, role: 'button' }).effect, 'unknown', 'the label alone says nothing')
+  assert.equal(classifyControl(cmd).effect, 'persist')
+  assert.equal(classifyControl({ label: 'Open Week 1 Response', role: 'button', evidence: 'item-command' }).effect, 'navigate', 'a label that names opening still decides')
+  assert.equal(classifyControl({ label: 'Reply to Week 1 Response', role: 'button', evidence: 'item-command' }).opensEditor, true, 'an editor label still decides')
+  for (const m of MODES) {
+    assert.equal(gateControlClick(cmd, m).allowed, executionPolicy(m).persistScope === 'any', `${m}: an item's command is clicked only by a mode that may save anything`)
+  }
+  // through the action map, on a page
+  const item = (title: string, extra: string): string =>
+    `<li style="padding:6px"><a href="https://portal.example/work/${encodeURIComponent(title)}">${title}</a> ${extra}</li>`
+  const btn = (name: string, attrs = ''): string =>
+    `<button type="button" ${attrs} style="padding:8px 20px"><span style="position:absolute;left:-9999px">${name}</span>×</button>`
+  await load(
+    win,
+    `<!doctype html><title>Ana sayfa</title><main><h1>Yapılacaklar</h1><ul>
+       ${item('Hafta 1 Yanıtı', btn('Kaldır Hafta 1 Yanıtı'))}
+       ${item('Hafta 2 Sınavı: Gemiler', btn('Hafta 2 Sınavı: Gemiler kaldır'))}
+       ${item('Bitirme Ödevi', btn('Bitirme Ödevi için seçenekler', 'aria-haspopup="menu"'))}
+       ${item('Ana Test', btn('Ana Test tarafından yazılan gönderiyi yanıtla'))}
+       ${item('Okuma Notları', btn('Ayrıntılar', 'aria-expanded="false"'))}
+       ${item('Hafta 4', '<button type="button" style="padding:8px 20px">Devam</button>')}
+     </ul>
+     <p><a href="https://portal.example/work/dis">Hafta 9 Tartışması</a></p>
+     <button type="button" style="padding:8px 20px">Kaldır Hafta 9 Tartışması</button></main>`
+  )
+  const map = await actionMap(win)
+  const of = (part: string): UniversalNavElement => {
+    const el = map.elements.find((e) => e.role === 'button' && e.label.includes(part))
+    assert.ok(el, `the page read lists the button "${part}"`)
+    return el
+  }
+  assert.equal(of('Kaldır Hafta 1').evidence, 'item-command', 'a word and the item link\'s text')
+  assert.equal(of('Gemiler kaldır').evidence, 'item-command', 'the word may follow the title')
+  assert.equal(of('seçenekler').evidence, undefined, 'a control that opens a menu says so')
+  assert.equal(of('gönderiyi yanıtla').evidence, undefined, 'a longer sentence that only mentions a link\'s text')
+  assert.equal(of('Ayrıntılar').evidence, 'disclosure', 'a disclosure stays a disclosure')
+  assert.equal(of('Devam').evidence, undefined, 'a button that does not name the item')
+  assert.equal(of('Kaldır Hafta 9').evidence, undefined, 'outside any entry of a list')
+  const allowed = (part: string, m: PortalCompletionMode): boolean => gateControlClick(navControlDescription(of(part)), m).allowed
+  assert.deepEqual(
+    [allowed('Kaldır Hafta 1', 'fill-and-review'), allowed('Gemiler kaldır', 'prepare-only'), allowed('Kaldır Hafta 1', 'fill-and-submit'), allowed('Devam', 'fill-and-review')],
+    [false, false, true, true]
+  )
+  // the item's own link is still the way to it
+  const link = map.elements.find((e) => e.role === 'link' && e.label === 'Hafta 1 Yanıtı')
+  assert.equal(gateControlClick(navControlDescription(link), 'prepare-only').allowed, true)
+  assert.equal(gateReadingWalkClick(of('Kaldır Hafta 1')).allowed, false, 'a walk that only reads leaves it too')
+}
+
 /** One answer whose id is not text (a model's number) fails alone; the answers after it are still written. */
 async function fillerBrokenIdCase(win: BrowserWindow): Promise<void> {
   await load(win, '<!doctype html><title>t</title><label>Name <input data-af-id="af1"></label>')
@@ -525,5 +582,7 @@ export const suite: TestSuite = {
     await fillerBrokenIdCase(win)
     ctx.step?.('toggles and disclosures by ARIA state')
     await ariaEvidenceCases(win)
+    ctx.step?.('a command on a listed item')
+    await itemCommandCases(win)
   }
 }

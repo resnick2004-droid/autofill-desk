@@ -305,6 +305,18 @@ synthetic regression case so no other platform with that pattern can hit it agai
   "done" mark): they save whatever their label says, in any language; a control that only shows or
   hides part of the page (`aria-expanded`) is reading. The label lists stay as the floor: on real
   pages structure alone cannot tell what saves (measured, docs/decisions.md 2026-12-12)
+- A command on a listed item (a to-do list's "put away" button beside each item's link, a remove
+  or hide button in a row): a button, in an entry of a list or table, whose name is the text of a
+  link of that entry plus at most two more words. The link is the way to the item, so the button
+  does something else to it and the page does not say what: it is taken to save, in any language,
+  when the labels say nothing; a label that names opening or an editor still decides, and a control
+  that opens a menu or part of the page says so itself (`page-scripts/src/portal/action-map.ts`
+  `isItemCommand`)
+- Walks that only read (the sweep crossing from the portal into an outside tool to see what is due
+  there): the model's pick is never the last word. Every click and every address the walk opens
+  asks the click gate as the strictest mode, whatever mode the student chose for tasks, and a pick
+  the page read does not list is not clicked (`portal/safety/persist-gate.ts`
+  `gateReadingWalkClick`, `gateReadingWalkAddress`)
 - Custom widgets (a question built from elements with ARIA roles — `radio` in a `radiogroup`,
   `checkbox`, `listbox` / `option`, a `combobox` that only opens a list, `textbox` — instead of
   native inputs): read and answered by role and state like their native equivalents; every answer
