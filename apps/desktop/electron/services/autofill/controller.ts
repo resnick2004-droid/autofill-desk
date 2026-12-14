@@ -10,6 +10,7 @@ import {
   generateStructuredJson,
   providerDisplayName,
   setLlmAttemptObserver,
+  setLlmUsageObserver,
   type LlmAttemptEvent
 } from './llm-router'
 import { CourseContextStore, isLowSubstanceSnippet, normalizeCourseKey } from './portal/course/course-context-store'
@@ -63,6 +64,7 @@ import { runGroundingCase, type GroundingCaseResult } from './bench/grounding-ba
 import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/replay-session'
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
+import { TaskTelemetryTracker } from './quality/task-telemetry'
 import { deliverablesRoot } from './portal/deliver/deliverables-root'
 import { classifyControl, gateControlClick, gateReadingWalkAddress, gateReadingWalkClick, gateTaskActionClick, navControlDescription, resolveReloadedNavElement, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
 import { applyDefaultCompletionMode, buildTaskResult, deliverableReadyNote, isDefaultCompletionMode, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
@@ -394,6 +396,10 @@ export class AutoFillController {
    */
   private courseFirstItem: { title: string; url: string; studentQuestion?: string } | null = null
   private readonly flightRecorder = new FlightRecorder()
+  /** Sanitized local per-task cost, cache-savings & quality ledger (<userData>/task-telemetry.jsonl). */
+  private readonly telemetry = new TaskTelemetryTracker(
+    isEvalMode() ? null : join(app.getPath('userData'), 'task-telemetry.jsonl')
+  )
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
   /** Checklist items the list has already given a mode (new ones take the saved default: task-outcome.ts) */
@@ -447,6 +453,9 @@ export class AutoFillController {
       )
       this.flightRecorder.record('tab_protected', { writtenCount, action })
     })
+    if (!isEvalMode()) {
+      setLlmUsageObserver((ev) => this.telemetry.recordUsage(ev))
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -6141,6 +6150,13 @@ export class AutoFillController {
         const taskSignal = AbortSignal.any([run.signal, taskAbort.signal])
 
         item.status = 'running'
+        const voiceProf = this.voiceStore.getProfile()
+        this.telemetry.startTask({
+          taskId: item.id,
+          course: item.course,
+          taskType: item.workLane || item.itemType || 'assignment',
+          voiceActive: voiceProf.strength !== 'off' && voiceProf.samples.length > 0
+        })
         item.filledCount = 0
         item.totalFields = 0
         item.note = undefined
@@ -8005,6 +8021,18 @@ export class AutoFillController {
             log: (level, message) => this.log(level, message),
             record: (event, data) => this.flightRecorder.record(event, data)
           })
+          if (item.deliverable) {
+            this.telemetry.annotate({ deliverableKind: item.deliverable.kind })
+          }
+          const telemetryOutcome =
+            item.status === 'completed'
+              ? 'completed'
+              : item.status === 'ready-review' || item.status === 'flagged'
+                ? 'needs-review'
+                : taskAbort.signal.aborted || run.signal.aborted
+                  ? 'stopped'
+                  : 'failed'
+          this.telemetry.finishTask(telemetryOutcome)
         }
       }
 

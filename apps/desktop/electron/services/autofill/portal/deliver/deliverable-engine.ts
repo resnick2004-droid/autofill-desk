@@ -7,6 +7,7 @@ import { deflateRawSync } from 'zlib'
 import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
 import { exportDeliverablePdf } from './pdf-exporter'
 import { buildRichPptxBuffer } from './pptx-builder'
+import { buildXlsxBuffer, extractQuantTablesFromBlueprint } from './xlsx-builder'
 import { buildStatedFormatBlock, docxLayoutFor, isNothingStated, type DocxLayout, type StatedFormat } from './stated-format'
 import { Type, type Schema } from '@google/genai'
 import type {
@@ -2575,9 +2576,11 @@ export async function maybeAttachPdfDeliverable(
   bp: DeliverableBlueprint,
   summary: PortalDeliverableSummary
 ): Promise<PortalDeliverableSummary> {
+  let currentSummary = summary
+
   // Upgrade generated `.pptx` decks with PptxGenJS domain-matched themes & native editable charts
   // (keeps sync `writeDeliverableFiles` intact as an instant fallback).
-  const pptxFile = summary.files.find((f) => f.kind === 'pptx')
+  const pptxFile = currentSummary.files.find((f) => f.kind === 'pptx')
   if (pptxFile && bp.slides.length > 0) {
     try {
       const rich = await buildRichPptxBuffer(bp, { course: bp.subtitle })
@@ -2589,17 +2592,48 @@ export async function maybeAttachPdfDeliverable(
     }
   }
 
-  if (bp.statedFormat?.fileType !== 'pdf') return summary
-  if (bp.kind !== 'paper' && bp.kind !== 'mixed' && bp.kind !== 'project') return summary
-  if (summary.files.some((f) => f.kind === 'pdf')) return summary
-  const docxFile = summary.files.find((f) => f.kind === 'docx')
-  if (!docxFile) return summary
+  // Attach an editable multi-sheet `.xlsx` workbook with live Excel formulas whenever the
+  // deliverable contains quantitative data tables.
+  if (!currentSummary.files.some((f) => f.kind === 'xlsx')) {
+    const quantTables = extractQuantTablesFromBlueprint(bp)
+    if (quantTables.length > 0) {
+      try {
+        const xlsxBuf = await buildXlsxBuffer({
+          title: bp.title,
+          subtitle: bp.subtitle,
+          tables: quantTables
+        })
+        if (xlsxBuf.length > 2048) {
+          const xlsxPath = join(
+            currentSummary.folderPath,
+            `${sanitizeFileName(bp.title)} - Data & Model.xlsx`
+          )
+          writeFileSync(xlsxPath, xlsxBuf)
+          currentSummary = {
+            ...currentSummary,
+            files: [
+              ...currentSummary.files,
+              { label: 'Data & Model (.xlsx)', path: xlsxPath, kind: 'xlsx' }
+            ]
+          }
+        }
+      } catch {
+        // Non-fatal: primary deck/paper files remain intact
+      }
+    }
+  }
+
+  if (bp.statedFormat?.fileType !== 'pdf') return currentSummary
+  if (bp.kind !== 'paper' && bp.kind !== 'mixed' && bp.kind !== 'project') return currentSummary
+  if (currentSummary.files.some((f) => f.kind === 'pdf')) return currentSummary
+  const docxFile = currentSummary.files.find((f) => f.kind === 'docx')
+  if (!docxFile) return currentSummary
 
   const pdfPath = /\.docx$/i.test(docxFile.path)
     ? docxFile.path.replace(/\.docx$/i, '.pdf')
-    : join(summary.folderPath, `${sanitizeFileName(bp.title)} - Paper.pdf`)
+    : join(currentSummary.folderPath, `${sanitizeFileName(bp.title)} - Paper.pdf`)
   const res = await exportDeliverablePdf(bp, pdfPath)
-  if (!res.ok || !res.path) return summary
+  if (!res.ok || !res.path) return currentSummary
 
   const pdfFile: PortalDeliverableSummary['files'][number] = {
     label: 'Paper (.pdf)',
@@ -2607,14 +2641,14 @@ export async function maybeAttachPdfDeliverable(
     kind: 'pdf'
   }
   try {
-    const stored = loadStoredBlueprint(summary.folderPath) as (StoredBlueprint & { files?: Array<{ name: string; kind: string }> }) | null
+    const stored = loadStoredBlueprint(currentSummary.folderPath) as (StoredBlueprint & { files?: Array<{ name: string; kind: string }> }) | null
     if (stored && Array.isArray(stored.files)) {
       const pdfName = basename(res.path)
       const nextFiles = stored.files.some((f) => f.name === pdfName && f.kind === 'pdf')
         ? stored.files
         : [...stored.files, { name: pdfName, kind: 'pdf' }]
       writeFileSync(
-        join(summary.folderPath, DELIVERABLE_BLUEPRINT_FILE),
+        join(currentSummary.folderPath, DELIVERABLE_BLUEPRINT_FILE),
         JSON.stringify({ ...stored, files: nextFiles }, null, 2),
         'utf8'
       )
@@ -2623,8 +2657,8 @@ export async function maybeAttachPdfDeliverable(
     // Best-effort metadata sync only
   }
   return {
-    ...summary,
-    files: [...summary.files, pdfFile]
+    ...currentSummary,
+    files: [...currentSummary.files, pdfFile]
   }
 }
 

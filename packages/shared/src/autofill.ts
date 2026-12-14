@@ -463,7 +463,7 @@ export type CourseHandIn = 'text' | 'file' | 'post' | 'quiz' | 'tool' | 'none'
 export interface PortalDeliverableSummary {
   kind: PortalDeliverableKind
   folderPath: string
-  files: Array<{ label: string; path: string; kind: 'pptx' | 'docx' | 'script' | 'pdf' }>
+  files: Array<{ label: string; path: string; kind: 'pptx' | 'docx' | 'script' | 'pdf' | 'xlsx' }>
   humanSteps: string[]
   /**
    * Steps a stated format leaves to the student because the app cannot meet it in the file it

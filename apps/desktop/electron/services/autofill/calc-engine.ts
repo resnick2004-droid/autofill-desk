@@ -1,3 +1,5 @@
+import { evaluateMathExpression } from './portal/stem/math-verifier'
+
 const SAFE_CALC_IDENTIFIERS = new Set([
   'Math',
   'sqrt',
@@ -26,22 +28,26 @@ const SAFE_CALC_IDENTIFIERS = new Set([
 export function evaluateSafeCalcExpr(expr: string, roundTo?: number): string | null {
   const cleaned = expr.trim()
   if (!cleaned || cleaned.length > 1800) return null
-  if (/[^0-9A-Za-z_+\-*/().,\s]/.test(cleaned)) return null
-
-  const idents = cleaned.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []
-  for (const id of idents) {
-    if (!SAFE_CALC_IDENTIFIERS.has(id)) return null
-  }
-  try {
-    const val = Function(`"use strict"; return (${cleaned});`)() as unknown
-    if (typeof val !== 'number' || !Number.isFinite(val)) return null
-    if (typeof roundTo === 'number' && Number.isInteger(roundTo) && roundTo >= 0 && roundTo <= 8) {
-      return val.toFixed(roundTo)
+  const simpleAllowed = !/[^0-9A-Za-z_+\-*/().,\s]/.test(cleaned)
+  if (simpleAllowed) {
+    const idents = cleaned.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []
+    const allLegacy = idents.every((id) => SAFE_CALC_IDENTIFIERS.has(id))
+    if (allLegacy) {
+      try {
+        const val = Function(`"use strict"; return (${cleaned});`)() as unknown
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          if (typeof roundTo === 'number' && Number.isInteger(roundTo) && roundTo >= 0 && roundTo <= 8) {
+            return val.toFixed(roundTo)
+          }
+          return String(Number(val.toPrecision(12)))
+        }
+      } catch {
+        // Fall through to mathjs engine below
+      }
     }
-    return String(Number(val.toPrecision(12)))
-  } catch {
-    return null
   }
+  const mathRes = evaluateMathExpression(cleaned, roundTo)
+  return mathRes ? mathRes.formatted : null
 }
 
 /**
