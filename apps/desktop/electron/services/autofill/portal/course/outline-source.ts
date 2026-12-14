@@ -332,9 +332,14 @@ interface WalkState<U> {
 
 /**
  * Which unit each revealed link belongs to. A link shown in every state is the page's furniture
- * and belongs to nobody. Any other link belongs to the click after which it first appeared; one
- * that was there from the start (a page that opens on the unit viewed last) belongs to the last
- * click of its first unbroken run — to nobody's unit when the very first click removed it.
+ * and belongs to nobody. Any other link belongs to the narrowest view that showed it: of the
+ * states that hold it, the one that shows the fewest links. So an entry that shows the whole
+ * course at once (the contents tool's own "all units" view) owns nothing a unit shows, a unit
+ * that shows its sub-units' items too leaves them to the sub-units, and on a page where every
+ * click adds a panel a link is still its own click's. Between two views of one size, the one a
+ * click brought about counts before the page as it opened (a page that opens on the unit viewed
+ * last), and the earlier click before the later. A link only the opening page showed is the
+ * course's, no unit's.
  */
 export function assignRevealedLinks<U>(states: Array<WalkState<U>>): { owned: Map<U, OutlineLinkRead[]>; top: OutlineLinkRead[] } {
   const owned = new Map<U, OutlineLinkRead[]>()
@@ -348,10 +353,9 @@ export function assignRevealedLinks<U>(states: Array<WalkState<U>>): { owned: Ma
       done.add(key)
       if (sets.every((s) => s.has(key))) continue
       let at = -1
-      for (let i = 1; i < sets.length && at < 0; i++) if (!sets[i - 1].has(key) && sets[i].has(key)) at = i
-      if (at < 0) {
-        at = 0
-        while (at + 1 < sets.length && sets[at + 1].has(key)) at++
+      for (let i = 0; i < sets.length; i++) {
+        if (!sets[i].has(key)) continue
+        if (at < 0 || sets[i].size < sets[at].size || (sets[i].size === sets[at].size && states[at].owner === null && states[i].owner !== null)) at = i
       }
       const who = states[at].owner
       if (who === null) top.push(link)

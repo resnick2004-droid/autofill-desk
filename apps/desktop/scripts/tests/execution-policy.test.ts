@@ -518,6 +518,7 @@ async function itemCommandCases(win: BrowserWindow): Promise<void> {
        ${item('Ana Test', btn('Ana Test tarafından yazılan gönderiyi yanıtla'))}
        ${item('Okuma Notları', btn('Ayrıntılar', 'aria-expanded="false"'))}
        ${item('Hafta 4', '<button type="button" style="padding:8px 20px">Devam</button>')}
+       ${item('Yedinci hafta duyurusu', '<a href="javascript:void(0)" title="Kapat Yedinci hafta duyurusu bileşenden" style="display:inline-block;padding:8px 20px"><svg width="16" height="16"></svg></a>')}
      </ul>
      <p><a href="https://portal.example/work/dis">Hafta 9 Tartışması</a></p>
      <button type="button" style="padding:8px 20px">Kaldır Hafta 9 Tartışması</button></main>`
@@ -531,7 +532,7 @@ async function itemCommandCases(win: BrowserWindow): Promise<void> {
   assert.equal(of('Kaldır Hafta 1').evidence, 'item-command', 'a word and the item link\'s text')
   assert.equal(of('Gemiler kaldır').evidence, 'item-command', 'the word may follow the title')
   assert.equal(of('seçenekler').evidence, undefined, 'a control that opens a menu says so')
-  assert.equal(of('gönderiyi yanıtla').evidence, undefined, 'a longer sentence that only mentions a link\'s text')
+  assert.equal(of('gönderiyi yanıtla').evidence, 'item-command', 'any more words: the page does not say what it does to the item')
   assert.equal(of('Ayrıntılar').evidence, 'disclosure', 'a disclosure stays a disclosure')
   assert.equal(of('Devam').evidence, undefined, 'a button that does not name the item')
   assert.equal(of('Kaldır Hafta 9').evidence, undefined, 'outside any entry of a list')
@@ -540,6 +541,13 @@ async function itemCommandCases(win: BrowserWindow): Promise<void> {
     [allowed('Kaldır Hafta 1', 'fill-and-review'), allowed('Gemiler kaldır', 'prepare-only'), allowed('Kaldır Hafta 1', 'fill-and-submit'), allowed('Devam', 'fill-and-review')],
     [false, false, true, true]
   )
+  // a script-driven link named for the item (an icon with a title): "a link" by its tag alone
+  const scripted = map.elements.find((e) => e.role === 'link' && e.label.includes('Kapat Yedinci'))
+  assert.ok(scripted, 'the page read lists the script-driven control')
+  assert.equal(scripted.evidence, 'item-command')
+  assert.equal(classifyControl(navControlDescription(scripted)).effect, 'persist')
+  assert.equal(gateControlClick(navControlDescription(scripted), 'fill-and-review').allowed, false)
+  assert.equal(classifyControl({ label: 'Hafta 1 Yanıtı', role: 'link', href: '' }).effect, 'navigate', 'a link the page says nothing more about still navigates')
   // the item's own link is still the way to it
   const link = map.elements.find((e) => e.role === 'link' && e.label === 'Hafta 1 Yanıtı')
   assert.equal(gateControlClick(navControlDescription(link), 'prepare-only').allowed, true)

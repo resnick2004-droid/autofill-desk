@@ -7,7 +7,7 @@
  * holding answer fields (`postsAnswers`), a control whose only job is to send a changing request
  * (POST / PUT / PATCH / DELETE) to the page's own site (`sendsChange`), the question-block scope the field extractor found
  * (`scope`), and what its ARIA state says it is (`evidence`: a toggle that keeps a state, or a
- * disclosure that only shows or hides part of the page), or that it is a bare command on a listed
+ * disclosure that only shows or hides part of the page), or that it is a command on a listed
  * item that has its own link (`evidence: 'item-command'`). Returns the UniversalActionMap JSON (electron/.../portal/types.ts).
  */
 import { showsPasswordField } from '../shared/shown'
@@ -67,29 +67,36 @@ const ITEM_SEL = 'li, tr, article, [role="listitem"], [role="row"]'
 /** Links of an item looked at. */
 const MAX_ITEM_LINKS = 12
 
+/** A link that names an address: not a script-driven one, a bare `#` or one with no `href`. */
+function hasAddress(el: any): boolean {
+  if (el.tagName !== 'A') return false
+  const raw = String(el.getAttribute('href') || '').trim()
+  return raw !== '' && raw.charAt(0) !== '#' && !/^javascript:/i.test(raw)
+}
+
 /**
- * A bare command on a listed item that has its own link, in any language: a button, in an entry of
- * a list or table, whose name is the text of a link of that entry plus at most two more words
- * ("Dismiss Week 1 Response", "Week 1 Response sil"). The link is the way to the item, so the
- * button is something else done to it — put away, removed, marked — and the page does not say
- * what. Not a control that opens a menu or part of the page (it says so), and not a longer
- * sentence that only mentions a link's text ("Reply to the post from Ana Test").
+ * A command on a listed item that has its own link, in any language: a button, or a link with no
+ * address (script-driven), in an entry of a list or table, whose name holds the text of a link to
+ * an address in that entry and more words ("Dismiss Week 1 Response", "Week 1 Response sil",
+ * "Dismiss Week 1 Response from widget"). The link is the way to the item, so the control is
+ * something else done to it — put away, removed, marked — and the page does not say what. Not a
+ * control that opens a menu or part of the page (it says so).
  */
 function isItemCommand(el: any, label: string): boolean {
-  if (el.tagName === 'A' || el.getAttribute('aria-haspopup')) return false
+  if (hasAddress(el) || el.getAttribute('aria-haspopup')) return false
   const item = el.closest ? el.closest(ITEM_SEL) : null
   if (!item) return false
-  const name = label.toLowerCase()
+  const names = [label, clean(el.getAttribute('aria-label') || ''), clean(el.getAttribute('title') || '')]
   const links = item.querySelectorAll('a[href]')
   for (let i = 0; i < links.length && i < MAX_ITEM_LINKS; i++) {
     const a = links[i]
-    if (el.contains(a) || a.contains(el)) continue
+    if (a === el || el.contains(a) || a.contains(el) || !hasAddress(a)) continue
     const text = clean(a.innerText || a.textContent || '').toLowerCase()
     if (text.length < 4) continue
-    const at = name.indexOf(text)
-    if (at < 0) continue
-    const rest = clean(name.slice(0, at) + ' ' + name.slice(at + text.length))
-    if (rest && rest.split(' ').length <= 2) return true
+    for (let k = 0; k < names.length; k++) {
+      const name = names[k].toLowerCase()
+      if (name.length > text.length && name.indexOf(text) >= 0) return true
+    }
   }
   return false
 }
@@ -162,7 +169,7 @@ export function actionMap(): string {
         const evidence = ariaEvidence(el)
         if (evidence) navEl.evidence = evidence
         // Structure: a bare command on a listed item that has its own link
-        else if (role === 'button' && isItemCommand(el, label)) navEl.evidence = 'item-command'
+        else if (role !== 'tab' && isItemCommand(el, label)) navEl.evidence = 'item-command'
         elements.push(navEl)
       }
     }

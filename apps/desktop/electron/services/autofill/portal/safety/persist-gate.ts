@@ -97,6 +97,8 @@ export interface ControlClassification {
   opensEditor: boolean
   /** The control pays for something: never clicked in any mode (policy `makePayments`). */
   payment?: boolean
+  /** navigate only: no label rule spoke — it is a link, and links navigate. */
+  plainLink?: boolean
   reason: string
 }
 
@@ -242,7 +244,7 @@ const PERSIST_HREF_RE = new RegExp(
  *  5. `evidence: 'toggle'` — persist; 6. `evidence: 'disclosure'` — reveal, only when nothing else
  *     spoke (it can never undo 3–5, which return first);
  *  7. `evidence: 'item-command'` — persist, only when the labels say nothing (a label that names
- *     opening, viewing or an editor still decides).
+ *     opening, viewing or an editor still decides; "it is a link" is not a label).
  */
 export function classifyControl(c: ControlDescription): ControlClassification {
   const cls = classifyByLabel(c)
@@ -277,11 +279,12 @@ export function classifyControl(c: ControlDescription): ControlClassification {
   if (c.evidence === 'disclosure' && cls.effect === 'unknown') {
     return { effect: 'reveal', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" shows or hides part of the page` }
   }
-  // Structure first: a bare command on a listed item that has its own link. The link is the way to
-  // the item; the button does something else to it (puts it away, removes it, marks it) and nothing
-  // on the page says what, in any language. Treated as changing something: it settles only a
-  // control the labels say nothing about.
-  if (c.evidence === 'item-command' && cls.effect === 'unknown') {
+  // Structure first: a command on a listed item that has its own link. The link is the way to
+  // the item; the control does something else to it (puts it away, removes it, marks it) and
+  // nothing on the page says what, in any language. Treated as changing something: it settles
+  // only a control the labels say nothing about — a script-driven link among them, which is "a
+  // link" by its tag alone.
+  if (c.evidence === 'item-command' && (cls.effect === 'unknown' || cls.plainLink)) {
     return { effect: 'persist', opensEditor: false, reason: `"${normalizeControlLabel(c.label) || 'this control'}" is a command on a listed item that has its own link` }
   }
   return cls
@@ -328,7 +331,7 @@ function classifyByLabel(c: ControlDescription): ControlClassification {
   }
   // A link (by tag or ARIA role) whose label names no state change is navigation.
   if (isLink && (!href || /^https?:\/\//i.test(href))) {
-    return { effect: 'navigate', opensEditor: false, reason: 'link' }
+    return { effect: 'navigate', opensEditor: false, plainLink: true, reason: 'link' }
   }
   if (type === 'submit') return { effect: 'persist', opensEditor: false, reason: 'form submit control' }
   return { effect: 'unknown', opensEditor: false, reason: 'effect not evident from the control' }

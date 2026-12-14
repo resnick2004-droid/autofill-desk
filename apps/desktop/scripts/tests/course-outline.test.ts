@@ -160,6 +160,37 @@ async function pageScriptCases(ctx: SuiteContext): Promise<void> {
   await tryEveryClick(win, ['Oculto', 'Escondido', 'Solo adorno'])
   assert.deepEqual(await hitsOf(win), {})
 
+  ctx.step?.('commands on listed items are not a table of contents')
+  // The shape met on a real course home page: a list of announcements, each with its own link and a
+  // script-driven control that puts it away, named for the announcement. Three ways the control
+  // can carry its name; none is a unit, none can be clicked.
+  const news = ['Haftalık duyuru', 'Bitirme projesi sunumu', 'Notlar ve diğer bilgiler', 'Yedinci hafta']
+  const newsItem = (title: string, i: number, control: (title: string, i: number) => string): string =>
+    `<li><a href="${P}/duyuru/${i}">${title}</a> ${control(title, i)}</li>`
+  const controls: Array<[string, (title: string, i: number) => string]> = [
+    ['an icon named only for screen readers', (t, i) => `<a href="javascript:void(0)" onclick="hit('x${i}')" title="Kapat ${t} bileşenden"><svg width="16" height="16"></svg></a>`],
+    ['its name kept off the page', (t, i) => `<a href="javascript:void(0)" onclick="hit('x${i}')"><span style="position:absolute;left:-9999px">Kapat ${t} bileşenden</span><svg width="16" height="16"></svg></a>`],
+    ['its name shown', (t, i) => `<a href="javascript:void(0)" onclick="hit('x${i}')">Kapat ${t} bileşenden</a>`]
+  ]
+  for (const [how, control] of controls) {
+    await load(win, `${HITS}<main><h2>Duyurular</h2><ul>${news.map((t, i) => newsItem(t, i, control)).join('')}</ul></main>`)
+    assert.equal((await outlineOf(win)).groups.length, 0, `a control that puts an item away is no entry (${how})`)
+    await tryEveryClick(win, news.map((t) => `Kapat ${t} bileşenden`))
+    assert.deepEqual(await hitsOf(win), {}, `and cannot be clicked (${how})`)
+  }
+  // A unit whose title holds the title of one of the items nested in it is still a unit, and a
+  // disclosure named for a link beside it says itself that it only opens and closes
+  await load(
+    win,
+    `${HITS}<main><ul>${[1, 2, 3]
+      .map((n) => `<li><a href="javascript:void(0)" onclick="hit('u${n}')">Hafta ${n}: Ticaret yolları</a><ul><li><a href="${P}/u${n}/yollar">Ticaret yolları</a></li></ul></li>`)
+      .join('')}</ul>
+     <ul>${[1, 2, 3].map((n) => `<li><a href="${P}/konu/${n}">Konu ${n} özeti</a> <button type="button" aria-expanded="false" onclick="hit('d${n}')">Konu ${n} özeti ayrıntıları</button></li>`).join('')}</ul></main>`
+  )
+  const stillUnits = await outlineOf(win)
+  assert.deepEqual(stillUnits.groups.map((g) => g.entries.length), [3, 3], 'units and disclosures are kept')
+  assert.equal(stillUnits.groups[0].entries[0].text, 'Hafta 1: Ticaret yolları')
+
   ctx.step?.('disclosure buttons')
   const panel = (n: number): string => `<div id="p${n}" hidden><a href="${P}/u${n}/lectura">Lectura ${n}</a></div>`
   const toggle = `onclick="var p = document.getElementById(this.getAttribute('aria-controls')); p.hidden = !p.hidden; this.setAttribute('aria-expanded', String(!p.hidden)); hit(this.id)"`
@@ -234,6 +265,35 @@ function pureCases(): void {
   assert.deepEqual(first.owned.get(A), [link('a1')])
   // Shown only before the first click (an overview pane): the course's, no unit's
   assert.deepEqual(assignRevealedLinks<string>([{ owner: null, links: [link('overview')] }, { owner: A, links: [link('a1')] }]).top, [link('overview')])
+
+  // An entry that shows the whole course at once (the contents tool's own "all units" view), met
+  // first, on a page that opens on that view: it owns nothing a unit shows
+  const ALL = 'all'
+  const whole = [link('print'), link('a1'), link('a2'), link('b1'), link('b2')]
+  const wholeView = assignRevealedLinks<string>([
+    { owner: null, links: whole },
+    { owner: ALL, links: whole },
+    { owner: A, links: [link('print'), link('a1'), link('a2')] },
+    { owner: B, links: [link('print'), link('b1'), link('b2')] }
+  ])
+  assert.deepEqual([wholeView.owned.get(ALL), wholeView.owned.get(A), wholeView.owned.get(B)], [undefined, [link('a1'), link('a2')], [link('b1'), link('b2')]])
+  assert.deepEqual(wholeView.top, [])
+  // A unit that shows its sub-unit's items with its own: the sub-unit's stay the sub-unit's
+  const nested = assignRevealedLinks<string>([
+    { owner: null, links: [link('print')] },
+    { owner: A, links: [link('print'), link('a1'), link('sub1')] },
+    { owner: 'A-sub', links: [link('print'), link('sub1')] },
+    { owner: B, links: [link('print'), link('b1')] }
+  ])
+  assert.deepEqual([nested.owned.get(A), nested.owned.get('A-sub'), nested.owned.get(B)], [[link('a1')], [link('sub1')], [link('b1')]])
+  // Every click adds a panel and none closes: each link is still its own click's
+  const adding = assignRevealedLinks<string>([
+    { owner: null, links: [link('print')] },
+    { owner: A, links: [link('print'), link('a1')] },
+    { owner: B, links: [link('print'), link('a1'), link('b1')] },
+    { owner: C, links: [link('print'), link('a1'), link('b1'), link('c1')] }
+  ])
+  assert.deepEqual([adding.owned.get(A), adding.owned.get(B), adding.owned.get(C)], [[link('a1')], [link('b1')], [link('c1')]])
 
   const course = { name: 'BIO 110', courseUrl: `${P}/course/1` }
   const draft = outlineDraftFromSections([

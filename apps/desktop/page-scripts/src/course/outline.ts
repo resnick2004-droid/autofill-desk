@@ -150,13 +150,17 @@ function actsOnThePage(el: Element): boolean {
   return afSendsChange(el)
 }
 
-/** Text kept for screen readers only: a box of at most one pixel (a count, a "selected" marker). */
+/**
+ * Text kept for screen readers only: a box of at most one pixel (a count, a "selected" marker), or
+ * one placed wholly off the page's left or top edge, where no scrolling shows it.
+ */
 function visuallyHidden(el: Element): boolean {
   try {
     const cs = getComputedStyle(el)
     if (cs.display === 'contents') return false
     const r = el.getBoundingClientRect()
-    return r.width <= 1 || r.height <= 1
+    if (r.width <= 1 || r.height <= 1) return true
+    return r.right + (window.scrollX || 0) <= 0 || r.bottom + (window.scrollY || 0) <= 0
   } catch (e) {
     return false
   }
@@ -170,8 +174,8 @@ function isBlock(el: Element): boolean {
   }
 }
 
-/** The first line of what the element shows: its own visible label. */
-function visibleLabel(el: Element): string {
+/** The first line of what the element shows, '' when it shows no text (an icon named only for screen readers). */
+function shownLabel(el: Element): string {
   const parts: string[] = []
   const walk = function (node: Node, depth: number): void {
     for (let c = node.firstChild; c; c = c.nextSibling) {
@@ -200,7 +204,12 @@ function visibleLabel(el: Element): string {
     const line = clean(lines[i])
     if (line) return line.slice(0, MAX_LABEL)
   }
-  return clean(el.getAttribute('aria-label') || el.getAttribute('title')).slice(0, MAX_LABEL)
+  return ''
+}
+
+/** The element's own visible label; for one that shows no text, the name it gives itself. */
+function visibleLabel(el: Element): string {
+  return shownLabel(el) || clean(el.getAttribute('aria-label') || el.getAttribute('title')).slice(0, MAX_LABEL)
 }
 
 function absoluteLink(a: Element): string {
@@ -248,6 +257,37 @@ function openedRegion(el: Element, container: Element): Element | null {
   }
   const item = el.closest(ITEM_SELECTOR)
   return item && item !== container && container.contains(item) ? item : null
+}
+
+/** Links of an entry's own item looked at. */
+const MAX_ITEM_LINKS = 40
+
+/**
+ * Whether a script-driven control is a command on an item that has its own link, in any language:
+ * its list item holds, outside anything nested in it, a link to an address, and the control's name
+ * is that link's text with more words ("Dismiss <title>"). The link is the way to the item; the
+ * control does something else to it. A control or item that says it opens and closes
+ * (`aria-expanded`) is a disclosure and is not asked.
+ */
+function commandOnItem(el: Element, container: Element, shown: string): boolean {
+  if (statesOpenOrClosed(el, container)) return false
+  const item = el.closest(ITEM_SELECTOR)
+  if (!item || item === el || !container.contains(item)) return false
+  const names: string[] = []
+  const given = [shown, clean(el.getAttribute('aria-label')), clean(el.getAttribute('title'))]
+  for (let i = 0; i < given.length; i++) if (given[i]) names.push(given[i].toLowerCase())
+  const links = item.querySelectorAll('a[href]')
+  for (let i = 0; i < links.length && i < MAX_ITEM_LINKS; i++) {
+    const a = links[i]
+    if (a === el || a.contains(el) || el.contains(a) || absoluteLink(a) === '') continue
+    // What is nested in the item is its content, not its own link
+    const nested = a.closest(LIST_SELECTOR)
+    if (nested && nested !== container && item.contains(nested)) continue
+    const text = shownLabel(a).toLowerCase()
+    if (text.length < 4) continue
+    for (let k = 0; k < names.length; k++) if (names[k].length > text.length && names[k].indexOf(text) >= 0) return true
+  }
+  return false
 }
 
 function levelOf(el: Element, container: Element, kind: 'list' | 'tree'): number {
@@ -303,8 +343,12 @@ function collectGroups(): FoundGroup[] {
       // the entry above it, read as that entry's link. One that does is a unit, listed and never clicked.
       const navigates = roleOf(el) === 'treeitem' && addressedLabel(el)
       if (navigates && !statesOpenOrClosed(el, container)) continue
-      const text = visibleLabel(el)
+      // An entry of a table of contents shows its own title: a control that shows no text (an
+      // icon named only for screen readers) is a command, not a unit
+      const text = shownLabel(el)
       if (!text) continue
+      // … and a control named after another link of its own item is a command on that item
+      if (commandOnItem(el, container, text)) continue
       const g = groupOf(container)
       if (g.entries.length >= MAX_GROUP_ENTRIES) continue
       const item = el.closest(ITEM_SELECTOR)
