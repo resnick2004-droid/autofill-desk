@@ -19,6 +19,7 @@ import type { BrowserTabTarget } from '../browser/types'
 import { gatherCourseFirst } from '../portal/course/course-context'
 import { loginWallReason } from '../portal/course/course-discovery'
 import type { CourseSnapshotStore } from '../portal/course/course-snapshot-store'
+import type { CourseNode, CourseTree } from '../portal/course/course-source'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 import { buildPortalScoutScript } from '../portal/mission/page-scripts'
 import type { PortalScoutSnapshot } from '../portal/types'
@@ -33,9 +34,33 @@ export interface CourseFirstProbeCase {
   packed?: Array<{ title: string; role: string; chars: number; whole: boolean }>
   left?: Array<{ title: string; why: string }>
   pageChars?: number
+  /** The course as the reader gave it: which reader, and each unit's title with the titles of what it holds. */
+  tree?: CourseTreeSummary
   ms: number
   log: string[]
   error?: string
+}
+
+export interface CourseTreeSummary {
+  reader: string
+  units: Array<{ title: string; items: string[]; units?: Array<{ title: string; items: string[] }> }>
+  /** Items that sit in no unit. */
+  loose: string[]
+}
+
+/** A course tree as titles only: what two readers of one course are compared by. */
+export function summarizeCourseTree(tree: CourseTree): CourseTreeSummary {
+  const kids = new Map<string | null, CourseNode[]>()
+  for (const n of tree.nodes) kids.set(n.parentId, [...(kids.get(n.parentId) || []), n])
+  const of = (id: string | null): CourseNode[] => (kids.get(id) || []).slice().sort((x, y) => x.order - y.order)
+  const isUnit = (n: CourseNode): boolean => (kids.get(n.id) || []).length > 0 || n.kind === 'module'
+  const unit = (n: CourseNode): { title: string; items: string[]; units?: Array<{ title: string; items: string[] }> } => {
+    const inner = of(n.id)
+    const sub = inner.filter(isUnit).map((u) => ({ title: u.title, items: of(u.id).map((i) => i.title) }))
+    return { title: n.title, items: inner.filter((i) => !isUnit(i)).map((i) => i.title), ...(sub.length ? { units: sub } : {}) }
+  }
+  const top = of(null)
+  return { reader: tree.sourceId, units: top.filter(isUnit).map(unit), loose: top.filter((n) => !isUnit(n)).map((n) => n.title) }
 }
 
 /** Host and path of an address, never its query string. */
@@ -56,6 +81,8 @@ export async function runCourseFirstProbeCase(p: {
   courseUrl: string
   store: CourseSnapshotStore
   signal: AbortSignal
+  /** 'outline': the portal's connector is left out and the generic outline reader reads the course. */
+  reader?: 'outline'
 }): Promise<CourseFirstProbeCase> {
   const { browser, assignment: a } = p
   const started = Date.now()
@@ -106,14 +133,18 @@ export async function runCourseFirstProbeCase(p: {
         store: p.store,
         browser,
         allowLiveFetch: true,
+        ...(p.reader === 'outline' ? { connectors: false } : {}),
         onLog: (_lvl, msg) => {
           if (log.length < 80) log.push(String(msg).slice(0, 300))
         }
       }
     )
-    if (!cf) return { ...base, outcome: 'no-result', pageChars: pageText.length, ms: Date.now() - started }
+    const read = p.store.loadTree(p.course)
+    const tree = read ? { tree: summarizeCourseTree(read) } : {}
+    if (!cf) return { ...base, ...tree, outcome: 'no-result', pageChars: pageText.length, ms: Date.now() - started }
     return {
       ...base,
+      ...tree,
       outcome: 'ok',
       placement: cf.placement.how,
       packed: cf.packed.map((s) => ({ title: s.title, role: s.role, chars: s.chars, whole: s.whole })),

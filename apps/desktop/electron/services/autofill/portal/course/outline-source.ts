@@ -362,6 +362,22 @@ export function assignRevealedLinks<U>(states: Array<WalkState<U>>): { owned: Ma
 // The source
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
+/** What the walk would open, read and not clicked (`OutlineSource.look`). */
+export interface OutlineLook {
+  /** The page the table of contents is on, without its query string. */
+  page: string
+  /** How many entries each group of the page holds. */
+  groups: number[]
+  /** How many units the page's own headings would give. */
+  sections: number
+  /** The entries of the group the walk would take, in order; `top` marks the ones it opens as units. */
+  entries: Array<{ text: string; level: number; top: boolean; expanded?: boolean }>
+}
+
+export interface OutlineSource extends CourseSource {
+  look(course: { courseUrl: string }, ctx: CourseSourceContext): Promise<OutlineLook | null>
+}
+
 interface WalkUnit {
   ref: EntryRef
   title: string
@@ -375,7 +391,7 @@ export function createOutlineSource(deps: {
   /** The tab the student's work is on: new tabs open next to it; it is never navigated. */
   tab: BrowserTabTarget
   onLog?: (level: 'info' | 'warn', msg: string) => void
-}): CourseSource {
+}): OutlineSource {
   const { browser } = deps
 
   const readOutline = async (tab: BrowserTabTarget): Promise<CourseOutlineRead | null> => {
@@ -541,61 +557,81 @@ export function createOutlineSource(deps: {
     return draft
   }
 
-  const listCourse = async (course: { name: string; courseUrl: string }, ctx: CourseSourceContext): Promise<CourseTree | null> => {
-    const log = (level: 'info' | 'warn', msg: string): void => {
-      try {
-        if (ctx.onLog) ctx.onLog(level, `outline: ${msg}`)
-        else deps.onLog?.(level, `[Course] outline: ${msg}`)
-      } catch {
-        /* a logger must never break the read */
-      }
-    }
-    const opened: BrowserTabTarget[] = []
-    const open = async (url: string): Promise<BrowserTabTarget | null> => {
-      const tab = await browser.open(deps.tab, url, ctx.signal, OUTLINE_LIMITS.openTimeoutMs).catch(() => null)
-      if (tab) opened.push(tab)
-      return tab
-    }
-    const unitSections = (o: CourseOutlineRead): number => outlineDraftFromSections(o.sections)?.units.length ?? 0
+  type Log = (level: 'info' | 'warn', msg: string) => void
+  const logFor = (ctx: CourseSourceContext): Log => (level, msg) => {
     try {
-      if (ctx.signal.aborted) return null
-      const home = await open(course.courseUrl)
-      if (!home) {
-        log('warn', 'the course page could not be opened')
-        return null
+      if (ctx.onLog) ctx.onLog(level, `outline: ${msg}`)
+      else deps.onLog?.(level, `[Course] outline: ${msg}`)
+    } catch {
+      /* a logger must never break the read */
+    }
+  }
+  const unitSections = (o: CourseOutlineRead): number => outlineDraftFromSections(o.sections)?.units.length ?? 0
+  const opener = (ctx: CourseSourceContext, opened: BrowserTabTarget[]) => async (url: string): Promise<BrowserTabTarget | null> => {
+    const tab = await browser.open(deps.tab, url, ctx.signal, OUTLINE_LIMITS.openTimeoutMs).catch(() => null)
+    if (tab) opened.push(tab)
+    return tab
+  }
+
+  /**
+   * The page the course keeps its table of contents on, opened and read: the course page itself,
+   * else the page the course keeps its material on. `group` is the table of contents the walk
+   * takes (-1: none, the page's headings are read instead). null when the course page could not be
+   * opened or read, or asks to sign in. Nothing is clicked.
+   */
+  const findOutlinePage = async (
+    course: { courseUrl: string },
+    ctx: CourseSourceContext,
+    open: (url: string) => Promise<BrowserTabTarget | null>,
+    log: Log
+  ): Promise<{ tab: BrowserTabTarget; outline: CourseOutlineRead; group: number } | null> => {
+    if (ctx.signal.aborted) return null
+    const home = await open(course.courseUrl)
+    if (!home) {
+      log('warn', 'the course page could not be opened')
+      return null
+    }
+    const homeOutline = await readOutline(home)
+    if (!homeOutline) {
+      log('warn', 'the course page could not be read')
+      return null
+    }
+    if (homeOutline.hasPassword) {
+      log('warn', 'the course page asks to sign in')
+      return null
+    }
+    let on = { tab: home, outline: homeOutline }
+    if (homeOutline.groups.length === 0) {
+      // No table of contents here: the page the course keeps its material on may hold one. That
+      // page is the course's index by its role, so its headings count before this page's.
+      const scout = await readScout(home)
+      const index = scout ? findCourseIndexLink(scout.links, home.url || course.courseUrl) : null
+      const indexTab = index && !ctx.signal.aborted ? await open(index.href) : null
+      const indexOutline = indexTab ? await readOutline(indexTab) : null
+      if (indexTab && indexOutline && !indexOutline.hasPassword && (indexOutline.groups.length > 0 || unitSections(indexOutline) >= 2)) {
+        on = { tab: indexTab, outline: indexOutline }
+        log('info', 'reading the table of contents on the course’s own index page')
       }
-      const homeOutline = await readOutline(home)
-      if (!homeOutline) {
-        log('warn', 'the course page could not be read')
-        return null
-      }
-      if (homeOutline.hasPassword) {
-        log('warn', 'the course page asks to sign in')
-        return null
-      }
-      let on = { tab: home, outline: homeOutline }
-      if (homeOutline.groups.length === 0) {
-        // No table of contents here: the page the course keeps its material on may hold one. That
-        // page is the course's index by its role, so its headings count before this page's.
-        const scout = await readScout(home)
-        const index = scout ? findCourseIndexLink(scout.links, home.url || course.courseUrl) : null
-        const indexTab = index && !ctx.signal.aborted ? await open(index.href) : null
-        const indexOutline = indexTab ? await readOutline(indexTab) : null
-        if (indexTab && indexOutline && !indexOutline.hasPassword && (indexOutline.groups.length > 0 || unitSections(indexOutline) >= 2)) {
-          on = { tab: indexTab, outline: indexOutline }
-          log('info', 'reading the table of contents on the course’s own index page')
-        }
-      }
-      if (ctx.signal.aborted) return null
+    }
+    if (ctx.signal.aborted) return null
+    // The largest table of contents on the page (the first of two of one size)
+    let best = on.outline.groups.length > 0 ? 0 : -1
+    on.outline.groups.forEach((g, i) => {
+      if (g.entries.length > on.outline.groups[best].entries.length) best = i
+    })
+    return { ...on, group: best }
+  }
+
+  const listCourse = async (course: { name: string; courseUrl: string }, ctx: CourseSourceContext): Promise<CourseTree | null> => {
+    const log = logFor(ctx)
+    const opened: BrowserTabTarget[] = []
+    try {
+      const on = await findOutlinePage(course, ctx, opener(ctx, opened), log)
+      if (!on || ctx.signal.aborted) return null
 
       let draft: OutlineDraft | null
-      if (on.outline.groups.length > 0) {
-        // The largest table of contents on the page (the first of two of one size)
-        let best = 0
-        on.outline.groups.forEach((g, i) => {
-          if (g.entries.length > on.outline.groups[best].entries.length) best = i
-        })
-        draft = await walkGroup(on.tab, on.outline, best, ctx, log)
+      if (on.group >= 0) {
+        draft = await walkGroup(on.tab, on.outline, on.group, ctx, log)
       } else {
         draft = outlineDraftFromSections(on.outline.sections)
         if (draft) for (const u of draft.units) log('info', `unit "${u.title.slice(0, 60)}": ${u.links.length} item(s) under its heading`)
@@ -606,6 +642,33 @@ export function createOutlineSource(deps: {
       return tree
     } catch (e) {
       log('warn', `reading the course's table of contents failed (${(e instanceof Error ? e.message : String(e)).slice(0, 80)})`)
+      return null
+    } finally {
+      for (const tab of opened) await browser.close(tab).catch(() => undefined)
+    }
+  }
+
+  /**
+   * What `listCourse` would walk, read and not clicked: the entries of the table of contents it
+   * would take, in order, and how many groups and headed units the page holds. For a look at a
+   * portal before the first walk on it (dev benches). null as `findOutlinePage`.
+   */
+  const look = async (course: { courseUrl: string }, ctx: CourseSourceContext): Promise<OutlineLook | null> => {
+    const opened: BrowserTabTarget[] = []
+    try {
+      const on = await findOutlinePage(course, ctx, opener(ctx, opened), logFor(ctx))
+      if (!on) return null
+      const group = on.group >= 0 ? on.outline.groups[on.group] : null
+      const topLevel = group ? Math.min(...group.entries.map((e) => e.level)) : 0
+      return {
+        page: redactUrlForTrace(on.outline.url || on.tab.url || course.courseUrl),
+        groups: on.outline.groups.map((g) => g.entries.length),
+        sections: unitSections(on.outline),
+        entries: group
+          ? group.entries.map((e) => ({ text: e.text.slice(0, 60), level: e.level, top: e.level === topLevel, ...(e.expanded !== undefined ? { expanded: e.expanded } : {}) }))
+          : []
+      }
+    } catch {
       return null
     } finally {
       for (const tab of opened) await browser.close(tab).catch(() => undefined)
@@ -701,6 +764,7 @@ export function createOutlineSource(deps: {
     id: OUTLINE_SOURCE_ID,
     canServe: (courseUrl) => /^https?:\/\//i.test(courseUrl || ''),
     listCourse,
+    look,
     readItem: (tree, node, ctx) => {
       const run = queue.then(() => readItemNow(tree, node, ctx))
       queue = run.catch(() => undefined)

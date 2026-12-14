@@ -74,6 +74,12 @@ export interface CourseContextDeps {
    * never saw the walk have none of its clicks, so they run as they did before the reader existed.
    */
   outline?: boolean
+  /**
+   * Dev benches only: false leaves the portal's connector out, so the generic outline reader is
+   * what reads a course on a portal that has one (a capture for the fallback set; its outline set
+   * beside the connector's tree). Absent: the connector takes part. The product never sets it.
+   */
+  connectors?: boolean
   /** Puts a tab on screen; resolves to a function that puts back what was in front. Live only. */
   showTab?: (tab: BrowserTabTarget) => Promise<(() => Promise<void>) | null>
   /** Reads the visible tab as a picture (one model request). Live only. */
@@ -206,7 +212,7 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
   const { browser } = deps
   // The readers that may serve this course: the portal's connector when one knows the address
   // and its requests can be answered, then the generic outline reader through the browser
-  const connector = courseSourceFor(req.courseUrl)
+  const connector = deps.connectors === false ? null : courseSourceFor(req.courseUrl)
   const outline = (deps.outline ?? deps.allowLiveFetch) ? createOutlineSource({ browser, tab: req.tabTarget }) : null
   const connectorCanFetch = Boolean(connector) && (Boolean(deps.portalFetch) || deps.allowLiveFetch)
   if (!connectorCanFetch && !(outline && outline.canServe(req.courseUrl))) return null

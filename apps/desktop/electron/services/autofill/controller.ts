@@ -45,6 +45,7 @@ import {
 import { courseDueState } from './portal/course/course-due-list'
 import type { CourseSourceContext } from './portal/course/course-source'
 import type { CourseFirstResult } from './portal/course/course-source'
+import { createOutlineSource } from './portal/course/outline-source'
 import { handInRoute } from './portal/course/hand-in'
 import { withHandInFileTypes } from './portal/deliver/stated-format'
 import { readPageFromScreen } from './portal/documents/screen-page-reader'
@@ -1910,6 +1911,8 @@ export class AutoFillController {
      * `<course>--<label>` and leaves the course's own capture — which eval cases point at — untouched.
      */
     label?: string
+    /** Capture: 'outline' = the course-first pass leaves the portal's connector out (the generic outline reader's walk is what is saved). */
+    reader?: 'outline'
   }): { ok: boolean; error?: string; dir?: string } {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     const courseEntry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
@@ -1922,7 +1925,7 @@ export class AutoFillController {
     this.courseBenchRunning = true
     const judge = input.ai !== false && Boolean(input.judge)
     const run = input.mode === 'capture'
-      ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge, input.only)
+      ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge, input.only, input.reader)
       : this.replayCourseGrounding(dir, input.ai !== false, input.ids, Boolean(input.sequential), judge)
     run
       .catch((err: unknown) => this.log('warn', `[Bench] ${input.mode} failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
@@ -1938,17 +1941,25 @@ export class AutoFillController {
    * throwaway course store, with the result saved under benchmark/course-first-live/ (private).
    * Tabs are never shown; nothing is clicked or typed; no model is asked.
    */
-  startCourseFirstProbe(input: { course: string; courseUrl?: string; assignments?: CapturedAssignment[] }): { ok: boolean; error?: string; out?: string } {
+  startCourseFirstProbe(input: {
+    course: string
+    courseUrl?: string
+    assignments?: CapturedAssignment[]
+    /** 'outline': the portal's connector is left out, so the generic outline reader reads the course. */
+    reader?: 'outline'
+    /** Only look: the entries the outline reader would open, read and not clicked; no assignment is opened. */
+    look?: boolean
+  }): { ok: boolean; error?: string; out?: string } {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     // The course's home address: the one given (an eval case carries it), else the saved course map's
     const given = /^https:\/\//i.test(input.courseUrl || '') ? { name: input.course, courseUrl: input.courseUrl as string } : null
     const courseEntry = given ?? this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
     if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
     const assignments = input.assignments || []
-    if (!assignments.length) return { ok: false, error: 'assignments are required' }
+    if (!assignments.length && !input.look) return { ok: false, error: 'assignments are required' }
     const slug = courseEntry.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
     const outDir = join(app.getPath('userData'), 'benchmark', 'course-first-live')
-    const out = join(outDir, `${slug}.json`)
+    const out = join(outDir, `${slug}${input.look ? '--outline-look' : input.reader === 'outline' ? '--outline' : ''}.json`)
     this.courseBenchRunning = true
     const run = async (): Promise<void> => {
       const ctl = new AbortController()
@@ -1956,13 +1967,26 @@ export class AutoFillController {
       if (appStart && 'error' in appStart) throw new Error(appStart.error)
       const fromTab = appStart ? appStart.tab : await detectActiveBrowserTab()
       if (!fromTab) throw new Error('no browser tab to open background tabs from')
+      if (input.look) {
+        // Read and not clicked: what the outline reader would open on this course
+        const source = createOutlineSource({ browser: liveGroundingBrowser, tab: fromTab })
+        const seen: string[] = []
+        const look = await source.look(
+          { courseUrl: courseEntry.courseUrl as string },
+          { fetch: { get: async () => ({ ok: false, status: 0, mime: '', bytes: null, error: 'no connector' }) }, readDocument: async () => ({ text: '', quality: 'empty', kind: 'unknown', byteLength: 0 }), signal: ctl.signal, onLog: (_l, m) => void seen.push(String(m).slice(0, 200)) }
+        )
+        mkdirSync(outDir, { recursive: true, mode: 0o700 })
+        writeFileSync(out, JSON.stringify({ course: courseEntry.name, at: new Date().toISOString(), look, log: seen }), { mode: 0o600 })
+        this.log('success', `[Bench] Outline look saved: ${look ? `${look.entries.length} entr${look.entries.length === 1 ? 'y' : 'ies'} in the table of contents, ${look.groups.length} group(s), ${look.sections} headed unit(s)` : 'the course page could not be read'} (nothing clicked)`)
+        return
+      }
       const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-probe-'))
       const cases: CourseFirstProbeCase[] = []
       try {
         const store = new CourseSnapshotStore(storeDir)
         this.log('info', `[Bench] Course-first probe: ${assignments.length} assignment(s) of ${courseEntry.name} (read-only, tabs never shown, ${appStart ? "the app's own browser" : "the student's browser"})`)
         for (const [i, a] of assignments.entries()) {
-          const res = await runCourseFirstProbeCase({ browser: liveGroundingBrowser, fromTab, assignment: a, course: courseEntry.name, courseUrl: courseEntry.courseUrl as string, store, signal: ctl.signal })
+          const res = await runCourseFirstProbeCase({ browser: liveGroundingBrowser, fromTab, assignment: a, course: courseEntry.name, courseUrl: courseEntry.courseUrl as string, store, signal: ctl.signal, reader: input.reader })
           cases.push(res)
           const size = (res.packed || []).reduce((n, s) => n + s.chars, 0)
           this.log('info', `[Bench]   ${i + 1}/${assignments.length} ${res.outcome}: ${(res.packed || []).length} source(s), ${size} chars, ${(res.left || []).length} left (${Math.round(res.ms / 1000)}s)`)
@@ -1971,7 +1995,7 @@ export class AutoFillController {
       } finally {
         rmSync(storeDir, { recursive: true, force: true })
         mkdirSync(outDir, { recursive: true, mode: 0o700 })
-        writeFileSync(out, JSON.stringify({ course: courseEntry.name, transport: appStart ? 'app-browser' : 'student-browser', at: new Date().toISOString(), cases }), { mode: 0o600 })
+        writeFileSync(out, JSON.stringify({ course: courseEntry.name, transport: appStart ? 'app-browser' : 'student-browser', ...(input.reader ? { reader: input.reader } : {}), at: new Date().toISOString(), cases }), { mode: 0o600 })
       }
       this.log('success', `[Bench] Course-first probe saved: ${cases.filter((c) => c.outcome === 'ok').length}/${assignments.length} read`)
     }
@@ -2218,7 +2242,7 @@ export class AutoFillController {
     return !ai ? 'rules' : judge ? 'judged' : 'ai'
   }
 
-  private async captureCourseForBench(dir: string, course: string, courseUrl: string, assignments: CapturedAssignment[], ai: boolean, judge = false, only?: 'item-acts'): Promise<void> {
+  private async captureCourseForBench(dir: string, course: string, courseUrl: string, assignments: CapturedAssignment[], ai: boolean, judge = false, only?: 'item-acts', reader?: 'outline'): Promise<void> {
     const serializePath = join(app.getAppPath(), 'scripts', 'page-corpus', 'capture-page.js')
     if (!existsSync(serializePath)) throw new Error('page serializer (scripts/page-corpus/capture-page.js) not found')
     const serializeJs = readFileSync(serializePath, 'utf8')
@@ -2273,7 +2297,7 @@ export class AutoFillController {
       if (/^https?:\/\//i.test(courseUrl)) {
         const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-capture-'))
         try {
-          const cf = await runCourseFirstProbeCase({ browser, fromTab, assignment: a, course, courseUrl, store: new CourseSnapshotStore(storeDir), signal: ctl.signal })
+          const cf = await runCourseFirstProbeCase({ browser, fromTab, assignment: a, course, courseUrl, store: new CourseSnapshotStore(storeDir), signal: ctl.signal, reader })
           this.log('info', `[Bench]   course-first: ${cf.outcome} — ${(cf.packed || []).length} source(s) (its pages saved)`)
         } catch (err: unknown) {
           this.log('warn', `[Bench]   course-first pass failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)

@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type ReplayMiss } from '../../electron/services/autofill/bench/course-capture'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from '../../electron/services/autofill/bench/replay-session'
+import { summarizeCourseTree } from '../../electron/services/autofill/bench/course-first-probe'
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
 import { gatherCourseFirst } from '../../electron/services/autofill/portal/course/course-context'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
@@ -444,6 +445,21 @@ async function sourceCases(ctx: SuiteContext, srv: CourseServer): Promise<void> 
   const again = await source.listCourse(course, sourceCtx([]))
   assert.deepEqual(again!.nodes.map((n) => n.id), tree.nodes.map((n) => n.id), 'the same ids on a second read')
   allClosed('after the second read')
+
+  ctx.step?.('a look clicks nothing')
+  const hitsBefore = JSON.stringify(srv.hits)
+  const look = await source.look(course, sourceCtx([]))
+  assert.ok(look, 'the table of contents is read')
+  assert.deepEqual(look.entries.filter((e) => e.top).map((e) => e.text), ['Unit 1: Cells', 'Unit 2: Tissues', 'Unit 3: Organs', 'Unit 4: Energy', 'Unit 5: Final Project'], 'the entries the walk would open, in order')
+  assert.ok(!look.page.includes('?'), 'the page is named without a query string')
+  assert.equal(JSON.stringify(srv.hits), hitsBefore, 'nothing was clicked')
+  allClosed('after the look')
+  assert.deepEqual(
+    summarizeCourseTree(tree).units.map((u) => `${u.title}=${u.items.join('|')}`),
+    ['Unit 1: Cells=Lecture 1|Reading 1', 'Unit 2: Tissues=Lecture 2', 'Unit 3: Organs=', 'Unit 4: Energy=Lecture 4', 'Unit 5: Final Project=Final Project'],
+    'a tree as titles only, to set two readers of one course side by side'
+  )
+  assert.equal(summarizeCourseTree(tree).reader, 'outline')
 
   ctx.step?.('stopped mid-walk')
   const stop = new AbortController()

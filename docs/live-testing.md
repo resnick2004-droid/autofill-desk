@@ -159,6 +159,16 @@ curl -s -X POST http://127.0.0.1:17923/bench/course-first -H 'Content-Type: appl
   when the course map is empty (no sweep yet).
 - **An item page on another site than the course is never opened** (a homework tool can start an
   attempt on open); the case then reports the course tree only.
+- `"reader":"outline"` leaves the portal's connector out, so the generic outline reader
+  (`portal/course/outline-source.ts`) reads the course by opening each entry of its table of
+  contents: the way to run that reader on a portal that has a connector, and to set its outline
+  beside the connector's tree (each case carries `tree`: every unit's title with the titles of what
+  it holds). The same option on `POST /bench/course` (`"mode":"capture"`) saves that walk for the
+  eval. The product never leaves a connector out.
+- `"look":true` (no assignments needed) only reads the table of contents that reader would walk
+  and saves its entries to `<course>--outline-look.json`: nothing is clicked. **Do this first on a
+  portal the outline reader has not walked before**, and check that every entry is a unit of the
+  course before running a walk there.
 - Result per case: outcome, placement, what was packed (title, role, characters, whole or cut) and
   what was left out and why — the same shape as an eval run's `course-first.json`, so the two can
   be compared line by line. Written to `<app data>/benchmark/course-first-live/<course>.json`

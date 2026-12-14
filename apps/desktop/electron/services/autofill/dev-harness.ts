@@ -291,6 +291,8 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           only?: 'item-acts'
           /** saves to `<course>--<label>`: a second capture that leaves the first untouched */
           label?: string
+          /** capture only: 'outline' = the course is read by the generic outline reader, the portal's connector left out */
+          reader?: 'outline'
         }>(req)
         if (payload.mode !== 'capture' && payload.mode !== 'replay') return sendJson(400, { ok: false, error: 'mode must be capture or replay' })
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
@@ -306,7 +308,8 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           ids: payload.ids,
           sequential: payload.sequential,
           only: payload.only === 'item-acts' ? 'item-acts' : undefined,
-          label: typeof payload.label === 'string' ? payload.label : undefined
+          label: typeof payload.label === 'string' ? payload.label : undefined,
+          reader: payload.reader === 'outline' ? 'outline' : undefined
         })
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }
@@ -317,12 +320,16 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           course?: string
           courseUrl?: string
           assignments?: Array<{ id: string; title: string; url: string; itemType?: string; isDeliverable?: boolean; handIn?: unknown; handInFileTypes?: unknown }>
+          /** 'outline': the generic outline reader reads the course, the portal's connector left out */
+          reader?: 'outline'
+          /** only look at the table of contents the outline reader would walk: nothing clicked, no assignment opened */
+          look?: boolean
         }>(req)
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
         const assignments = (payload.assignments || [])
           .filter((a) => a && a.id && a.title && benchAddress(a.url))
           .map((a) => ({ id: a.id, title: a.title, url: a.url, itemType: a.itemType, isDeliverable: Boolean(a.isDeliverable), ...capturedHandIn(a) }))
-        const res = autofill.startCourseFirstProbe({ course: payload.course, courseUrl: payload.courseUrl, assignments })
+        const res = autofill.startCourseFirstProbe({ course: payload.course, courseUrl: payload.courseUrl, assignments, reader: payload.reader === 'outline' ? 'outline' : undefined, look: payload.look === true })
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }
 
