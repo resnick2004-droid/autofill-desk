@@ -352,14 +352,31 @@ export function checkDeliverableFormat(
     }
   }
 
-  // A file type the built files are not: a step for the student, per file
+  // A file type the built files are not: a step for the student, per file.
+  // When statedFormat asks for a PDF and a verified PDF file (%PDF-) was built directly, the paper
+  // satisfies the PDF requirement with zero manual conversion step.
+  const hasBuiltPdf =
+    f.fileType === 'pdf' &&
+    summary.files.some((x) => {
+      if (x.kind !== 'pdf') return false
+      try {
+        const b = read(x.path)
+        return b.length >= 5 && b.subarray(0, 5).toString('latin1') === '%PDF-'
+      } catch {
+        return false
+      }
+    })
   const studentSteps: DeliverableStudentStep[] = []
-  let typeMet = false
+  let typeMet = hasBuiltPdf
   if (f.fileType) {
     const requirement = (f.from?.['file-type'] ?? []).map((id) => requirementText[id]).find(Boolean)
     for (const file of handedIn) {
       const from = file.kind as 'docx' | 'pptx'
       if (SAME_TYPE[from].includes(f.fileType)) {
+        typeMet = true
+        continue
+      }
+      if (from === 'docx' && f.fileType === 'pdf' && hasBuiltPdf) {
         typeMet = true
         continue
       }

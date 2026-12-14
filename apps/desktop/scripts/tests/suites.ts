@@ -63,6 +63,7 @@ import { suite as requestHubSuite } from './request-hub.test'
 import { suite as handInSuite } from './hand-in.test'
 import { suite as chooserItemActsSuite } from './chooser-item-acts.test'
 import { suite as courseOutlineSuite } from './course-outline.test'
+import { suite as pdfExportSuite } from './pdf-export.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -134,5 +135,6 @@ export const SUITES: TestSuite[] = [
   requestHubSuite,
   handInSuite,
   chooserItemActsSuite,
-  courseOutlineSuite
+  courseOutlineSuite,
+  pdfExportSuite
 ]
