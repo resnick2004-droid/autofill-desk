@@ -353,6 +353,10 @@ improvements.
   what it exposed and re-running again does not raise overall quality and is not how work proceeds.
   A change is judged on the whole eval set (many assignments, several courses/platforms) by its
   context and delivery scores; if the set's result doesn't move, the change isn't an improvement.
+- **A failing case is fixed, never accepted (owner, 2026-12-13).** A case of the eval set fails
+  because of something on our end. It is never proposed as an "accepted gap", parked, or passed by
+  loosening its sheet: name what does not reach the model or does not land, and fix that
+  capability, including on the click-navigation fallback that only portals without a connector use.
 - **Course-first, and what the eval set must hold (owner, 2026-12-11).** Course material is found
   from the course itself, read once as data (a tree of weeks/modules), then by the assignment's place
   in it and what its instructions name; click-navigation lookup is the fallback for portals without a

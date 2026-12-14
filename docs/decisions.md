@@ -4,6 +4,26 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-13 — Owner: a failing case is fixed, never accepted; four sample sheets confirmed (plan B6, A3)
+
+- **B6 is not an accepted gap.** Owner: "We should not pass anything regarding failing assignments,
+  they fail because of issues on our end." The proposal to accept the two failing context cases is
+  withdrawn and the rule is in AGENTS.md ("A failing case is fixed, never accepted").
+- **What fails in them** (both are the click-navigation fallback on a final project):
+  `econ320-pm-13-1` — the lookup opens only the assignment's own unit and reads at most three items
+  there; the upload folder's instructions are never read, so the four units they name are never
+  opened (2 of 7 sources). `econ361-final-project` — only the entry page was ever saved; the lookup
+  asks for the course's home page, which the case does not hold (1 of 4 sources, two syllabus
+  requirements lost). Fix planned: the fallback reads the course's table of contents into the same
+  outline the connectors produce and selects from it as course-first does; both cases are captured
+  again read-only on the real portal.
+- **A3: the four sample sheets are confirmed** (`ownerConfirmed`, each item `confirmed`): Mod 10
+  video reflection (the assigned reading, the question on the outside board, a spoken script), Paper
+  1 ("so far" = Welcome to Module 4, the bar, the format lines), Ch7 homework (50 questions, 135
+  parts), the ANTH short paper (only the paper is built: "if it is just a paper then it is just a
+  paper"; the Part 2 lines about slides are the student's). One point left open: whether the
+  homework needed anything beyond its own page.
+
 ## 2026-12-13 — Canvas sweep against a sheet written first; two entries of a numbered series were listed as one (plan E2)
 
 No owner decision. The sweep was run on the local Canvas as a fresh invented student who has handed
