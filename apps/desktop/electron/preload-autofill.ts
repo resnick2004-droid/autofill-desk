@@ -46,6 +46,7 @@ const autofillApi: AutoFillBridgeApi = {
   stopRun: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.STOP_RUN),
   toggleOverlay: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.TOGGLE_OVERLAY),
   saveVoiceSample: (input) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_SAVE_SAMPLE, input),
+  importVoiceDocument: (register) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_IMPORT_DOCUMENT, register),
   deleteVoiceSample: (sampleId) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_DELETE_SAMPLE, sampleId),
   updateVoiceSettings: (patch) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_UPDATE_SETTINGS, patch),

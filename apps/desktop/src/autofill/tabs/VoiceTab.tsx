@@ -310,9 +310,20 @@ export function VoiceTab({
       <section className="section">
         <div className="section-head">
           <div>
-            <h2>Paste something you wrote</h2>
-            <p>A real paragraph from a past paper or post works best. Only your style is learned, never the facts.</p>
+            <h2>Paste or import something you wrote</h2>
+            <p>Drop a past paper (.docx / .pdf) or paste a paragraph you wrote. Only your writing style is learned locally.</p>
           </div>
+          <button
+            type="button"
+            className="af-btn af-btn--sm"
+            onClick={() => {
+              void api.importVoiceDocument(pasteRegister).then((res) => {
+                applyState(res.state)
+              })
+            }}
+          >
+            Import paper (.docx / .pdf)
+          </button>
         </div>
         <div className="row-list">
           <div className="row-block">

@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "description": "Frozen multi-task university benchmark set covering all core product surfaces (discussion, analytical paper, short-answer homework, slide deck + speaker script) plus two distinct student voice profiles for cross-student independence scoring.",
+  "studentProfiles": [
+    {
+      "id": "student-a-direct",
+      "label": "Direct & Conversational Undergrad",
+      "samples": [
+        "I didn't buy the textbook's first assumption right away. When you look at Honolulu's rent numbers from 2019 through 2024, permit delays explain far more than short-term tourism swings. Short point, big consequence. Still, zoning reform alone won't fix construction labor bottlenecks overnight, because crews are already stretched thin across rail and hotel projects. Why do local boards keep treating transit budgets and housing permits like two separate worlds?",
+        "In our Tuesday reading, Akana's argument makes sense on paper, yet it breaks down once you look at small family tour operators. They can't absorb a 15% fuel jump without raising ticket prices. Overall, I'd rather see targeted permit streamlining than another flat subsidy that ends up bidding up land costs."
+      ]
+    },
+    {
+      "id": "student-b-analytical",
+      "label": "Measured Analytical Senior",
+      "samples": [
+        "Although conventional tourism demand models emphasize exchange-rate elasticity, empirical evidence from island economies indicates that domestic capacity constraints frequently dominate short-run price dynamics. Specifically, when municipal permitting timelines lengthen beyond twelve months, housing supply becomes highly inelastic; consequently, even modest demand shocks translate rapidly into sustained rent inflation. This mechanism helps explain why macroeconomic cooling has not produced proportional relief in urban residential markets.",
+        "Comparing the institutional framework proposed by Metcalf against regional cap-and-trade implementations reveals a critical trade-off between price certainty and quantity certainty. Whereas permit markets guarantee an emissions ceiling, carbon taxes offer firms predictable marginal abatement costs, thereby encouraging multi-year capital investment in cleaner infrastructure."
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "bench-discussion-econ",
+      "taskType": "discussion",
+      "course": "ECON 320 — Economics of Tourism",
+      "title": "Week 6 Discussion: Tourism Multiplier & Local Wage Pressure",
+      "instructions": "Respond in 200-300 words explaining whether a $2,000 visitor spending increase helps or strains local service workers in Hawaii. Reference at least two concepts from this week's lecture (leakage, indirect/induced multiplier, housing elasticity) and state a clear verdict.",
+      "rubricKeywords": ["leakage", "multiplier", "indirect", "induced", "elasticity", "verdict"],
+      "courseSources": [
+        { "title": "Week 6 Lecture — Tourism Multipliers & Leakage" },
+        { "title": "UHERO 2024 Hawaii Labor & Housing Brief" }
+      ],
+      "courseMaterials": "Week 6 Lecture: Tourism spending generates direct effects (hotels, guides), indirect effects (local food suppliers, laundry, maintenance), and induced effects (workers spending wages locally). However, island economies suffer high import leakage — roughly 42% of visitor dollars leave Hawaii to pay for imported food, fuel, and mainland hotel chains. UHERO 2024 Brief: Honolulu service-sector nominal wages rose 11% from 2021 to 2024, while median two-bedroom rent climbed 22% due to inelastic housing supply (only 1,420 multifamily permits approved in 2023)."
+    },
+    {
+      "id": "bench-paper-policy",
+      "taskType": "paper",
+      "course": "ECON 301 — Public Finance & Policy",
+      "title": "Policy Memo: Carbon Tax vs. Cap-and-Trade for Island Utilities",
+      "instructions": "Write a structured policy memo comparing a $45/ton carbon tax with a regional cap-and-trade program for Hawaii's electric grid. Address price certainty, regressive household incidence, revenue recycling, and give a clear recommendation.",
+      "rubricKeywords": ["carbon tax", "cap-and-trade", "price certainty", "regressive", "revenue recycling", "recommendation"],
+      "courseSources": [
+        { "title": "Metcalf (2019) Paying for Pollution" },
+        { "title": "Hawaii State Energy Office 2024 Grid Report" }
+      ],
+      "courseMaterials": "Metcalf (2019): A carbon tax sets marginal abatement cost MAC(q) = t directly, delivering price certainty for utility capital planning. Because low-income households spend a higher share of income on electricity (9.4% vs 2.8% for top quintile), unrebated carbon pricing is regressive; equal per-capita lump-sum dividends make the bottom three quintiles net winners. Hawaii State Energy Office 2024 Grid Report: Petroleum still supplies 61% of Oahu generation; utility-scale solar plus battery storage reached $0.11/kWh in 2024 versus $0.28/kWh for oil-fired peakers."
+    },
+    {
+      "id": "bench-short-answer-stem",
+      "taskType": "short-answer",
+      "course": "STAT 220 — Applied Statistics",
+      "title": "Homework 8: Interpreting Confidence Intervals & P-Values",
+      "instructions": "A sample of 64 Honolulu tour operators shows mean daily revenue of $1,840 with sample SD $320. Explain in 3-4 sentences what a 95% confidence interval means and why p = 0.032 does not mean there is a 3.2% probability the null hypothesis is true.",
+      "rubricKeywords": ["standard error", "confidence interval", "null hypothesis", "p-value", "sampling"],
+      "courseSources": [
+        { "title": "Chapter 7 Notes — Sampling Distributions & Inference" }
+      ],
+      "courseMaterials": "Chapter 7 Notes: Standard error SE = s / sqrt(n) = 320 / 8 = 40. A 95% confidence interval (mean +/- 1.96 * SE, here $1,761.60 to $1,918.40) means that 95% of intervals constructed from repeated random samples would capture the true population mean — not that there is a 95% chance the fixed parameter moves. A p-value P(data | H0) measures how extreme the observed statistic is assuming H0 is true, never P(H0 | data)."
+    },
+    {
+      "id": "bench-deck-tourism",
+      "taskType": "deck",
+      "course": "ECON-320-351",
+      "title": "Economics of Tourism in Hawaii Final Project",
+      "instructions": "Create a 7-slide presentation proposing a realistic Oahu tourism business, its market structure, cultural/geographic fit, Hawaii tourism trends, broader labor/inflation challenges, $2,000 stimulus direct/indirect/induced effects, and the impact of a strong U.S. dollar.",
+      "rubricKeywords": ["monopolistic competition", "direct", "indirect", "induced", "strong", "dollar", "Hawaii"],
+      "courseSources": [
+        { "title": "DBEDT 2024 Annual Visitor Research Report" },
+        { "title": "UHERO 2024 Hawaii Macroeconomic Forecast" },
+        { "title": "Lecture 9 — Exchange Rates & Island Tourism" }
+      ],
+      "courseMaterials": "DBEDT 2024 Visitor Report: Hawaii welcomed 9.65 million visitors in 2023 (down from 10.38M in 2019), spending $20.78 billion ($248/day per person). Japanese arrivals recovered to only 572,000 in 2023 vs. 1.58 million in 2019 largely because the yen weakened from 109 JPY/USD to 152 JPY/USD. UHERO 2024 Forecast: Cooling labor market with 2.9% unemployment, persistent 3.8% local inflation, and flat real household wages. Lecture 9: A strong U.S. dollar lowers import costs for local operators (fuel, gear) but severely depresses international visitor arrivals (especially Japan and Canada) while making overseas vacations cheaper for U.S. mainland travelers. A $2,000 household stimulus creates direct spending at tour/hotel firms, indirect orders for local farms/mechanics, and induced payroll spending in neighborhood businesses, dampened by ~42% island import leakage."
+    }
+  ]
+}
+

@@ -33,6 +33,7 @@
     "sim:student": "npm run build:desktop && npx esbuild apps/desktop/scripts/simulate-student.ts --bundle --platform=node --outfile=apps/desktop/out/simulate-student.cjs && node apps/desktop/out/simulate-student.cjs",
     "mock:portals": "npx esbuild apps/desktop/scripts/mock-portal-server.ts --bundle --platform=node --outfile=apps/desktop/out/mock-portal-server.cjs && node apps/desktop/out/mock-portal-server.cjs",
     "bench:models": "node apps/desktop/scripts/page-scripts/build.mjs --check && npx esbuild apps/desktop/scripts/bench-models.ts --bundle --platform=node --external:electron --outfile=apps/desktop/out/bench-models.cjs && env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron apps/desktop/out/bench-models.cjs",
+    "bench:quality": "npx tsx apps/desktop/scripts/bench/quality-benchmark.ts",
     "package:mac": "npm run build:shared && npm run package:mac --workspace=@copilot/desktop",
     "package:win": "npm run build:shared && npm run package:win --workspace=@copilot/desktop"
   }

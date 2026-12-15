@@ -7,6 +7,7 @@ import { deflateRawSync } from 'zlib'
 import { auditDeliverableFiles, type IntegrityFinding, type IntegrityReport } from './output-integrity'
 import { exportDeliverablePdf } from './pdf-exporter'
 import { buildRichPptxBuffer } from './pptx-builder'
+import type { DeckThemeId } from './pptx-themes'
 import { buildXlsxBuffer, extractQuantTablesFromBlueprint } from './xlsx-builder'
 import { buildStatedFormatBlock, docxLayoutFor, isNothingStated, type DocxLayout, type StatedFormat } from './stated-format'
 import { Type, type Schema } from '@google/genai'
@@ -23,6 +24,10 @@ import { parseSolverJsonWithRepair } from '../../calc-engine'
 import { detectOpenWritingTask } from '../writing/open-writing'
 import { formatGenreBlueprintBlock, selectGenreBlueprint } from '../writing/genre-blueprints'
 import { lintAcademicProse } from '../writing/prose-linter'
+import { auditBodyGrounding } from '../writing/grounding-audit'
+import { formatStudentAngleBlock, synthesizeStudentAngle } from '../writing/student-angle'
+import { buildEvidenceAnchoredOutline, formatEvidenceOutlineBlock } from '../writing/evidence-outline'
+import { computeVoiceFidelityScore } from '../../quality/quality-grader'
 import { isAdministrativeSource, unitNumberOf } from '../course/course-span'
 import { COURSE_PACKAGE_CHAR_BUDGET } from '../course/course-source'
 import { fileKindOfTypes, handInRoute, type HandInRoute } from '../course/hand-in'
@@ -63,6 +68,10 @@ export type DeliverableSlideLayout =
   | 'table'
   | 'metrics'
   | 'process'
+  | 'photo-split'
+  | 'chart-split'
+  | 'diagram'
+  | 'statement'
 
 export interface DeliverableMetricCard {
   value: string
@@ -92,8 +101,10 @@ export interface DeliverableSlideSpec {
   calloutHeading?: string
   /** 2-3 concrete KPI / big-stat cards for `layout: 'metrics'`. */
   metrics?: DeliverableMetricCard[]
-  /** 3-4 numbered horizontal flow steps for `layout: 'process'`. */
+  /** 3-4 numbered horizontal flow steps for `layout: 'process'` / `'diagram'`. */
   steps?: DeliverableProcessStep[]
+  /** Optional 2-5 concrete visual keywords for Wikimedia Commons photography (e.g. "Oahu valley rainforest Hawaii"). */
+  imageQuery?: string
 }
 
 export interface DeliverableSectionSpec {
@@ -2574,16 +2585,21 @@ export function writeDeliverableFiles(
  */
 export async function maybeAttachPdfDeliverable(
   bp: DeliverableBlueprint,
-  summary: PortalDeliverableSummary
+  summary: PortalDeliverableSummary,
+  opts?: { course?: string; themeId?: DeckThemeId; allowNetworkMedia?: boolean }
 ): Promise<PortalDeliverableSummary> {
   let currentSummary = summary
 
-  // Upgrade generated `.pptx` decks with PptxGenJS domain-matched themes & native editable charts
+  // Upgrade generated `.pptx` decks with PptxGenJS editorial themes, real media & native charts
   // (keeps sync `writeDeliverableFiles` intact as an instant fallback).
   const pptxFile = currentSummary.files.find((f) => f.kind === 'pptx')
   if (pptxFile && bp.slides.length > 0) {
     try {
-      const rich = await buildRichPptxBuffer(bp, { course: bp.subtitle })
+      const rich = await buildRichPptxBuffer(bp, {
+        course: opts?.course || bp.subtitle,
+        themeId: opts?.themeId,
+        allowNetworkMedia: opts?.allowNetworkMedia
+      })
       if (rich.buffer.length > 4096) {
         writeFileSync(pptxFile.path, rich.buffer)
       }
@@ -2741,6 +2757,7 @@ const SLIDE_ITEM_SCHEMA: Schema = {
         required: ['stepTitle', 'detail']
       }
     },
+    imageQuery: { type: Type.STRING },
     speakerNotes: { type: Type.STRING }
   },
   required: ['heading', 'bullets', 'speakerNotes']
@@ -2798,7 +2815,11 @@ function normalizeSlideLayout(raw: unknown): DeliverableSlideLayout {
     val === 'callout' ||
     val === 'table' ||
     val === 'metrics' ||
-    val === 'process'
+    val === 'process' ||
+    val === 'photo-split' ||
+    val === 'chart-split' ||
+    val === 'diagram' ||
+    val === 'statement'
   ) {
     return val
   }
@@ -2872,6 +2893,7 @@ function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
   const metrics = normalizeMetricCards(r.metrics)
   const steps = normalizeProcessSteps(r.steps)
   const layout = normalizeSlideLayout(r.layout)
+  const imageQuery = typeof r.imageQuery === 'string' && r.imageQuery.trim() ? r.imageQuery.trim() : undefined
 
   return {
     heading,
@@ -2886,7 +2908,8 @@ function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
     ...(rightColumn && rightColumn.length > 0 ? { rightColumn } : {}),
     ...(tableRows && tableRows.length >= 2 ? { tableRows } : {}),
     ...(metrics ? { metrics } : {}),
-    ...(steps ? { steps } : {})
+    ...(steps ? { steps } : {}),
+    ...(imageQuery ? { imageQuery } : {})
   }
 }
 
@@ -3486,10 +3509,30 @@ async function polishPaperSectionsWithVoice(params: {
     .map((sec) => `## ${sec.heading}\n\n${sec.paragraphs.join('\n\n')}`)
     .join('\n\n')
 
+  // Global zero-token craft + grounding + voice fidelity gate (G5 & G6):
+  // Skip extra polish call when the draft already clears all three bars cleanly.
   const lint = lintAcademicProse(serialized)
+  const grounding = auditBodyGrounding({
+    bodyText: serialized,
+    courseMaterials: params.courseContextBlock
+  })
+  const voiceSamples = writingVoice?.samples.map((s) => s.response) ?? []
+  const voiceScore = computeVoiceFidelityScore(serialized, voiceSamples)
+  const shouldPolish =
+    lint.needsPolish ||
+    grounding.needsGroundingRepair ||
+    (voiceSamples.length > 0 && voiceScore < 76)
+  if (!shouldPolish) {
+    return sections
+  }
+
+  const craftFixes = [
+    ...lint.feedback,
+    ...(grounding.repairHint ? [grounding.repairHint] : [])
+  ]
   const lintGuidance =
-    lint.feedback.length > 0
-      ? `\nLocal prose craft fixes to apply in this same pass:\n${lint.feedback.map((f) => `- ${f}`).join('\n')}`
+    craftFixes.length > 0
+      ? `\nLocal craft & grounding fixes to apply in this same pass:\n${craftFixes.map((f) => `- ${f}`).join('\n')}`
       : ''
 
   try {
@@ -3634,6 +3677,13 @@ export async function generateDeliverableFromPage(params: {
 
   const voiceContextText = `${assignmentTitle}\n${topicHint || ''}\n${snapshot.documentText.slice(0, 3500)}`
   const voiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
+  const studentAngle = synthesizeStudentAngle({
+    course,
+    title: assignmentTitle,
+    taskType: detection.kind,
+    voiceProfile: writingVoice
+  })
+  const studentAngleBlock = formatStudentAngleBlock(studentAngle)
   const genreBlock = formatGenreBlueprintBlock(
     selectGenreBlueprint(course, assignmentTitle, snapshot.documentText, detection.kind)
   )
@@ -3733,6 +3783,7 @@ export async function generateDeliverableFromPage(params: {
     `Course: ${course}`,
     `Assignment: ${assignmentTitle}`,
     `Deliverable Kind: ${detection.kind}${detection.requiresRecording ? ' (also requires student recording)' : ''}`,
+    studentAngleBlock,
     topicAngleBlock,
     userContext?.trim() ? `<student_notes>\n${userContext.trim()}\n</student_notes>` : '',
     courseMaterialsBlock,
@@ -3744,18 +3795,29 @@ export async function generateDeliverableFromPage(params: {
     .filter(Boolean)
     .join('\n\n')
 
-  const SLIDE_DESIGN_RULES = `SLIDE DESIGN & TELEPROMPTER STANDARDS (designer-grade, 16:9 — must look far better than copy-pasting into a chatbot):
+  // G4: Lightweight cached evidence-anchored outline step (skipped in eval/mock mode; fails soft)
+  const evidenceOutline = await buildEvidenceAnchoredOutline({
+    apiKey,
+    backupApiKey,
+    course,
+    assignmentTitle,
+    kind: detection.kind,
+    cacheableContext: sharedContextBlocks,
+    signal
+  })
+  const outlineBlock = formatEvidenceOutlineBlock(evidenceOutline)
+
+  const SLIDE_DESIGN_RULES = `SLIDE DESIGN & TELEPROMPTER STANDARDS (editorial Keynote / Economist quality — NEVER generic AI boxed templates):
 - Produce 7-9 substantive content slides (do NOT include a cover or references slide — those are rendered automatically).
-- Give every slide a crisp 2-4 word uppercase category "kicker" (e.g. "THEORETICAL FRAMEWORK", "EMPIRICAL EVIDENCE", "CASE COMPARISON", "POLICY IMPLICATIONS"). When the instructions have named sections or questions, kickers and headings use THEIR plain words (e.g. "MARKET STRUCTURE", "Strong Dollar: Positive & Negative Effects") so the grader can find each part. No corporate buzzwords ("Operational Architecture", "Strategic Synthesis", "Enterprise Foundation").
-- Use SIX visual layouts and deliberately VARY them — NEVER five plain bullet slides in a row. "layout" values: "metrics", "process", "two-column", "table", "callout", "bullets". Across the deck include AT LEAST one "process" slide, one "table" slide, and one-to-two "two-column"/"callout" slides. Use a "metrics" slide ONLY when <course_materials> (or figures you are certain are real and can cite to their true original source) supply the exact numbers — otherwise choose another layout rather than inventing data.
-- Provide DYNAMIC, slide-specific headings — NEVER generic template labels. For "two-column" set "leftHeading" and "rightHeading"; for "callout" set "calloutHeading". Each heading must name the actual actor, mechanism, or finding the slide covers, not "Core Analysis" or "Evidence & Implications".
-- "metrics": provide 2-3 "metrics" cards { value, label, detail } — a verified statistic, a short label, and in "detail" the exact real source the figure came from; put 2-3 synthesized takeaways tying the numbers to the thesis in "bullets".
-- "process": provide 3-4 "steps" { stepTitle, detail } describing a concrete sequence / pipeline / roadmap; put an optional synthesis line in "callout".
-- "two-column": put core points in "bullets" and complementary evidence/implications/case details in "rightColumn" (3-4 crisp items each).
-- "callout": put a punchy 1-2 sentence thesis/framework statement in "callout" and supporting points in "bullets".
-- "table": provide a structured "tableRows" 2D array with 1 header row + 3-4 compact data rows (3-4 columns each, crisp cell text).
-- Keep on-slide "bullets" concise and scannable (3-5 crisp bullets, max ~15-18 words each — NEVER walls of text on slides). Add a concise "callout" key takeaway on key "bullets"/"table" slides when helpful.
-- Write rich, natural, conversational "speakerNotes" of ~110-150 spoken words per slide so a 7-9 slide deck yields a genuine ~6-9 minute presentation in Presenter View and Teleprompter.`
+- HEADLINES: Write crisp, human, thesis-driven headlines of 4–8 words (e.g. "Why small eco-tours outprice bus chains", "Strong U.S. dollar squeezes Japanese arrivals"). STRICTLY BAN the "Topic: Long Rhetoric Subtitle" colon formula and NEVER set ALL-CAPS corporate kickers (omit "kicker" or leave it empty).
+- ANTI-SLOP VARIETY: Vary visual compositions cleanly across the deck using "layout" values: "photo-split", "chart-split", "table", "diagram", "statement", "metrics", "two-column", "bullets". NEVER repeat the same layout twice in a row and NEVER dump 4 identical boxed cards on multiple slides.
+- REAL PHOTOGRAPHY ("imageQuery"): On 2-3 slides (especially cover/setting/case/geography slides), set "layout": "photo-split" and provide "imageQuery" with 2–4 concrete, photographable nouns (e.g. "Oahu lush valley rainforest Hawaii", "Waikiki Honolulu coastline", "solar farm panels"). Never use abstract words like "economy" or "strategy".
+- REAL DATA & CHARTS: Whenever <course_materials> (or verified figures you are certain are real) contain concrete numbers, put a compact numeric 2D array in "tableRows" (1 header row + 3–4 rows, clean numeric cells) with "layout": "chart-split" or "table" so a real editable chart renders automatically. Use "metrics" ONLY for 2-3 real verified stats with their source in "detail".
+- CAUSAL / MECHANISM FLOWS: Use "layout": "diagram" (with 3-4 concise "steps" { stepTitle, detail }) ONLY for true causal chains (e.g. Direct -> Indirect -> Induced stimulus rounds) — rendered as a clean open flow diagram, never 4 heavy boxes.
+- STATEMENT / PULL-QUOTE: Use "layout": "statement" on 1 slide with a punchy 1-sentence thesis in "callout" and 2-3 concise supporting points in "bullets".
+- TWO-COLUMN: For "two-column", set crisp plain "leftHeading" and "rightHeading" (2-4 words, zero corporate jargon) with 3 concise points in "bullets" and 3 in "rightColumn".
+- SCANNABLE COPY: Max 3-4 short bullets per slide, ≤14 words each (~35-65 total words per slide). Do NOT start every bullet with a bold "Label: explanation" colon prefix — write clean direct phrases.
+- SPOKEN SCRIPT: Write rich, natural, conversational "speakerNotes" (~110-150 spoken words per slide) matching <writing_voice> so a 7-9 slide deck delivers a smooth 6-9 minute talk.`
 
   const SUBSTANCE_RULES = SUBSTANCE_RULES_SHARED
 
@@ -3819,7 +3881,12 @@ export async function generateDeliverableFromPage(params: {
 
     const stage1Obj = await callDeliverableStage(
       stage1System,
-      'Generate Stage 1 (7-9 visual slides + ~110-150 word speakerNotes per slide) as strict JSON now.',
+      [
+        outlineBlock,
+        'Generate Stage 1 (7-9 visual slides + ~110-150 word speakerNotes per slide) as strict JSON now.'
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
       PRESENTATION_STAGE_SCHEMA,
       14_000,
       sharedContextBlocks
@@ -3951,7 +4018,7 @@ export async function generateDeliverableFromPage(params: {
 
     const obj = await callDeliverableStage(
       singleSystem,
-      'Generate the complete, high-depth JSON blueprint now.',
+      [outlineBlock, 'Generate the complete, high-depth JSON blueprint now.'].filter(Boolean).join('\n\n'),
       DELIVERABLE_SCHEMA,
       14_000,
       sharedContextBlocks
@@ -4008,7 +4075,10 @@ export async function generateDeliverableFromPage(params: {
 
   const finalBlueprint = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
   const finalSummary = writeDeliverableFiles(finalBlueprint, course, baseDir, { contextFindings, assignmentTitle })
-  return maybeAttachPdfDeliverable(finalBlueprint, finalSummary)
+  return maybeAttachPdfDeliverable(finalBlueprint, finalSummary, {
+    course,
+    themeId: studentAngle.visualAestheticFamily
+  })
 }
 
 /**

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join, resolve } from 'path'
+import { basename, join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
 import { courseReadSummary, ProgressPosition, ProgressThrottle, stepOfCourseRead, type StepDetail } from './progress-position'
@@ -51,6 +51,8 @@ import { handInRoute } from './portal/course/hand-in'
 import { withHandInFileTypes } from './portal/deliver/stated-format'
 import { readPageFromScreen } from './portal/documents/screen-page-reader'
 import { createScannedDocumentReader, type ScannedDocumentReader } from './portal/documents/scanned-document-reader'
+import { readDocument } from './portal/documents/document-reader'
+import { extractVoiceSamplesFromDocumentText } from './portal/writing/voice-import'
 import { createAiCourseNavigator, type AiCourseNavigator } from './portal/fallback/ai-course-navigator'
 import { createRelevanceRanker, type RelevanceRanker } from './portal/fallback/relevance-ranker'
 import { createGroundingJudge, type GroundingJudge } from './portal/fallback/grounding-judge'
@@ -1931,6 +1933,76 @@ export class AutoFillController {
   saveVoiceSample(input: WritingVoiceSampleInput): AutoFillState {
     this.voiceStore.saveSample(input)
     return this.getState()
+  }
+
+  /**
+   * 1-click zero-token local import of a student's own past paper (`.docx`, `.pdf`, `.txt`, `.md`)
+   * into `My Voice`, extracting 1–3 representative body paragraphs for stylometric calibration.
+   */
+  async importVoiceDocument(
+    register: WritingVoiceSampleInput['register'] = 'analytical'
+  ): Promise<{
+    ok: boolean
+    canceled?: boolean
+    importedCount: number
+    filename?: string
+    error?: string
+    state: AutoFillState
+  }> {
+    try {
+      const pick = await dialog.showOpenDialog({
+        title: 'Import a past paper you wrote',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Documents', extensions: ['docx', 'pdf', 'txt', 'md'] }
+        ]
+      })
+      if (pick.canceled || !pick.filePaths[0]) {
+        return { ok: true, canceled: true, importedCount: 0, state: this.getState() }
+      }
+      const filePath = pick.filePaths[0]
+      const filename = basename(filePath)
+      const buf = readFileSync(filePath)
+      const ext = filename.toLowerCase().split('.').pop() || ''
+      const contentType =
+        ext === 'docx'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : ext === 'pdf'
+            ? 'application/pdf'
+            : 'text/plain'
+      const parsed = await readDocument(buf, contentType)
+      if (!parsed.text || parsed.text.trim().length < 120) {
+        return {
+          ok: false,
+          importedCount: 0,
+          filename,
+          error: 'Could not read enough prose text from that file (scanned image PDFs need selectable text).',
+          state: this.getState()
+        }
+      }
+      const samples = extractVoiceSamplesFromDocumentText(parsed.text, filename, register, 3)
+      if (samples.length === 0) {
+        return {
+          ok: false,
+          importedCount: 0,
+          filename,
+          error: 'No full body paragraphs were found in that file.',
+          state: this.getState()
+        }
+      }
+      for (const s of samples) {
+        this.voiceStore.saveSample(s)
+      }
+      this.log('success', `[My Voice] Imported ${samples.length} writing sample(s) locally from "${filename}".`)
+      return { ok: true, importedCount: samples.length, filename, state: this.getState() }
+    } catch (err) {
+      return {
+        ok: false,
+        importedCount: 0,
+        error: err instanceof Error ? err.message : 'Could not import document.',
+        state: this.getState()
+      }
+    }
   }
 
   deleteVoiceSample(sampleId: string): AutoFillState {

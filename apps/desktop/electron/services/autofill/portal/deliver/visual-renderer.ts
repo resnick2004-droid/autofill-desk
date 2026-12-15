@@ -190,75 +190,140 @@ export interface WikimediaFigure {
   imageUrl: string
   attribution: string
   sourceUrl: string
+  /** Base64 data URI (`data:image/jpeg;base64,...`) ready for offline embedding in `.pptx` / HTML. */
+  dataUri?: string
 }
 
+const IMAGE_DOWNLOAD_MAX_BYTES = 1_600_000
+
 /**
- * Keyless Wikimedia Commons image lookup for freely licensed educational photography/diagrams.
- * Returns `null` cleanly if offline, rate-limited, or no clean image matches.
+ * Keyless Wikipedia / Wikimedia curated editorial photography lookup.
+ * Uses Wikipedia's `pageimages` API (human-curated lead photographs for encyclopedic topics,
+ * skipping flags, maps, seals, and logos). When `embedBytes` is true, downloads the JPEG/PNG bytes
+ * into a self-contained base64 data URI so generated `.pptx` files work 100% offline.
  */
 export async function fetchWikimediaFigure(
   query: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  opts?: { embedBytes?: boolean; skipUrls?: Set<string> }
 ): Promise<WikimediaFigure | null> {
   const q = String(query || '').trim()
   if (!q) return null
+  const ua = 'AutoFillDesk/1.0 (https://autofilldesk.app; academic study assistant)'
   const url =
-    'https://commons.wikimedia.org/w/api.php?' +
+    'https://en.wikipedia.org/w/api.php?' +
     new URLSearchParams({
       action: 'query',
       format: 'json',
       generator: 'search',
-      gsrnamespace: '6',
-      gsrsearch: `${q} filetype:bitmap`,
-      gsrlimit: '5',
-      prop: 'imageinfo',
-      iiprop: 'url|extmetadata|mime',
-      iiurlwidth: '960'
+      gsrsearch: q,
+      gsrlimit: '8',
+      prop: 'pageimages|info',
+      piprop: 'thumbnail|name',
+      pithumbsize: '960',
+      inprop: 'url'
     }).toString()
   try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'AutoFillDesk/1.0 (academic presentation assistant)' },
-      signal
-    })
+    const reqSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(6000)])
+      : AbortSignal.timeout(6000)
+    const res = await fetch(url, { headers: { 'User-Agent': ua }, signal: reqSignal })
     if (!res.ok) return null
     const data = (await res.json()) as {
       query?: {
         pages?: Record<
           string,
           {
+            index?: number
             title?: string
-            imageinfo?: Array<{
-              thumburl?: string
-              url?: string
-              descriptionurl?: string
-              mime?: string
-              extmetadata?: {
-                Artist?: { value?: string }
-                LicenseShortName?: { value?: string }
-              }
-            }>
+            fullurl?: string
+            pageimage?: string
+            thumbnail?: { source?: string; width?: number; height?: number }
           }
         >
       }
     }
-    const pages = Object.values(data.query?.pages ?? {})
+    const pages = Object.values(data.query?.pages ?? {}).sort(
+      (a, b) => (a.index ?? 99) - (b.index ?? 99)
+    )
     for (const p of pages) {
-      const info = p.imageinfo?.[0]
-      if (!info?.thumburl || !info.mime || !/^image\/(jpeg|png|webp)$/i.test(info.mime)) continue
-      const artist = String(info.extmetadata?.Artist?.value || 'Wikimedia Commons')
-        .replace(/<[^>]+>/g, '')
-        .trim()
-        .slice(0, 60)
-      const license = String(info.extmetadata?.LicenseShortName?.value || 'CC').trim()
+      const thumb = p.thumbnail
+      const src = thumb?.source || ''
+      const fileName = p.pageimage || src
+      if (!src) continue
+      if (opts?.skipUrls?.has(src)) continue
+      // Keep crisp real photographs; skip flags, locator maps, SVGs, logos, seals, icons
+      if (/\.svg(?:\b|\/|\?)/i.test(fileName) || /\.svg(?:\b|\/|\?)/i.test(src)) continue
+      if (/\b(flag|logo|icon|seal|coat_of_arms|signature|map|locator|in_united_states|blank|chart|diagram|cover)\b/i.test(fileName)) {
+        continue
+      }
+      if (thumb?.width && thumb?.height && (thumb.width < 360 || thumb.height < 240)) continue
+      if (thumb?.width && thumb?.height && (thumb.width / thumb.height > 2.4 || thumb.height / thumb.width > 1.8)) {
+        continue
+      }
+
+      let dataUri: string | undefined
+      if (opts?.embedBytes) {
+        try {
+          const imgRes = await fetch(src, { headers: { 'User-Agent': ua }, signal: reqSignal })
+          if (!imgRes.ok) continue
+          const mime = (imgRes.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase()
+          if (!/^image\/(jpeg|jpg|png)$/.test(mime)) continue
+          const arrBuf = await imgRes.arrayBuffer()
+          if (arrBuf.byteLength < 6000 || arrBuf.byteLength > IMAGE_DOWNLOAD_MAX_BYTES) continue
+          dataUri = `data:${mime === 'image/jpg' ? 'image/jpeg' : mime};base64,${Buffer.from(arrBuf).toString('base64')}`
+        } catch {
+          continue
+        }
+      }
+
+      const pageTitle = String(p.title || q).trim()
       return {
-        title: String(p.title || q).replace(/^File:/i, ''),
-        imageUrl: info.thumburl,
-        attribution: `${artist} (${license}) · Wikimedia Commons`,
-        sourceUrl: info.descriptionurl || info.url || info.thumburl
+        title: pageTitle,
+        imageUrl: src,
+        attribution: `${pageTitle} · Wikimedia Commons`,
+        sourceUrl: p.fullurl || src,
+        ...(dataUri ? { dataUri } : {})
       }
     }
     return null
   } catch {
     return null
   }
+}
+
+const PHOTO_SKIP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'under', 'over', 'into', 'how', 'why', 'what', 'when',
+  'final', 'project', 'presentation', 'slide', 'slides', 'course', 'class', 'unit', 'week',
+  'economic', 'economics', 'market', 'structure', 'strong', 'dollar', 'analysis', 'impact',
+  'overview', 'introduction', 'conclusion', 'strategic', 'business', 'broader', 'situation',
+  'effects', 'indirect', 'direct', 'induced', 'evolution', 'industry', 'mission', 'operations',
+  'small', 'group', 'higher', 'margins', 'capture', 'faster', 'than', 'through', 'shocks',
+  'macro', 'micro', 'policy', 'trade', 'model', 'theory', 'case', 'study', 'paper', 'report'
+])
+
+/**
+ * Derives concrete, photographable Wikipedia search keywords from a slide's explicit `imageQuery`
+ * or place/topic nouns in its heading & deck title.
+ */
+export function inferPhotoQueryForSlide(
+  explicitQuery: string | undefined,
+  heading: string,
+  deckTitle: string
+): string | null {
+  if (explicitQuery && explicitQuery.trim().length >= 3) {
+    return explicitQuery.trim().slice(0, 70)
+  }
+  const combined = `${heading} ${deckTitle}`
+  const concreteTokens = (combined.match(/[A-Za-z][A-Za-z'-]{3,}/g) ?? []).filter(
+    (w) => !PHOTO_SKIP_WORDS.has(w.toLowerCase())
+  )
+  // Prefer concrete geographic/domain nouns first
+  const priority = concreteTokens.filter((w) =>
+    /^(hawaii|oahu|honolulu|waikiki|maui|kauai|japan|tokyo|europe|california|seattle|rainforest|valley|coast|ocean|beach|solar|wind|farm|housing|transit|hospital|university|factory|harbor|mountain|island|river|energy|coral|reef|hotel|tourism|agriculture|forest|climate|battery|bridge|city)$/i.test(
+      w
+    )
+  )
+  const chosen = [...new Set([...priority, ...concreteTokens])].slice(0, 3)
+  return chosen.length > 0 ? chosen.join(' ') : null
 }

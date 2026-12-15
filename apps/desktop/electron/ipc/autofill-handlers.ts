@@ -106,6 +106,12 @@ export function registerAutoFillIpcHandlers(
     )
   )
 
+  ipcMain.handle(AUTOFILL_CHANNELS.VOICE_IMPORT_DOCUMENT, (_event, register: unknown) =>
+    controller.importVoiceDocument(
+      typeof register === 'string' ? (register as WritingVoiceSampleInput['register']) : undefined
+    )
+  )
+
   ipcMain.handle(AUTOFILL_CHANNELS.VOICE_DELETE_SAMPLE, (_event, sampleId: unknown) =>
     controller.deleteVoiceSample(typeof sampleId === 'string' ? sampleId : '')
   )

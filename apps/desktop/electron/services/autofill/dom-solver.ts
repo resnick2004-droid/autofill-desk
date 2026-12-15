@@ -15,6 +15,7 @@ import {
   type LlmInlineImage
 } from './llm-router'
 import { buildWritingVoiceBlock } from './voice-engine'
+import { formatStudentAngleBlock, synthesizeStudentAngle } from './portal/writing/student-angle'
 import {
   computeRateLimitWaitMs,
   isRateLimitError,
@@ -519,6 +520,15 @@ export async function solveDomSnapshot({
     if (writingVoice && hasWrittenField && !context.includes('<writing_voice>')) {
       const { block } = buildWritingVoiceBlock(writingVoice, chunk.sliceText)
       if (block) staticParts.push('', block)
+    }
+    if (hasWrittenField && !context.includes('<student_angle>')) {
+      const angle = synthesizeStudentAngle({
+        course: snapshot.title || snapshot.url,
+        title: snapshot.title || 'Written response',
+        taskType: 'written-response',
+        voiceProfile: writingVoice
+      })
+      staticParts.push('', formatStudentAngleBlock(angle))
     }
     const cacheableContext = staticParts.join('\n')
     // Per-chunk conditional instructions stay in promptText so cacheableContext stays identical across chunks

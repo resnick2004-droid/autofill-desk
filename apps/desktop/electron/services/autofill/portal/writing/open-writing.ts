@@ -321,7 +321,8 @@ export function buildWritingSolverContext(task: OpenWritingTask, promptText?: st
     `This task is open writing: a ${noun}. Write the complete ${noun} the prompt asks for, as the student, in first person.`,
     'Answer every part of the question; meet any stated length, word count or number of points; use specific examples and the course material in the reference context where it is relevant (name the reading/lecture you draw on).',
     'Plain text only: paragraphs separated by a blank line, no markdown, no headings unless the prompt asks. Never write placeholders or notes to the student.',
-    'A subject/title box gets a short, specific title (at most 10 words). Leave options, ratings and checkboxes alone.',
+    'Write like a real student — jump straight into the claim or reading (NEVER open with "In today’s world", "Throughout history", or "It is important to note"). Avoid AI crutches ("delve", "tapestry", "multifaceted", "pivotal role", "serves as a testament") and vary sentence lengths naturally.',
+    'A subject/title box gets a short, specific, natural title (4–8 words, NO "Topic: Long Subtitle" colons). Leave options, ratings and checkboxes alone.',
     'The page may also show classmates\' posts. Never copy, paraphrase or borrow their wording, examples or ideas — the post is the student\'s own work (a reply may respond to the one post it answers).'
   ]
   // Field markers may hold placeholders containing "]" (seen on a real template page): match up to "]]".

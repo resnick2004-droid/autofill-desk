@@ -27,6 +27,7 @@ export const AUTOFILL_CHANNELS = {
   STOP_RUN: 'autofill:stop-run',
   TOGGLE_OVERLAY: 'autofill:toggle-overlay',
   VOICE_SAVE_SAMPLE: 'autofill:voice-save-sample',
+  VOICE_IMPORT_DOCUMENT: 'autofill:voice-import-document',
   VOICE_DELETE_SAMPLE: 'autofill:voice-delete-sample',
   VOICE_UPDATE_SETTINGS: 'autofill:voice-update-settings',
   VOICE_ANALYZE: 'autofill:voice-analyze',
@@ -950,6 +951,14 @@ export interface AutoFillBridgeApi {
   stopRun: () => Promise<void>
   toggleOverlay: () => Promise<AutoFillState>
   saveVoiceSample: (input: WritingVoiceSampleInput) => Promise<AutoFillState>
+  importVoiceDocument: (register?: WritingVoiceRegister) => Promise<{
+    ok: boolean
+    canceled?: boolean
+    importedCount: number
+    filename?: string
+    error?: string
+    state: AutoFillState
+  }>
   deleteVoiceSample: (sampleId: string) => Promise<AutoFillState>
   updateVoiceSettings: (patch: WritingVoiceSettingsPatch) => Promise<AutoFillState>
   analyzeVoice: () => Promise<{ ok: boolean; state: AutoFillState; error?: string }>

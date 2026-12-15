@@ -911,6 +911,10 @@ export function setLlmInterceptor(fn: ((req: LlmJsonRequest) => Promise<LlmJsonR
   llmInterceptor = fn
 }
 
+export function hasLlmInterceptor(): boolean {
+  return llmInterceptor !== null
+}
+
 function isPackagedApp(): boolean {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
