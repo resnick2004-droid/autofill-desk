@@ -20,6 +20,7 @@ export function ProblemNotice({
   variant,
   onAction,
   label,
+  disabled = false,
   theme = 'dark',
   accent = 'blue',
   onClose
@@ -29,12 +30,15 @@ export function ProblemNotice({
   onAction: (problem: Problem) => void
   /** A screen that cannot do the action itself names what its button does instead */
   label?: string
+  /** Disables action button while another task/scan is active (never disables Stop) */
+  disabled?: boolean
   theme?: AutoFillTheme
   accent?: AutoFillAccent
   /** The status bar's × (closes the bar; it is not a second action) */
   onClose?: () => void
 }): React.JSX.Element {
   const text = label || PROBLEM_ACTION_LABELS[problem.action]
+  const btnDisabled = disabled && problem.action !== 'stop'
   if (variant === 'page') {
     return (
       <div className={`notice notice--${problem.tone}`} role="alert" data-problem={problem.kind}>
@@ -42,6 +46,7 @@ export function ProblemNotice({
         <button
           type="button"
           className={`af-btn af-btn--sm ${problem.action === 'stop' ? 'af-btn--danger' : ''}`}
+          disabled={btnDisabled}
           onClick={() => onAction(problem)}
         >
           {text}
@@ -124,6 +129,7 @@ export function TodayProblems({
   setMission,
   progress,
   running,
+  busy = false,
   onCheckAgain,
   onShowList
 }: {
@@ -132,6 +138,8 @@ export function TodayProblems({
   setMission: (m: PortalMissionPlan | null) => void
   progress: AutoFillProgressPayload
   running: boolean
+  /** True while a sweep or task is already running (disables Check again / Retry to avoid conflicts) */
+  busy?: boolean
   /** Today's own "Check for new work" (finds the classes first when none are known) */
   onCheckAgain: () => void
   /** Shows the to-do list, where a task's question field is */
@@ -186,10 +194,18 @@ export function TodayProblems({
     handlers[p.action]()
   }
 
+  const isBusy = busy || running || progress.active
   return (
     <>
       {problems.map((p) => (
-        <ProblemNotice key={p.kind} problem={p} variant="page" onAction={act} />
+        <ProblemNotice
+          key={p.kind}
+          problem={p}
+          variant="page"
+          disabled={isBusy && (p.action === 'check-again' || p.action === 'retry-task')}
+          label={isBusy && p.action === 'check-again' ? 'Working…' : undefined}
+          onAction={act}
+        />
       ))}
     </>
   )

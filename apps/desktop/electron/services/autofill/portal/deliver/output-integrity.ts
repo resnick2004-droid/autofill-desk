@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs'
 import { extractTextFromBuffer } from '../documents/document-extractor'
 import { markupPlainText, parseMarkup } from '../../format/markup'
+import { chartSpecFromTableRows } from './visual-renderer'
 import type { DeliverableBlueprint } from './deliverable-engine'
 
 /**
@@ -61,7 +62,7 @@ function unitsForDeck(bp: DeliverableBlueprint, label: string): ExpectedUnit[] {
   bp.slides.forEach((s, i) => {
     const at = `${label} · slide ${i + 2} "${s.heading.slice(0, 40)}"`
     units.push({ where: `${at} · heading`, text: s.heading })
-    if (s.kicker) units.push({ where: `${at} · kicker`, text: s.kicker })
+    // Cosmetic ALL-CAPS kickers are intentionally omitted by the editorial PPTX builder (G8 anti-slop).
     s.bullets.forEach((b, j) => units.push({ where: `${at} · bullet ${j + 1}`, text: b }))
     ;(s.rightColumn || []).forEach((b, j) => units.push({ where: `${at} · right column ${j + 1}`, text: b }))
     if (s.callout) units.push({ where: `${at} · callout`, text: s.callout })
@@ -77,11 +78,27 @@ function unitsForDeck(bp: DeliverableBlueprint, label: string): ExpectedUnit[] {
       units.push({ where: `${at} · step ${j + 1} title`, text: st.stepTitle })
       if (st.detail) units.push({ where: `${at} · step ${j + 1} detail`, text: st.detail })
     })
-    ;(s.tableRows || []).forEach((row, r) =>
-      row.forEach((cell, c) => {
-        if (cell.trim()) units.push({ where: `${at} · table row ${r + 1} col ${c + 1}`, text: cell })
-      })
-    )
+    if (s.tableRows && s.tableRows.length > 0) {
+      const plottedChart =
+        (s.layout === 'chart-split' || s.layout === 'table') ? chartSpecFromTableRows(s.tableRows) : null
+      if (plottedChart) {
+        plottedChart.categories.forEach((cat, idx) => {
+          if (cat.trim()) units.push({ where: `${at} · chart category ${idx + 1}`, text: cat })
+        })
+        plottedChart.series.forEach((ser, sIdx) => {
+          if (ser.name.trim()) units.push({ where: `${at} · chart series ${sIdx + 1}`, text: ser.name })
+          ser.data.forEach((val, vIdx) => {
+            units.push({ where: `${at} · chart series ${sIdx + 1} point ${vIdx + 1}`, text: String(val) })
+          })
+        })
+      } else {
+        s.tableRows.forEach((row, r) =>
+          row.forEach((cell, c) => {
+            if (cell.trim()) units.push({ where: `${at} · table row ${r + 1} col ${c + 1}`, text: cell })
+          })
+        )
+      }
+    }
     if (s.speakerNotes) {
       s.speakerNotes
         .split(/\n+/)

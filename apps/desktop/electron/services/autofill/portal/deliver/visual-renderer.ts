@@ -154,27 +154,38 @@ export function chartSpecFromTableRows(
   const header = tableRows[0]
   if (!header || header.length < 2) return null
 
+  // Parses plain numbers as well as formatted currency/unit strings like "$14.00/hr", "18.5%", "32,000"
   const parseNum = (raw: string): number | null => {
-    const cleaned = String(raw || '')
-      .replace(/[$€£¥,%]/g, '')
-      .replace(/,/g, '')
-      .trim()
-    if (!cleaned || !/^-?\d+(?:\.\d+)?$/.test(cleaned)) return null
-    const n = Number(cleaned)
+    const trimmed = String(raw || '').trim()
+    if (!trimmed) return null
+    const m = trimmed.match(/^[$€£¥]?\s*(-?\d{1,3}(?:,\d{3})+|-?\d+(?:\.\d+)?)\s*(?:%|\/[a-z]{1,6}|[kmb])?$/i)
+    if (!m) return null
+    const n = Number(m[1].replace(/,/g, ''))
     return Number.isFinite(n) ? n : null
   }
 
+  const dataRows = tableRows.slice(1)
   const numericCols: number[] = []
   for (let col = 1; col < header.length; col++) {
-    const allNumeric = tableRows.slice(1).every((row) => parseNum(row[col] || '') !== null)
-    if (allNumeric) numericCols.push(col)
+    const parsed = dataRows.map((row) => parseNum(row[col] || ''))
+    const valid = parsed.filter((v): v is number => v !== null)
+    if (valid.length < 2) continue
+    // Require all rows numeric (or >= 75% for larger tables) AND compatible scale so a chart isn't distorted
+    if (valid.length === dataRows.length || (dataRows.length >= 4 && valid.length / dataRows.length >= 0.75)) {
+      const positives = valid.map((v) => Math.abs(v)).filter((v) => v > 0)
+      const minPos = positives.length > 0 ? Math.min(...positives) : 1
+      const maxPos = positives.length > 0 ? Math.max(...positives) : 1
+      if (maxPos / minPos <= 100) {
+        numericCols.push(col)
+      }
+    }
   }
   if (numericCols.length === 0) return null
 
-  const categories = tableRows.slice(1).map((r) => String(r[0] || '').trim().slice(0, 28))
+  const categories = dataRows.map((r) => String(r[0] || '').trim().slice(0, 28))
   const series: AcademicChartSeries[] = numericCols.slice(0, 3).map((col) => ({
     name: String(header[col] || `Series ${col}`).trim().slice(0, 28),
-    data: tableRows.slice(1).map((r) => parseNum(r[col] || '') ?? 0)
+    data: dataRows.map((r) => parseNum(r[col] || '') ?? 0)
   }))
   const isTimeSeries = categories.every((c) => /^(?:19|20)\d{2}\b|^Q[1-4]\b|^Week\s*\d+/i.test(c))
   return {

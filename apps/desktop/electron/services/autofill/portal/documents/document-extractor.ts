@@ -351,6 +351,26 @@ export function extractPptxFromEntries(buf: Buffer, entries: ZipEntry[], maxChar
     }
   }
 
+  // Also extract labels and numeric values from native PowerPoint charts (`ppt/charts/chart*.xml`)
+  const chartEntries = entries
+    .filter((e) => /^ppt\/charts\/chart\d+\.xml$/i.test(e.name))
+    .sort((a, b) => extractNumericSuffix(a.name) - extractNumericSuffix(b.name))
+  for (const chart of chartEntries) {
+    if (budget <= 0) break
+    const raw = readZipEntryBuffer(buf, chart, budget)
+    if (!raw) continue
+    budget -= raw.length
+    const xml = raw.toString('utf8')
+    const values: string[] = []
+    for (const m of xml.matchAll(/<(?:c:v|a:t)[^>]*>([^<]+)<\/(?:c:v|a:t)>/gi)) {
+      const v = m[1].trim()
+      if (v) values.push(v)
+    }
+    if (values.length > 0) {
+      sections.push(`[Chart]\n${values.join(' ')}`)
+    }
+  }
+
   return cleanExtractedText(sections.join('\n\n'), maxChars)
 }
 

@@ -2597,13 +2597,14 @@ export function writeDeliverableFiles(
 export async function maybeAttachPdfDeliverable(
   bp: DeliverableBlueprint,
   summary: PortalDeliverableSummary,
-  opts?: { course?: string; themeId?: DeckThemeId; allowNetworkMedia?: boolean }
+  opts?: { course?: string; themeId?: DeckThemeId; allowNetworkMedia?: boolean; contextFindings?: IntegrityFinding[] }
 ): Promise<PortalDeliverableSummary> {
   let currentSummary = summary
 
   // Upgrade generated `.pptx` decks with PptxGenJS editorial themes, real media & native charts
   // (keeps sync `writeDeliverableFiles` intact as an instant fallback).
   const pptxFile = currentSummary.files.find((f) => f.kind === 'pptx')
+  let pptxUpgraded = false
   if (pptxFile && bp.slides.length > 0) {
     try {
       const rich = await buildRichPptxBuffer(bp, {
@@ -2613,9 +2614,36 @@ export async function maybeAttachPdfDeliverable(
       })
       if (rich.buffer.length > 4096) {
         writeFileSync(pptxFile.path, rich.buffer)
+        pptxUpgraded = true
       }
     } catch {
       // Non-fatal: sync `.pptx` written by writeDeliverableFiles remains intact
+    }
+  }
+  // Re-run output integrity audit AFTER the rich `.pptx` replaces the sync fallback so
+  // `.integrity.json` and `.scorecard.json` reflect the actual file the student opens.
+  if (pptxUpgraded) {
+    try {
+      const report = auditDeliverableFiles(bp, currentSummary.files, opts?.contextFindings ?? [])
+      writeFileSync(join(currentSummary.folderPath, DELIVERABLE_INTEGRITY_FILE), JSON.stringify(report, null, 2), 'utf8')
+      const cleanedSteps = currentSummary.humanSteps.filter(
+        (step) => !/^Check .+: some text had to be shortened to fit/i.test(step)
+      )
+      const outputIssues = report.findings.filter((f) => f.bucket === 'D')
+      if (outputIssues.length > 0) {
+        const places = [...new Set(outputIssues.map((f) => f.where.split(' · ').slice(0, 2).join(' ').replace(/ "[^"]*"?$/, '')))]
+        currentSummary = {
+          ...currentSummary,
+          humanSteps: [
+            `Check ${places.slice(0, 4).join(', ')}${places.length > 4 ? ' and more' : ''}: some text had to be shortened to fit — read it over before you submit or present.`,
+            ...cleanedSteps
+          ]
+        }
+      } else if (cleanedSteps.length !== currentSummary.humanSteps.length) {
+        currentSummary = { ...currentSummary, humanSteps: cleanedSteps }
+      }
+    } catch {
+      // Diagnostic only — never block delivering the files.
     }
   }
 
@@ -4437,7 +4465,8 @@ export async function generateDeliverableFromPage(params: {
   })
   return maybeAttachPdfDeliverable(finalBlueprint, finalSummary, {
     course,
-    themeId: studentAngle.visualAestheticFamily
+    themeId: studentAngle.visualAestheticFamily,
+    contextFindings
   })
 }
 

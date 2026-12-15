@@ -38,6 +38,29 @@ export interface OpenTabMatchHints {
   excludePortalDomain?: string
 }
 
+/**
+ * True when a tab sits on a stale sign-out, login, error, or one-time OAuth/SSO callback URL
+ * (such as `/oauth2/callback?code=...&state=...` after a transient network blip). Such tabs must
+ * never hijack a fresh external platform launch.
+ */
+export function isStaleAuthCallbackUrl(rawUrl: string, title = ''): boolean {
+  const url = String(rawUrl || '').trim()
+  if (!url) return true
+  if (/^(chrome-error|about|data|javascript):/i.test(url)) return true
+  if (
+    /\/(logout|logged[-_]?out|signout|sign[-_]?out|login|signin|sign[-_]?in|session[-_]?expired)\b/i.test(url) ||
+    /\/(oauth2?|auth|sso|oidc|saml)\/(callback|authorize|redirect|acs|error)\b/i.test(url) ||
+    /[?&]code=[^&]+&state=[^&]+/i.test(url) ||
+    /[?&]state=[^&]+&code=[^&]+/i.test(url)
+  ) {
+    return true
+  }
+  if (/\b(logout|logged out|signed out|sign in|log in|session expired)\b/i.test(title)) {
+    return true
+  }
+  return false
+}
+
 export function matchOpenTab(tabs: BrowserTabTarget[], hints: OpenTabMatchHints): BrowserTabTarget | null {
   if (tabs.length === 0) return null
 
@@ -56,13 +79,8 @@ export function matchOpenTab(tabs: BrowserTabTarget[], hints: OpenTabMatchHints)
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 4 && !STOP_MATCH_WORDS.has(w))
 
-  // Never hijack an external platform launch with a stale logged-out, sign-in, or error tab
-  const isStaleAuthTab = (t: BrowserTabTarget): boolean =>
-    /\/(logout|logged[-_]?out|signout|sign[-_]?out|login|signin|sign[-_]?in|session[-_]?expired)\b/i.test(
-      t.url
-    ) || /\b(logout|logged out|signed out|sign in|log in|session expired)\b/i.test(t.title || '')
-
-  const usableTabs = tabs.filter((t) => !isStaleAuthTab(t))
+  // Never hijack an external platform launch with a stale logged-out, sign-in, OAuth callback, or error tab
+  const usableTabs = tabs.filter((t) => !isStaleAuthCallbackUrl(t.url, t.title || ''))
   if (usableTabs.length === 0) return null
 
   // Prefer exact non-portal hostname match first

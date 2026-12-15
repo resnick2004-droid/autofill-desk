@@ -229,27 +229,91 @@ function renderPhotoSplitSlide(
     fill: { color: theme.accent }
   })
 
+  const hasRightCol = Boolean(s.rightColumn && s.rightColumn.length > 0)
   if (s.callout) {
     slide.addText(cleanText(s.callout), {
       x: textX,
-      y: 2.18,
+      y: 2.15,
       w: textW,
-      h: 1.15,
-      fontSize: 16.5,
+      h: 0.95,
+      fontSize: 15.5,
       italic: true,
       color: theme.accent,
       fontFace: theme.headingFont,
       valign: 'top',
       fit: 'shrink'
     })
-    addCleanPoints(slide, s.bullets, { x: textX, y: 3.48, w: textW, h: 3.25 }, theme, {
-      fontSize: 14.5,
-      maxItems: 4
+    addCleanPoints(slide, s.bullets, { x: textX, y: 3.22, w: textW, h: hasRightCol ? 1.85 : 3.55 }, theme, {
+      fontSize: hasRightCol ? 13 : 14.5,
+      maxItems: Math.max(4, s.bullets.length)
+    })
+    if (hasRightCol) {
+      if (s.rightHeading) {
+        slide.addText(cleanText(s.rightHeading), {
+          x: textX,
+          y: 5.12,
+          w: textW,
+          h: 0.32,
+          fontSize: 12.5,
+          bold: true,
+          color: theme.secondary,
+          fontFace: theme.headingFont
+        })
+      }
+      addCleanPoints(slide, s.rightColumn!, { x: textX, y: s.rightHeading ? 5.46 : 5.18, w: textW, h: 1.5 }, theme, {
+        fontSize: 12.5,
+        maxItems: Math.max(4, s.rightColumn!.length)
+      })
+    }
+  } else if (hasRightCol || (s.leftHeading && s.rightHeading && s.bullets.length >= 2)) {
+    const splitAt = Math.ceil(s.bullets.length / 2)
+    const primaryBullets = hasRightCol ? s.bullets : s.bullets.slice(0, splitAt)
+    const secondaryBullets = hasRightCol ? s.rightColumn! : s.bullets.slice(splitAt)
+    // Render both primary bullets and secondary column cleanly so zero model-written items are ever dropped
+    if (s.leftHeading) {
+      slide.addText(cleanText(s.leftHeading), {
+        x: textX,
+        y: 2.12,
+        w: textW,
+        h: 0.34,
+        fontSize: 13.5,
+        bold: true,
+        color: theme.accent,
+        fontFace: theme.headingFont
+      })
+    }
+    addCleanPoints(slide, primaryBullets, { x: textX, y: s.leftHeading ? 2.5 : 2.18, w: textW, h: 2.05 }, theme, {
+      fontSize: 13.5,
+      maxItems: Math.max(4, primaryBullets.length)
+    })
+    slide.addShape('rect', {
+      x: textX,
+      y: 4.62,
+      w: textW,
+      h: 0.015,
+      fill: { color: theme.cardBorder },
+      line: { color: theme.cardBorder, width: 0 }
+    })
+    if (s.rightHeading) {
+      slide.addText(cleanText(s.rightHeading), {
+        x: textX,
+        y: 4.74,
+        w: textW,
+        h: 0.34,
+        fontSize: 13.5,
+        bold: true,
+        color: theme.secondary,
+        fontFace: theme.headingFont
+      })
+    }
+    addCleanPoints(slide, secondaryBullets, { x: textX, y: s.rightHeading ? 5.12 : 4.8, w: textW, h: 1.85 }, theme, {
+      fontSize: 13.5,
+      maxItems: Math.max(4, secondaryBullets.length)
     })
   } else {
     addCleanPoints(slide, s.bullets, { x: textX, y: 2.25, w: textW, h: 4.5 }, theme, {
       fontSize: 15.5,
-      maxItems: 4
+      maxItems: Math.max(5, s.bullets.length)
     })
   }
 
@@ -280,14 +344,21 @@ function renderContentSlide(
 
   const layout = s.layout || 'bullets'
 
-  // 1. Full-Bleed Magazine Photo Split (zero boxes!)
-  if (photo?.dataUri && (layout === 'photo-split' || layout === 'bullets' || layout === 'callout')) {
+  const hasStructuredData =
+    Boolean(s.steps && s.steps.length > 0) ||
+    Boolean(s.tableRows && s.tableRows.length >= 2) ||
+    Boolean(s.metrics && s.metrics.length > 0)
+
+  // 1. Full-Bleed Magazine Photo Split (zero boxes!) — also upgrades empty-structure fallback slides
+  if (photo?.dataUri && (layout === 'photo-split' || !hasStructuredData)) {
     renderPhotoSplitSlide(slide, s, photo, slideNum % 2 === 0, theme, slideNum, totalSlides)
     return
   }
 
   // 2. Keynote Editorial Statement / Pull-Quote Split (full-bleed accent zone + open prose)
-  if ((layout === 'statement' || layout === 'callout') && s.callout) {
+  const statementQuote = s.callout || (layout === 'statement' && s.bullets.length >= 2 ? s.bullets[0] : '')
+  const statementPoints = s.callout ? s.bullets : layout === 'statement' && s.bullets.length >= 2 ? s.bullets.slice(1) : s.bullets
+  if ((layout === 'statement' || layout === 'callout') && statementQuote) {
     slide.background = { color: theme.slideBg }
     // Bold left editorial color column (full-bleed, zero border!)
     slide.addShape('rect', {
@@ -317,13 +388,13 @@ function renderContentSlide(
       valign: 'top',
       fit: 'shrink'
     })
-    slide.addText(`“${cleanText(s.callout)}”`, {
+    slide.addText(s.callout ? `“${cleanText(statementQuote)}”` : cleanText(statementQuote), {
       x: 0.72,
       y: 3.35,
       w: 4.15,
       h: 3.1,
       fontSize: 17.5,
-      italic: true,
+      italic: Boolean(s.callout),
       color: theme.coverMuted,
       fontFace: theme.headingFont,
       valign: 'top',
@@ -345,10 +416,10 @@ function renderContentSlide(
     }
     addCleanPoints(
       slide,
-      s.bullets,
+      statementPoints,
       { x: 6.15, y: s.calloutHeading ? 1.68 : 1.35, w: 6.4, h: 5.1 },
       theme,
-      { fontSize: 16.5, maxItems: 4 }
+      { fontSize: 16.5, maxItems: Math.max(5, statementPoints.length) }
     )
     slide.addText(`${slideNum} / ${totalSlides}`, {
       x: 11.7,
@@ -504,28 +575,39 @@ function renderContentSlide(
       })
     })
 
-    const bottomNote = s.callout || s.bullets[0]
-    if (bottomNote) {
+    // Render ALL bullets/callout cleanly below the horizontal track so zero items are ever dropped
+    const bottomItems = [
+      ...(s.callout ? [s.callout] : []),
+      ...s.bullets
+    ].filter((t) => String(t || '').trim().length > 0)
+    if (bottomItems.length > 0) {
       slide.addShape('rect', {
         x: 0.78,
-        y: 5.75,
+        y: 5.45,
         w: 11.75,
         h: 0.015,
         fill: { color: theme.cardBorder },
         line: { color: theme.cardBorder, width: 0 }
       })
-      slide.addText(cleanText(bottomNote), {
-        x: 0.78,
-        y: 5.95,
-        w: 11.75,
-        h: 0.85,
-        fontSize: 14.5,
-        italic: true,
-        color: theme.text,
-        fontFace: theme.bodyFont,
-        valign: 'top',
-        fit: 'shrink'
-      })
+      if (bottomItems.length === 1) {
+        slide.addText(cleanText(bottomItems[0]), {
+          x: 0.78,
+          y: 5.65,
+          w: 11.75,
+          h: 1.15,
+          fontSize: 14.5,
+          italic: true,
+          color: theme.text,
+          fontFace: theme.bodyFont,
+          valign: 'top',
+          fit: 'shrink'
+        })
+      } else {
+        addCleanPoints(slide, bottomItems, { x: 0.78, y: 5.58, w: 11.75, h: 1.38 }, theme, {
+          fontSize: 12.5,
+          maxItems: bottomItems.length
+        })
+      }
     }
     return
   }
@@ -619,16 +701,21 @@ function renderContentSlide(
       valign: 'middle'
     })
     if (s.bullets.length > 0) {
-      addCleanPoints(slide, s.bullets, { x: 0.78, y: 5.42, w: 11.75, h: 1.45 }, theme, {
-        fontSize: 13.5,
-        maxItems: 2
+      addCleanPoints(slide, s.bullets, { x: 0.78, y: 5.32, w: 11.75, h: 1.62 }, theme, {
+        fontSize: 13,
+        maxItems: Math.max(4, s.bullets.length)
       })
     }
     return
   }
 
-  // 6. Clean Hairline 2-Column Editorial Split (ZERO boxed cards!)
-  if (layout === 'two-column' && s.rightColumn && s.rightColumn.length > 0) {
+  // 6. Clean Hairline 2-Column Editorial Split (ZERO boxed cards!) — also handles photo-split fallback with rightColumn
+  const hasExplicitRight = Boolean(s.rightColumn && s.rightColumn.length > 0)
+  const canAutoSplit = layout === 'two-column' && !hasExplicitRight && s.bullets.length >= 2
+  if (hasExplicitRight || canAutoSplit) {
+    const splitAt = Math.ceil(s.bullets.length / 2)
+    const leftItems = hasExplicitRight ? s.bullets : s.bullets.slice(0, splitAt)
+    const rightItems = hasExplicitRight ? s.rightColumn! : s.bullets.slice(splitAt)
     const colW = 5.5
     // Left column
     slide.addText(cleanText(s.leftHeading || 'Core findings'), {
@@ -649,9 +736,9 @@ function renderContentSlide(
       fill: { color: theme.accent },
       line: { color: theme.accent, width: 0 }
     })
-    addCleanPoints(slide, s.bullets, { x: 0.78, y: topY + 0.72, w: colW, h: 4.2 }, theme, {
+    addCleanPoints(slide, leftItems, { x: 0.78, y: topY + 0.72, w: colW, h: 4.2 }, theme, {
       fontSize: 15,
-      maxItems: 4
+      maxItems: Math.max(4, leftItems.length)
     })
 
     // Subtle vertical divider hairline
@@ -681,9 +768,9 @@ function renderContentSlide(
       h: 0.02,
       fill: { color: theme.secondary }
     })
-    addCleanPoints(slide, s.rightColumn, { x: 7.02, y: topY + 0.72, w: colW, h: 4.2 }, theme, {
+    addCleanPoints(slide, rightItems, { x: 7.02, y: topY + 0.72, w: colW, h: 4.2 }, theme, {
       fontSize: 15,
-      maxItems: 4
+      maxItems: Math.max(4, rightItems.length)
     })
     return
   }
@@ -759,12 +846,27 @@ export async function buildRichPptxBuffer(
       }
     }
 
-    // Pick up to 2 content slides best suited for full-bleed photo splits
+    // Pick up to 3 content slides best suited for full-bleed photo splits (cover + 3 = up to 4 photos):
+    // Priority 1: explicit photo-split / imageQuery; Priority 2: fallback plain-bullet/empty-metrics/empty-two-column slides
     const candidateIndices: number[] = []
+    const isPhotoEligible = (s: DeliverableSlideSpec): boolean => {
+      const hasSteps = Boolean(s.steps && s.steps.length > 0)
+      const hasTable = Boolean(s.tableRows && s.tableRows.length >= 2)
+      const hasMetrics = Boolean(s.metrics && s.metrics.length > 0)
+      return !hasSteps && !hasTable && !hasMetrics
+    }
+    // Pass 1: explicit photo slides
     bp.slides.forEach((s, idx) => {
-      if (candidateIndices.length >= 2) return
-      const l = s.layout || 'bullets'
-      if (s.imageQuery || l === 'photo-split' || l === 'bullets' || (l === 'callout' && idx === 0)) {
+      if (candidateIndices.length >= 3) return
+      if (s.imageQuery || s.layout === 'photo-split') {
+        candidateIndices.push(idx)
+      }
+    })
+    // Pass 2: upgrade non-structured slides (bullets, empty metrics, empty two-column, statement) so decks stay visual
+    bp.slides.forEach((s, idx) => {
+      if (candidateIndices.length >= 3) return
+      if (candidateIndices.includes(idx)) return
+      if (isPhotoEligible(s) && !(s.layout === 'two-column' && s.rightColumn && s.rightColumn.length > 0)) {
         candidateIndices.push(idx)
       }
     })

@@ -1833,6 +1833,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
         setMission={setMission}
         progress={progress}
         running={running}
+        busy={busy || portalScanning || isMissionRunning}
         onCheckAgain={() => void checkForWork()}
         onShowList={() => setView('list')}
       />
