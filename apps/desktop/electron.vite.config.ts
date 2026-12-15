@@ -124,7 +124,9 @@ export default defineConfig({
           'write-good',
           'mathjs',
           'nerdamer',
-          'exceljs'
+          'exceljs',
+          'roughjs',
+          'pptx-automizer'
         ]
       }),
       pdfjsInMain(),

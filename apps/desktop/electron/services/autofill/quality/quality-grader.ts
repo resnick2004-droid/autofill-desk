@@ -278,7 +278,9 @@ export function gradePptxBuffer(
     const hasChart = hasNativeChart || hasVectorChart
     const hasTable = /<a:tbl\b/.test(xml)
 
-    if (hasImage || hasChart) slidesWithMediaOrChart += 1
+    const hasHairlineExhibit =
+      (xml.match(/<a:prstGeom prst="rect"/g)?.length ?? 0) >= 2 && !/<a:ln\b[^>]*w="12700"/.test(xml)
+    if (hasImage || hasChart || hasTable || hasHairlineExhibit) slidesWithMediaOrChart += 1
     if (isCover || isReferences) continue
 
     contentSlideCount += 1

@@ -33,9 +33,11 @@
     "nerdamer": "^2.1.0",
     "node-html-parser": "^9.0.21",
     "pdfjs-dist": "6.5.438",
+    "pptx-automizer": "^0.9.4",
     "pptxgenjs": "^4.0.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "roughjs": "^4.6.6",
     "tesseract.js": "7.0.0",
     "write-good": "^1.0.8"
   },

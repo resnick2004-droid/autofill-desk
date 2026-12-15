@@ -26,6 +26,9 @@ import { isMockSolverEnabled } from '../../mock-solver'
 import type { DeliverableBlueprint, DeliverableSlideSpec } from './deliverable-engine'
 import { renderIconPngDataUri, resolveSlideIcon, type SlideIconName } from './icon-library'
 import { selectDeckTheme, type DeckTheme, type DeckThemeId } from './pptx-themes'
+import { renderDeckInVisualLanguage } from './slide-languages'
+import { injectBlueprintIntoPptxTemplate } from './template-injector'
+import type { VisualLanguageId } from '../writing/student-angle'
 import {
   chartSpecFromTableRows,
   fetchWikimediaFigure,
@@ -2160,25 +2163,45 @@ function renderContentSlide(
 export interface RichPptxBuildResult {
   buffer: Buffer
   theme: DeckTheme
+  visualLanguage: VisualLanguageId
+  usedCustomTemplate?: boolean
   slideCount: number
   embeddedMediaCount: number
 }
 
 /**
- * Builds a complete, Keynote-craft 16:9 `.pptx` buffer using `pptxgenjs` with 10 curated palettes,
- * bold 128px solid white-on-color vector medallions, Keynote-safe range/bar vector charts, and
- * high-contrast dark-light asymmetric compositions.
+ * Builds a complete 16:9 `.pptx` buffer in one of 5 genuinely distinct human visual languages
+ * (`swiss-editorial`, `consulting-brief`, `whiteboard-sketch`, `photo-editorial`, `modern-studio`)
+ * OR injects directly into a student-supplied `.pptx` template via `pptx-automizer`.
  */
 export async function buildRichPptxBuffer(
   bp: DeliverableBlueprint,
   opts?: {
     course?: string
     themeId?: DeckThemeId
+    visualLanguage?: VisualLanguageId
+    customTemplatePath?: string
     allowNetworkMedia?: boolean
   }
 ): Promise<RichPptxBuildResult> {
   const courseName = opts?.course || bp.subtitle || ''
   const theme = selectDeckTheme(courseName, bp.title, opts?.themeId)
+  const visualLanguage: VisualLanguageId = opts?.visualLanguage ?? 'modern-studio'
+
+  // Optional: inject natively into the student's own custom `.pptx` Slide Master template first
+  if (opts?.customTemplatePath) {
+    const injected = await injectBlueprintIntoPptxTemplate(opts.customTemplatePath, bp, courseName)
+    if (injected && injected.buffer.length > 4096) {
+      return {
+        buffer: injected.buffer,
+        theme,
+        visualLanguage,
+        usedCustomTemplate: true,
+        slideCount: injected.slideCount,
+        embeddedMediaCount: 0
+      }
+    }
+  }
 
   const pptx = new PptxGenJS()
   pptx.layout = 'LAYOUT_WIDE' // 13.333 × 7.5 in (16:9)
@@ -2219,10 +2242,36 @@ export async function buildRichPptxBuffer(
         embeddedMediaCount += 1
       }
     }
-    coverPhoto = null
+    coverPhoto = visualLanguage === 'photo-editorial' ? (slidePhotos.values().next().value ?? null) : null
   }
 
-  // 1. Varied Executive Cover Slide
+  const hasRefs = bp.citations.length > 0
+
+  // Dispatch zero-card / non-template Visual Languages (`swiss-editorial`, `consulting-brief`,
+  // `whiteboard-sketch` with Rough.js, `photo-editorial`) before falling back to `modern-studio`.
+  if (
+    renderDeckInVisualLanguage({
+      pptx,
+      language: visualLanguage,
+      bp,
+      courseName,
+      theme,
+      coverPhoto,
+      slidePhotos
+    })
+  ) {
+    const out = await pptx.write({ outputType: 'nodebuffer' })
+    const buffer = Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer)
+    return {
+      buffer,
+      theme,
+      visualLanguage,
+      slideCount: 1 + bp.slides.length + (hasRefs ? 1 : 0),
+      embeddedMediaCount
+    }
+  }
+
+  // 1. Varied Executive Cover Slide (`modern-studio`)
   renderCoverSlide(pptx, bp, courseName, theme, coverPhoto)
 
   // 2. Content Slides
@@ -2232,7 +2281,6 @@ export async function buildRichPptxBuffer(
   })
 
   // 3. Clean Editorial References Slide
-  const hasRefs = bp.citations.length > 0
   if (hasRefs) {
     const refSlide = pptx.addSlide()
     refSlide.background = { color: theme.bg }
@@ -2308,6 +2356,7 @@ export async function buildRichPptxBuffer(
   return {
     buffer,
     theme,
+    visualLanguage,
     slideCount: 1 + bp.slides.length + (hasRefs ? 1 : 0),
     embeddedMediaCount
   }

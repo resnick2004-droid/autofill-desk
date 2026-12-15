@@ -17,6 +17,8 @@ import { parseInlineMarkup, parseMarkup, runsPlainText, type MarkupBlock, type M
 import type { DeliverableBlueprint, DeliverableSectionSpec } from './deliverable-engine'
 import { isMonospaceFace } from './format-faces'
 import { docxLayoutFor } from './stated-format'
+import { chartSpecFromTableRows, renderChartSvg } from './visual-renderer'
+import { renderRoughProcessSvg } from './rough-renderer'
 
 const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:)/i
 
@@ -364,6 +366,31 @@ export function buildAcademicPdfHtml(bp: DeliverableBlueprint): string {
     })
     .join('\n')
 
+  // Embed publication-grade inline ECharts SVG figures and Rough.js process diagrams when
+  // the blueprint carries structured quantitative tables or causal steps (100% offline CSP-safe).
+  const figureBlocks: string[] = []
+  for (const sl of bp.slides) {
+    if (sl.tableRows && sl.tableRows.length >= 2 && figureBlocks.length < 2) {
+      const spec = chartSpecFromTableRows(sl.tableRows, visiblePlainText(sl.heading))
+      if (spec) {
+        const svg = renderChartSvg(spec)
+        if (svg) {
+          figureBlocks.push(
+            `<figure class="academic-figure">${svg}<figcaption>${htmlEsc(visiblePlainText(sl.heading))}</figcaption></figure>`
+          )
+        }
+      }
+    } else if (sl.steps && sl.steps.length >= 2 && sl.steps.length <= 4 && (sl.layout === 'diagram' || sl.layout === 'process') && figureBlocks.length < 2) {
+      const svg = renderRoughProcessSvg(sl.steps)
+      if (svg) {
+        figureBlocks.push(
+          `<figure class="academic-figure">${svg}<figcaption>${htmlEsc(visiblePlainText(sl.heading))}</figcaption></figure>`
+        )
+      }
+    }
+  }
+  const figuresHtml = figureBlocks.length > 0 ? `<section class="paper-figures">\n${figureBlocks.join('\n')}\n</section>` : ''
+
   const citations = bp.citations
     .map((raw) => String(raw || '').replace(/^[•▪▸\-]\s*/, '').trim())
     .filter(Boolean)
@@ -408,7 +435,10 @@ export function buildAcademicPdfHtml(bp: DeliverableBlueprint): string {
     'table.data-table th, table.data-table td { border: 0.75pt solid #94a3b8; padding: 5pt 7pt; text-align: left; vertical-align: top; }',
     'table.data-table th { background: #f1f5f9; font-weight: 700; color: #0f172a; }',
     'a { color: #1d4ed8; text-decoration: underline; word-break: break-word; }',
-    `.references { margin-top: ${hasStatedSpacing ? '0' : '16pt'}; }`,
+    '.references { margin-top: ' + (hasStatedSpacing ? '0' : '16pt') + '; }',
+    '.academic-figure { margin: 14pt 0; text-align: center; break-inside: avoid; page-break-inside: avoid; }',
+    '.academic-figure svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }',
+    '.academic-figure figcaption { font-size: 9.5pt; font-style: italic; color: #475569; margin-top: 4pt; }',
     `.reference-entry { font-size: ${formatCssNum(refSizePt)}pt; line-height: ${hasStatedSpacing ? lineSpacingCss : '1.25'}; margin: ${hasStatedSpacing ? '0' : '0 0 6pt 0'}; padding-left: 0.5in; text-indent: -0.5in; }`
   ]
     .filter(Boolean)
@@ -430,6 +460,7 @@ export function buildAcademicPdfHtml(bp: DeliverableBlueprint): string {
     '</header>',
     '<main>',
     sectionsHtml,
+    figuresHtml,
     referencesHtml,
     '</main>',
     '</body>',

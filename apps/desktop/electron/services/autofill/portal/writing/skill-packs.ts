@@ -124,22 +124,22 @@ export function buildTaskSkillPack(params: {
       'Choose a natural slide count (8–16 focused content slides) that gives each rubric section its own clean breathing room.'
     return [
       '<craft_skill_pack kind="presentation">',
-      'DESIGN & STORYTELLING PRINCIPLES (executive Keynote / publication quality):',
-      `- PACING & STRUCTURE: ${paceLine} Cover and References slides are rendered automatically — start with a concise "roadmap" slide when the deck has 10+ slides, and end with a crisp takeaway/verdict slide.`,
-      '- ONE IDEA PER SLIDE: Each slide makes one clear point. Give every slide a short contextual "sectionLabel" (e.g., "1 · Market Structure", "3 · Macro Conditions") plus a crisp claim-driven headline. Never cram two separate rubric questions onto one slide.',
-      '- CHOOSE THE RIGHT VISUAL FORM FOR EACH SLIDE ("layout"):',
-      '  · "roadmap": numbered 3–5 part agenda overview (use "steps" { stepTitle, detail })',
+      'HUMAN-DESIGNED PRESENTATION PRINCIPLES (zero "AI template" look):',
+      `- PACING & STRUCTURE: ${paceLine} Cover and References slides are rendered automatically. Do NOT force a numbered "1-2-3-4 Roadmap" slide unless the deck truly needs an agenda — most strong human talks jump straight into the story.`,
+      '- BREAK UNIFORMITY: Vary weight and structure from slide to slide — follow a high-impact single-claim or stat slide with a clean chart, a real comparison table, a mechanism flow, or a photograph. Never repeat the same layout twice in a row.',
+      '- NATURAL LANGUAGE (NO AI SLIDE SPEAK): Write plain, concrete headlines (no "A, B, and C" triads, no "Topic: Subtitle" colons, no "cuts both ways" clichés). Keep slide text concise and varied rather than 4 identical-length parallel bullets.',
+      '- CHOOSE THE RIGHT COMMUNICATION MOVE ("layout"):',
+      '  · "chart-split": real quantitative numbers from <course_materials> (put clean numeric 2D array in "tableRows" so a crisp publication chart renders)',
+      '  · "metrics": 1–3 verified standout figures in "metrics" { value, label, detail } paired with concise implications',
+      '  · "comparison": side-by-side framework or option comparison (use "steps" { stepTitle, detail } — renders as a clean publication matrix or editorial contrast, not generic boxes)',
       '  · "timeline": chronological events/evolution over time (use "steps" where stepTitle = date/era and detail = concrete event + source)',
-      '  · "comparison": side-by-side 3–4 framework/model comparison (use "steps" where stepTitle = option/model and detail = key trait + where our case fits)',
-      '  · "chart-split": real quantitative numbers from <course_materials> (put clean numeric 2D array in "tableRows" so a Keynote-safe vector chart renders automatically)',
-      '  · "metrics": 2–3 verified big-stat callouts with real sources in "metrics" { value, label, detail }',
-      '  · "diagram": 3–4 step causal / mechanism chain (use "steps" { stepTitle, detail })',
-      '  · "two-column": balanced contrast (e.g., pros vs. cons, threats vs. opportunities — fill "leftHeading", "rightHeading", "bullets", "rightColumn")',
-      '  · "photo-split": ONLY when a concrete real-world place/subject genuinely benefits from a photograph — set "imageQuery" to 2–4 concrete photographable nouns (never abstract words)',
-      '  · "statement": bold thesis / overall verdict pull-quote in "callout" with 2–3 supporting points in "bullets"',
-      '  · "bullets": clean structured points paired with domain icons (omit unnecessary filler)',
-      '- VECTOR ICONS ("icon"): Optionally name a clean icon for each slide ("compass", "waves", "target", "users", "chart", "trend-up", "trend-down", "dollar", "globe", "leaf", "shield", "clock", "layers", "check", "alert", "book", "building", "spark", "map-pin", "scale", "briefcase", "lightbulb", "flag").',
-      '- SPOKEN SCRIPT ("speakerNotes"): Write natural, conversational student delivery — like a thoughtful student actually presenting in class, not reading a stiff press release.',
+      '  · "diagram": 3–4 step causal / mechanism chain (use "steps" { stepTitle, detail } — renders as a hand-drawn whiteboard diagram or minimal flow rail)',
+      '  · "two-column": balanced contrast (fill "leftHeading", "rightHeading", "bullets", "rightColumn")',
+      '  · "photo-split": ONLY when a concrete real-world place/subject benefits from a real photograph — set "imageQuery" to 2–4 concrete photographable nouns',
+      '  · "statement": bold thesis / overall verdict pull-quote in "callout" with 2–3 tight supporting points in "bullets"',
+      '  · "roadmap": optional concise overview ONLY for long 12+ slide presentations',
+      '  · "bullets": open editorial takeaways (2–4 crisp non-parallel points, zero filler)',
+      '- SPOKEN SCRIPT ("speakerNotes"): Write the way an articulate student actually speaks aloud — varied sentence lengths, natural transitions, zero "First… Second… Third…" robot cadence.',
       '</craft_skill_pack>'
     ].join('\n')
   }
@@ -147,10 +147,10 @@ export function buildTaskSkillPack(params: {
   if (kind === 'paper') {
     return [
       '<craft_skill_pack kind="paper">',
-      'ACADEMIC WRITING PRINCIPLES:',
+      'HUMAN ACADEMIC WRITING PRINCIPLES:',
       '- Open with a clear, specific thesis anchored directly in the prompt and course frameworks — zero generic throat-clearing.',
-      '- Organize sections around the actual analytical progression required by the rubric (each paragraph makes one focused claim backed by named course evidence and step-by-step reasoning).',
-      '- Write in natural, clear collegiate prose matching <writing_voice>; avoid formulaic AI transitions and empty filler.',
+      '- Vary section and paragraph architecture naturally: mix sharp analytical claims, concrete course evidence, and inline counterarguments instead of repeating "Topic sentence → Evidence → Furthermore → In conclusion" blocks.',
+      '- Break AI grammar habits: avoid repetitive "A, B, and C" triads, mechanical "First / Second / Third" enumeration, "not just X, but Y", and "this underscores" phrasing. Vary sentence length sharply.',
       '- Cite only real sources present in <course_materials> or verified research records; never fabricate statistics or page numbers.',
       '</craft_skill_pack>'
     ].join('\n')
@@ -160,7 +160,7 @@ export function buildTaskSkillPack(params: {
     return [
       '<craft_skill_pack kind="video-script">',
       'SPOKEN PRESENTATION SCRIPT PRINCIPLES:',
-      '- Write for the ear, not the page: natural spoken rhythm, clear signposting between points, and concrete examples from <course_materials>.',
+      '- Write for the ear, not the page: natural spoken rhythm, organic transitions between ideas (never robotic "First… Second… Finally…"), and concrete examples from <course_materials>.',
       '- Match the stated recording duration naturally (~140 spoken words per minute) and cover every prompt requirement explicitly.',
       '</craft_skill_pack>'
     ].join('\n')
@@ -170,8 +170,8 @@ export function buildTaskSkillPack(params: {
     return [
       '<craft_skill_pack kind="study-guide">',
       'EXAM STUDY GUIDE PRINCIPLES:',
-      '- Organize by high-yield testable concepts, definitions, mechanisms, formulas, and worked examples directly from <course_materials>.',
-      '- Highlight common exam traps, compare easily confused models side by side, and include concise self-test cues.',
+      '- Organize by high-yield testable concepts, mechanisms, formulas, and worked examples directly from <course_materials> — skip generic introductory fluff.',
+      '- Highlight common exam traps, contrast easily confused models directly, and include concise self-test cues.',
       '</craft_skill_pack>'
     ].join('\n')
   }
@@ -180,7 +180,7 @@ export function buildTaskSkillPack(params: {
     '<craft_skill_pack kind="discussion">',
     'NATURAL DISCUSSION WRITING PRINCIPLES:',
     '- Jump straight into a substantive point grounded in specific concepts or readings from <course_materials>.',
-    '- Sound like an engaged student contributing thoughtfully to class — direct, clear, natural prose without bullet lists unless requested.',
+    '- Sound like an engaged student writing directly in class — uneven natural sentence lengths, plain verbs, zero bullet lists or "First / Second / Third" scaffolding unless requested.',
     '</craft_skill_pack>'
   ].join('\n')
 }

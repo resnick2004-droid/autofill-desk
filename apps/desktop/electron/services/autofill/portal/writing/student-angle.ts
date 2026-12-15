@@ -10,6 +10,13 @@ import type { WritingVoiceProfile } from '@copilot/shared'
 import type { DeckThemeId } from '../deliver/pptx-themes'
 import { computeStylometricFingerprint } from './stylometry'
 
+export type VisualLanguageId =
+  | 'swiss-editorial'
+  | 'consulting-brief'
+  | 'whiteboard-sketch'
+  | 'photo-editorial'
+  | 'modern-studio'
+
 export interface StudentAnglePlan {
   seedId: string
   openingStrategy: string
@@ -17,6 +24,8 @@ export interface StudentAnglePlan {
   evidenceLens: string
   headlineStyle: string
   caseFocusGuidance: string
+  grammarStyle: string
+  visualLanguage: VisualLanguageId
   visualAestheticFamily: DeckThemeId
   rhetoricalCadence: string
 }
@@ -72,6 +81,37 @@ const CASE_UNIQUENESS_LENSES = [
   'Spotlight a realistic niche segment or institutional constraint from the course materials so your perspective clearly stands apart from a generic summary.',
   'Build around a specific operational decision a real practitioner would face, connecting each course framework back to that decision.'
 ]
+
+const GRAMMAR_STYLES = [
+  'Direct seminar prose: vary sentence length sharply (mix 6-word blunt claims with 20-word reasoned explanations). Embed caveats mid-paragraph instead of using "On the other hand" blocks. Never use First/Second/Third enumeration or "A, B, and C" triads.',
+  'Narrative-anchored prose: start paragraphs with a real actor, date, or event before naming the theory. Skip mechanical transition adverbs ("Furthermore", "Moreover", "Additionally") and let causal logic connect consecutive sentences.',
+  'Crisp analytical voice: lead with a plain assertion, back it with one concrete figure or reading, and drop "not just X, but Y" or "this underscores" phrasing completely. Use natural two-item pairs or single specifics instead of rule-of-three lists.',
+  'Conversational collegiate register: write the way an articulate student actually talks in office hours — clear active verbs, occasional focused rhetorical question, uneven organic paragraph lengths, zero numbered-list boilerplate unless the prompt asks for numbers.',
+  'Sparse editorial prose: cut every throat-clearing phrase and throat-closing "Overall / In conclusion" wrapper. End directly on the sharpest concrete implication or scope limit from the evidence.'
+]
+
+const VISUAL_LANGUAGES: readonly VisualLanguageId[] = [
+  'swiss-editorial',
+  'consulting-brief',
+  'whiteboard-sketch',
+  'photo-editorial',
+  'modern-studio'
+]
+
+function pickVisualLanguage(course: string, title: string, studentHash: number): VisualLanguageId {
+  const hay = `${course} ${title}`.toLowerCase()
+  let pool: VisualLanguageId[]
+  if (/\b(econ|fin|acct|bus|mkt|mgmt|policy|macro|micro|trade|gdp|market|finance|strategy)\b/.test(hay)) {
+    pool = ['swiss-editorial', 'consulting-brief', 'whiteboard-sketch', 'photo-editorial', 'modern-studio']
+  } else if (/\b(cs|comp|phys|chem|bio|math|stat|engr|data|algorithm|lab|medicine)\b/.test(hay)) {
+    pool = ['whiteboard-sketch', 'consulting-brief', 'swiss-editorial', 'modern-studio']
+  } else if (/\b(hist|engl|lit|phil|art|rel|hum|film|music|culture|tourism|soc|anth)\b/.test(hay)) {
+    pool = ['photo-editorial', 'swiss-editorial', 'whiteboard-sketch', 'modern-studio']
+  } else {
+    pool = [...VISUAL_LANGUAGES]
+  }
+  return pool[(studentHash >>> 5) % pool.length]
+}
 
 function fnv1a(input: string): number {
   let h = 2166136261
@@ -159,6 +199,8 @@ export function synthesizeStudentAngle(params: {
     evidenceLens: EVIDENCE_LENSES[(taskHash >>> 6) % EVIDENCE_LENSES.length],
     headlineStyle: HEADLINE_STYLES[(taskHash >>> 9) % HEADLINE_STYLES.length],
     caseFocusGuidance: CASE_UNIQUENESS_LENSES[(taskHash >>> 12) % CASE_UNIQUENESS_LENSES.length],
+    grammarStyle: GRAMMAR_STYLES[(taskHash >>> 15) % GRAMMAR_STYLES.length],
+    visualLanguage: pickVisualLanguage(params.course, params.title, studentHash),
     visualAestheticFamily: pickVisualAestheticFamily(params.course, params.title, studentHash),
     rhetoricalCadence
   }
@@ -166,14 +208,16 @@ export function synthesizeStudentAngle(params: {
 
 export function formatStudentAngleBlock(plan: StudentAnglePlan): string {
   return [
-    `<student_angle seed="${plan.seedId}">`,
-    'PURPOSE: Ensure this work reflects an independent, authentic student perspective — never a generic template shared across classmates.',
+    `<student_angle seed="${plan.seedId}" visual_language="${plan.visualLanguage}">`,
+    'PURPOSE: Ensure this work reflects an independent, authentic student voice and structure — never a recognizable AI template.',
     `- UNIQUE FOCUS: ${plan.caseFocusGuidance}`,
     `- OPENING: ${plan.openingStrategy}`,
     `- STRUCTURE: ${plan.argumentArc}`,
     `- ANALYTICAL LENS: ${plan.evidenceLens}`,
+    `- GRAMMAR & SYNTAX: ${plan.grammarStyle}`,
     `- HEADLINES & SECTION TITLES: ${plan.headlineStyle}`,
     `- CADENCE: ${plan.rhetoricalCadence}`,
+    '- ANTI-TEMPLATE GUARD: Never default to numbered "1. / 2. / 3." or "First / Second / Third" scaffolding unless explicitly asked; avoid repetitive "A, B, and C" rule-of-three phrasing, "not just X, but Y", and symmetrical cookie-cutter paragraphs.',
     '</student_angle>'
   ].join('\n')
 }

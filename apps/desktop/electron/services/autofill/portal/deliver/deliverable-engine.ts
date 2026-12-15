@@ -26,7 +26,7 @@ import { detectOpenWritingTask } from '../writing/open-writing'
 import { formatGenreBlueprintBlock, selectGenreBlueprint } from '../writing/genre-blueprints'
 import { lintAcademicProse } from '../writing/prose-linter'
 import { auditBodyGrounding } from '../writing/grounding-audit'
-import { formatStudentAngleBlock, synthesizeStudentAngle } from '../writing/student-angle'
+import { formatStudentAngleBlock, synthesizeStudentAngle, type VisualLanguageId } from '../writing/student-angle'
 import { buildTaskSkillPack, computePresentationPacing } from '../writing/skill-packs'
 import { buildEvidenceAnchoredOutline, formatEvidenceOutlineBlock } from '../writing/evidence-outline'
 import { computeVoiceFidelityScore } from '../../quality/quality-grader'
@@ -2605,11 +2605,18 @@ export function writeDeliverableFiles(
 export async function maybeAttachPdfDeliverable(
   bp: DeliverableBlueprint,
   summary: PortalDeliverableSummary,
-  opts?: { course?: string; themeId?: DeckThemeId; allowNetworkMedia?: boolean; contextFindings?: IntegrityFinding[] }
+  opts?: {
+    course?: string
+    themeId?: DeckThemeId
+    visualLanguage?: VisualLanguageId
+    customTemplatePath?: string
+    allowNetworkMedia?: boolean
+    contextFindings?: IntegrityFinding[]
+  }
 ): Promise<PortalDeliverableSummary> {
   let currentSummary = summary
 
-  // Upgrade generated `.pptx` decks with PptxGenJS editorial themes, real media & native charts
+  // Upgrade generated `.pptx` decks with multi-language non-template visual engine (or custom `.pptx` master)
   // (keeps sync `writeDeliverableFiles` intact as an instant fallback).
   const pptxFile = currentSummary.files.find((f) => f.kind === 'pptx')
   let pptxUpgraded = false
@@ -2618,6 +2625,8 @@ export async function maybeAttachPdfDeliverable(
       const rich = await buildRichPptxBuffer(bp, {
         course: opts?.course || bp.subtitle,
         themeId: opts?.themeId,
+        visualLanguage: opts?.visualLanguage,
+        customTemplatePath: opts?.customTemplatePath,
         allowNetworkMedia: opts?.allowNetworkMedia
       })
       if (rich.buffer.length > 4096) {
@@ -4485,6 +4494,7 @@ export async function generateDeliverableFromPage(params: {
   return maybeAttachPdfDeliverable(finalBlueprint, finalSummary, {
     course,
     themeId: studentAngle.visualAestheticFamily,
+    visualLanguage: studentAngle.visualLanguage,
     contextFindings
   })
 }
@@ -4735,7 +4745,8 @@ export async function refineDeliverableFromFeedback(params: {
   })
   const finalRefined = await maybeAttachPdfDeliverable(checkedBlueprint, refinedSummary, {
     course: effectiveCourse,
-    themeId: refineAngle.visualAestheticFamily
+    themeId: refineAngle.visualAestheticFamily,
+    visualLanguage: refineAngle.visualLanguage
   })
   onReceipt?.({
     changeReceipt: guarded.changeReceipt,
