@@ -33,6 +33,11 @@ export default function OverlayApp(): React.JSX.Element {
   const api = window.autofillOverlayApi
   const [state, setState] = useState<AutoFillOverlayState>(INITIAL)
   const [stageElapsedSec, setStageElapsedSec] = useState(0)
+  const [actionBusy, setActionBusy] = useState<'fill' | 'scan' | 'stop' | null>(null)
+
+  useEffect(() => {
+    setActionBusy(null)
+  }, [state.running, state.stage, state.title])
 
   useEffect(() => {
     if (!api) return
@@ -53,8 +58,8 @@ export default function OverlayApp(): React.JSX.Element {
     return () => clearInterval(timer)
   }, [state.visible, state.running, state.stage, state.title])
 
-  // Problem states (plan C9): the same sentence and one button as on Today. While a run goes on
-  // only its rate-limit pause is shown; afterwards, what waits on the student comes first.
+  // Problem states (plan C9): while running show rate-limit pause; when idle show signed-out only
+  // (never let a lingering background attention item permanently shadow idle/done/error actions!)
   const pausing = state.running && state.where?.step === 'waiting' && state.where.slowBecause === 'rate-limit'
   const now = useTick(Boolean(state.visible && pausing))
   const problems = problemsOf({
@@ -64,7 +69,11 @@ export default function OverlayApp(): React.JSX.Element {
     items: state.attention ?? [],
     now
   })
-  const problem = state.running ? problems.find((p) => p.kind === 'rate-limit') : problems[0]
+  const problem = state.running
+    ? problems.find((p) => p.kind === 'rate-limit')
+    : state.stage === 'idle'
+      ? problems.find((p) => p.kind === 'signed-out')
+      : undefined
 
   if (!state.visible) return <div className="ov-stage" />
 
@@ -124,6 +133,8 @@ export default function OverlayApp(): React.JSX.Element {
         : 0
   const elapsed = w?.since ? formatElapsed(Date.now() - w.since) : stageElapsedSec >= 1 ? formatElapsed(stageElapsedSec * 1000) : ''
   const isIdle = state.stage === 'idle' && !state.running
+  const isPaused = !state.running && state.stage === 'stopped' && /^paused/i.test(state.title || '')
+  const stageBadgeLabel = isPaused ? 'Paused' : STAGE_BADGE[state.stage]
   const isWorking =
     state.stage === 'reading' ||
     state.stage === 'solving' ||
@@ -149,7 +160,7 @@ export default function OverlayApp(): React.JSX.Element {
             <span className={`ov-dot ${isWorking ? 'ov-dot--pulse' : ''}`} />
             <div className="ov-text">
               <div className="ov-title-row">
-                {!isIdle && <span className="ov-stage-tag">{STAGE_BADGE[state.stage]}</span>}
+                {!isIdle && <span className="ov-stage-tag">{stageBadgeLabel}</span>}
                 <span className="ov-title" title={title}>
                   {title}
                 </span>
@@ -169,17 +180,38 @@ export default function OverlayApp(): React.JSX.Element {
                 {w && taskCountShort ? taskCountShort : `${state.completed}/${state.total}`}
               </span>
             )}
-            {state.running ? (
-              <button className="ov-btn ov-btn--stop" onClick={() => void api?.stop()}>
-                Stop
+            {state.running || isPaused ? (
+              <button
+                className="ov-btn ov-btn--stop"
+                disabled={actionBusy === 'stop'}
+                onClick={() => {
+                  setActionBusy('stop')
+                  void api?.stop()
+                }}
+              >
+                {actionBusy === 'stop' ? 'Stopping…' : 'Stop'}
               </button>
             ) : isIdle ? (
               <>
-                <button className="ov-btn ov-btn--primary" onClick={() => void api?.start()}>
-                  Fill this page
+                <button
+                  className="ov-btn ov-btn--primary"
+                  disabled={actionBusy !== null}
+                  onClick={() => {
+                    setActionBusy('fill')
+                    void api?.start()
+                  }}
+                >
+                  {actionBusy === 'fill' ? 'Filling…' : 'Fill this page'}
                 </button>
-                <button className="ov-btn" onClick={() => void api?.scanPortal()}>
-                  Check for new work
+                <button
+                  className="ov-btn"
+                  disabled={actionBusy !== null}
+                  onClick={() => {
+                    setActionBusy('scan')
+                    void api?.scanPortal()
+                  }}
+                >
+                  {actionBusy === 'scan' ? 'Checking…' : 'Check for new work'}
                 </button>
                 <button className="ov-btn" title="Open AutoFill Desk" onClick={() => void api?.openDashboard()}>
                   Open

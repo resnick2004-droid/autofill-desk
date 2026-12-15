@@ -173,7 +173,14 @@ export function TodayProblems({
         })
       },
       'retry-task': () => {
-        if (p.itemId) void api.updateMissionItem(p.itemId, { status: 'pending', selected: true }).then(setMission)
+        if (!p.itemId) return
+        const id = p.itemId
+        void api
+          .updateMissionItem(id, { status: 'pending', selected: true })
+          .then((next) => {
+            setMission(next)
+            void api.runMission({ itemIds: [id] })
+          })
       }
     }
     handlers[p.action]()

@@ -281,17 +281,11 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.START, () => void controller.fillScreen())
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.SCAN_PORTAL, () => {
     const state = controller.getState()
-    const hasMapped =
-      Boolean(state.portalHomeUrl) ||
-      state.courseMap.some(
-        (c) =>
-          c.enabled &&
-          c.location !== 'dashboard' &&
-          c.location !== 'in-person' &&
-          Boolean(c.workUrl)
-      )
+    const hasMapped = state.courseMap.some((c) => c.enabled)
     if (hasMapped) {
       void controller.runDailySweep()
+    } else if (state.portalHomeUrl) {
+      void controller.discoverClasses()
     } else {
       void controller.scanPortal()
     }

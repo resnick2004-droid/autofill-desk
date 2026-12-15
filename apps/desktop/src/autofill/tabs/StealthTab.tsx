@@ -12,6 +12,7 @@ import { DefaultBookmarkSvg } from '../components/UiPrimitives'
 
 export interface StealthTabProps {
   state: AutoFillState
+  applyState: (next: AutoFillState) => void
   stealthLabelDraft: string
   setStealthLabelDraft: (v: string) => void
   saveStealthLabel: (override?: string) => Promise<void>
@@ -59,6 +60,7 @@ const BOOKMARK_PREVIEW_THEMES: ReadonlyArray<{
 
 export function StealthTab({
   state,
+  applyState,
   stealthLabelDraft,
   setStealthLabelDraft,
   saveStealthLabel,
@@ -88,17 +90,31 @@ export function StealthTab({
 
   const handleSelectTheme = async (theme: StealthBookmarkTheme): Promise<void> => {
     setPendingTheme(theme)
-    const updated = await window.autofillApi?.setStealthTheme(theme)
-    if (updated) {
-      setPendingTheme(updated.stealthBookmarkTheme)
+    try {
+      const updated = await window.autofillApi?.setStealthTheme(theme)
+      if (updated) {
+        applyState(updated)
+        setPendingTheme(updated.stealthBookmarkTheme)
+      } else {
+        setPendingTheme(null)
+      }
+    } catch {
+      setPendingTheme(null)
     }
   }
 
   const handleToggleLock = async (): Promise<void> => {
     setPendingLocked(!isLocked)
-    const updated = await window.autofillApi?.toggleStealthLock()
-    if (updated) {
-      setPendingLocked(updated.stealthBookmarkLocked)
+    try {
+      const updated = await window.autofillApi?.toggleStealthLock()
+      if (updated) {
+        applyState(updated)
+        setPendingLocked(updated.stealthBookmarkLocked)
+      } else {
+        setPendingLocked(null)
+      }
+    } catch {
+      setPendingLocked(null)
     }
   }
 
@@ -116,12 +132,20 @@ export function StealthTab({
       keys: acceleratorParts(state.keybinds.stealthCopy, isMac)
     },
     {
+      label: 'Cycle Theme',
+      keys: acceleratorParts(state.keybinds.stealthCycleTheme, isMac)
+    },
+    {
       label: 'Lock Position',
       keys: acceleratorParts(state.keybinds.stealthToggleLock, isMac)
     },
     {
       label: 'Teleprompter Scroll',
       keys: isMac ? ['⌘', '⌥', 'Arrows'] : ['Ctrl', 'Alt', 'Arrows']
+    },
+    {
+      label: 'Nudge Position',
+      keys: isMac ? ['⌘', '⌥', '⇧', 'Arrows'] : ['Ctrl', 'Alt', 'Shift', 'Arrows']
     }
   ]
 
@@ -131,8 +155,8 @@ export function StealthTab({
         <div>
           <h1>Stealth Bookmark</h1>
           <p>
-            Match your exact browser bookmarks bar with any custom PNG icon and title — changes
-            appear live immediately.
+            Match your exact browser bookmarks bar with any custom PNG icon and title — themes and
+            icon updates apply live (click Save or press Enter for label edits).
           </p>
         </div>
         <div className="kb-head-actions">

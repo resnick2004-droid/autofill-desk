@@ -143,13 +143,34 @@ export function SettingsTab({
     return () => clearTimeout(t)
   }, [focus])
 
+  const [backupFeedback, setBackupFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  const [showBackupKey, setShowBackupKey] = useState(false)
+
   const saveBackupKey = async (): Promise<void> => {
     const trimmed = backupDraft.trim()
     if (!trimmed) return
+    const prevCount = state.backupApiKeys?.length ?? 0
     setBackupBusy(true)
+    setBackupFeedback(null)
     try {
-      applyState(await api.addBackupApiKey(trimmed))
-      setBackupDraft('')
+      const next = await api.addBackupApiKey(trimmed)
+      applyState(next)
+      const nextCount = next.backupApiKeys?.length ?? 0
+      if (nextCount > prevCount) {
+        const added = nextCount - prevCount
+        setBackupDraft('')
+        setBackupFeedback({ tone: 'ok', text: `Added ${added} failover key${added === 1 ? '' : 's'}.` })
+      } else {
+        setBackupFeedback({
+          tone: 'err',
+          text:
+            prevCount >= 5
+              ? 'Already at the 5 failover key limit — remove one first.'
+              : 'Key not added (too short, duplicate of an existing key, or invalid).'
+        })
+      }
+    } catch {
+      setBackupFeedback({ tone: 'err', text: 'Could not save failover key.' })
     } finally {
       setBackupBusy(false)
     }
@@ -402,7 +423,7 @@ export function SettingsTab({
                 <div className="row-block">
                   <div className="af-row-label">
                     <span>Engine key</span>
-                    <small>The AI service that reads and writes for the app. Gemini, OpenRouter, OpenAI and Claude keys are recognised.</small>
+                    <small>The AI service that reads and writes for the app. Gemini, Groq, OpenRouter, OpenAI and Claude keys are recognised.</small>
                   </div>
                   <form
                     className="af-inline"
@@ -425,7 +446,7 @@ export function SettingsTab({
                       {showKey ? 'Hide' : 'Show'}
                     </button>
                     <button type="submit" className="af-btn" disabled={apiKeyBusy || !apiKeyDraft.trim()}>
-                      Save
+                      {apiKeyBusy ? 'Saving…' : 'Save'}
                     </button>
                   </form>
                   {state.apiKey.source === 'config' && (
@@ -483,18 +504,33 @@ export function SettingsTab({
                     >
                       <input
                         className="af-input"
-                        type={showKey ? 'text' : 'password'}
+                        type={showBackupKey ? 'text' : 'password'}
                         aria-label="Add failover key"
                         placeholder="Paste 1 key (or comma-separated keys) to add"
                         value={backupDraft}
-                        onChange={(e) => setBackupDraft(e.target.value)}
+                        onChange={(e) => {
+                          setBackupDraft(e.target.value)
+                          if (backupFeedback) setBackupFeedback(null)
+                        }}
                         autoComplete="off"
                         spellCheck={false}
                       />
+                      <button
+                        type="button"
+                        className="af-btn af-btn--quiet"
+                        onClick={() => setShowBackupKey((v) => !v)}
+                      >
+                        {showBackupKey ? 'Hide' : 'Show'}
+                      </button>
                       <button type="submit" className="af-btn" disabled={backupBusy || !backupDraft.trim()}>
-                        Add key
+                        {backupBusy ? 'Adding…' : 'Add key'}
                       </button>
                     </form>
+                  )}
+                  {backupFeedback && (
+                    <p className={backupFeedback.tone === 'err' ? 'af-error' : 'af-hint'} role="status">
+                      {backupFeedback.text}
+                    </p>
                   )}
                   {(state.backupApiKeys?.filter((k) => k.source === 'config').length ?? 0) > 1 && (
                     <p className="af-hint">
@@ -661,11 +697,16 @@ export function SettingsTab({
                 <div className="af-row">
                   <div className="af-row-label">
                     <span>Status bar</span>
-                    <small>The small bar over your browser that shows what the app is doing, with a Stop button</small>
+                    <small>
+                      {state.operatingMode === 'stealth'
+                        ? 'Hidden while in Stealth-only mode — switch to Workspace or Both to show it.'
+                        : 'The small bar over your browser that shows what the app is doing, with a Stop button'}
+                    </small>
                   </div>
                   <Segmented<AutoFillOverlayPosition>
                     label="Status bar"
                     value={statusBarPos}
+                    disabled={state.operatingMode === 'stealth'}
                     onChange={(pos) => void patchOptions({ overlayPosition: pos })}
                     options={[
                       { value: 'bottom-center', label: 'Bottom' },

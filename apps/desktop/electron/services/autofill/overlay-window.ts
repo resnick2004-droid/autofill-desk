@@ -450,6 +450,9 @@ export class AssignmentOverlayManager {
       win.setVisibleOnAllWorkspaces(true)
     }
 
+    // Keep floating status bar out of screen shares and Vision screenshots
+    win.setContentProtection(true)
+
     win.webContents.on('did-finish-load', () => {
       this.sendState()
       if (this.state.visible) this.raiseAboveAll(win)

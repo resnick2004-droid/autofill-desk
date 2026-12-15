@@ -1,4 +1,5 @@
 import type React from 'react'
+import { useState } from 'react'
 import type {
   AutoFillState,
   WritingVoiceRegister,
@@ -85,6 +86,33 @@ export function VoiceTab({
   flushProfile
 }: VoiceTabProps): React.JSX.Element {
   const api = window.autofillApi!
+  const [importBusy, setImportBusy] = useState(false)
+  const [importNotice, setImportNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+
+  const handleImportPaper = async (): Promise<void> => {
+    setImportBusy(true)
+    setImportNotice(null)
+    try {
+      const res = await api.importVoiceDocument(pasteRegister)
+      applyState(res.state)
+      if (res.canceled) return
+      if (res.ok && res.importedCount > 0) {
+        setImportNotice({
+          tone: 'ok',
+          text: `Imported ${res.importedCount} writing sample${res.importedCount === 1 ? '' : 's'} from ${res.filename || 'your paper'}.`
+        })
+      } else {
+        setImportNotice({
+          tone: 'err',
+          text: res.error || 'Could not import writing samples from that file.'
+        })
+      }
+    } catch {
+      setImportNotice({ tone: 'err', text: 'Could not import that file.' })
+    } finally {
+      setImportBusy(false)
+    }
+  }
 
   const answered = VOICE_PROMPTS.filter((p) => state.writingVoice.samples.some((s) => s.promptId === p.id)).length
   const pasted = state.writingVoice.samples.filter((s) => !s.promptId)
@@ -316,15 +344,17 @@ export function VoiceTab({
           <button
             type="button"
             className="af-btn af-btn--sm"
-            onClick={() => {
-              void api.importVoiceDocument(pasteRegister).then((res) => {
-                applyState(res.state)
-              })
-            }}
+            disabled={importBusy}
+            onClick={() => void handleImportPaper()}
           >
-            Import paper (.docx / .pdf)
+            {importBusy ? 'Importing…' : 'Import paper (.docx / .pdf)'}
           </button>
         </div>
+        {importNotice && (
+          <p className={importNotice.tone === 'err' ? 'af-error' : 'af-hint'} role="status">
+            {importNotice.text}
+          </p>
+        )}
         <div className="row-list">
           <div className="row-block">
             <div className="af-inline">

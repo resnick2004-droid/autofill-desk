@@ -641,6 +641,7 @@ export default function AutoFillApp(): React.JSX.Element {
         {tab === 'stealth' && (
           <StealthTab
             state={state}
+            applyState={applyState}
             stealthLabelDraft={stealthLabelDraft}
             setStealthLabelDraft={setStealthLabelDraft}
             saveStealthLabel={saveStealthLabel}

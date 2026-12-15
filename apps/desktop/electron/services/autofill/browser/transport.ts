@@ -124,6 +124,15 @@ export function detectActiveBrowserTab(): Promise<BrowserTabTarget | null> {
   return forUntargeted().detectActiveBrowserTab()
 }
 
+/**
+ * Always checks the student's desktop browser (Chrome/Safari/Arc/Brave/Edge), even when
+ * `browserTransport` is set to `'app-browser'`, so single-page `"Fill this page"` works on
+ * whichever browser the student is currently looking at.
+ */
+export function detectActiveExternalBrowserTab(): Promise<BrowserTabTarget | null> {
+  return backends.applescript.detectActiveBrowserTab()
+}
+
 export function executeInLockedTab(target: BrowserTabTarget, jsSource: string): Promise<string> {
   return forTarget(target).executeInLockedTab(target, jsSource)
 }

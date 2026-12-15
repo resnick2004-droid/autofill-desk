@@ -619,17 +619,20 @@ export class AutoFillController {
       // Clear any stale "Sign in to your school to continue" banner on the status bar
       if (becameSignedIn && this.overlay.getState().signInAction && !this.run) {
         const settings = this.store.getSettings()
-        this.overlay.update({
-          stage: 'done',
-          title: 'Signed in',
-          detail: 'Ready to check for work or start your tasks',
-          completed: 0,
-          total: 0,
-          accent: settings.accent,
-          theme: settings.theme,
-          running: false,
-          signInAction: false
-        })
+        this.overlay.update(
+          {
+            stage: 'done',
+            title: 'Signed in',
+            detail: 'Ready to check for work or start your tasks',
+            completed: 0,
+            total: 0,
+            accent: settings.accent,
+            theme: settings.theme,
+            running: false,
+            signInAction: false
+          },
+          4000
+        )
       }
     }
   }
@@ -797,11 +800,14 @@ export class AutoFillController {
     onAppBrowserPageDialog((info) => {
       relay.opened(info)
       if (info.type !== 'beforeunload') {
-        this.emitHud('A page is asking you something — answer it on the status bar', 'warn')
+        this.emitHud('A page is asking you something — answer it on the status bar', 'warn', 6000)
         this.flightRecorder.record('page_popup_shown', { type: info.type })
       }
     })
-    onAppBrowserPageDialogClosed((info) => relay.closed(info.popupId))
+    onAppBrowserPageDialogClosed((info) => {
+      relay.closed(info.popupId)
+      this.onHudActivity?.({ text: null })
+    })
   }
 
   dispose(): void {
@@ -1610,8 +1616,11 @@ export class AutoFillController {
       this.saveOptions({ operatingMode: 'both' })
     }
 
+    if (!this.stealthBridge) {
+      return { ok: false, error: 'Stealth Bookmark is unavailable right now.' }
+    }
     const scriptTitle = (input.title || '').trim() || 'Speaker Script'
-    this.stealthBridge?.loadScript(scriptTitle, formattedText)
+    this.stealthBridge.loadScript(scriptTitle, formattedText)
     this.log('info', `Loaded "${scriptTitle}" into Stealth Teleprompter.`)
     return { ok: true }
   }
@@ -1784,7 +1793,14 @@ export class AutoFillController {
 
     if (next.operatingMode) {
       if (next.operatingMode === 'stealth') {
-        if (this.listening) this.setListening(false)
+        // Temporarily release the Quick-Fill hotkey in stealth-only mode without wiping saved preference
+        if (this.listening) {
+          this.unregisterHotkey()
+          this.listening = false
+          if (!this.run) this.setStatus('idle')
+        }
+      } else if (updated.listenerEnabled && !this.listening) {
+        this.setListening(true)
       }
       this.log('info', `Switched to ${next.operatingMode} mode.`)
       this.onModeOrListenerChanged?.(next.operatingMode, this.listening)
@@ -1795,6 +1811,9 @@ export class AutoFillController {
     }
     if (next.operatingMode || next.overlayPosition || next.theme || next.accent) {
       this.syncOverlayConfig()
+      if (next.overlayPosition) {
+        this.onModeOrListenerChanged?.(updated.operatingMode, this.listening)
+      }
     }
 
     return this.getState()
@@ -1902,8 +1921,10 @@ export class AutoFillController {
     }
 
     const settings = this.store.getSettings()
+    let modeChanged = false
     if (settings.operatingMode === 'stealth') {
       this.store.update({ operatingMode: 'both' })
+      modeChanged = true
     }
     const { hotkey } = settings
     if (!this.hotkeySuspended && !this.registerHotkey(hotkey)) {
@@ -1912,6 +1933,7 @@ export class AutoFillController {
 
     this.listening = true
     this.store.update({ listenerEnabled: true })
+    if (modeChanged) this.syncOverlayConfig()
     this.log('success', `Listening — press ${hotkey} over a webpage to auto-fill answers.`)
     if (process.platform === 'darwin' && !systemPreferences.isTrustedAccessibilityClient(false)) {
       this.log('warn', 'Accessibility permission is missing — clicks and typing will be blocked by macOS.')
@@ -2821,8 +2843,16 @@ export class AutoFillController {
   openLocalPath(filePath: string): void {
     const allowedRoot = resolve(deliverablesRoot())
     const resolved = resolve(filePath)
-    if (resolved !== allowedRoot && !resolved.startsWith(`${allowedRoot}/`)) return
-    void shell.openPath(resolved)
+    if (
+      resolved !== allowedRoot &&
+      !resolved.startsWith(`${allowedRoot}/`) &&
+      !resolved.startsWith(`${allowedRoot}\\`)
+    ) {
+      return
+    }
+    void shell.openPath(resolved).then((errStr) => {
+      if (errStr) this.log('warn', `Could not open "${resolved}": ${errStr}`)
+    })
   }
 
   /**
@@ -2831,6 +2861,9 @@ export class AutoFillController {
    * no copy-pasting, no re-grounding — the whole point is to beat ChatGPT's back-and-forth.
    */
   async refineDeliverable(input: RefineDeliverableInput): Promise<RefineDeliverableResult> {
+    if (this.run) {
+      return { ok: false, error: 'Another task is currently running — stop or wait for it first.' }
+    }
     const folderPath = (input.folderPath || '').trim()
     if (!folderPath) {
       return { ok: false, error: 'No deliverable folder to refine.' }
@@ -2838,7 +2871,11 @@ export class AutoFillController {
     // Same allow-list guard as openLocalPath: never write outside the deliverables root.
     const allowedRoot = resolve(deliverablesRoot())
     const resolved = resolve(folderPath)
-    if (resolved !== allowedRoot && !resolved.startsWith(`${allowedRoot}/`)) {
+    if (
+      resolved !== allowedRoot &&
+      !resolved.startsWith(`${allowedRoot}/`) &&
+      !resolved.startsWith(`${allowedRoot}\\`)
+    ) {
       return { ok: false, error: 'That folder is outside the AutoFill Deliverables directory.' }
     }
     const refinementPrompt = (input.refinementPrompt || '').trim()
@@ -2854,6 +2891,8 @@ export class AutoFillController {
     }
     const settings = this.store.getSettings()
     const ac = new AbortController()
+    this.run = ac
+    this.registerAbortKey()
     this.setStatus('thinking')
     this.emitHud('Refining deliverable…', 'working')
     this.emitOverlay(
@@ -2890,6 +2929,9 @@ export class AutoFillController {
           )
         }
       })
+      if (ac.signal.aborted) {
+        return { ok: false, error: 'Stopped refining deliverable.' }
+      }
       this.logDeliverableIntegrity(summary.folderPath)
       // Preserve the grounded-sources badge if the refine pass didn't re-attach it.
       if (input.groundedSources && input.groundedSources.length > 0 && !summary.groundedSources) {
@@ -2911,19 +2953,24 @@ export class AutoFillController {
         false,
         4500
       )
-      this.setStatus('idle')
       return { ok: true, summary }
     } catch (error) {
-      this.setStatus('idle')
+      if (ac.signal.aborted || isAbortLikeError(error)) {
+        return { ok: false, error: 'Stopped refining deliverable.' }
+      }
       const message = error instanceof Error ? error.message : 'Could not refine deliverable.'
       this.emitHud('Refine failed', 'warn', 4000)
       this.emitOverlay('error', 'Refine failed', message, 0, 1, false, 4500)
       this.log('error', `[Refine] ${message}`)
       return { ok: false, error: message }
+    } finally {
+      this.unregisterAbortKey()
+      if (this.run === ac) this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
     }
   }
 
-  /** Patch the refined summary back into the quick-fill record and any matching mission item. */
+  /** Patch the refined summary back into the quick-fill record and any matching mission item (incl. item.result). */
   private applyRefinedDeliverable(folderPath: string, summary: PortalDeliverableSummary): void {
     const norm = resolve(folderPath)
     if (
@@ -2935,8 +2982,17 @@ export class AutoFillController {
     let missionChanged = false
     if (this.mission) {
       for (const item of this.mission.items) {
-        if (item.deliverable && resolve(item.deliverable.folderPath) === norm) {
+        const matchDeliverable = item.deliverable && resolve(item.deliverable.folderPath) === norm
+        const matchResult = item.result?.folderPath && resolve(item.result.folderPath) === norm
+        if (matchDeliverable || matchResult) {
           item.deliverable = summary
+          if (item.result) {
+            item.result = {
+              ...item.result,
+              folderPath: summary.folderPath,
+              files: summary.files
+            }
+          }
           missionChanged = true
         }
       }
@@ -3222,8 +3278,13 @@ export class AutoFillController {
   }
 
   skipCurrentMissionItem(): void {
-    if (!this.mission || this.mission.status !== 'running') return
+    if (!this.mission || (this.mission.status !== 'running' && this.mission.status !== 'paused')) return
     this.skipCurrentTask = true
+    if (this.missionPaused) {
+      this.missionPaused = false
+      this.mission.status = 'running'
+      this.broadcastMission()
+    }
     releasePopupWaits()
     this.currentTaskAbort?.abort()
   }
@@ -4552,6 +4613,9 @@ export class AutoFillController {
         candidates
       }
     } catch (error) {
+      if (run.signal.aborted || isAbortLikeError(error)) {
+        return { ok: false, candidates: [], error: 'Stopped finding classes.' }
+      }
       const errMsg = describeError(error, settings.model)
       this.fail(errMsg, shortHudError(error))
       return { ok: false, candidates: [], error: errMsg }
@@ -4894,6 +4958,10 @@ export class AutoFillController {
       this.mission = combined
       this.broadcastMission()
 
+      if (run.signal.aborted) {
+        return { ok: false, state: this.getState(), mission: combined, error: 'Class mapping stopped.' }
+      }
+
       const mappedCount = this.courseMap.list().length
       const taskCount = combined.items.filter((i) => i.bucket === 'task').length
       this.log(
@@ -5046,6 +5114,10 @@ export class AutoFillController {
       this.window.show()
       return { ok: true, state: this.getState(), mission: this.mission }
     } catch (error) {
+      if (run.signal.aborted || isAbortLikeError(error)) {
+        if (settleScanningStatus(this.mission, true)) this.broadcastMission()
+        return { ok: false, state: this.getState(), mission: this.mission, error: 'Stopped checking class.' }
+      }
       const errMsg = describeError(error, settings.model)
       this.fail(errMsg, shortHudError(error))
       return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
@@ -5511,15 +5583,68 @@ export class AutoFillController {
       }`
       combined.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
       combined.silentCourses = this.computeSilentCourses(discovered, combined.items, startUrl)
+
+      // Preserve finished / ready-review work, deliverables, results & user preferences across Daily Sweeps
+      const prevItems = this.mission?.items ?? []
+      if (prevItems.length > 0) {
+        const keyOf = (i: (typeof prevItems)[number]): string =>
+          (i.url || `${i.course}::${i.title}`).toLowerCase().replace(/#.*$/, '').trim()
+        const prevByKey = new Map(prevItems.map((i) => [keyOf(i), i]))
+        const seenKeys = new Set<string>()
+        combined.items = combined.items.map((fresh) => {
+          const k = keyOf(fresh)
+          seenKeys.add(k)
+          const old = prevByKey.get(k)
+          if (!old) return fresh
+          const keepStatus =
+            old.status === 'completed' || old.status === 'ready-review' || old.status === 'flagged'
+          return {
+            ...fresh,
+            id: old.id,
+            completionMode: old.completionMode,
+            ...(old.topicHint ? { topicHint: old.topicHint } : {}),
+            ...(old.studentQuestion ? { studentQuestion: old.studentQuestion } : {}),
+            ...(keepStatus
+              ? {
+                  status: old.status,
+                  selected: false,
+                  filledCount: old.filledCount,
+                  totalFields: old.totalFields,
+                  note: old.note,
+                  deliverable: old.deliverable,
+                  result: old.result
+                }
+              : {})
+          }
+        })
+        // Keep recently completed items in Done even if the portal dropped them from its open due list
+        for (const old of prevItems) {
+          if (old.status === 'completed' && !seenKeys.has(keyOf(old))) {
+            combined.items.push(old)
+          }
+        }
+      }
+
       this.mission = combined
       this.broadcastMission()
 
-      const taskCount = combined.items.filter((i) => i.bucket === 'task').length
-      this.log('success', `Daily Sweep complete: ${taskCount} open assignment(s) across ${totalSteps} stop(s).`)
-      this.emitHud(`Sweep (${taskCount})`, 'success', 3500)
+      if (run.signal.aborted) {
+        return { ok: false, mission: combined, error: 'Stopped checking for new work.' }
+      }
+
+      const taskCount = combined.items.filter((i) => i.bucket === 'task' && i.status !== 'completed').length
+      this.log(
+        'success',
+        taskCount > 0
+          ? `Daily Sweep complete: ${taskCount} open assignment(s) across ${totalSteps} stop(s).`
+          : `Up to date — no new work found across ${totalSteps} stop(s).`
+      )
+      this.emitHud(taskCount > 0 ? `Sweep (${taskCount})` : 'Up to date', 'success', 3500)
       this.emitOverlay(
         'done',
-        `Checked · ${taskCount} task${taskCount === 1 ? '' : 's'} to do`,
+        taskCount > 0
+          ? `Checked · ${taskCount} task${taskCount === 1 ? '' : 's'} to do`
+          : 'Up to date — no new work found',
         'Your list is on Today',
         totalSteps,
         totalSteps,
@@ -8148,6 +8273,13 @@ export class AutoFillController {
         if (!isEvalMode()) this.window.show() // eval seam (docs/quality/process.md §0): no window
       }
     } finally {
+      // Never leave the mission stuck in 'running'/'paused' if pre-flight returned early or threw
+      const finalMissionStatus = this.mission?.status as string | undefined
+      if (this.mission && (finalMissionStatus === 'running' || finalMissionStatus === 'paused')) {
+        this.mission.currentItemId = null
+        this.mission.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
+        this.broadcastMission()
+      }
       this.endPosition()
       this.currentTaskAbort = null
       this.missionPaused = false
@@ -9165,12 +9297,21 @@ export class AutoFillController {
           answers: preparedAnswers,
           signals: autosaveHold.signals
         })
+        const savedPath = saved.files[0]?.path ?? saved.folderPath
         const holdNote = runtimeNotRestored ? runtimeHoldNote(preparedAnswers.length, false, runtimeNotRestored) : autosaveHoldNote(preparedAnswers.length, false)
-        this.log('warn', `[Safety] ${holdNote} Saved to "${saved.files[0]?.path ?? saved.folderPath}".`)
+        this.log('warn', `[Safety] ${holdNote} Saved to "${savedPath}".`)
         this.emitHud(runtimeNotRestored ? 'Answers prepared — the page tried to save while typing' : 'Answers prepared — page saves as you type', 'warn', 6000)
-      }
-
-      if (totalFilled > 0) {
+        this.emitOverlay(
+          'done',
+          `Prepared ${preparedAnswers.length} answer${preparedAnswers.length === 1 ? '' : 's'}`,
+          'Page saves as you type — open your prepared answers file',
+          preparedAnswers.length,
+          preparedAnswers.length,
+          false,
+          8000,
+          { label: 'Open Answers', path: savedPath }
+        )
+      } else if (totalFilled > 0) {
         const extra = [
           totalFailed > 0 ? `${totalFailed} unverified` : '',
           totalSkipped > 0 ? `${totalSkipped} skipped` : ''

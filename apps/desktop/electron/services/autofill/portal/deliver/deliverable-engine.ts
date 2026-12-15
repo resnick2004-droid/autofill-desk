@@ -4302,6 +4302,15 @@ export async function refineDeliverableFromFeedback(params: {
   const refinedSummary = writeDeliverableFiles(checkedBlueprint, effectiveCourse, undefined, {
     exactFolderPath: folderPath
   })
-  return maybeAttachPdfDeliverable(checkedBlueprint, refinedSummary)
+  const refineAngle = synthesizeStudentAngle({
+    course: effectiveCourse,
+    title: checkedBlueprint.title,
+    taskType: checkedBlueprint.kind,
+    voiceProfile: writingVoice
+  })
+  return maybeAttachPdfDeliverable(checkedBlueprint, refinedSummary, {
+    course: effectiveCourse,
+    themeId: refineAngle.visualAestheticFamily
+  })
 }
 

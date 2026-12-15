@@ -28,20 +28,28 @@ import {
 import {
   classifyAppleScriptError,
   detectActiveBrowserTab,
-  executeInLockedTab
+  detectActiveExternalBrowserTab,
+  executeInLockedTab,
+  getActiveBrowserTransport
 } from './transport'
+import { isEvalMode } from '../eval/eval-mode'
 
 export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
   if (process.platform !== 'darwin') {
     return { ok: false, reason: 'unsupported-platform', message: 'Direct DOM bridge is macOS-only.' }
   }
 
-  const target = await detectActiveBrowserTab()
+  let target = await detectActiveBrowserTab()
+  // In default `app-browser` mode, `"Fill this page"` should also work cleanly on whatever page
+  // the student has open in Chrome/Safari/Arc/Brave/Edge if no app-browser tab is active.
+  if (!target && getActiveBrowserTransport() === 'app-browser' && !isEvalMode() && !isMockBrowserEnabled()) {
+    target = await detectActiveExternalBrowserTab()
+  }
   if (!target) {
     return {
       ok: false,
       reason: 'no-browser',
-      message: 'No active Chrome/Safari/Edge/Brave/Arc window detected.'
+      message: 'No active browser tab detected — open an assignment page in Chrome, Safari, or AutoFill Desk first.'
     }
   }
 

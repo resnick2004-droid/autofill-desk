@@ -174,6 +174,9 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     void api.updateMissionItem(id, patch).then(setMission)
   }
 
+  const isUserStopError = (err?: string): boolean =>
+    Boolean(err && /^(?:stopped|class mapping stopped)/i.test(err.trim()))
+
   /** The one main action: find the classes first if none are known, then what is due in them */
   const checkForWork = async (): Promise<void> => {
     setPortalScanning(true)
@@ -182,13 +185,13 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
       if (state.courseMap.length > 0) {
         const res = await api.runDailySweep()
         if (res.mission) setMission(res.mission)
-        if (!res.ok && res.error) setPortalErr(res.error)
+        if (!res.ok && res.error && !isUserStopError(res.error)) setPortalErr(res.error)
         setView('list')
         return
       }
       const res = await api.discoverClasses()
       if (!res.ok) {
-        if (res.error) setPortalErr(res.error)
+        if (res.error && !isUserStopError(res.error)) setPortalErr(res.error)
         return
       }
       if (res.candidates.length === 0) {
@@ -208,7 +211,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     try {
       const res = await api.discoverClasses()
       if (!res.ok) {
-        if (res.error) setPortalErr(res.error)
+        if (res.error && !isUserStopError(res.error)) setPortalErr(res.error)
         return
       }
       if (res.candidates.length === 0) {
@@ -232,7 +235,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
         setClassCandidates(null)
         setView('list')
       }
-      if (!res.ok && res.error) setPortalErr(res.error)
+      if (!res.ok && res.error && !isUserStopError(res.error)) setPortalErr(res.error)
     } finally {
       setPortalScanning(false)
     }
@@ -244,7 +247,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     try {
       const res = mission ? await api.scanAndMergePortal({ deepCourses }) : await api.scanPortal({ deepCourses })
       if (res.mission) setMission(res.mission)
-      if (!res.ok && res.error) setPortalErr(res.error)
+      if (!res.ok && res.error && !isUserStopError(res.error)) setPortalErr(res.error)
       if (res.ok) setView('list')
     } finally {
       setPortalScanning(false)
@@ -258,7 +261,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
       const res = await api.inspectCourse(input)
       applyState(res.state)
       if (res.mission) setMission(res.mission)
-      if (!res.ok && res.error) setPortalErr(res.error)
+      if (!res.ok && res.error && !isUserStopError(res.error)) setPortalErr(res.error)
     } finally {
       setInspectingCourse(null)
     }
@@ -299,9 +302,15 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   }
 
   const loadTeleprompter = async (key: string, title: string, filePath: string): Promise<void> => {
-    const res = await api.loadTeleprompterScript({ title, filePath })
-    flash(setTeleprompterFeedback, key, res.ok ? 'Loaded in Bookmark ✓' : res.error || 'Could not load', 3000)
-    if (res.ok) void api.getState().then(applyState)
+    setTeleprompterFeedback((p) => ({ ...p, [key]: 'Loading…' }))
+    try {
+      const res = await api.loadTeleprompterScript({ title, filePath })
+      flash(setTeleprompterFeedback, key, res.ok ? 'Loaded in Bookmark ✓' : 'Could not load', 3000)
+      if (!res.ok && res.error) setPortalErr(res.error)
+      if (res.ok) void api.getState().then(applyState)
+    } catch {
+      flash(setTeleprompterFeedback, key, 'Could not load', 3000)
+    }
   }
 
   const refine = async (key: string, deliverable: PortalDeliverableSummary, title: string, course: string): Promise<void> => {
@@ -309,18 +318,23 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     if (!refinementPrompt) return
     setRefineBusy((p) => ({ ...p, [key]: true }))
     setRefineFeedback((p) => ({ ...p, [key]: 'Rebuilding the files…' }))
-    const res = await api.refineDeliverable({
-      folderPath: deliverable.folderPath,
-      course,
-      assignmentTitle: title,
-      refinementPrompt,
-      groundedSources: deliverable.groundedSources
-    })
-    setRefineBusy((p) => ({ ...p, [key]: false }))
-    flash(setRefineFeedback, key, res.ok ? 'Updated ✓' : res.error || 'Could not change the files', 4000)
-    if (res.ok) {
-      setRefineInput((p) => ({ ...p, [key]: '' }))
-      void api.getState().then(applyState)
+    try {
+      const res = await api.refineDeliverable({
+        folderPath: deliverable.folderPath,
+        course,
+        assignmentTitle: title,
+        refinementPrompt,
+        groundedSources: deliverable.groundedSources
+      })
+      flash(setRefineFeedback, key, res.ok ? 'Updated ✓' : res.error || 'Could not change the files', 4000)
+      if (res.ok) {
+        setRefineInput((p) => ({ ...p, [key]: '' }))
+        void api.getState().then(applyState)
+      }
+    } catch {
+      flash(setRefineFeedback, key, 'Could not change the files', 4000)
+    } finally {
+      setRefineBusy((p) => ({ ...p, [key]: false }))
     }
   }
 
@@ -333,8 +347,13 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   }
 
   const exportCalendar = async (itemId: string): Promise<void> => {
-    const res = await api.exportCalendarInvite(itemId)
-    setCalendarFeedback((p) => ({ ...p, [itemId]: res.ok ? 'Opened in Calendar' : res.error || 'Could not export' }))
+    setCalendarFeedback((p) => ({ ...p, [itemId]: 'Opening…' }))
+    try {
+      const res = await api.exportCalendarInvite(itemId)
+      flash(setCalendarFeedback, itemId, res.ok ? 'Opened in Calendar' : res.error || 'Could not export', 4000)
+    } catch {
+      flash(setCalendarFeedback, itemId, 'Could not export', 4000)
+    }
   }
 
   // ---------------------------------------------------------------- derived lists
@@ -385,7 +404,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const willSubmit = selectedRunnable.filter((i) => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable')
   const stillToDo = toDoCounts.stillToStart
   const startButton = startButtonOf(selectedRunnable.length, stillToDo)
-  const uncheckedTasks = activeTasks.filter((i) => !i.selected && !isTaskFinished(i))
+  // Filter-safe unchecked count is derived from visibleTasks inside renderList()
   const setsToSubmit = (i: PortalMissionItem): boolean => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable'
   const redoTask = (i: PortalMissionItem): void => {
     if (setsToSubmit(i)) setRedoConfirm(i)
@@ -455,14 +474,16 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     toolsOnly = false
   ): React.JSX.Element => {
     const scriptFile = deliverable.files.find((f) => f.kind === 'script')
-    const otherFiles = deliverable.files.filter((f) => f.kind !== 'script')
+    const otherFiles = deliverable.files.filter((f) => f !== scriptFile)
     const tpKey = `${keyPrefix}:${scriptFile?.path ?? 'script'}`
     const rKey = `${keyPrefix}:refine`
     const rBusy = refineBusy[rKey] === true
+    const tpBusy = teleprompterFeedback[tpKey] === 'Loading…'
     const teleprompterBtn = scriptFile ? (
       <button
         type="button"
         className="af-btn af-btn--sm"
+        disabled={tpBusy}
         title="Load speaker notes directly into the Stealth Bookmark Teleprompter"
         onClick={() => void loadTeleprompter(tpKey, title, scriptFile.path)}
       >
@@ -490,7 +511,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           <button
             type="button"
             className="af-btn af-btn--sm"
-            disabled={rBusy || !(refineInput[rKey] || '').trim()}
+            disabled={rBusy || noKey || portalScanning || running || !(refineInput[rKey] || '').trim()}
             onClick={() => void refine(rKey, deliverable, title, course)}
           >
             {rBusy ? 'Changing…' : 'Change'}
@@ -949,18 +970,6 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           ))}
         </div>
         {renderCompletedSummary()}
-        {!isMissionRunning && redoConfirm && (
-          <ModeConfirm
-            tasks={[redoConfirm]}
-            submitOff={state.submitOff}
-            onCancel={() => setRedoConfirm(null)}
-            onConfirm={() => {
-              const id = redoConfirm.id
-              setRedoConfirm(null)
-              void api.runMission({ itemIds: [id] })
-            }}
-          />
-        )}
         {!isMissionRunning && hasTasks && confirmSubmit && willSubmit.length > 0 && (
           <ModeConfirm
             tasks={willSubmit}
@@ -996,20 +1005,23 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
               >
                 None
               </button>
-              {uncheckedTasks.length > 0 && (
-                <button
-                  type="button"
-                  className="af-link-btn af-link--muted"
-                  onClick={() =>
-                    void removeItems(
-                      uncheckedTasks.map((i) => i.id),
-                      `Removed ${uncheckedTasks.length} unchecked task${uncheckedTasks.length === 1 ? '' : 's'}`
-                    )
-                  }
-                >
-                  Remove unchecked
-                </button>
-              )}
+              {(() => {
+                const visibleUnchecked = visibleTasks.filter((i) => !i.selected)
+                return visibleUnchecked.length > 0 ? (
+                  <button
+                    type="button"
+                    className="af-link-btn af-link--muted"
+                    onClick={() =>
+                      void removeItems(
+                        visibleUnchecked.map((i) => i.id),
+                        `Removed ${visibleUnchecked.length} unchecked task${visibleUnchecked.length === 1 ? '' : 's'}`
+                      )
+                    }
+                  >
+                    Remove unchecked
+                  </button>
+                ) : null
+              })()}
               <button type="button" className="af-link-btn af-link--muted" onClick={() => void clearList()}>
                 Clear list
               </button>
@@ -1018,7 +1030,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
               <button
                 type="button"
                 className="af-btn af-btn--primary"
-                disabled={startButton.disabled || running || confirmSubmit || Boolean(redoConfirm)}
+                disabled={startButton.disabled || running || portalScanning || noKey || confirmSubmit || Boolean(redoConfirm)}
                 onClick={() => (willSubmit.length > 0 ? setConfirmSubmit(true) : void api.runMission())}
               >
                 {startButton.label}
@@ -1179,15 +1191,18 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             Done
             <span className="seg-count">{visibleDone.length}</span>
           </h3>
-          {!isMissionRunning && (
+          {!isMissionRunning && visibleDone.length > 0 && (
             <button
               type="button"
               className="af-link-btn af-link--muted"
               onClick={() =>
-                void removeItems(doneItems.map((i) => i.id), `Cleared ${doneItems.length} finished item${doneItems.length === 1 ? '' : 's'}`)
+                void removeItems(
+                  visibleDone.map((i) => i.id),
+                  `Cleared ${visibleDone.length} finished item${visibleDone.length === 1 ? '' : 's'}`
+                )
               }
             >
-              Clear all
+              {effectiveCourse !== 'all' || q ? 'Clear shown' : 'Clear all'}
             </button>
           )}
         </div>
@@ -1248,7 +1263,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                       onOpenFile={(p) => void api.openLocalPath(p)}
                       onOpenPage={(u) => void api.openPortalUrl(u)}
                       onRedo={item.bucket === 'task' && item.url ? () => redoTask(item) : undefined}
-                      redoDisabled={isMissionRunning || running || confirmSubmit || Boolean(redoConfirm)}
+                      redoDisabled={isMissionRunning || running || portalScanning || noKey || confirmSubmit || Boolean(redoConfirm)}
                       extra={
                         item.deliverable && fileToolsApply(item)
                           ? renderDeliverableTools(`done-${item.id}`, item.title, item.deliverable, item.course)
@@ -1533,7 +1548,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             title={`Fill the assignment open in your browser (${fillShortcutText})`}
             onClick={() => void api.fillPage()}
           >
-            Fill this page
+            {busy && !isMissionRunning && !portalScanning ? 'Filling…' : 'Fill this page'}
           </button>
           {headerCheckVisible && (
             <button
@@ -1547,6 +1562,19 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           )}
         </div>
       </header>
+
+      {!isMissionRunning && redoConfirm && (
+        <ModeConfirm
+          tasks={[redoConfirm]}
+          submitOff={state.submitOff}
+          onCancel={() => setRedoConfirm(null)}
+          onConfirm={() => {
+            const id = redoConfirm.id
+            setRedoConfirm(null)
+            void api.runMission({ itemIds: [id] })
+          }}
+        />
+      )}
 
       {showProgress && renderProgress()}
 
@@ -1622,10 +1650,10 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
               <button
                 type="button"
                 className="af-btn af-btn--sm"
-                disabled={portalScanning || running}
+                disabled={portalScanning || running || Boolean(inspectingCourse)}
                 onClick={() => void inspectCourse({ name: silentCourses[0].name, courseUrl: silentCourses[0].courseUrl })}
               >
-                Look in {silentCourses[0].name}
+                {inspectingCourse === silentCourses[0].name ? 'Checking…' : `Look in ${silentCourses[0].name}`}
               </button>
             )}
             <button

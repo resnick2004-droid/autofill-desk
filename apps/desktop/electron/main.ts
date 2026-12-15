@@ -77,7 +77,8 @@ let shortcutHandlers: ShortcutHandlers | null = null
 function applyAppShortcuts(keybinds: KeybindMap): void {
   // eval seam (docs/quality/process.md §0): an offline eval run takes no global shortcut
   if (!shortcutHandlers || isEvalMode()) return
-  registerGlobalShortcuts(shortcutHandlers, keybinds)
+  const stealthActive = autofill.getOperatingMode() !== 'assignment'
+  registerGlobalShortcuts(shortcutHandlers, keybinds, { stealthActive })
   trayManager?.refresh()
 }
 
@@ -88,6 +89,7 @@ const autofill = new AutoFillController(
   (payload) => windowManager.send(IPC_CHANNELS.HUD_ACTIVITY, payload),
   (mode) => {
     windowManager.setVisible(mode === 'stealth' || mode === 'both')
+    applyAppShortcuts(autofill.getKeybinds())
     trayManager?.refresh()
   },
   (keybinds) => applyAppShortcuts(keybinds),
@@ -287,11 +289,20 @@ app.whenReady().then(() => {
   // eval seam (docs/quality/process.md §0): an offline eval run shows no window (no HUD, tray or
   // desk); it is driven only through the dev harness
   const evalRun = isEvalMode()
-  if (!evalRun) windowManager.create()
+  const initialMode = autofill.getOperatingMode()
+  if (!evalRun) windowManager.create(initialMode !== 'assignment')
 
   shortcutHandlers = {
-    onCapture: () => void triggerScreenCapture(),
-    onToggleDecoy: () => windowManager.send(IPC_CHANNELS.AI_TOGGLE_HIDE),
+    onCapture: () => {
+      if (autofill.getOperatingMode() === 'assignment') return
+      void triggerScreenCapture()
+    },
+    onToggleDecoy: () => {
+      // Abort any in-flight Quick Answer stream so it never breaks disguise seconds later
+      abortActiveStream()
+      windowManager.send(IPC_CHANNELS.HUD_ACTIVITY, { text: null })
+      windowManager.send(IPC_CHANNELS.AI_TOGGLE_HIDE)
+    },
     onCopy: () => copyLatestAnswer(),
     onScroll: (direction) => windowManager.send(IPC_CHANNELS.HUD_NAV_MOVE, direction),
     onCycleTheme: () => windowManager.send(IPC_CHANNELS.HUD_CYCLE_THEME),
@@ -318,13 +329,6 @@ app.whenReady().then(() => {
     triggerStealthCapture: triggerScreenCapture
   })
   applyAppShortcuts(autofill.getKeybinds())
-  const initialMode = autofill.getOperatingMode()
-  if (initialMode === 'assignment') {
-    // Keep Stealth bookmark hidden until user selects Stealth or Both
-    setTimeout(() => {
-      if (autofill.getOperatingMode() === 'assignment') windowManager.setVisible(false)
-    }, 350)
-  }
 
   trayManager = new AppTrayManager({
     getMode: () => autofill.getOperatingMode(),
