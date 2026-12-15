@@ -13,6 +13,7 @@ import {
   type PortalPacingMode,
   type PortalSourceKind,
   type RefineDeliverableInput,
+  type RefineWritingDraftInput,
   type StealthBookmarkTheme,
   type WritingVoiceSampleInput,
   type WritingVoiceSettingsPatch
@@ -262,6 +263,19 @@ export function registerAutoFillIpcHandlers(
             refinementPrompt: ''
           } as RefineDeliverableInput)
     )
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_UNDO_REFINE_DELIVERABLE, (_event, folderPath: unknown) =>
+    controller.undoRefineDeliverable(typeof folderPath === 'string' ? folderPath : '')
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_REFINE_WRITING_DRAFT, (_event, input: unknown) =>
+    controller.refineWritingDraft(
+      input && typeof input === 'object'
+        ? (input as RefineWritingDraftInput)
+        : ({ itemId: '', refinementPrompt: '' } as RefineWritingDraftInput)
+    )
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_UNDO_WRITING_DRAFT, (_event, itemId: unknown) =>
+    controller.undoRefineWritingDraft(typeof itemId === 'string' ? itemId : '')
   )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, (_event, mission: unknown) =>
     controller.restoreMission(mission as PortalMissionPlan)

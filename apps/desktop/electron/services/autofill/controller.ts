@@ -24,8 +24,10 @@ import {
   readDeliverableIntegrityReport,
   generateDeliverableFromPage,
   loadStoredBlueprint,
-  refineDeliverableFromFeedback
+  refineDeliverableFromFeedback,
+  restoreDeliverableUndoSnapshot
 } from './portal/deliver/deliverable-engine'
+import { countWrittenWords, refineWritingDraftText } from './portal/writing/draft-refine'
 import { findEmptySections, repairCoverageGaps, snapshotDeliverableFolder } from './portal/deliver/coverage-repair'
 import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources } from './portal/writing/outside-research'
 import { isMockSolverEnabled } from './mock-solver'
@@ -155,11 +157,15 @@ import {
   type PortalPacingMode,
   type PortalSource,
   type PortalSourceKind,
+  type PortalTaskWrittenText,
   type QuickDeliverableRecord,
   type RefineDeliverableInput,
   type RefineDeliverableResult,
+  type RefineWritingDraftInput,
+  type RefineWritingDraftResult,
   type SilentCourseHint,
   type StealthBookmarkTheme,
+  type UndoRefineDeliverableResult,
   type WritingVoiceSampleInput,
   type WritingVoiceSettingsPatch,
   type WritingVoiceTestResult
@@ -414,6 +420,10 @@ export class AutoFillController {
     isEvalMode() ? null : join(app.getPath('userData'), 'engagement-log.jsonl')
   )
   private readonly refineRoundsByFolder = new Map<string, number>()
+  private readonly writingUndoSnapshots = new Map<
+    string,
+    { written: PortalTaskWrittenText[]; draftStart?: string; fileBackups: Array<{ path: string; content: string }> }
+  >()
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
   /** Checklist items the list has already given a mode (new ones take the saved default: task-outcome.ts) */
@@ -2991,6 +3001,7 @@ export class AutoFillController {
       1,
       true
     )
+    let refineReceipt: { changeReceipt: string; canUndo: boolean; guardNote?: string } | undefined
     try {
       const summary = await refineDeliverableFromFeedback({
         apiKey,
@@ -3000,11 +3011,16 @@ export class AutoFillController {
         course: (input.course || '').trim(),
         assignmentTitle: (input.assignmentTitle || '').trim() || 'Assignment Deliverable',
         refinementPrompt,
+        critiqueTags: Array.isArray(input.critiqueTags) ? input.critiqueTags : undefined,
         courseSources:
           input.groundedSources && input.groundedSources.length > 0
             ? input.groundedSources
             : undefined,
         writingVoice: this.voiceStore.getProfile(),
+        saveUndoBackup: true,
+        onReceipt: (r) => {
+          refineReceipt = r
+        },
         signal: ac.signal,
         onRateLimitWait: (sec) => {
           this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
@@ -3065,19 +3081,25 @@ export class AutoFillController {
       const labels = summary.files.map((f) => f.label).join(' + ')
       this.log(
         'success',
-        `[Refine] Rebuilt deliverable (${labels || summary.kind}) in place → ${summary.folderPath}`
+        `[Refine] Rebuilt deliverable (${labels || summary.kind}) in place → ${summary.folderPath}${refineReceipt?.changeReceipt ? ` · ${refineReceipt.changeReceipt}` : ''}`
       )
       this.emitHud('Deliverable refined', 'success', 4000)
       this.emitOverlay(
         'done',
         'Deliverable refined',
-        labels || 'Files updated in place',
+        refineReceipt?.changeReceipt || labels || 'Files updated in place',
         summary.files.length,
         summary.files.length,
         false,
         4500
       )
-      return { ok: true, summary }
+      return {
+        ok: true,
+        summary,
+        changeReceipt: refineReceipt?.changeReceipt,
+        canUndo: refineReceipt?.canUndo,
+        guardNote: refineReceipt?.guardNote
+      }
     } catch (error) {
       if (ac.signal.aborted || isAbortLikeError(error)) {
         return { ok: false, error: 'Stopped refining deliverable.' }
@@ -3122,6 +3144,218 @@ export class AutoFillController {
       }
     }
     if (missionChanged) this.broadcastMission()
+  }
+
+  /** Restores the previous deliverable version backed up right before Refine. */
+  async undoRefineDeliverable(folderPath: string): Promise<UndoRefineDeliverableResult> {
+    if (this.run) {
+      return { ok: false, error: 'Wait for the current task to finish first.' }
+    }
+    const trimmed = (folderPath || '').trim()
+    if (!trimmed) return { ok: false, error: 'No deliverable folder to restore.' }
+    const allowedRoot = resolve(deliverablesRoot())
+    const resolved = resolve(trimmed)
+    if (
+      resolved !== allowedRoot &&
+      !resolved.startsWith(`${allowedRoot}/`) &&
+      !resolved.startsWith(`${allowedRoot}\\`)
+    ) {
+      return { ok: false, error: 'That folder is outside the AutoFill Deliverables directory.' }
+    }
+    const restored = restoreDeliverableUndoSnapshot(resolved)
+    if (!restored) {
+      return { ok: false, error: 'No earlier version is saved to undo.' }
+    }
+    this.applyRefinedDeliverable(resolved, restored)
+    this.log('info', `[Refine] Restored previous deliverable version → ${resolved}`)
+    return { ok: true, summary: restored }
+  }
+
+  /** Targeted in-place revision for a finished discussion post or open-writing draft. */
+  async refineWritingDraft(input: RefineWritingDraftInput): Promise<RefineWritingDraftResult> {
+    if (this.run) {
+      return { ok: false, error: 'Another task is currently running — stop or wait for it first.' }
+    }
+    const itemId = (input.itemId || '').trim()
+    const refinementPrompt = (input.refinementPrompt || '').trim()
+    if (!itemId || !refinementPrompt) {
+      return { ok: false, error: 'Pick a quick fix or type what you want changed.' }
+    }
+    const item = this.mission?.items.find((i) => i.id === itemId)
+    const existing = item?.result?.written
+    if (!item || !item.result || !existing || existing.length === 0) {
+      return { ok: false, error: 'No drafted text found for this task.' }
+    }
+    const { key: apiKey } = this.store.getApiKey()
+    if (!apiKey) {
+      return { ok: false, error: 'Add an API key under Settings → Advanced first.' }
+    }
+
+    const settings = this.store.getSettings()
+    const refineStarted = Date.now()
+    const wordsBefore = countWrittenWords(existing)
+    const ac = new AbortController()
+    this.run = ac
+    this.registerAbortKey()
+    this.setStatus('thinking')
+    this.emitHud('Revising draft…', 'working')
+    this.emitOverlay('solving', 'Revising draft', 'Applying your fix…', 0, 1, true)
+    try {
+      const courseSnippets = this.courseContextStore.listForCourse(item.course || '')
+      const courseContextBlock = courseSnippets
+        .slice(0, 6)
+        .map((s) => `### ${s.title}\n${s.excerpt.slice(0, 2_500)}`)
+        .join('\n\n')
+
+      const guarded = await refineWritingDraftText({
+        apiKey,
+        backupApiKey: this.getBackupKey(),
+        model: settings.model,
+        course: item.course || '',
+        title: item.title,
+        existing,
+        refinementPrompt,
+        critiqueTags: Array.isArray(input.critiqueTags) ? input.critiqueTags : undefined,
+        courseContextBlock: courseContextBlock || undefined,
+        writingVoice: this.voiceStore.getProfile(),
+        signal: ac.signal
+      })
+      if (ac.signal.aborted) {
+        return { ok: false, error: 'Stopped revising draft.' }
+      }
+
+      // Backup current text + any saved .md draft files for 1-click Undo
+      const fileBackups: Array<{ path: string; content: string }> = []
+      const allowedRoot = resolve(deliverablesRoot())
+      for (const f of item.result.files || []) {
+        if (!f.path.endsWith('.md')) continue
+        const p = resolve(f.path)
+        if (!p.startsWith(`${allowedRoot}/`) && !p.startsWith(`${allowedRoot}\\`)) continue
+        try {
+          if (existsSync(p)) {
+            fileBackups.push({ path: p, content: readFileSync(p, 'utf8') })
+          }
+        } catch {
+          // Best effort
+        }
+      }
+      this.writingUndoSnapshots.set(item.id, {
+        written: existing.map((w) => ({ ...w })),
+        draftStart: item.result.draftStart,
+        fileBackups
+      })
+
+      // Update task result & any saved .md draft file in place
+      item.result = {
+        ...item.result,
+        written: guarded.written,
+        draftStart: (guarded.written[guarded.written.length - 1]?.text || guarded.written[0]?.text || '').slice(0, 240)
+      }
+      if (fileBackups.length > 0) {
+        const mdBody = [
+          `# ${item.title}`,
+          '',
+          ...guarded.written.flatMap((w) => [w.label ? `## ${w.label}` : '', w.text, ''])
+        ]
+          .filter((line, idx, arr) => line !== '' || arr[idx - 1] !== '')
+          .join('\n')
+        try {
+          writeFileSync(fileBackups[0].path, mdBody, 'utf8')
+        } catch {
+          // Best effort
+        }
+      }
+      this.broadcastMission()
+
+      const wordsAfter = countWrittenWords(guarded.written)
+      const lengthDeltaRatio = wordsBefore > 0 && wordsAfter > 0 ? wordsAfter / wordsBefore : undefined
+      const critiqueTags = Array.isArray(input.critiqueTags) ? input.critiqueTags : []
+      if (critiqueTags.length > 0) {
+        const biasResult = this.voiceStore.recordCritiqueTags(
+          item.itemType || 'discussion',
+          item.id,
+          critiqueTags
+        )
+        if (biasResult.newlyApplied.length > 0) {
+          this.log(
+            'info',
+            `[Voice] Auto-learned style preference from repeat feedback: ${biasResult.newlyApplied.join(' · ')}`
+          )
+        }
+      }
+      if (settings.engagementLogEnabled) {
+        const profile = this.voiceStore.getProfile()
+        this.engagementLog.append(true, {
+          installId: this.store.getRotatingEngagementInstallId(),
+          taskType: 'discussion',
+          autonomyMode: 'refine',
+          voiceSource: this.voiceSourceForEngagement(),
+          styleVector: profile.styleVector,
+          critiqueTags,
+          freeTextUsed: Boolean(refinementPrompt),
+          revisionRound: 1,
+          lengthDeltaRatio,
+          acceptedWithoutFurtherEdit: false,
+          resolutionStrategy: 'refine-in-place',
+          resolutionSuccess: true,
+          timeToSettleMs: Date.now() - refineStarted
+        })
+      }
+
+      this.log('success', `[Refine] Updated draft for "${item.title}" · ${guarded.changeReceipt}`)
+      this.emitHud('Draft updated', 'success', 3500)
+      this.emitOverlay('done', 'Draft updated', guarded.changeReceipt, 1, 1, false, 4000)
+      return {
+        ok: true,
+        mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
+        changeReceipt: guarded.changeReceipt,
+        canUndo: true,
+        guardNote: guarded.guardNote
+      }
+    } catch (error) {
+      if (ac.signal.aborted || isAbortLikeError(error)) {
+        return { ok: false, error: 'Stopped revising draft.' }
+      }
+      const message = error instanceof Error ? error.message : 'Could not revise draft.'
+      this.emitHud('Revision failed', 'warn', 3500)
+      this.emitOverlay('error', 'Revision failed', message, 0, 1, false, 4000)
+      this.log('error', `[Refine] ${message}`)
+      return { ok: false, error: message }
+    } finally {
+      this.unregisterAbortKey()
+      if (this.run === ac) this.run = null
+      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+    }
+  }
+
+  /** Restores the previous text of an open-writing / discussion draft before its last Refine. */
+  async undoRefineWritingDraft(itemId: string): Promise<RefineWritingDraftResult> {
+    const snap = this.writingUndoSnapshots.get(itemId)
+    const item = this.mission?.items.find((i) => i.id === itemId)
+    if (!snap || !item || !item.result) {
+      return { ok: false, error: 'No earlier draft is saved to undo.' }
+    }
+    item.result = {
+      ...item.result,
+      written: snap.written,
+      draftStart: snap.draftStart
+    }
+    for (const fb of snap.fileBackups) {
+      try {
+        writeFileSync(fb.path, fb.content, 'utf8')
+      } catch {
+        // Best effort
+      }
+    }
+    this.writingUndoSnapshots.delete(itemId)
+    this.broadcastMission()
+    this.log('info', `[Refine] Restored previous draft for "${item.title}"`)
+    return {
+      ok: true,
+      mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
+      changeReceipt: 'Restored previous draft.',
+      canUndo: false
+    }
   }
 
   // ---------------------------------------------------------------------------

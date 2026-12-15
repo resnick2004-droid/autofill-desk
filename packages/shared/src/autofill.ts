@@ -62,6 +62,9 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_OPEN_URL: 'autofill:portal-open-url',
   PORTAL_OPEN_LOCAL_PATH: 'autofill:portal-open-local-path',
   PORTAL_REFINE_DELIVERABLE: 'autofill:portal-refine-deliverable',
+  PORTAL_UNDO_REFINE_DELIVERABLE: 'autofill:portal-undo-refine-deliverable',
+  PORTAL_REFINE_WRITING_DRAFT: 'autofill:portal-refine-writing-draft',
+  PORTAL_UNDO_WRITING_DRAFT: 'autofill:portal-undo-writing-draft',
   PORTAL_RESTORE_MISSION: 'autofill:portal-restore-mission',
   /** Opens AutoFill Desk's own browser window at the school portal for the student to sign in by hand */
   SCHOOL_SIGN_IN: 'autofill:school-sign-in',
@@ -601,6 +604,33 @@ export interface RefineDeliverableInput {
 export interface RefineDeliverableResult {
   ok: boolean
   summary?: PortalDeliverableSummary
+  /** Plain-English change receipt (e.g. "22% shorter (840 → 655 words) · 6 slides & 4 sources kept") */
+  changeReceipt?: string
+  /** True when a prior snapshot is available for 1-click Undo */
+  canUndo?: boolean
+  /** Optional warning when a safety guard intervened or a requested direction wasn't met */
+  guardNote?: string
+  error?: string
+}
+
+export interface UndoRefineDeliverableResult {
+  ok: boolean
+  summary?: PortalDeliverableSummary
+  error?: string
+}
+
+export interface RefineWritingDraftInput {
+  itemId: string
+  refinementPrompt: string
+  critiqueTags?: RefineCritiqueTag[]
+}
+
+export interface RefineWritingDraftResult {
+  ok: boolean
+  mission?: PortalMissionPlan | null
+  changeReceipt?: string
+  canUndo?: boolean
+  guardNote?: string
   error?: string
 }
 
@@ -1091,6 +1121,9 @@ export interface AutoFillBridgeApi {
   openPortalUrl: (url: string) => Promise<void>
   openLocalPath: (filePath: string) => Promise<void>
   refineDeliverable: (input: RefineDeliverableInput) => Promise<RefineDeliverableResult>
+  undoRefineDeliverable: (folderPath: string) => Promise<UndoRefineDeliverableResult>
+  refineWritingDraft: (input: RefineWritingDraftInput) => Promise<RefineWritingDraftResult>
+  undoRefineWritingDraft: (itemId: string) => Promise<RefineWritingDraftResult>
   restoreMission: (mission: PortalMissionPlan) => Promise<PortalMissionPlan | null>
   setStealthTheme: (theme: StealthBookmarkTheme) => Promise<AutoFillState>
   toggleStealthLock: () => Promise<AutoFillState>

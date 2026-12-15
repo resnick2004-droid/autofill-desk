@@ -491,3 +491,24 @@ export function rowChipsOf(item: PortalMissionItem, now: Date): RowChip[] {
   }
   return chips.slice(0, MAX_ROW_CHIPS)
 }
+
+/**
+ * Cleanly adds or removes a one-click critique chip's prompt sentence from the student's
+ * refinement input without disturbing any custom wording they typed themselves.
+ */
+export function toggleCritiquePromptText(currentText: string, chipPrompt: string, adding: boolean): string {
+  const cur = currentText.trim()
+  const prompt = chipPrompt.trim()
+  if (!prompt) return cur
+  if (adding) {
+    if (cur.includes(prompt)) return cur
+    return cur ? `${cur} ${prompt}` : prompt
+  }
+  return cur
+    .split(prompt)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}

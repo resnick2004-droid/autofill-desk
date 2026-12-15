@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { parseInlineMarkup, parseMarkup, runsPlainText } from '../../format/markup'
 import { docxBlocksXml, docxLinkRelsXml, docxNumberingXml, docxRunsXml, newDocxContext, pptxNotesParasXml, pptxRunsXml, type DocxBodyStyle } from '../../format/markup-office'
 import { deliverablesRoot } from './deliverables-root'
@@ -17,6 +17,7 @@ import type {
   PortalDeliverableKind,
   PortalDeliverableSummary,
   PortalWorkLane,
+  RefineCritiqueTag,
   WritingVoiceProfile
 } from '@copilot/shared'
 import type { DomPageSnapshot } from '../../browser/types'
@@ -2459,12 +2460,18 @@ export function writeDeliverableFiles(
   bp: DeliverableBlueprint,
   courseName: string,
   baseDir?: string,
-  opts?: { exactFolderPath?: string; contextFindings?: IntegrityFinding[]; assignmentTitle?: string }
+  opts?: {
+    exactFolderPath?: string
+    contextFindings?: IntegrityFinding[]
+    assignmentTitle?: string
+    groundingSnapshot?: StoredGroundingSnapshot
+  }
 ): PortalDeliverableSummary {
   const folderPath =
     opts?.exactFolderPath ||
     join(baseDir || deliverablesRoot(), deliverableFolderName(courseName, String(opts?.assignmentTitle || '').trim() || bp.title))
   mkdirSync(folderPath, { recursive: true })
+  const existingStored = loadStoredBlueprint(folderPath)
   const { files: predecessors, writtenAt: predecessorsWrittenAt } = previousDeliverableFiles(folderPath)
 
   const safeTitle = sanitizeFileName(bp.title)
@@ -2529,6 +2536,7 @@ export function writeDeliverableFiles(
     }
   }
   const kept = predecessors.filter((old) => !written.has(old.name) && !kindsWritten.has(old.kind as PortalDeliverableSummary['files'][number]['kind']) && existsSync(join(folderPath, old.name)))
+  const preservedGrounding = opts?.groundingSnapshot ?? existingStored?.groundingSnapshot
   try {
     writeFileSync(
       join(folderPath, DELIVERABLE_BLUEPRINT_FILE),
@@ -2537,6 +2545,7 @@ export function writeDeliverableFiles(
           blueprint: bp,
           courseName,
           updatedAt: Date.now(),
+          ...(preservedGrounding ? { groundingSnapshot: preservedGrounding } : {}),
           // What this module wrote here (this run's files and earlier ones it kept), so the next run
           // replaces exactly these and nothing else
           files: [...files.map((f) => ({ name: basename(f.path), kind: f.kind })), ...kept]
@@ -2701,10 +2710,310 @@ export function readDeliverableIntegrityReport(folderPath: string): IntegrityRep
   }
 }
 
-interface StoredBlueprint {
+export interface StoredGroundingSnapshot {
+  /** Bounded course-material excerpts so Refine can pull real evidence on demand */
+  courseContextBlock?: string
+  /** Course source titles & kinds attached at build time */
+  courseSources?: Array<{ title: string; sourceKind: string }>
+  /** Bounded rubric / requirement checklist + assignment instructions */
+  assignmentSpecBlock?: string
+}
+
+export interface StoredBlueprint {
   blueprint: DeliverableBlueprint
   courseName?: string
   updatedAt?: number
+  groundingSnapshot?: StoredGroundingSnapshot
+  files?: Array<{ name: string; kind: string }>
+}
+
+const UNDO_SNAPSHOT_DIR = '.undo-snapshot'
+
+/** Counts total substantive words across a blueprint's sections and slides. */
+export function countBlueprintTotalWords(bp: DeliverableBlueprint): number {
+  const parts: string[] = []
+  for (const sec of bp.sections || []) {
+    if (sec.heading) parts.push(sec.heading)
+    if (Array.isArray(sec.paragraphs)) parts.push(...sec.paragraphs)
+  }
+  for (const sl of bp.slides || []) {
+    if (sl.heading) parts.push(sl.heading)
+    if (Array.isArray(sl.bullets)) parts.push(...sl.bullets)
+    if (sl.speakerNotes) parts.push(sl.speakerNotes)
+  }
+  return parts.join(' ').trim().split(/\s+/).filter(Boolean).length
+}
+
+/**
+ * Saves a complete point-in-time backup of all files in a deliverable folder to `.undo-snapshot/`
+ * before Refine rewrites them, enabling reliable 1-click Undo.
+ */
+export function saveDeliverableUndoSnapshot(folderPath: string): boolean {
+  try {
+    if (!existsSync(folderPath)) return false
+    const snapDir = join(folderPath, UNDO_SNAPSHOT_DIR)
+    if (existsSync(snapDir)) rmSync(snapDir, { recursive: true, force: true })
+    mkdirSync(snapDir, { recursive: true })
+    let copied = 0
+    for (const entry of readdirSync(folderPath)) {
+      if (entry === UNDO_SNAPSHOT_DIR) continue
+      const src = join(folderPath, entry)
+      try {
+        if (!statSync(src).isFile()) continue
+        copyFileSync(src, join(snapDir, entry))
+        copied += 1
+      } catch {
+        // Ignore unreadable transient files
+      }
+    }
+    return copied > 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Restores the previous deliverable snapshot from `.undo-snapshot/` and removes the backup folder.
+ * Returns the restored `PortalDeliverableSummary`, or `null` if no snapshot exists.
+ */
+export function restoreDeliverableUndoSnapshot(folderPath: string): PortalDeliverableSummary | null {
+  const snapDir = join(folderPath, UNDO_SNAPSHOT_DIR)
+  if (!existsSync(snapDir)) return null
+  try {
+    const snapEntries = readdirSync(snapDir).filter((e) => {
+      try {
+        return statSync(join(snapDir, e)).isFile()
+      } catch {
+        return false
+      }
+    })
+    if (snapEntries.length === 0) return null
+    const snapSet = new Set(snapEntries)
+
+    // Remove any files added by the refined run that did not exist in the snapshot
+    for (const cur of readdirSync(folderPath)) {
+      if (cur === UNDO_SNAPSHOT_DIR || snapSet.has(cur)) continue
+      const p = join(folderPath, cur)
+      try {
+        if (statSync(p).isFile()) unlinkSync(p)
+      } catch {
+        // Ignore
+      }
+    }
+    // Restore backed-up files byte-for-byte
+    for (const entry of snapEntries) {
+      copyFileSync(join(snapDir, entry), join(folderPath, entry))
+    }
+    rmSync(snapDir, { recursive: true, force: true })
+
+    const restored = loadStoredBlueprint(folderPath)
+    if (!restored) return null
+    const bp = restored.blueprint
+    const labelForKind = (kind: string, name: string): string => {
+      if (kind === 'pptx' || name.endsWith('.pptx')) return 'Presentation Deck (.pptx)'
+      if (kind === 'pdf' || name.endsWith('.pdf')) return 'PDF Document (.pdf)'
+      if (kind === 'script' || name.endsWith('.md')) return 'Teleprompter Script (.md)'
+      if (kind === 'xlsx' || name.endsWith('.xlsx')) return 'Data Workbook (.xlsx)'
+      return 'Paper Draft (.docx)'
+    }
+    const kindOf = (rawKind: string, name: string): PortalDeliverableSummary['files'][number]['kind'] => {
+      if (rawKind === 'pptx' || name.endsWith('.pptx')) return 'pptx'
+      if (rawKind === 'pdf' || name.endsWith('.pdf')) return 'pdf'
+      if (rawKind === 'script' || name.endsWith('.md')) return 'script'
+      if (rawKind === 'xlsx' || name.endsWith('.xlsx')) return 'xlsx'
+      return 'docx'
+    }
+    const recorded = Array.isArray(restored.files) && restored.files.length > 0
+      ? restored.files
+          .filter((f) => existsSync(join(folderPath, f.name)))
+          .map((f) => {
+            const k = kindOf(f.kind, f.name)
+            return { label: labelForKind(k, f.name), path: join(folderPath, f.name), kind: k }
+          })
+      : readdirSync(folderPath)
+          .filter((name) => /\.(pptx|docx|pdf|md|xlsx)$/i.test(name))
+          .map((name) => {
+            const k = kindOf('', name)
+            return { label: labelForKind(k, name), path: join(folderPath, name), kind: k }
+          })
+    return {
+      kind: bp.kind,
+      folderPath,
+      files: recorded,
+      humanSteps: bp.humanStepsRemaining || [],
+      ...(restored.groundingSnapshot?.courseSources?.length
+        ? { groundedSources: restored.groundingSnapshot.courseSources }
+        : {})
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Translates structured critique chips into explicit, verifiable editing constraints so Refine
+ * executes the exact fix requested without drifting or breaking other parts.
+ */
+export function buildTagAwareRefineDirectives(
+  tags: RefineCritiqueTag[] | undefined,
+  existingWords: number,
+  existingSlideCount: number,
+  existingSectionCount: number
+): string {
+  if (!tags || tags.length === 0) return ''
+  const lines: string[] = ['<targeted_fix_constraints>']
+  const set = new Set(tags)
+  if (set.has('too-long')) {
+    const target = existingWords > 0 ? Math.max(80, Math.round(existingWords * 0.75)) : 0
+    lines.push(
+      target > 0
+        ? `- LENGTH REDUCTION (required): Cut total length by ~20–30% (from ~${existingWords} words down to ~${target} words) by tightening wordy prose and removing redundancy. Do NOT drop slides, sections, or verified citations.`
+        : '- LENGTH REDUCTION (required): Tighten prose by ~20–30% without dropping slides, sections, or verified citations.'
+    )
+  }
+  if (set.has('add-detail')) {
+    const target = existingWords > 0 ? Math.round(existingWords * 1.25) : 0
+    lines.push(
+      target > 0
+        ? `- DEPTH EXPANSION (required): Expand analysis by ~20–30% (from ~${existingWords} words to ~${target} words) with concrete mechanisms, evidence from <course_materials>, and clearer reasoning.`
+        : '- DEPTH EXPANSION (required): Deepen analysis by ~20–30% with concrete evidence and explanations.'
+    )
+  }
+  if (set.has('too-formal')) {
+    lines.push(
+      '- NATURAL STUDENT VOICE (required): Replace stiff academic filler ("furthermore", "moreover", "delve into", "it is imperative that", "in conclusion") with direct, conversational student phrasing, varied sentence rhythm, and natural contractions.'
+    )
+  }
+  if (set.has('needs-course-material')) {
+    lines.push(
+      '- COURSE GROUNDING (required): Weave specific readings, authors, concepts, data, or lecture examples directly from <course_materials> into the body paragraphs, slide bullets, and speaker notes. Never invent sources not in <course_materials>.'
+    )
+  }
+  if (set.has('missed-requirement')) {
+    lines.push(
+      '- RUBRIC COMPLETENESS (required): Audit every line of <assignment_requirements> and explicitly add any missing sub-question, criterion, or required component while preserving everything already covered.'
+    )
+  }
+  if (set.has('fix-formatting')) {
+    lines.push(
+      '- STRUCTURE & FORMATTING (required): Clean up headings, paragraph transitions, and visual pacing so each section/slide has one clear focus and zero clutter.'
+    )
+  }
+  if (existingSlideCount > 0) {
+    lines.push(`- PRESERVE STRUCTURE: Keep all ${existingSlideCount} slides unless the student explicitly asked to add or remove slides.`)
+  }
+  if (existingSectionCount > 0) {
+    lines.push(`- PRESERVE STRUCTURE: Keep all ${existingSectionCount} sections unless the student explicitly asked to add or remove sections.`)
+  }
+  lines.push('</targeted_fix_constraints>')
+  return lines.join('\n')
+}
+
+export interface RefineGuardOutcome {
+  blueprint: DeliverableBlueprint
+  changeReceipt: string
+  guardNote?: string
+  rejectedReason?: string
+}
+
+/**
+ * Deterministic post-refine regression guard: verifies the refined blueprint did not collapse,
+ * drop slides/sections unintentionally, or lose verified citations, and builds a plain-English
+ * change receipt so the student immediately sees what changed.
+ */
+export function guardRefinedBlueprint(
+  existing: DeliverableBlueprint,
+  candidate: DeliverableBlueprint,
+  refineInstruction: string,
+  tags?: RefineCritiqueTag[]
+): RefineGuardOutcome {
+  const wordsBefore = countBlueprintTotalWords(existing)
+  const wordsAfter = countBlueprintTotalWords(candidate)
+  const allowSlideDrop = /\b(fewer slides|remove slide|cut slide|delete slide|drop slide|reduce to \d+ slides|\d+ slides)\b/i.test(
+    refineInstruction
+  )
+  const allowSectionDrop = /\b(fewer sections|remove section|cut section|delete section|drop section)\b/i.test(
+    refineInstruction
+  )
+
+  // Hard collapse guard: never replace a real draft with an empty or truncated model output
+  if (wordsBefore >= 80 && wordsAfter < Math.max(25, Math.round(wordsBefore * 0.25))) {
+    return {
+      blueprint: existing,
+      changeReceipt: 'Kept your previous draft unchanged.',
+      rejectedReason: `The revision came back too short (${wordsAfter} words vs ${wordsBefore} before), so your previous files were kept untouched. Try phrasing the tweak more specifically.`
+    }
+  }
+  if (!allowSlideDrop && existing.slides.length >= 3 && candidate.slides.length < Math.ceil(existing.slides.length * 0.6)) {
+    return {
+      blueprint: existing,
+      changeReceipt: 'Kept your previous draft unchanged.',
+      rejectedReason: `The revision accidentally dropped slides (${candidate.slides.length} vs ${existing.slides.length} before), so your previous files were kept untouched.`
+    }
+  }
+  if (!allowSectionDrop && existing.sections.length >= 3 && candidate.sections.length < Math.ceil(existing.sections.length * 0.6)) {
+    return {
+      blueprint: existing,
+      changeReceipt: 'Kept your previous draft unchanged.',
+      rejectedReason: `The revision accidentally dropped sections (${candidate.sections.length} vs ${existing.sections.length} before), so your previous files were kept untouched.`
+    }
+  }
+
+  // Repair any individual empty slide/section by falling back to the matching existing slot
+  const guardNotes: string[] = []
+  const repairedSlides = candidate.slides.map((sl, idx) => {
+    const hasContent = (sl.bullets?.length ?? 0) > 0 || Boolean(sl.speakerNotes?.trim()) || Boolean(sl.callout?.trim())
+    if (!hasContent && existing.slides[idx]) {
+      guardNotes.push(`Kept slide ${idx + 1} content from the previous version so nothing went blank.`)
+      return existing.slides[idx]
+    }
+    return sl
+  })
+  const repairedSections = candidate.sections.map((sec, idx) => {
+    const hasContent = (sec.paragraphs?.length ?? 0) > 0
+    if (!hasContent && existing.sections[idx]) {
+      guardNotes.push(`Kept section "${existing.sections[idx].heading}" so nothing went blank.`)
+      return existing.sections[idx]
+    }
+    return sec
+  })
+
+  const finalBp: DeliverableBlueprint = {
+    ...candidate,
+    slides: repairedSlides,
+    sections: repairedSections
+  }
+  const finalWords = countBlueprintTotalWords(finalBp)
+  const deltaPct = wordsBefore > 0 ? Math.round(((finalWords - wordsBefore) / wordsBefore) * 100) : 0
+
+  const tagSet = new Set(tags ?? [])
+  if (tagSet.has('too-long') && deltaPct > 5) {
+    guardNotes.push('The revision came out slightly longer than before — click Undo or ask for a specific word limit if you want it shorter.')
+  } else if (tagSet.has('add-detail') && deltaPct < -5) {
+    guardNotes.push('The revision came out shorter than before — click Undo or name which section to expand.')
+  }
+
+  const receiptParts: string[] = []
+  if (wordsBefore > 0 && finalWords > 0) {
+    if (deltaPct <= -5) {
+      receiptParts.push(`${Math.abs(deltaPct)}% shorter (${wordsBefore} → ${finalWords} words)`)
+    } else if (deltaPct >= 5) {
+      receiptParts.push(`${deltaPct}% more detailed (${wordsBefore} → ${finalWords} words)`)
+    } else {
+      receiptParts.push(`Updated (${wordsBefore} → ${finalWords} words)`)
+    }
+  } else {
+    receiptParts.push('Files updated')
+  }
+  if (finalBp.slides.length > 0) receiptParts.push(`${finalBp.slides.length} slides`)
+  if (finalBp.sections.length > 0) receiptParts.push(`${finalBp.sections.length} sections`)
+  if (finalBp.citations.length > 0) receiptParts.push(`${finalBp.citations.length} source${finalBp.citations.length === 1 ? '' : 's'} kept`)
+
+  return {
+    blueprint: finalBp,
+    changeReceipt: receiptParts.join(' · '),
+    ...(guardNotes.length > 0 ? { guardNote: guardNotes.join(' ') } : {})
+  }
 }
 
 /** Loads a persisted `.blueprint.json` from a deliverable folder (null if missing/invalid). */
@@ -3880,7 +4189,23 @@ export async function generateDeliverableFromPage(params: {
           : buildDefaultHumanSteps(detection)
     }
     const checkedMock = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
-    const mockSummary = writeDeliverableFiles(checkedMock, course, baseDir, { contextFindings, assignmentTitle })
+    const mockGrounding: StoredGroundingSnapshot = {
+      ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 24_000) } : {}),
+      ...(courseSources?.length ? { courseSources: courseSources.map((s) => ({ title: s.title, sourceKind: s.sourceKind })) } : {}),
+      ...(requirementsChecklist?.trim() || snapshot.documentText?.trim()
+        ? {
+            assignmentSpecBlock: [requirementsChecklist?.trim() || '', snapshot.documentText?.trim().slice(0, 6_000) || '']
+              .filter(Boolean)
+              .join('\n\n')
+              .slice(0, 8_000)
+          }
+        : {})
+    }
+    const mockSummary = writeDeliverableFiles(checkedMock, course, baseDir, {
+      contextFindings,
+      assignmentTitle,
+      groundingSnapshot: mockGrounding
+    })
     return maybeAttachPdfDeliverable(checkedMock, mockSummary)
   }
 
@@ -4093,7 +4418,23 @@ export async function generateDeliverableFromPage(params: {
   }
 
   const finalBlueprint = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
-  const finalSummary = writeDeliverableFiles(finalBlueprint, course, baseDir, { contextFindings, assignmentTitle })
+  const persistedGrounding: StoredGroundingSnapshot = {
+    ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 24_000) } : {}),
+    ...(courseSources?.length ? { courseSources: courseSources.map((s) => ({ title: s.title, sourceKind: s.sourceKind })) } : {}),
+    ...(requirementsChecklist?.trim() || snapshot.documentText?.trim()
+      ? {
+          assignmentSpecBlock: [requirementsChecklist?.trim() || '', snapshot.documentText?.trim().slice(0, 6_000) || '']
+            .filter(Boolean)
+            .join('\n\n')
+            .slice(0, 8_000)
+        }
+      : {})
+  }
+  const finalSummary = writeDeliverableFiles(finalBlueprint, course, baseDir, {
+    contextFindings,
+    assignmentTitle,
+    groundingSnapshot: persistedGrounding
+  })
   return maybeAttachPdfDeliverable(finalBlueprint, finalSummary, {
     course,
     themeId: studentAngle.visualAestheticFamily
@@ -4114,9 +4455,13 @@ export async function refineDeliverableFromFeedback(params: {
   course: string
   assignmentTitle: string
   refinementPrompt: string
+  critiqueTags?: RefineCritiqueTag[]
   courseContextBlock?: string
   courseSources?: Array<{ title: string; sourceKind: string }>
   writingVoice?: WritingVoiceProfile
+  /** When true (user-initiated Refine), saves `.undo-snapshot/` and enforces the regression guard. */
+  saveUndoBackup?: boolean
+  onReceipt?: (receipt: { changeReceipt: string; canUndo: boolean; guardNote?: string }) => void
   signal: AbortSignal
   onRateLimitWait?: (sec: number, idx: number, max: number) => void
 }): Promise<PortalDeliverableSummary> {
@@ -4128,9 +4473,12 @@ export async function refineDeliverableFromFeedback(params: {
     course,
     assignmentTitle,
     refinementPrompt,
+    critiqueTags,
     courseContextBlock,
     courseSources,
     writingVoice,
+    saveUndoBackup,
+    onReceipt,
     signal,
     onRateLimitWait
   } = params
@@ -4143,6 +4491,10 @@ export async function refineDeliverableFromFeedback(params: {
   }
   const existing = stored.blueprint
   const effectiveCourse = course || stored.courseName || ''
+  const effectiveCourseContext = courseContextBlock || stored.groundingSnapshot?.courseContextBlock || ''
+  const effectiveCourseSources =
+    courseSources && courseSources.length > 0 ? courseSources : stored.groundingSnapshot?.courseSources
+  const effectiveSpecBlock = stored.groundingSnapshot?.assignmentSpecBlock || ''
 
   const refineInstruction = String(refinementPrompt || '').trim()
   if (!refineInstruction) {
@@ -4150,7 +4502,16 @@ export async function refineDeliverableFromFeedback(params: {
     return maybeAttachPdfDeliverable(existing, existingSummary)
   }
 
-  const courseMaterialsBlock = buildCourseMaterialsPromptBlock(courseContextBlock, courseSources)
+  const courseMaterialsBlock = buildCourseMaterialsPromptBlock(effectiveCourseContext || undefined, effectiveCourseSources)
+  const tagDirectivesBlock = buildTagAwareRefineDirectives(
+    critiqueTags,
+    countBlueprintTotalWords(existing),
+    existing.slides.length,
+    existing.sections.length
+  )
+  const specBlock = effectiveSpecBlock
+    ? `<assignment_requirements>\n${effectiveSpecBlock}\n</assignment_requirements>`
+    : ''
   const voiceContextText = `${assignmentTitle}\n${refineInstruction}`
   const explicitVoiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
   const voiceBlock =
@@ -4173,7 +4534,7 @@ export async function refineDeliverableFromFeedback(params: {
 
   const systemInstruction = [
     'You are the Academic Deliverable Builder inside AutoFill Desk performing a TARGETED in-place REFINEMENT of an existing deliverable blueprint.',
-    'Apply the <refinement_request> precisely while PRESERVING everything the student did not ask to change: keep the overall structure, rubric alignment, grounded course-material references, and citations intact unless the request explicitly asks to change them.',
+    'Apply the <refinement_request> and any <targeted_fix_constraints> precisely while PRESERVING everything the student did not ask to change: keep the overall structure, rubric alignment, grounded course-material references, and citations intact unless the request explicitly asks to change them.',
     'Return the COMPLETE updated blueprint as strict JSON matching the schema (not a diff) — re-emit all slides and sections, with the requested edits applied.',
     SUBSTANCE_RULES_SHARED,
     '- Keep "speakerNotes" rich and conversational (~110-150 spoken words per slide). Keep each slide\'s "layout" and dynamic headings designer-grade and varied.',
@@ -4184,10 +4545,12 @@ export async function refineDeliverableFromFeedback(params: {
     effectiveCourse ? `Course: ${effectiveCourse}` : '',
     `Assignment: ${assignmentTitle || existing.title}`,
     `Deliverable Kind: ${existing.kind}`,
+    specBlock,
     courseMaterialsBlock,
     voiceBlock,
     // The instructions' stated length and counts still hold for the revised version ('' when none)
     buildStatedFormatBlock(existing.statedFormat, existing.kind),
+    tagDirectivesBlock,
     `<current_blueprint>\n${JSON.stringify(
       {
         title: existing.title,
@@ -4269,19 +4632,19 @@ export async function refineDeliverableFromFeedback(params: {
       sections: refinedSections,
       promptContext: `Course: ${effectiveCourse}\nAssignment: ${assignmentTitle || existing.title}\n${refineInstruction}`,
       writingVoice,
-      courseContextBlock,
+      courseContextBlock: effectiveCourseContext || undefined,
       signal
     })
   }
 
-  const refinedBlueprint: DeliverableBlueprint = {
+  const candidateBlueprint: DeliverableBlueprint = {
     title:
       (typeof refined.title === 'string' && refined.title.trim()) || existing.title || assignmentTitle,
     subtitle: (typeof refined.subtitle === 'string' && refined.subtitle.trim()) || existing.subtitle,
     kind: existing.kind,
     slides: refinedSlides.length > 0 ? refinedSlides : existing.slides,
     sections: refinedSections.length > 0 ? refinedSections : existing.sections,
-    citations: cleanAndDedupeCitations([refinedCitations, existing.citations], courseSources),
+    citations: cleanAndDedupeCitations([refinedCitations, existing.citations], effectiveCourseSources),
     humanStepsRemaining:
       Array.isArray(refined.humanStepsRemaining) && refined.humanStepsRemaining.length > 0
         ? refined.humanStepsRemaining.map((s) => String(s || '').trim()).filter(Boolean)
@@ -4292,17 +4655,27 @@ export async function refineDeliverableFromFeedback(params: {
     ...(existing.statedFormat ? { statedFormat: existing.statedFormat } : {})
   }
 
+  // Deterministic post-refine regression guard: prevents broken/collapsed revisions from overwriting good files
+  const guarded = guardRefinedBlueprint(existing, candidateBlueprint, refineInstruction, critiqueTags)
+  if (guarded.rejectedReason) {
+    throw new Error(guarded.rejectedReason)
+  }
+
   // References must match a source sent to the writer. The refine request is not a source: it can
   // be the app's own coverage-repair instruction quoting the assignment's reading list.
-  const checkedBlueprint = applyReferenceCheck(refinedBlueprint, {
-    texts: [refineInstruction, courseContextBlock || ''],
-    sourceTitles: (courseSources || []).map((s) => s.title),
-    courseSources,
+  const checkedBlueprint = applyReferenceCheck(guarded.blueprint, {
+    texts: [refineInstruction, effectiveCourseContext],
+    sourceTitles: (effectiveCourseSources || []).map((s) => s.title),
+    courseSources: effectiveCourseSources,
     courseName: effectiveCourse,
-    courseContextBlock,
+    courseContextBlock: effectiveCourseContext || undefined,
     // Already matched by the first check (the student's Refine is not given the material again)
     ...(existing.referenceCheck ? { alreadyVerified: existing.citations } : {})
   })
+
+  // Save a point-in-time backup right before overwriting so the student always has 1-click Undo
+  const canUndo = saveUndoBackup ? saveDeliverableUndoSnapshot(folderPath) : false
+
   const refinedSummary = writeDeliverableFiles(checkedBlueprint, effectiveCourse, undefined, {
     exactFolderPath: folderPath
   })
@@ -4312,9 +4685,15 @@ export async function refineDeliverableFromFeedback(params: {
     taskType: checkedBlueprint.kind,
     voiceProfile: writingVoice
   })
-  return maybeAttachPdfDeliverable(checkedBlueprint, refinedSummary, {
+  const finalRefined = await maybeAttachPdfDeliverable(checkedBlueprint, refinedSummary, {
     course: effectiveCourse,
     themeId: refineAngle.visualAestheticFamily
   })
+  onReceipt?.({
+    changeReceipt: guarded.changeReceipt,
+    canUndo,
+    guardNote: guarded.guardNote
+  })
+  return finalRefined
 }
 

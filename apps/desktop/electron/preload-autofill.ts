@@ -94,6 +94,12 @@ const autofillApi: AutoFillBridgeApi = {
   openLocalPath: (filePath) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_OPEN_LOCAL_PATH, filePath),
   refineDeliverable: (input) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REFINE_DELIVERABLE, input),
+  undoRefineDeliverable: (folderPath) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UNDO_REFINE_DELIVERABLE, folderPath),
+  refineWritingDraft: (input) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REFINE_WRITING_DRAFT, input),
+  undoRefineWritingDraft: (itemId) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UNDO_WRITING_DRAFT, itemId),
   restoreMission: (mission) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, mission),
   setStealthTheme: (theme) => ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_SET_THEME, theme),

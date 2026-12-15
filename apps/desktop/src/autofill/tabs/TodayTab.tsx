@@ -45,6 +45,7 @@ import {
   toDoWords,
   statusOf,
   tasksToStart,
+  toggleCritiquePromptText,
   whatAppDoes,
   type DueGroupKey
 } from '../today-model'
@@ -132,7 +133,9 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const [refineInput, setRefineInput] = useState<Record<string, string>>({})
   const [refineTags, setRefineTags] = useState<Record<string, RefineCritiqueTag[]>>({})
   const [refineBusy, setRefineBusy] = useState<Record<string, boolean>>({})
-  const [refineFeedback, setRefineFeedback] = useState<Record<string, string>>({})
+  const [refineReceipt, setRefineReceipt] = useState<
+    Record<string, { text: string; guardNote?: string; canUndo?: boolean; isError?: boolean }>
+  >({})
   const [dismissedDeliverableAt, setDismissedDeliverableAt] = useState<number | null>(null)
   const [dismissedPerms, setDismissedPerms] = useState(false)
   const [undoToast, setUndoToast] = useState<{ message: string; snapshot: PortalMissionPlan } | null>(null)
@@ -325,17 +328,14 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   }
 
   const toggleCritiqueChip = (key: string, chip: (typeof CRITIQUE_CHIPS)[number]): void => {
-    setRefineTags((prev) => {
-      const cur = prev[key] ?? []
-      const has = cur.includes(chip.tag)
-      const next = has ? cur.filter((t) => t !== chip.tag) : [...cur, chip.tag]
-      return { ...prev, [key]: next }
-    })
-    setRefineInput((prev) => {
-      const curText = (prev[key] || '').trim()
-      if (curText.includes(chip.prompt)) return prev
-      return { ...prev, [key]: curText ? `${curText} ${chip.prompt}` : chip.prompt }
-    })
+    const curTags = refineTags[key] ?? []
+    const adding = !curTags.includes(chip.tag)
+    const nextTags = adding ? [...curTags, chip.tag] : curTags.filter((t) => t !== chip.tag)
+    setRefineTags((prev) => ({ ...prev, [key]: nextTags }))
+    setRefineInput((prev) => ({
+      ...prev,
+      [key]: toggleCritiquePromptText(prev[key] || '', chip.prompt, adding)
+    }))
   }
 
   const refine = async (key: string, deliverable: PortalDeliverableSummary, title: string, course: string): Promise<void> => {
@@ -343,7 +343,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     if (!refinementPrompt) return
     const selectedTags = refineTags[key] ?? []
     setRefineBusy((p) => ({ ...p, [key]: true }))
-    setRefineFeedback((p) => ({ ...p, [key]: 'Rebuilding the files…' }))
+    setRefineReceipt((p) => ({ ...p, [key]: { text: 'Applying your fix and rebuilding files…' } }))
     try {
       const res = await api.refineDeliverable({
         folderPath: deliverable.folderPath,
@@ -354,14 +354,104 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
         ...(selectedTags.length > 0 ? { critiqueTags: selectedTags } : {}),
         taskType: deliverable.kind
       })
-      flash(setRefineFeedback, key, res.ok ? 'Updated ✓' : res.error || 'Could not change the files', 4000)
       if (res.ok) {
+        setRefineReceipt((p) => ({
+          ...p,
+          [key]: {
+            text: res.changeReceipt ? `Updated ✓ · ${res.changeReceipt}` : 'Updated ✓',
+            guardNote: res.guardNote,
+            canUndo: Boolean(res.canUndo)
+          }
+        }))
         setRefineInput((p) => ({ ...p, [key]: '' }))
         setRefineTags((p) => ({ ...p, [key]: [] }))
         void api.getState().then(applyState)
+      } else {
+        setRefineReceipt((p) => ({
+          ...p,
+          [key]: { text: res.error || 'Could not apply fix — your previous files were kept.', isError: true }
+        }))
       }
     } catch {
-      flash(setRefineFeedback, key, 'Could not change the files', 4000)
+      setRefineReceipt((p) => ({
+        ...p,
+        [key]: { text: 'Could not apply fix — your previous files were kept.', isError: true }
+      }))
+    } finally {
+      setRefineBusy((p) => ({ ...p, [key]: false }))
+    }
+  }
+
+  const undoDeliverableFix = async (key: string, folderPath: string): Promise<void> => {
+    setRefineBusy((p) => ({ ...p, [key]: true }))
+    try {
+      const res = await api.undoRefineDeliverable(folderPath)
+      if (res.ok) {
+        setRefineReceipt((p) => ({ ...p, [key]: { text: 'Restored your previous files.' } }))
+        void api.getState().then(applyState)
+      } else {
+        setRefineReceipt((p) => ({ ...p, [key]: { text: res.error || 'Could not undo change.', isError: true } }))
+      }
+    } catch {
+      setRefineReceipt((p) => ({ ...p, [key]: { text: 'Could not undo change.', isError: true } }))
+    } finally {
+      setRefineBusy((p) => ({ ...p, [key]: false }))
+    }
+  }
+
+  const refineWriting = async (key: string, item: PortalMissionItem): Promise<void> => {
+    const refinementPrompt = (refineInput[key] || '').trim()
+    if (!refinementPrompt) return
+    const selectedTags = refineTags[key] ?? []
+    setRefineBusy((p) => ({ ...p, [key]: true }))
+    setRefineReceipt((p) => ({ ...p, [key]: { text: 'Revising your draft…' } }))
+    try {
+      const res = await api.refineWritingDraft({
+        itemId: item.id,
+        refinementPrompt,
+        ...(selectedTags.length > 0 ? { critiqueTags: selectedTags } : {})
+      })
+      if (res.ok) {
+        if (res.mission) setMission(res.mission)
+        setRefineReceipt((p) => ({
+          ...p,
+          [key]: {
+            text: res.changeReceipt ? `Updated ✓ · ${res.changeReceipt}` : 'Draft updated ✓',
+            guardNote: res.guardNote,
+            canUndo: Boolean(res.canUndo)
+          }
+        }))
+        setRefineInput((p) => ({ ...p, [key]: '' }))
+        setRefineTags((p) => ({ ...p, [key]: [] }))
+        void api.getState().then(applyState)
+      } else {
+        setRefineReceipt((p) => ({
+          ...p,
+          [key]: { text: res.error || 'Could not revise draft — your previous version was kept.', isError: true }
+        }))
+      }
+    } catch {
+      setRefineReceipt((p) => ({
+        ...p,
+        [key]: { text: 'Could not revise draft — your previous version was kept.', isError: true }
+      }))
+    } finally {
+      setRefineBusy((p) => ({ ...p, [key]: false }))
+    }
+  }
+
+  const undoWritingFix = async (key: string, itemId: string): Promise<void> => {
+    setRefineBusy((p) => ({ ...p, [key]: true }))
+    try {
+      const res = await api.undoRefineWritingDraft(itemId)
+      if (res.ok) {
+        if (res.mission) setMission(res.mission)
+        setRefineReceipt((p) => ({ ...p, [key]: { text: 'Restored your previous draft.' } }))
+      } else {
+        setRefineReceipt((p) => ({ ...p, [key]: { text: res.error || 'Could not undo change.', isError: true } }))
+      }
+    } catch {
+      setRefineReceipt((p) => ({ ...p, [key]: { text: 'Could not undo change.', isError: true } }))
     } finally {
       setRefineBusy((p) => ({ ...p, [key]: false }))
     }
@@ -520,8 +610,12 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
       </button>
     ) : null
     const activeTags = refineTags[rKey] ?? []
+    const receipt = refineReceipt[rKey]
     const refineBox = (
-      <>
+      <div className="deliv-feedback-block">
+        <div className="deliv-line" style={{ marginTop: '6px' }}>
+          <strong>Want to fix something?</strong> Pick a quick fix or tell the app what to change:
+        </div>
         <div className="preset-row" style={{ marginTop: '6px', marginBottom: '6px' }}>
           {CRITIQUE_CHIPS.map((chip) => {
             const active = activeTags.includes(chip.tag)
@@ -530,6 +624,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 key={chip.tag}
                 type="button"
                 disabled={rBusy}
+                aria-pressed={active}
                 className={`preset-pill ${active ? 'is-active' : ''}`}
                 onClick={() => toggleCritiqueChip(rKey, chip)}
               >
@@ -542,8 +637,8 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           <input
             type="text"
             className="af-input"
-            aria-label={`Change the files for ${title}`}
-            placeholder="Optional change, e.g. “make it shorter” — your course material is already used"
+            aria-label={`Request a fix for ${title}`}
+            placeholder="Or describe what to change (e.g. “focus slide 3 on the case study”)…"
             value={refineInput[rKey] || ''}
             disabled={rBusy}
             onChange={(e) => setRefineInput((p) => ({ ...p, [rKey]: e.target.value }))}
@@ -560,11 +655,26 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             disabled={rBusy || noKey || portalScanning || running || !(refineInput[rKey] || '').trim()}
             onClick={() => void refine(rKey, deliverable, title, course)}
           >
-            {rBusy ? 'Changing…' : 'Change'}
+            {rBusy ? 'Applying fix…' : 'Apply fix'}
           </button>
         </div>
-        {refineFeedback[rKey] && <div className="deliv-line">{refineFeedback[rKey]}</div>}
-      </>
+        {receipt && (
+          <div className={receipt.isError ? 'af-error' : 'deliv-line'} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+            <span>{receipt.text}</span>
+            {receipt.canUndo && (
+              <button
+                type="button"
+                className="af-btn af-btn--quiet af-btn--sm"
+                disabled={rBusy}
+                onClick={() => void undoDeliverableFix(rKey, deliverable.folderPath)}
+              >
+                Undo change
+              </button>
+            )}
+          </div>
+        )}
+        {receipt?.guardNote && <div className="af-hint" style={{ marginTop: '4px' }}>{receipt.guardNote}</div>}
+      </div>
     )
     if (toolsOnly) {
       return (
@@ -615,6 +725,89 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   }
   const renderDeliverableTools = (keyPrefix: string, title: string, deliverable: PortalDeliverableSummary, course = ''): React.JSX.Element =>
     renderDeliverable(keyPrefix, title, deliverable, course, true)
+
+  /** Feedback / fix bar for drafted discussion posts & open-writing responses (no file deliverable). */
+  const renderWritingRefineTools = (keyPrefix: string, item: PortalMissionItem): React.JSX.Element => {
+    const rKey = `${keyPrefix}:write-refine`
+    const rBusy = refineBusy[rKey] === true
+    const activeTags = refineTags[rKey] ?? []
+    const receipt = refineReceipt[rKey]
+    return (
+      <div className="deliv-feedback-block">
+        <div className="deliv-line" style={{ marginTop: '6px' }}>
+          <strong>Want to fix something?</strong> Pick a quick fix or tell the app what to revise:
+        </div>
+        <div className="preset-row" style={{ marginTop: '6px', marginBottom: '6px' }}>
+          {CRITIQUE_CHIPS.map((chip) => {
+            const active = activeTags.includes(chip.tag)
+            return (
+              <button
+                key={chip.tag}
+                type="button"
+                disabled={rBusy}
+                aria-pressed={active}
+                className={`preset-pill ${active ? 'is-active' : ''}`}
+                onClick={() => toggleCritiqueChip(rKey, chip)}
+              >
+                {chip.label}
+              </button>
+            )
+          })}
+        </div>
+        <div className="deliv-refine">
+          <input
+            type="text"
+            className="af-input"
+            aria-label={`Request a fix for ${item.title}`}
+            placeholder="Or describe what to change (e.g. “sound more casual”, “mention Week 6”)…"
+            value={refineInput[rKey] || ''}
+            disabled={rBusy}
+            onChange={(e) => setRefineInput((p) => ({ ...p, [rKey]: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !rBusy) {
+                e.preventDefault()
+                void refineWriting(rKey, item)
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="af-btn af-btn--sm"
+            disabled={rBusy || noKey || portalScanning || running || !(refineInput[rKey] || '').trim()}
+            onClick={() => void refineWriting(rKey, item)}
+          >
+            {rBusy ? 'Applying fix…' : 'Apply fix'}
+          </button>
+        </div>
+        {receipt && (
+          <div className={receipt.isError ? 'af-error' : 'deliv-line'} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+            <span>{receipt.text}</span>
+            {receipt.canUndo && (
+              <button
+                type="button"
+                className="af-btn af-btn--quiet af-btn--sm"
+                disabled={rBusy}
+                onClick={() => void undoWritingFix(rKey, item.id)}
+              >
+                Undo change
+              </button>
+            )}
+          </div>
+        )}
+        {receipt?.guardNote && <div className="af-hint" style={{ marginTop: '4px' }}>{receipt.guardNote}</div>}
+      </div>
+    )
+  }
+
+  const renderTaskFeedbackTools = (keyPrefix: string, item: PortalMissionItem): React.ReactNode => {
+    if (item.deliverable && fileToolsApply(item)) {
+      return renderDeliverableTools(keyPrefix, item.title, item.deliverable, item.course)
+    }
+    if (item.result?.written && item.result.written.length > 0) {
+      return renderWritingRefineTools(keyPrefix, item)
+    }
+    return null
+  }
 
   const alertImportanceChip = (item: PortalMissionItem): React.JSX.Element | null => {
     const due = plainDue(item, nowDate)
@@ -801,7 +994,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                 onOpenPage={(u) => void api.openPortalUrl(u)}
                 onRedo={canRun && isTaskFinished(item) ? () => redoTask(item) : undefined}
                 redoDisabled={isMissionRunning || running || confirmSubmit || Boolean(redoConfirm)}
-                extra={item.deliverable && fileToolsApply(item) ? renderDeliverableTools(item.id, item.title, item.deliverable, item.course) : null}
+                extra={renderTaskFeedbackTools(item.id, item)}
               />
             )}
           </div>
@@ -1310,11 +1503,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                       onOpenPage={(u) => void api.openPortalUrl(u)}
                       onRedo={item.bucket === 'task' && item.url ? () => redoTask(item) : undefined}
                       redoDisabled={isMissionRunning || running || portalScanning || noKey || confirmSubmit || Boolean(redoConfirm)}
-                      extra={
-                        item.deliverable && fileToolsApply(item)
-                          ? renderDeliverableTools(`done-${item.id}`, item.title, item.deliverable, item.course)
-                          : null
-                      }
+                      extra={renderTaskFeedbackTools(`done-${item.id}`, item)}
                     />
                   </div>
                 )}
@@ -1406,15 +1595,17 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => setShowAddClass((v) => !v)}>
               {showAddClass ? 'Close' : 'Add a class'}
             </button>
-            <button
-              type="button"
-              className="af-btn af-btn--quiet af-btn--sm"
-              disabled={portalScanning || running || noKey}
-              title="Read the page open in your browser and add what is due on it to the list"
-              onClick={() => void readOpenTab()}
-            >
-              Read the open tab
-            </button>
+            {!appBrowser && (
+              <button
+                type="button"
+                className="af-btn af-btn--quiet af-btn--sm"
+                disabled={portalScanning || running || noKey}
+                title="Read the page open in your browser and add what is due on it to the list"
+                onClick={() => void readOpenTab()}
+              >
+                Read the open tab
+              </button>
+            )}
             <button
               type="button"
               className="af-btn af-btn--sm"
@@ -1448,9 +1639,11 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
               value={newCourseUrl}
               onChange={(e) => setNewCourseUrl(e.target.value)}
             />
-            <button type="button" className="af-btn af-btn--quiet" disabled={!newCourseName.trim()} onClick={() => void addCourse(true)}>
-              Use the open tab
-            </button>
+            {!appBrowser && (
+              <button type="button" className="af-btn af-btn--quiet" disabled={!newCourseName.trim()} onClick={() => void addCourse(true)}>
+                Use the open tab
+              </button>
+            )}
             <button type="submit" className="af-btn" disabled={!newCourseName.trim()}>
               Add
             </button>
@@ -1542,15 +1735,17 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
                     >
                       Add files
                     </button>
-                    <button
-                      type="button"
-                      className="af-btn af-btn--quiet af-btn--sm"
-                      disabled={portalScanning || running || inspectingCourse === c.name}
-                      title="Use the tab open in your browser as this class’s link"
-                      onClick={() => void api.updateCourseMapEntry(c.id, { attachActiveTab: true }).then(applyState)}
-                    >
-                      Use open tab
-                    </button>
+                    {!appBrowser && (
+                      <button
+                        type="button"
+                        className="af-btn af-btn--quiet af-btn--sm"
+                        disabled={portalScanning || running || inspectingCourse === c.name}
+                        title="Use the tab open in your browser as this class’s link"
+                        onClick={() => void api.updateCourseMapEntry(c.id, { attachActiveTab: true }).then(applyState)}
+                      >
+                        Use open tab
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="icon-btn ap-icon-btn--danger"
