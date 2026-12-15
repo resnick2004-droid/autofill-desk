@@ -1,275 +1,347 @@
 /**
- * Domain-specific & Per-Student Presentation Design Systems (`portal/deliver/pptx-themes.ts`).
+ * 10 Publication-Grade Executive Deck Themes (`portal/deliver/pptx-themes.ts`).
  *
- * Ten genuinely distinct visual identities (varying color palettes, typography, cover geometry,
- * and surface style) so two students in the same course — or consecutive assignments — never
- * receive cloned visual templates.
+ * Calibrated for Keynote, PowerPoint, and Google Slides craft:
+ *  - Every single theme pairs a luminous canvas (`bg`), a rich deep anchor surface (`darkPanelBg`),
+ *    a soft harmonious tinted card (`cardBg`), a bold primary (`accent`) + complementary (`secondary`)
+ *    for solid white-on-color icon medallions, and a luminous `highlight` for big stats on dark panels.
+ *  - Zero harsh neon clashes, zero dull concrete-gray bars, zero heavy bordered boxes.
+ *  - Varies cleanly across 4 executive cover geometries, 3 refined card elevations, serif vs.
+ *    modern geometric display fonts, and dark-panel placement (`left` vs. `right`) so classmates
+ *    always receive genuinely distinct, equally high-craft decks.
  */
 
 export type DeckThemeId =
-  | 'editorial-humanities'
-  | 'stem-lab'
-  | 'econ-brief'
-  | 'dark-keynote'
-  | 'minimal-case'
-  | 'seminar-warm'
   | 'coastal-ocean'
-  | 'swiss-grid'
-  | 'midnight-slate'
+  | 'econ-brief'
   | 'sage-policy'
+  | 'editorial-humanities'
+  | 'midnight-slate'
+  | 'seminar-warm'
+  | 'swiss-grid'
+  | 'minimal-case'
+  | 'stem-lab'
+  | 'dark-keynote'
 
-export type DeckCoverStyle = 'split-accent' | 'editorial-band' | 'full-typographic' | 'dark-split'
-export type DeckSurfaceStyle = 'tonal-cards' | 'hairline-open' | 'accent-rail'
+export type CoverStyle = 'emblem-dark' | 'asymmetric-band' | 'editorial-serif' | 'split-dark-hero'
+export type SurfaceStyle = 'tonal-cards' | 'elevated-white' | 'soft-tinted'
 
 export interface DeckTheme {
   id: DeckThemeId
   name: string
-  /** All hex colors are 6-char uppercase without '#' (PptxGenJS convention). */
+  /** Slide canvas background (6-char hex without #). */
+  bg: string
+  /** Cover slide deep background. */
   coverBg: string
   coverText: string
   coverMuted: string
-  slideBg: string
-  cardBg: string
-  cardBorder: string
+  /** Rich dark anchor card surface (for chart insights, hero KPI panels, timeline synthesis bars). */
+  darkPanelBg: string
+  darkPanelText: string
+  darkPanelMuted: string
+  /** Luminous highlight color on dark surfaces (gold, amber, coral, seafoam). */
+  highlight: string
+  /** Primary body ink on light canvas. */
   text: string
+  /** Deep display headline ink on light canvas. */
+  headingText: string
+  /** Secondary muted ink. */
   muted: string
+  /** Primary brand accent (eyebrows, primary medallions, active comparison card, primary bars). */
   accent: string
-  accentSoft: string
+  /** Harmonious secondary accent (secondary medallions, comparison contrast, secondary bars). */
   secondary: string
-  chartPalette: string[]
+  /** Whisper-soft tinted fill for highlight banners and soft tags. */
+  accentSoft: string
+  /** Soft harmonious tinted card surface (never dull gray). */
+  cardBg: string
+  /** Clean hairline divider color. */
+  cardBorder: string
+  /** Display font for headlines and big numbers. */
   headingFont: string
+  /** Body font for crisp readable text. */
   bodyFont: string
   darkSlideMode: boolean
-  /** Structural cover layout variant so students don't share one identical cover geometry. */
-  coverStyle: DeckCoverStyle
-  /** Content surface style variant (tonal cards, clean hairlines, or accent-rail strips). */
-  surfaceStyle: DeckSurfaceStyle
+  coverStyle: CoverStyle
+  surfaceStyle: SurfaceStyle
+  /** Controls whether asymmetric dark panels sit on the right or left for cross-student variety. */
+  darkSide: 'right' | 'left'
 }
 
 export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
-  'editorial-humanities': {
-    id: 'editorial-humanities',
-    name: 'Editorial Humanities',
-    coverBg: '1F2421',
-    coverText: 'F7F4EE',
-    coverMuted: 'C4C8C1',
-    slideBg: 'FAF8F5',
-    cardBg: 'F1ECE4',
-    cardBorder: 'DDD5C7',
-    text: '1F2421',
-    muted: '5D635E',
-    accent: '9A3412',
-    accentSoft: 'F6E7E0',
-    secondary: '2E5B4F',
-    chartPalette: ['9A3412', '2E5B4F', 'B47B2B', '475569', '7C3AED'],
+  'coastal-ocean': {
+    id: 'coastal-ocean',
+    name: 'Coastal Ocean & Coral',
+    bg: 'FFFFFF',
+    coverBg: '0D3B46',
+    coverText: 'FFFFFF',
+    coverMuted: 'B8D8DE',
+    darkPanelBg: '0D3B46',
+    darkPanelText: 'FFFFFF',
+    darkPanelMuted: 'B8D8DE',
+    highlight: 'F2B84B',
+    text: '16323A',
+    headingText: '0C343D',
+    muted: '54737B',
+    accent: 'E85D4A',
+    secondary: '0E7C86',
+    accentSoft: 'FCEBE8',
+    cardBg: 'EAF4F4',
+    cardBorder: 'D0E5E6',
     headingFont: 'Georgia',
-    bodyFont: 'Calibri',
+    bodyFont: 'Avenir Next',
     darkSlideMode: false,
-    coverStyle: 'full-typographic',
-    surfaceStyle: 'hairline-open'
-  },
-  'stem-lab': {
-    id: 'stem-lab',
-    name: 'Clean STEM Lab',
-    coverBg: '0B1F3A',
-    coverText: 'F8FAFC',
-    coverMuted: '94B4D8',
-    slideBg: 'FFFFFF',
-    cardBg: 'F1F5F9',
-    cardBorder: 'CBD5E1',
-    text: '0F172A',
-    muted: '475569',
-    accent: '0284C7',
-    accentSoft: 'E0F2FE',
-    secondary: '0D9488',
-    chartPalette: ['0284C7', '0D9488', '6366F1', 'F59E0B', 'EF4444'],
-    headingFont: 'Helvetica Neue',
-    bodyFont: 'Helvetica Neue',
-    darkSlideMode: false,
-    coverStyle: 'split-accent',
-    surfaceStyle: 'tonal-cards'
+    coverStyle: 'emblem-dark',
+    surfaceStyle: 'tonal-cards',
+    darkSide: 'right'
   },
   'econ-brief': {
     id: 'econ-brief',
     name: 'Financial & Policy Brief',
-    coverBg: '112A24',
-    coverText: 'F4F7F5',
-    coverMuted: '9BC0B6',
-    slideBg: 'F8FAF9',
-    cardBg: 'EDF3F0',
-    cardBorder: 'CFE0D9',
-    text: '142620',
-    muted: '4B635B',
+    bg: 'FCFBF8',
+    coverBg: '102A43',
+    coverText: 'FFFFFF',
+    coverMuted: 'BCCCDC',
+    darkPanelBg: '102A43',
+    darkPanelText: 'FFFFFF',
+    darkPanelMuted: 'BCCCDC',
+    highlight: 'F0B429',
+    text: '1F2933',
+    headingText: '102A43',
+    muted: '52606D',
     accent: '0F766E',
-    accentSoft: 'CCFBF1',
-    secondary: 'B45309',
-    chartPalette: ['0F766E', 'B45309', '1D4ED8', '4D7C0F', '9333EA'],
-    headingFont: 'Calibri',
-    bodyFont: 'Calibri',
-    darkSlideMode: false,
-    coverStyle: 'editorial-band',
-    surfaceStyle: 'tonal-cards'
-  },
-  'dark-keynote': {
-    id: 'dark-keynote',
-    name: 'Dark Keynote',
-    coverBg: '0D1117',
-    coverText: 'F0F6FC',
-    coverMuted: '8B949E',
-    slideBg: '121720',
-    cardBg: '1B2230',
-    cardBorder: '2B3548',
-    text: 'E6EDF3',
-    muted: '9BA6B2',
-    accent: '60A5FA',
-    accentSoft: '1E3A5F',
-    secondary: '34D399',
-    chartPalette: ['60A5FA', '34D399', 'FBBF24', 'F472B6', 'A78BFA'],
-    headingFont: 'Helvetica Neue',
-    bodyFont: 'Helvetica Neue',
-    darkSlideMode: true,
-    coverStyle: 'dark-split',
-    surfaceStyle: 'accent-rail'
-  },
-  'minimal-case': {
-    id: 'minimal-case',
-    name: 'Minimalist Case Study',
-    coverBg: '18181B',
-    coverText: 'FAFAFA',
-    coverMuted: 'A1A1AA',
-    slideBg: 'FFFFFF',
-    cardBg: 'F4F4F5',
-    cardBorder: 'E4E4E7',
-    text: '18181B',
-    muted: '52525B',
-    accent: '4F46E5',
-    accentSoft: 'EEF2FF',
-    secondary: 'E11D48',
-    chartPalette: ['4F46E5', 'E11D48', '0891B2', 'D97706', '16A34A'],
-    headingFont: 'Calibri',
-    bodyFont: 'Calibri',
-    darkSlideMode: false,
-    coverStyle: 'split-accent',
-    surfaceStyle: 'accent-rail'
-  },
-  'seminar-warm': {
-    id: 'seminar-warm',
-    name: 'Seminar & Social Science',
-    coverBg: '2D1E2F',
-    coverText: 'FDFBF7',
-    coverMuted: 'CBB9CD',
-    slideBg: 'FCFBF8',
-    cardBg: 'F3EEF4',
-    cardBorder: 'DFD3E2',
-    text: '261C28',
-    muted: '635566',
-    accent: '7E22CE',
-    accentSoft: 'F3E8FF',
-    secondary: 'C2410C',
-    chartPalette: ['7E22CE', 'C2410C', '0369A1', '15803D', 'B45309'],
-    headingFont: 'Georgia',
-    bodyFont: 'Calibri',
-    darkSlideMode: false,
-    coverStyle: 'editorial-band',
-    surfaceStyle: 'tonal-cards'
-  },
-  'coastal-ocean': {
-    id: 'coastal-ocean',
-    name: 'Coastal Editorial',
-    coverBg: '0D3B4C',
-    coverText: 'F7FBFC',
-    coverMuted: '9CC6D4',
-    slideBg: 'F6FAFB',
-    cardBg: 'EAF3F6',
-    cardBorder: 'CBE1E8',
-    text: '0F2933',
-    muted: '486873',
-    accent: '0E7490',
-    accentSoft: 'CFFAFE',
     secondary: 'D97706',
-    chartPalette: ['0E7490', 'D97706', '059669', '2563EB', 'DC2626'],
-    headingFont: 'Avenir Next',
-    bodyFont: 'Calibri',
+    accentSoft: 'E6F4F1',
+    cardBg: 'EFF4F8',
+    cardBorder: 'D9E2EC',
+    headingFont: 'Georgia',
+    bodyFont: 'Avenir Next',
     darkSlideMode: false,
-    coverStyle: 'editorial-band',
-    surfaceStyle: 'tonal-cards'
-  },
-  'swiss-grid': {
-    id: 'swiss-grid',
-    name: 'Swiss Editorial Grid',
-    coverBg: '171717',
-    coverText: 'FAFAFA',
-    coverMuted: 'A3A3A3',
-    slideBg: 'FAFAFA',
-    cardBg: 'F0F0EE',
-    cardBorder: 'D4D4D0',
-    text: '171717',
-    muted: '525252',
-    accent: 'DC2626',
-    accentSoft: 'FEE2E2',
-    secondary: '1D4ED8',
-    chartPalette: ['DC2626', '1D4ED8', '0F766E', 'CA8A04', '525252'],
-    headingFont: 'Helvetica Neue',
-    bodyFont: 'Helvetica Neue',
-    darkSlideMode: false,
-    coverStyle: 'full-typographic',
-    surfaceStyle: 'hairline-open'
-  },
-  'midnight-slate': {
-    id: 'midnight-slate',
-    name: 'Midnight Slate',
-    coverBg: '0F172A',
-    coverText: 'F8FAFC',
-    coverMuted: '94A3B8',
-    slideBg: '131C31',
-    cardBg: '1E293B',
-    cardBorder: '334155',
-    text: 'F1F5F9',
-    muted: '94A3B8',
-    accent: 'F59E0B',
-    accentSoft: '3B2F14',
-    secondary: '38BDF8',
-    chartPalette: ['F59E0B', '38BDF8', '34D399', 'F472B6', 'A78BFA'],
-    headingFont: 'Avenir Next',
-    bodyFont: 'Helvetica Neue',
-    darkSlideMode: true,
-    coverStyle: 'dark-split',
-    surfaceStyle: 'tonal-cards'
+    coverStyle: 'split-dark-hero',
+    surfaceStyle: 'elevated-white',
+    darkSide: 'left'
   },
   'sage-policy': {
     id: 'sage-policy',
-    name: 'Sage Policy Review',
-    coverBg: '1E3329',
-    coverText: 'F5F8F6',
-    coverMuted: 'A8C4B6',
-    slideBg: 'F7F9F7',
-    cardBg: 'EBF1EC',
-    cardBorder: 'CEDCD2',
-    text: '1B2A22',
-    muted: '4E6357',
-    accent: '2F6F4E',
-    accentSoft: 'DCF2E4',
-    secondary: 'B45309',
-    chartPalette: ['2F6F4E', 'B45309', '0369A1', '7C3AED', 'BE123C'],
-    headingFont: 'Georgia',
-    bodyFont: 'Calibri',
+    name: 'Botanical Sage & Amber',
+    bg: 'FAFAF7',
+    coverBg: '1B3A2F',
+    coverText: 'F7FAF8',
+    coverMuted: 'B7D3C6',
+    darkPanelBg: '1B3A2F',
+    darkPanelText: 'F7FAF8',
+    darkPanelMuted: 'B7D3C6',
+    highlight: 'E9B44C',
+    text: '1F2D27',
+    headingText: '163026',
+    muted: '526B60',
+    accent: '2E7D5B',
+    secondary: 'C87D32',
+    accentSoft: 'E8F3ED',
+    cardBg: 'EDF4EF',
+    cardBorder: 'D5E4DA',
+    headingFont: 'Palatino',
+    bodyFont: 'Avenir Next',
     darkSlideMode: false,
-    coverStyle: 'split-accent',
-    surfaceStyle: 'accent-rail'
+    coverStyle: 'emblem-dark',
+    surfaceStyle: 'tonal-cards',
+    darkSide: 'right'
+  },
+  'editorial-humanities': {
+    id: 'editorial-humanities',
+    name: 'Editorial Burgundy & Gold',
+    bg: 'FBF9F5',
+    coverBg: '2B1820',
+    coverText: 'FBF7F2',
+    coverMuted: 'DFC7CF',
+    darkPanelBg: '2B1820',
+    darkPanelText: 'FBF7F2',
+    darkPanelMuted: 'DFC7CF',
+    highlight: 'E6B35A',
+    text: '2A2124',
+    headingText: '2B1820',
+    muted: '6B585F',
+    accent: '9E2A3B',
+    secondary: 'B57B2E',
+    accentSoft: 'F7E9EB',
+    cardBg: 'F4EFEA',
+    cardBorder: 'E5DAD0',
+    headingFont: 'Georgia',
+    bodyFont: 'Avenir Next',
+    darkSlideMode: false,
+    coverStyle: 'editorial-serif',
+    surfaceStyle: 'soft-tinted',
+    darkSide: 'left'
+  },
+  'midnight-slate': {
+    id: 'midnight-slate',
+    name: 'Executive Navy & Copper',
+    bg: 'FFFFFF',
+    coverBg: '16213E',
+    coverText: 'FFFFFF',
+    coverMuted: 'BAC8E0',
+    darkPanelBg: '16213E',
+    darkPanelText: 'FFFFFF',
+    darkPanelMuted: 'BAC8E0',
+    highlight: 'F4A261',
+    text: '1E293B',
+    headingText: '16213E',
+    muted: '5B6B82',
+    accent: 'C8623B',
+    secondary: '2B59C3',
+    accentSoft: 'FBEDE7',
+    cardBg: 'EEF2F8',
+    cardBorder: 'D6E0EE',
+    headingFont: 'Avenir Next',
+    bodyFont: 'Avenir Next',
+    darkSlideMode: false,
+    coverStyle: 'asymmetric-band',
+    surfaceStyle: 'elevated-white',
+    darkSide: 'right'
+  },
+  'seminar-warm': {
+    id: 'seminar-warm',
+    name: 'Terracotta & Espresso',
+    bg: 'FBF8F4',
+    coverBg: '2C221E',
+    coverText: 'FBF7F2',
+    coverMuted: 'D8C7BE',
+    darkPanelBg: '2C221E',
+    darkPanelText: 'FBF7F2',
+    darkPanelMuted: 'D8C7BE',
+    highlight: 'EAB354',
+    text: '29211E',
+    headingText: '2C221E',
+    muted: '6E5C54',
+    accent: 'C25434',
+    secondary: '3D7A6E',
+    accentSoft: 'F9EBE6',
+    cardBg: 'F3ECE4',
+    cardBorder: 'E3D6C8',
+    headingFont: 'Georgia',
+    bodyFont: 'Avenir Next',
+    darkSlideMode: false,
+    coverStyle: 'emblem-dark',
+    surfaceStyle: 'tonal-cards',
+    darkSide: 'left'
+  },
+  'swiss-grid': {
+    id: 'swiss-grid',
+    name: 'Nordic Cobalt & Ochre',
+    bg: 'FFFFFF',
+    coverBg: '172554',
+    coverText: 'FFFFFF',
+    coverMuted: 'BFD2F5',
+    darkPanelBg: '172554',
+    darkPanelText: 'FFFFFF',
+    darkPanelMuted: 'BFD2F5',
+    highlight: 'F5B731',
+    text: '1E293B',
+    headingText: '0F1D42',
+    muted: '55657E',
+    accent: '2563EB',
+    secondary: 'D97706',
+    accentSoft: 'EBF2FE',
+    cardBg: 'EFF4FB',
+    cardBorder: 'D7E3F4',
+    headingFont: 'Helvetica Neue',
+    bodyFont: 'Helvetica Neue',
+    darkSlideMode: false,
+    coverStyle: 'split-dark-hero',
+    surfaceStyle: 'elevated-white',
+    darkSide: 'right'
+  },
+  'minimal-case': {
+    id: 'minimal-case',
+    name: 'Architectural Slate & Teal',
+    bg: 'FFFFFF',
+    coverBg: '1C2833',
+    coverText: 'FFFFFF',
+    coverMuted: 'BFCAD4',
+    darkPanelBg: '1C2833',
+    darkPanelText: 'FFFFFF',
+    darkPanelMuted: 'BFCAD4',
+    highlight: 'F4B942',
+    text: '1F2933',
+    headingText: '17202A',
+    muted: '566573',
+    accent: '138D75',
+    secondary: 'D35400',
+    accentSoft: 'E8F6F3',
+    cardBg: 'EEF4F4',
+    cardBorder: 'D5E3E3',
+    headingFont: 'Palatino',
+    bodyFont: 'Avenir Next',
+    darkSlideMode: false,
+    coverStyle: 'asymmetric-band',
+    surfaceStyle: 'soft-tinted',
+    darkSide: 'right'
+  },
+  'stem-lab': {
+    id: 'stem-lab',
+    name: 'Applied Sciences & Cyan',
+    bg: 'FFFFFF',
+    coverBg: '0F2942',
+    coverText: 'FFFFFF',
+    coverMuted: 'B6D4EA',
+    darkPanelBg: '0F2942',
+    darkPanelText: 'FFFFFF',
+    darkPanelMuted: 'B6D4EA',
+    highlight: '38BDF8',
+    text: '13293D',
+    headingText: '0B2034',
+    muted: '4E6B84',
+    accent: '0284C7',
+    secondary: '0D9488',
+    accentSoft: 'E8F5FD',
+    cardBg: 'EDF5FA',
+    cardBorder: 'D1E4F0',
+    headingFont: 'Avenir Next',
+    bodyFont: 'Avenir Next',
+    darkSlideMode: false,
+    coverStyle: 'emblem-dark',
+    surfaceStyle: 'tonal-cards',
+    darkSide: 'left'
+  },
+  'dark-keynote': {
+    id: 'dark-keynote',
+    name: 'Plum Slate & Warm Coral',
+    bg: 'FAF9FC',
+    coverBg: '231936',
+    coverText: 'FFFFFF',
+    coverMuted: 'CFC6E3',
+    darkPanelBg: '231936',
+    darkPanelText: 'FFFFFF',
+    darkPanelMuted: 'CFC6E3',
+    highlight: 'F4B942',
+    text: '241E30',
+    headingText: '231936',
+    muted: '635978',
+    accent: 'D95D48',
+    secondary: '5B4B9E',
+    accentSoft: 'FCECE9',
+    cardBg: 'F1EEF7',
+    cardBorder: 'DFD9EC',
+    headingFont: 'Georgia',
+    bodyFont: 'Avenir Next',
+    darkSlideMode: false,
+    coverStyle: 'editorial-serif',
+    surfaceStyle: 'elevated-white',
+    darkSide: 'right'
   }
 }
 
 export const ALL_THEME_IDS: readonly DeckThemeId[] = [
-  'editorial-humanities',
-  'stem-lab',
-  'econ-brief',
-  'dark-keynote',
-  'minimal-case',
-  'seminar-warm',
   'coastal-ocean',
-  'swiss-grid',
+  'econ-brief',
+  'sage-policy',
+  'editorial-humanities',
   'midnight-slate',
-  'sage-policy'
+  'seminar-warm',
+  'swiss-grid',
+  'minimal-case',
+  'stem-lab',
+  'dark-keynote'
 ]
 
 function stableHash(s: string): number {
@@ -282,8 +354,8 @@ function stableHash(s: string): number {
 }
 
 /**
- * Deterministically picks a rich academic theme from the course/title (or honors an explicit
- * themeId override). Avoids assigning the exact same theme to unrelated courses.
+ * Deterministically picks a rich executive academic theme from the course/title (or honors an
+ * explicit themeId override). Avoids assigning the exact same theme to unrelated courses.
  */
 export function selectDeckTheme(
   course: string,

@@ -172,7 +172,8 @@ export function resolveSlideIcon(hint: string | undefined, text: string): SlideI
   if (/\b(ocean|reef|snorkel|water|marine|coast|sea|beach|canoe|bay|island)\b/.test(hay)) return 'waves'
   if (/\b(dollar|wage|cost|price|revenue|stimulus|tax|budget|income|currency|payroll|profit|fee)\b/.test(hay)) return 'dollar'
   if (/\b(growth|rise|boom|increase|gain|expand|ripple|multiplier)\b/.test(hay)) return 'trend-up'
-  if (/\b(decline|drop|cool|recession|downturn|shrink|risk|harm|threat|loss|cut)\b/.test(hay)) return 'trend-down'
+  if (/\b(decline|drop|cool|recession|downturn|shrink|risk|harm|hurt|hurts|threat|loss|cut|negative|con|cons|challenge)\b/.test(hay)) return 'alert'
+  if (/\b(help|helps|benefit|benefits|positive|pro|pros|advantage|strength|upside|support)\b/.test(hay)) return 'check'
   if (/\b(chart|data|stat|arrival|estimate|survey|metric|percent|rate)\b/.test(hay)) return 'chart'
   if (/\b(target|audience|customer|segment|family|visitor|guest|worker|labor|staff|community|people)\b/.test(hay)) return 'users'
   if (/\b(location|where|harbor|oahu|hawaii|city|region|geography|map|site)\b/.test(hay)) return 'map-pin'
@@ -249,14 +250,14 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
 }
 
-function sampleIconCoverage(primitives: IconPrimitive[], gx: number, gy: number): boolean {
-  const defaultHalfStroke = 0.95
+function sampleIconCoverage(primitives: IconPrimitive[], gx: number, gy: number, strokeScale = 1.28): boolean {
+  const defaultHalfStroke = 1.2 * strokeScale
   for (const p of primitives) {
     if (p.kind === 'line') {
-      const half = (p.w ?? 1.9) / 2
+      const half = ((p.w ?? 2.0) * strokeScale) / 2
       if (distToSegment(gx, gy, p.x1, p.y1, p.x2, p.y2) <= half) return true
     } else if (p.kind === 'poly') {
-      const half = (p.w ?? 1.9) / 2
+      const half = ((p.w ?? 2.0) * strokeScale) / 2
       for (let i = 0; i < p.pts.length - 1; i++) {
         const [x1, y1] = p.pts[i]
         const [x2, y2] = p.pts[i + 1]
@@ -265,16 +266,16 @@ function sampleIconCoverage(primitives: IconPrimitive[], gx: number, gy: number)
     } else if (p.kind === 'circle') {
       const d = Math.hypot(gx - p.cx, gy - p.cy)
       if (p.fill) {
-        if (d <= p.r) return true
+        if (d <= p.r * 1.08) return true
       } else {
-        const half = (p.w ?? 1.9) / 2
+        const half = ((p.w ?? 2.0) * strokeScale) / 2
         if (Math.abs(d - p.r) <= half) return true
       }
     } else if (p.kind === 'rect') {
       if (p.fill) {
         if (gx >= p.x && gx <= p.x + p.w && gy >= p.y && gy <= p.y + p.h) return true
       } else {
-        const half = (p.sw ?? 1.9) / 2 || defaultHalfStroke
+        const half = ((p.sw ?? 2.0) * strokeScale) / 2 || defaultHalfStroke
         const onTop = distToSegment(gx, gy, p.x, p.y, p.x + p.w, p.y) <= half
         const onBot = distToSegment(gx, gy, p.x, p.y + p.h, p.x + p.w, p.y + p.h) <= half
         const onLeft = distToSegment(gx, gy, p.x, p.y, p.x, p.y + p.h) <= half
@@ -289,8 +290,8 @@ function sampleIconCoverage(primitives: IconPrimitive[], gx: number, gy: number)
 const iconCache = new Map<string, string>()
 
 /**
- * Renders a crisp 64×64 anti-aliased transparent PNG data URI (optionally inside a soft circular
- * tinted badge when `badgeBgHex` is provided). Cached in memory so repeated icons cost 0 ms.
+ * Renders a retina-crisp 128×128 anti-aliased transparent PNG data URI (typically as a bold solid
+ * circular medallion with crisp white icon strokes inside `badgeBgHex`). Cached in memory.
  */
 export function renderIconPngDataUri(
   name: SlideIconName,
@@ -301,12 +302,12 @@ export function renderIconPngDataUri(
   const cached = iconCache.get(key)
   if (cached) return cached
 
-  const size = 64
+  const size = 128
   const rgba = new Uint8Array(size * size * 4)
   const [sr, sg, sb] = parseHexRgb(strokeHex)
   const badgeRgb = badgeBgHex ? parseHexRgb(badgeBgHex) : null
   const primitives = ICON_DEFS[name] ?? ICON_DEFS.compass
-  const pad = badgeRgb ? 14 : 6
+  const pad = badgeRgb ? 30 : 12
   const inner = size - pad * 2
 
   for (let y = 0; y < size; y++) {
@@ -320,12 +321,12 @@ export function renderIconPngDataUri(
           const py = y + (sy + 0.5) / 2
           if (badgeRgb) {
             const dCenter = Math.hypot(px - size / 2, py - size / 2)
-            if (dCenter <= size / 2 - 1.5) badgeHits += 1
+            if (dCenter <= size / 2 - 2) badgeHits += 1
           }
           const gx = ((px - pad) / inner) * 24
           const gy = ((py - pad) / inner) * 24
-          if (gx >= -1 && gx <= 25 && gy >= -1 && gy <= 25) {
-            if (sampleIconCoverage(primitives, gx, gy)) strokeHits += 1
+          if (gx >= -1.5 && gx <= 25.5 && gy >= -1.5 && gy <= 25.5) {
+            if (sampleIconCoverage(primitives, gx, gy, 1.3)) strokeHits += 1
           }
         }
       }
