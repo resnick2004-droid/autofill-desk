@@ -14,7 +14,8 @@ import {
   generateStructuredJson,
   type LlmInlineImage
 } from './llm-router'
-import { buildWritingVoiceBlock } from './voice-engine'
+import { buildWritingVoiceBlock, detectWritingRegister } from './voice-engine'
+import { buildBaselineHumanVoiceBlock } from './portal/writing/baseline-voice'
 import { formatStudentAngleBlock, synthesizeStudentAngle } from './portal/writing/student-angle'
 import {
   computeRateLimitWaitMs,
@@ -517,9 +518,25 @@ export async function solveDomSnapshot({
       (f) => f.kind === 'textarea' || f.kind === 'contenteditable' || f.kind === 'text'
     )
     // A writing task's context already carries the voice (portal/writing/writing-style.ts): don't add it twice
-    if (writingVoice && hasWrittenField && !context.includes('<writing_voice>')) {
-      const { block } = buildWritingVoiceBlock(writingVoice, chunk.sliceText)
-      if (block) staticParts.push('', block)
+    const hasVoiceInContext =
+      context.includes('<writing_voice>') || context.includes('<human_baseline_voice>')
+    if (hasWrittenField && !hasVoiceInContext) {
+      const explicitBlock = writingVoice
+        ? buildWritingVoiceBlock(writingVoice, chunk.sliceText).block
+        : ''
+      if (explicitBlock) {
+        staticParts.push('', explicitBlock)
+      } else if (writingVoice?.strength !== 'off') {
+        staticParts.push(
+          '',
+          buildBaselineHumanVoiceBlock({
+            register: detectWritingRegister(`${snapshot.title}\n${chunk.sliceText.slice(0, 800)}`),
+            seed: writingVoice?.baselineSeed,
+            avoidWords: writingVoice?.avoidWords,
+            customNotes: writingVoice?.customNotes
+          })
+        )
+      }
     }
     if (hasWrittenField && !context.includes('<student_angle>')) {
       const angle = synthesizeStudentAngle({

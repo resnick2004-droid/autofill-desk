@@ -84,6 +84,9 @@ export function deriveStudentIdentityKey(
   if (voiceProfile?.customNotes?.trim()) {
     return `notes-${fnv1a(voiceProfile.customNotes.trim()).toString(36)}`
   }
+  if (voiceProfile?.baselineSeed?.trim()) {
+    return `install-${voiceProfile.baselineSeed.trim()}`
+  }
   return 'default-student'
 }
 

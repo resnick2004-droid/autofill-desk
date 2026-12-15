@@ -16,6 +16,7 @@
  */
 import type { WritingVoiceProfile, WritingVoiceRegister, WritingVoiceSample } from '@copilot/shared'
 import { buildWritingVoiceBlock, computeVoiceMetrics, countWords } from '../../voice-engine'
+import { buildBaselineHumanVoiceBlock } from './baseline-voice'
 import type { OpenWritingKind, OpenWritingTask } from './open-writing'
 import { courseVoiceKey } from './voice-learning'
 
@@ -284,9 +285,11 @@ export function buildWritingStyleBlock(
   ]
 
   let exemplars = 0
+  let addedExplicitVoice = false
   if (voice.profile) {
     const { block, usedSamples } = buildWritingVoiceBlock(voice.profile, `${tpl.noun} ${opts.title || ''} ${prompt.slice(0, 1500)}`)
     if (block) {
+      addedExplicitVoice = true
       exemplars = usedSamples.length
       const learnedNote =
         voice.courseLearned + voice.otherLearned > 0
@@ -294,6 +297,16 @@ export function buildWritingStyleBlock(
           : ''
       lines.push(learnedNote ? block.replace('</writing_voice>', `${learnedNote}\n</writing_voice>`) : block)
     }
+  }
+  if (!addedExplicitVoice && voice.profile?.strength !== 'off') {
+    lines.push(
+      buildBaselineHumanVoiceBlock({
+        register: kind === 'discussion' || kind === 'reply' ? 'discussion' : 'academic',
+        seed: voice.profile?.baselineSeed,
+        avoidWords: voice.profile?.avoidWords,
+        customNotes: voice.profile?.customNotes
+      })
+    )
   }
 
   const voiceText =

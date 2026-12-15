@@ -230,6 +230,8 @@ export interface WritingVoiceProfile {
   avoidWords: string[]
   customNotes: string
   analyzedAt: number | null
+  /** Stable per-install seed so zero-sample users still get one consistent, independent baseline voice. */
+  baselineSeed?: string
   /** Learned from the student's past posts (kept apart from the Voice-tab samples above) */
   learning?: WritingVoiceLearning
 }

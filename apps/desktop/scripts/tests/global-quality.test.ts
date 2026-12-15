@@ -11,6 +11,10 @@ import {
   formatStudentAngleBlock,
   synthesizeStudentAngle
 } from '../../electron/services/autofill/portal/writing/student-angle'
+import {
+  buildBaselineHumanVoiceBlock,
+  pickBaselineVoiceArchetype
+} from '../../electron/services/autofill/portal/writing/baseline-voice'
 import { auditBodyGrounding } from '../../electron/services/autofill/portal/writing/grounding-audit'
 import { extractVoiceSamplesFromDocumentText } from '../../electron/services/autofill/portal/writing/voice-import'
 import {
@@ -206,7 +210,33 @@ async function run(): Promise<void> {
   assert.ok(proseScore.voiceFidelityScore >= 90)
   console.log(`✓ G2: Cross-student independence (${ind.independenceScore}%) & voice fidelity (${proseScore.voiceFidelityScore}/100) passed`)
 
-  console.log('\nALL GLOBAL QUALITY TESTS PASSED (5/5)')
+  // 6. Zero-sample Day-1 baseline voice: consistent for one install, distinct across installs
+  const arch1a = pickBaselineVoiceArchetype('install-seed-alpha')
+  const arch1b = pickBaselineVoiceArchetype('install-seed-alpha')
+  assert.equal(arch1a.id, arch1b.id, 'same install seed must keep one consistent baseline voice across all tasks')
+  const baseBlock = buildBaselineHumanVoiceBlock({ register: 'discussion', seed: 'install-seed-alpha' })
+  assert.ok(
+    baseBlock.includes('<human_baseline_voice') &&
+      baseBlock.includes('burstiness') &&
+      baseBlock.includes('delve'),
+    'zero-sample baseline block must enforce burstiness & banned clichés'
+  )
+  const zeroSampleAngleA = synthesizeStudentAngle({
+    course: 'ECON 320',
+    title: 'Discussion 4',
+    taskType: 'discussion',
+    voiceProfile: { ...voiceA, samples: [], baselineSeed: 'install-seed-alpha' }
+  })
+  const zeroSampleAngleB = synthesizeStudentAngle({
+    course: 'ECON 320',
+    title: 'Discussion 4',
+    taskType: 'discussion',
+    voiceProfile: { ...voiceA, samples: [], baselineSeed: 'install-seed-beta' }
+  })
+  assert.notEqual(zeroSampleAngleA.seedId, zeroSampleAngleB.seedId, 'distinct zero-sample installs must get distinct angles')
+  console.log('✓ Day-1 zero-sample humanized baseline voice (consistent per install, distinct across installs) passed')
+
+  console.log('\nALL GLOBAL QUALITY TESTS PASSED (6/6)')
 }
 
 run().catch((err) => {

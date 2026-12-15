@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
@@ -58,6 +59,7 @@ interface VoiceStoreFile {
   avoidWords: string[]
   customNotes: string
   analyzedAt: number | null
+  baselineSeed?: string
   /** Zero-setup voice (portal/writing/voice-learning.ts): kept apart from the Voice-tab samples */
   learnFromPortal: boolean
   portalSamples: WritingVoiceSample[]
@@ -130,6 +132,10 @@ export class WritingVoiceStore {
         : [...DEFAULT_AVOID_WORDS],
       customNotes: typeof parsed.customNotes === 'string' ? parsed.customNotes.slice(0, 600) : '',
       analyzedAt: typeof parsed.analyzedAt === 'number' ? parsed.analyzedAt : null,
+      baselineSeed:
+        typeof parsed.baselineSeed === 'string' && parsed.baselineSeed.trim()
+          ? parsed.baselineSeed.trim().slice(0, 32)
+          : randomBytes(6).toString('hex'),
       learnFromPortal: parsed.learnFromPortal !== false,
       portalSamples: (Array.isArray(parsed.portalSamples) ? parsed.portalSamples : [])
         .filter((s): s is WritingVoiceSample => Boolean(s && typeof s === 'object' && typeof s.response === 'string' && s.response.trim()))
@@ -152,6 +158,10 @@ export class WritingVoiceStore {
           .map(([k, v]) => [k, { course: String(v.course || k).slice(0, 120), count: Number(v.count) || 0, checkedAt: v.checkedAt, status: v.status }])
       ),
       portalRemoved: Array.isArray(parsed.portalRemoved) ? parsed.portalRemoved.map(String).slice(-200) : []
+    }
+
+    if (!parsed.baselineSeed && !this.filePath) {
+      this.persist()
     }
 
     return this.data
@@ -179,6 +189,7 @@ export class WritingVoiceStore {
       avoidWords: [...file.avoidWords],
       customNotes: file.customNotes,
       analyzedAt: file.analyzedAt,
+      baselineSeed: file.baselineSeed,
       learning: {
         enabled: file.learnFromPortal,
         samples: file.portalSamples.map((s) => ({ ...s })),

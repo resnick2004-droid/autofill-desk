@@ -42,7 +42,9 @@ import {
   isTransientOverload,
   waitWithCountdown
 } from '../../rate-limit'
-import { buildWritingVoiceBlock, countWords, polishWithVoiceFidelity } from '../../voice-engine'
+import { buildWritingVoiceBlock, countWords, detectWritingRegister, polishWithVoiceFidelity } from '../../voice-engine'
+import { buildBaselineHumanVoiceBlock } from '../writing/baseline-voice'
+import { isEvalMode } from '../../eval/eval-mode'
 
 export interface DeliverableDetectionResult {
   isDeliverablePage: boolean
@@ -3479,16 +3481,20 @@ export function courseMaterialCitations(
   return out
 }
 
-function isVoicePolishEligible(writingVoice?: WritingVoiceProfile): writingVoice is WritingVoiceProfile {
-  if (!writingVoice) return false
-  const legacyEnabled = (writingVoice as WritingVoiceProfile & { enabled?: boolean }).enabled
-  if (legacyEnabled === false) return false
-  return writingVoice.strength !== 'off' && writingVoice.samples.length > 0
+function isCraftPolishEligible(writingVoice?: WritingVoiceProfile): boolean {
+  if (isEvalMode() || isMockSolverEnabled()) return false
+  if (writingVoice) {
+    const legacyEnabled = (writingVoice as WritingVoiceProfile & { enabled?: boolean }).enabled
+    if (legacyEnabled === false || writingVoice.strength === 'off') return false
+  }
+  return true
 }
 
 /**
- * Runs a single fast voice-fidelity polish pass across all academic paper sections,
+ * Runs a single fast craft + voice-fidelity polish pass across all academic paper sections,
  * preserving exact section headings and paragraph structure with lossless fallback.
+ * Works both with explicit `My Voice` samples AND on Day-1 zero-sample installs (only firing
+ * when the local zero-token linter, grounding audit, or voice-distance gate flags an issue).
  */
 async function polishPaperSectionsWithVoice(params: {
   apiKey: string
@@ -3501,7 +3507,7 @@ async function polishPaperSectionsWithVoice(params: {
   signal: AbortSignal
 }): Promise<DeliverableSectionSpec[]> {
   const { sections, writingVoice, signal } = params
-  if (sections.length === 0 || signal.aborted || !isVoicePolishEligible(writingVoice)) {
+  if (sections.length === 0 || signal.aborted || !isCraftPolishEligible(writingVoice)) {
     return sections
   }
 
@@ -3543,6 +3549,7 @@ async function polishPaperSectionsWithVoice(params: {
       draftText: serialized,
       promptContext: `${params.promptContext}${lintGuidance}\nKeep every "## Heading" line verbatim and keep the exact same ${sections.length} sections.`,
       writingVoice,
+      allowBaselineFallback: true,
       courseContextBlock: params.courseContextBlock,
       kind: 'paper',
       signal
@@ -3676,7 +3683,17 @@ export async function generateDeliverableFromPage(params: {
   } = params
 
   const voiceContextText = `${assignmentTitle}\n${topicHint || ''}\n${snapshot.documentText.slice(0, 3500)}`
-  const voiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
+  const explicitVoiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
+  const voiceBlock =
+    explicitVoiceBlock ||
+    (writingVoice?.strength !== 'off'
+      ? buildBaselineHumanVoiceBlock({
+          register: detectWritingRegister(voiceContextText),
+          seed: writingVoice?.baselineSeed,
+          avoidWords: writingVoice?.avoidWords,
+          customNotes: writingVoice?.customNotes
+        })
+      : '')
   const studentAngle = synthesizeStudentAngle({
     course,
     title: assignmentTitle,
@@ -3954,8 +3971,8 @@ export async function generateDeliverableFromPage(params: {
       ? stage2Obj.citations.map((c) => String(c || '').trim()).filter(Boolean)
       : []
 
-    // Fast voice-fidelity second pass on paper prose when student has active writing voice
-    if (sections.length > 0 && isVoicePolishEligible(writingVoice) && !signal.aborted) {
+    // Conditional zero-token-gated craft & voice polish (works even with 0 voice samples)
+    if (sections.length > 0 && isCraftPolishEligible(writingVoice) && !signal.aborted) {
       sections = await polishPaperSectionsWithVoice({
         apiKey,
         backupApiKey,
@@ -4034,7 +4051,7 @@ export async function generateDeliverableFromPage(params: {
     if (
       detection.kind === 'paper' &&
       sections.length > 0 &&
-      isVoicePolishEligible(writingVoice) &&
+      isCraftPolishEligible(writingVoice) &&
       !signal.aborted
     ) {
       sections = await polishPaperSectionsWithVoice({
@@ -4133,7 +4150,17 @@ export async function refineDeliverableFromFeedback(params: {
 
   const courseMaterialsBlock = buildCourseMaterialsPromptBlock(courseContextBlock, courseSources)
   const voiceContextText = `${assignmentTitle}\n${refineInstruction}`
-  const voiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
+  const explicitVoiceBlock = writingVoice ? buildWritingVoiceBlock(writingVoice, voiceContextText).block : ''
+  const voiceBlock =
+    explicitVoiceBlock ||
+    (writingVoice?.strength !== 'off'
+      ? buildBaselineHumanVoiceBlock({
+          register: detectWritingRegister(voiceContextText),
+          seed: writingVoice?.baselineSeed,
+          avoidWords: writingVoice?.avoidWords,
+          customNotes: writingVoice?.customNotes
+        })
+      : '')
 
   const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
   const geminiCascade = ['gemini-3.5-flash', model, 'gemini-3.5-flash-lite'].filter(
@@ -4229,8 +4256,8 @@ export async function refineDeliverableFromFeedback(params: {
     ? refined.citations.map((c) => String(c || '').trim()).filter(Boolean)
     : []
 
-  // Preserve voice fidelity on refined prose when the student has an active writing voice.
-  if (refinedSections.length > 0 && isVoicePolishEligible(writingVoice) && !signal.aborted) {
+  // Preserve voice fidelity & human craft on refined prose (even on zero-sample baseline)
+  if (refinedSections.length > 0 && isCraftPolishEligible(writingVoice) && !signal.aborted) {
     refinedSections = await polishPaperSectionsWithVoice({
       apiKey,
       backupApiKey,
