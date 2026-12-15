@@ -6,7 +6,11 @@
  * speaker script — while different installs automatically receive distinct baseline
  * archetypes so classmates don't converge on one identical AI voice.
  */
-import type { WritingVoiceRegister } from '@copilot/shared'
+import type {
+  WritingStylePreferences,
+  WritingVoiceLearnedBias,
+  WritingVoiceRegister
+} from '@copilot/shared'
 
 export type BaselineVoiceArchetypeId =
   | 'clear-direct'
@@ -136,6 +140,37 @@ export function pickBaselineVoiceArchetype(seed?: string): BaselineVoiceArchetyp
 }
 
 /**
+ * Formats explicit My Voice style preferences (`length`, `tone`, `plainProse`) and any
+ * repeat-fix auto-learned biases into concise prompt lines usable across all writing surfaces.
+ */
+export function formatStylePreferencesLines(
+  preferences?: WritingStylePreferences,
+  learnedBiases?: WritingVoiceLearnedBias[]
+): string[] {
+  const out: string[] = []
+  if (preferences) {
+    if (preferences.length === 'shorter') {
+      out.push('- Length preference: Keep sentences and paragraphs crisp and concise — cut filler and stay on the tighter side of any target range.')
+    } else if (preferences.length === 'detailed') {
+      out.push('- Length preference: Develop each point thoroughly with concrete supporting evidence and fuller analytical depth.')
+    }
+    if (preferences.tone === 'casual') {
+      out.push('- Tone preference: Natural, approachable, direct student voice — avoid stiff academic jargon or overly formal phrasing.')
+    } else if (preferences.tone === 'formal') {
+      out.push('- Tone preference: Composed, formal collegiate tone — minimize contractions and maintain objective analytical precision.')
+    }
+    if (preferences.plainProse) {
+      out.push('- Formatting preference: Write in cohesive plain prose paragraphs (avoid unnecessary bullet lists inside essay/post bodies unless the prompt explicitly asks for bullets).')
+    }
+  }
+  if (learnedBiases && learnedBiases.length > 0) {
+    const labels = [...new Set(learnedBiases.map((b) => b.appliedLabel))].slice(0, 4)
+    out.push(`- Learned from your recent edits (apply automatically): ${labels.join('; ')}.`)
+  }
+  return out
+}
+
+/**
  * Builds the default `<human_baseline_voice>` guidance block used whenever a student has not yet
  * added personal writing samples. Keeps prose consistently humanized across all classes on this
  * machine while differentiating across installs.
@@ -145,6 +180,8 @@ export function buildBaselineHumanVoiceBlock(params: {
   seed?: string
   avoidWords?: string[]
   customNotes?: string
+  preferences?: WritingStylePreferences
+  learnedBiases?: WritingVoiceLearnedBias[]
 }): string {
   const arch = pickBaselineVoiceArchetype(params.seed)
   const avoid = [...new Set([...GLOBAL_BANNED_PHRASES, ...(params.avoidWords ?? [])])].slice(0, 24)
@@ -158,7 +195,8 @@ export function buildBaselineHumanVoiceBlock(params: {
     `- Punctuation: ${arch.punctuationHabit}`,
     `- Preferred natural transitions: ${arch.preferredConnectors.join(', ')} (use organically, never start consecutive paragraphs with identical openers).`,
     '- Openings & endings: Jump straight into the reading, tension, or thesis — NEVER open with "In today’s world", "Throughout history", or "This essay will discuss". Never close with a mechanical "In conclusion," summary.',
-    `- Banned stock phrases (unless directly required by the prompt): ${avoid.join(', ')}.`
+    `- Banned stock phrases (unless directly required by the prompt): ${avoid.join(', ')}.`,
+    ...formatStylePreferencesLines(params.preferences, params.learnedBiases)
   ]
 
   if (params.customNotes?.trim()) {

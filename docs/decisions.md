@@ -4,6 +4,38 @@ What the product owner asked for, and why, distilled from the development chats 
 then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
 add an entry here whenever a durable requirement is stated.
 
+## 2026-12-15 — Zero-bloat self-tuning feedback loop & privacy boundary
+
+Owner approved weaving a lightweight, closed-loop data recycling pipeline into existing modules so
+future drafts improve in quality, speed, and token cost without adding heavy subsystems or leaving
+the local device (`apps/api` remains parked until launch).
+
+- **My Voice (`StyleVector` + 3-click controls):** `WritingVoiceStore` projects a numeric
+  `StyleVector` (`avgSentenceWords`, `contractionRate`, `formalityScore`, `prefersPlainProse`) from
+  existing local metrics and optional `preferences` (`length`, `tone`, `plainProse`), exposed via
+  three clean segmented controls in `VoiceTab.tsx`. Preferences feed directly into
+  `baseline-voice.ts`, `writing-style.ts`, `voice-engine.ts`, `deliverable-engine.ts`, and
+  `dom-solver.ts`.
+- **Optional Changes (`≥2` repeat-fix self-tuning carryover):** `TodayTab.tsx` offers 6 one-click
+  critique chips above the Refine box (`Too long`, `Too formal / AI`, `More course material`,
+  `Missed a requirement`, `Fix formatting`, `Add more detail`). When the same style critique is
+  triggered on `≥2` distinct tasks of the same `taskType`, `WritingVoiceStore` automatically applies
+  a local preference bias (visible and resettable in My Voice) so future drafts adapt without repeat
+  re-prompting. In-app refinements compute `lengthDeltaRatio` in memory from blueprint word counts
+  without keeping raw prose.
+- **Background Autosave Route Memory:** When `TypingSaveWatch` catches a silent runtime save request,
+  `CampusMemoryStore` persists the generalized `host + path` pattern (numeric, UUID, and opaque ID
+  segments replaced with `*`; guarded to require `≥2` path segments and `≥1` literal segment so a
+  false positive can never lock out an entire domain). On future runs, `detectAutosaveHold()` checks
+  remembered routes first and skips live typing cleanly.
+- **Sanitized, opt-in local engagement log (`engagement-log.jsonl`):** A single pure allowlist-only
+  reducer (`quality/engagement-log.ts` `projectEngagementRecord`) records strictly fixed enums,
+  booleans, and bounded numeric metrics with a 30-day rotating anonymous `installId`. Coursework
+  text, raw voice samples, raw revision prompts, student identities, and school URLs are never
+  written. Disabled by default (`engagementLogEnabled: false`), opt-in under Settings → Advanced
+  with a plain-English disclosure and a `Clear local log` button. Zero network sync; `apps/api` stays
+  parked until launch.
+
 ## 2026-12-13 — The outline reader on the real D2L: look first, two walks, one eval (plan B6)
 
 Owner signed in to the app's own browser. Expected result and stop rules were written first.

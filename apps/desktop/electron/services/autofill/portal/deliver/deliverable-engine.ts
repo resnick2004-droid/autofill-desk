@@ -3691,7 +3691,9 @@ export async function generateDeliverableFromPage(params: {
           register: detectWritingRegister(voiceContextText),
           seed: writingVoice?.baselineSeed,
           avoidWords: writingVoice?.avoidWords,
-          customNotes: writingVoice?.customNotes
+          customNotes: writingVoice?.customNotes,
+          preferences: writingVoice?.preferences,
+          learnedBiases: writingVoice?.learnedBiases
         })
       : '')
   const studentAngle = synthesizeStudentAngle({
@@ -4158,7 +4160,9 @@ export async function refineDeliverableFromFeedback(params: {
           register: detectWritingRegister(voiceContextText),
           seed: writingVoice?.baselineSeed,
           avoidWords: writingVoice?.avoidWords,
-          customNotes: writingVoice?.customNotes
+          customNotes: writingVoice?.customNotes,
+          preferences: writingVoice?.preferences,
+          learnedBiases: writingVoice?.learnedBiases
         })
       : '')
 

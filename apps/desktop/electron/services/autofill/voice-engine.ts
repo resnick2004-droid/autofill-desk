@@ -10,7 +10,7 @@ import { parseSolverJsonWithRepair } from './calc-engine'
 import { detectProviderFromKey, generateStructuredJson } from './llm-router'
 import { isMockSolverEnabled } from './mock-solver'
 import { computeStylometricFingerprint, formatStylometricDirective } from './portal/writing/stylometry'
-import { buildBaselineHumanVoiceBlock } from './portal/writing/baseline-voice'
+import { buildBaselineHumanVoiceBlock, formatStylePreferencesLines } from './portal/writing/baseline-voice'
 
 const DEFAULT_AVOID_WORDS = [
   'delve',
@@ -312,6 +312,10 @@ export function buildWritingVoiceBlock(
   if (stylometricDirective) {
     cadenceLines.push(stylometricDirective)
   }
+  const prefLines = formatStylePreferencesLines(profile.preferences, profile.learnedBiases)
+  if (prefLines.length > 0) {
+    cadenceLines.push(...prefLines)
+  }
 
   const exemplarText = samples
     .map(
@@ -569,7 +573,9 @@ export async function polishWithVoiceFidelity(params: {
       register: detectWritingRegister(`${promptContext}\n${trimmedDraft.slice(0, 800)}`),
       seed: writingVoice?.baselineSeed,
       avoidWords: writingVoice?.avoidWords,
-      customNotes: writingVoice?.customNotes
+      customNotes: writingVoice?.customNotes,
+      preferences: writingVoice?.preferences,
+      learnedBiases: writingVoice?.learnedBiases
     })
   }
   if (!voiceBlock) return draftText

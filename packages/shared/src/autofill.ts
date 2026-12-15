@@ -32,6 +32,8 @@ export const AUTOFILL_CHANNELS = {
   VOICE_UPDATE_SETTINGS: 'autofill:voice-update-settings',
   VOICE_ANALYZE: 'autofill:voice-analyze',
   VOICE_TEST: 'autofill:voice-test',
+  VOICE_TEST_OUTCOME: 'autofill:voice-test-outcome',
+  ENGAGEMENT_LOG_CLEAR: 'autofill:engagement-log-clear',
   PORTAL_SCAN: 'autofill:portal-scan',
   PORTAL_SCAN_MERGE: 'autofill:portal-scan-merge',
   PORTAL_SCAN_ALL_SOURCES: 'autofill:portal-scan-all-sources',
@@ -222,10 +224,43 @@ export interface WritingVoiceMetrics {
   commonStarters: string[]
 }
 
+export interface WritingStyleVector {
+  avgSentenceWords: number
+  contractionRate: number
+  /** 0 (casual) to 1 (formal analytical). */
+  formalityScore: number
+  prefersPlainProse: boolean
+}
+
+export interface WritingStylePreferences {
+  length: 'shorter' | 'standard' | 'detailed'
+  tone: 'casual' | 'balanced' | 'formal'
+  plainProse: boolean
+}
+
+export type RefineCritiqueTag =
+  | 'too-long'
+  | 'too-formal'
+  | 'needs-course-material'
+  | 'missed-requirement'
+  | 'fix-formatting'
+  | 'add-detail'
+
+export interface WritingVoiceLearnedBias {
+  taskType: string
+  tag: RefineCritiqueTag
+  count: number
+  appliedLabel: string
+  updatedAt: number
+}
+
 export interface WritingVoiceProfile {
   strength: WritingVoiceStrength
   samples: WritingVoiceSample[]
   metrics: WritingVoiceMetrics
+  styleVector?: WritingStyleVector
+  preferences?: WritingStylePreferences
+  learnedBiases?: WritingVoiceLearnedBias[]
   aiSummary: string
   avoidWords: string[]
   customNotes: string
@@ -251,6 +286,8 @@ export interface WritingVoiceSettingsPatch {
   customNotes?: string
   /** Learn the voice from the student's own past posts on the portal (default on) */
   learnFromPortal?: boolean
+  preferences?: Partial<WritingStylePreferences>
+  resetLearnedBiases?: boolean
 }
 
 export interface WritingVoiceTestResult {
@@ -555,6 +592,10 @@ export interface RefineDeliverableInput {
   refinementPrompt: string
   /** Grounded course sources already cited by the original deliverable, forwarded for continuity */
   groundedSources?: Array<{ title: string; sourceKind: string }>
+  /** Structured one-click critique enums selected by the student (drives self-tuning carryover) */
+  critiqueTags?: RefineCritiqueTag[]
+  /** Optional task kind/lane for per-taskType repeat-fix carryover */
+  taskType?: string
 }
 
 export interface RefineDeliverableResult {
@@ -889,6 +930,9 @@ export interface AutoFillState {
    */
   submitOff: boolean
   hideWindowWhileFilling: boolean
+  /** Explicit opt-in for sanitized local engagement-log.jsonl (default false) */
+  engagementLogEnabled?: boolean
+  engagementLogCount?: number
   listening: boolean
   status: AutoFillStatus
   running: boolean
@@ -913,6 +957,7 @@ export interface AutoFillOptionsPatch {
   stealthBookmarkLabel?: string
   stealthBookmarkIcon?: string | null
   hideWindowWhileFilling?: boolean
+  engagementLogEnabled?: boolean
   browserTransport?: BrowserTransport
   /** The school portal's address: https only (an empty string clears it) */
   portalHomeUrl?: string
@@ -965,6 +1010,8 @@ export interface AutoFillBridgeApi {
   updateVoiceSettings: (patch: WritingVoiceSettingsPatch) => Promise<AutoFillState>
   analyzeVoice: () => Promise<{ ok: boolean; state: AutoFillState; error?: string }>
   testVoice: (prompt: string) => Promise<WritingVoiceTestResult>
+  recordVoiceTestOutcome: (outcome: 'accepted' | 'regenerated' | 'adjusted') => Promise<void>
+  clearEngagementLog: () => Promise<AutoFillState>
   scanPortal: (opts?: { deepCourses?: boolean }) => Promise<{
     ok: boolean
     mission: PortalMissionPlan | null

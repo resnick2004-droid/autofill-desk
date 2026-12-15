@@ -11,8 +11,18 @@ import {
   type PortalCompletionMode,
   type PortalDeliverableSummary,
   type PortalMissionItem,
-  type PortalMissionPlan
+  type PortalMissionPlan,
+  type RefineCritiqueTag
 } from '@copilot/shared'
+
+const CRITIQUE_CHIPS: ReadonlyArray<{ tag: RefineCritiqueTag; label: string; prompt: string }> = [
+  { tag: 'too-long', label: 'Too long', prompt: 'Make it noticeably tighter and more concise without losing key evidence.' },
+  { tag: 'too-formal', label: 'Too formal / AI', prompt: 'Make the phrasing sound more natural, direct, and conversational like a real student.' },
+  { tag: 'needs-course-material', label: 'More course material', prompt: 'Weave in more specific readings, terms, and examples from our course materials.' },
+  { tag: 'missed-requirement', label: 'Missed a requirement', prompt: 'Check every rubric requirement carefully and fill any missing part explicitly.' },
+  { tag: 'fix-formatting', label: 'Fix formatting', prompt: 'Clean up structure, headings, and formatting so it reads cleanly.' },
+  { tag: 'add-detail', label: 'Add more detail', prompt: 'Deepen the analysis with more concrete examples and supporting explanation.' }
+]
 import { QuestionAskBox } from '../QuestionAskBox'
 import { sortByDueDateAsc, type SettingsSection, type TodayView } from '../constants'
 import { describeWhere, formatElapsed } from '../progress-words'
@@ -120,6 +130,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const [calendarFeedback, setCalendarFeedback] = useState<Record<string, string>>({})
   const [teleprompterFeedback, setTeleprompterFeedback] = useState<Record<string, string>>({})
   const [refineInput, setRefineInput] = useState<Record<string, string>>({})
+  const [refineTags, setRefineTags] = useState<Record<string, RefineCritiqueTag[]>>({})
   const [refineBusy, setRefineBusy] = useState<Record<string, boolean>>({})
   const [refineFeedback, setRefineFeedback] = useState<Record<string, string>>({})
   const [dismissedDeliverableAt, setDismissedDeliverableAt] = useState<number | null>(null)
@@ -313,9 +324,24 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     }
   }
 
+  const toggleCritiqueChip = (key: string, chip: (typeof CRITIQUE_CHIPS)[number]): void => {
+    setRefineTags((prev) => {
+      const cur = prev[key] ?? []
+      const has = cur.includes(chip.tag)
+      const next = has ? cur.filter((t) => t !== chip.tag) : [...cur, chip.tag]
+      return { ...prev, [key]: next }
+    })
+    setRefineInput((prev) => {
+      const curText = (prev[key] || '').trim()
+      if (curText.includes(chip.prompt)) return prev
+      return { ...prev, [key]: curText ? `${curText} ${chip.prompt}` : chip.prompt }
+    })
+  }
+
   const refine = async (key: string, deliverable: PortalDeliverableSummary, title: string, course: string): Promise<void> => {
     const refinementPrompt = (refineInput[key] || '').trim()
     if (!refinementPrompt) return
+    const selectedTags = refineTags[key] ?? []
     setRefineBusy((p) => ({ ...p, [key]: true }))
     setRefineFeedback((p) => ({ ...p, [key]: 'Rebuilding the files…' }))
     try {
@@ -324,11 +350,14 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
         course,
         assignmentTitle: title,
         refinementPrompt,
-        groundedSources: deliverable.groundedSources
+        groundedSources: deliverable.groundedSources,
+        ...(selectedTags.length > 0 ? { critiqueTags: selectedTags } : {}),
+        taskType: deliverable.kind
       })
       flash(setRefineFeedback, key, res.ok ? 'Updated ✓' : res.error || 'Could not change the files', 4000)
       if (res.ok) {
         setRefineInput((p) => ({ ...p, [key]: '' }))
+        setRefineTags((p) => ({ ...p, [key]: [] }))
         void api.getState().then(applyState)
       }
     } catch {
@@ -490,8 +519,25 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
         {teleprompterFeedback[tpKey] || 'Load in Teleprompter'}
       </button>
     ) : null
+    const activeTags = refineTags[rKey] ?? []
     const refineBox = (
       <>
+        <div className="preset-row" style={{ marginTop: '6px', marginBottom: '6px' }}>
+          {CRITIQUE_CHIPS.map((chip) => {
+            const active = activeTags.includes(chip.tag)
+            return (
+              <button
+                key={chip.tag}
+                type="button"
+                disabled={rBusy}
+                className={`preset-pill ${active ? 'is-active' : ''}`}
+                onClick={() => toggleCritiqueChip(rKey, chip)}
+              >
+                {chip.label}
+              </button>
+            )
+          })}
+        </div>
         <div className="deliv-refine">
           <input
             type="text"

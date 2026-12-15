@@ -798,7 +798,7 @@ export function SettingsTab({
                       <span>Ways around your portal</span>
                       <small>
                         The app remembers {state.campusMemory.routes} way{state.campusMemory.routes === 1 ? '' : 's'} to reach your
-                        classes’ pages, so it finds them faster next time.
+                        classes’ pages and avoid auto-saving forms, so future runs are faster and safer.
                       </small>
                     </div>
                     <button className="af-btn af-btn--sm" onClick={() => void api.clearCampusMemory().then(applyState)}>
@@ -806,6 +806,31 @@ export function SettingsTab({
                     </button>
                   </div>
                 )}
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Local engagement log</span>
+                    <small>
+                      Off by default. Saves anonymous task counts, revision tags, and timing locally on this computer
+                      (never coursework, prompts, names, or school URLs; nothing is sent online).
+                    </small>
+                  </div>
+                  <div className="af-inline-compact">
+                    {(state.engagementLogCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        className="af-btn af-btn--quiet af-btn--sm"
+                        onClick={() => void api.clearEngagementLog().then(applyState)}
+                      >
+                        Clear local log ({state.engagementLogCount})
+                      </button>
+                    )}
+                    <ToggleSwitch
+                      label="Local engagement log"
+                      checked={Boolean(state.engagementLogEnabled)}
+                      onChange={(v) => void patchOptions({ engagementLogEnabled: v })}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 

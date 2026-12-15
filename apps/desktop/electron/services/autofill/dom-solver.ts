@@ -533,7 +533,9 @@ export async function solveDomSnapshot({
             register: detectWritingRegister(`${snapshot.title}\n${chunk.sliceText.slice(0, 800)}`),
             seed: writingVoice?.baselineSeed,
             avoidWords: writingVoice?.avoidWords,
-            customNotes: writingVoice?.customNotes
+            customNotes: writingVoice?.customNotes,
+            preferences: writingVoice?.preferences,
+            learnedBiases: writingVoice?.learnedBiases
           })
         )
       }

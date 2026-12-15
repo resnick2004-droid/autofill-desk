@@ -128,6 +128,14 @@ export function registerAutoFillIpcHandlers(
     controller.testVoice(typeof prompt === 'string' ? prompt : '')
   )
 
+  ipcMain.handle(AUTOFILL_CHANNELS.VOICE_TEST_OUTCOME, (_event, outcome: unknown) => {
+    if (outcome === 'accepted' || outcome === 'regenerated' || outcome === 'adjusted') {
+      controller.recordVoiceTestOutcome(outcome)
+    }
+  })
+
+  ipcMain.handle(AUTOFILL_CHANNELS.ENGAGEMENT_LOG_CLEAR, () => controller.clearEngagementLog())
+
   // Portal Autopilot — Mission Queue & Daily Briefing
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_SCAN, (_event, opts: unknown) =>
     controller.scanPortal(undefined, {

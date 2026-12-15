@@ -88,6 +88,7 @@ export function VoiceTab({
   const api = window.autofillApi!
   const [importBusy, setImportBusy] = useState(false)
   const [importNotice, setImportNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  const [voiceTestAck, setVoiceTestAck] = useState(false)
 
   const handleImportPaper = async (): Promise<void> => {
     setImportBusy(true)
@@ -240,6 +241,81 @@ export function VoiceTab({
               </form>
             </div>
           </div>
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Draft length</span>
+              <small>Steers papers, discussions, and scripts even with zero writing samples</small>
+            </div>
+            <Segmented<'shorter' | 'standard' | 'detailed'>
+              label="Draft length"
+              value={state.writingVoice.preferences?.length ?? 'standard'}
+              onChange={(length) => {
+                void api.updateVoiceSettings({ preferences: { length } }).then(applyState)
+                void api.recordVoiceTestOutcome('adjusted')
+              }}
+              options={[
+                { value: 'shorter', label: 'Shorter' },
+                { value: 'standard', label: 'Standard' },
+                { value: 'detailed', label: 'Detailed' }
+              ]}
+            />
+          </div>
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Writing tone</span>
+              <small>Choose how conversational or formal your default voice sounds</small>
+            </div>
+            <Segmented<'casual' | 'balanced' | 'formal'>
+              label="Writing tone"
+              value={state.writingVoice.preferences?.tone ?? 'balanced'}
+              onChange={(tone) => {
+                void api.updateVoiceSettings({ preferences: { tone } }).then(applyState)
+                void api.recordVoiceTestOutcome('adjusted')
+              }}
+              options={[
+                { value: 'casual', label: 'Casual' },
+                { value: 'balanced', label: 'Balanced' },
+                { value: 'formal', label: 'Formal' }
+              ]}
+            />
+          </div>
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Paragraph style</span>
+              <small>Plain prose avoids bullet lists inside essays and discussion posts</small>
+            </div>
+            <Segmented<'plain' | 'bullets'>
+              label="Paragraph style"
+              value={(state.writingVoice.preferences?.plainProse ?? true) ? 'plain' : 'bullets'}
+              onChange={(v) => {
+                void api.updateVoiceSettings({ preferences: { plainProse: v === 'plain' } }).then(applyState)
+                void api.recordVoiceTestOutcome('adjusted')
+              }}
+              options={[
+                { value: 'plain', label: 'Plain prose' },
+                { value: 'bullets', label: 'Bullets ok' }
+              ]}
+            />
+          </div>
+          {(state.writingVoice.learnedBiases?.length ?? 0) > 0 && (
+            <div className="af-row">
+              <div className="af-row-label">
+                <span>Auto-learned from your edits</span>
+                <small>
+                  {state.writingVoice.learnedBiases!.map((b) => b.appliedLabel).join(' · ')}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="af-btn af-btn--quiet af-btn--sm"
+                onClick={() =>
+                  void api.updateVoiceSettings({ resetLearnedBiases: true }).then(applyState)
+                }
+              >
+                Reset
+              </button>
+            </div>
+          )}
           <div className="af-row">
             <div className="af-row-label">
               <span>Notes on how you write</span>
@@ -448,7 +524,10 @@ export function VoiceTab({
                 type="button"
                 className="af-btn af-btn--sm"
                 disabled={voiceTesting || !voiceTestPrompt.trim() || state.writingVoice.samples.length === 0 || noKey}
-                onClick={() => void handleTestVoice()}
+                onClick={() => {
+                  setVoiceTestAck(false)
+                  void handleTestVoice()
+                }}
               >
                 {voiceTesting ? 'Writing…' : 'Write it in my voice'}
               </button>
@@ -464,6 +543,31 @@ export function VoiceTab({
                       )}
                     </div>
                     <p className="voice-test-text">{voiceTestResult.answer}</p>
+                    <div className="af-inline-compact" style={{ marginTop: 8 }}>
+                      <button
+                        type="button"
+                        className="af-btn af-btn--sm"
+                        disabled={voiceTestAck}
+                        onClick={() => {
+                          setVoiceTestAck(true)
+                          void api.recordVoiceTestOutcome('accepted')
+                        }}
+                      >
+                        {voiceTestAck ? 'Saved ✓' : 'Sounds like me'}
+                      </button>
+                      <button
+                        type="button"
+                        className="af-btn af-btn--quiet af-btn--sm"
+                        disabled={voiceTesting}
+                        onClick={() => {
+                          setVoiceTestAck(false)
+                          void api.recordVoiceTestOutcome('regenerated')
+                          void handleTestVoice()
+                        }}
+                      >
+                        Try another
+                      </button>
+                    </div>
                   </>
                 ) : (
                   <p className="af-error">{voiceTestResult.error}</p>

@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, safeStorage } from 'electron'
@@ -112,6 +113,11 @@ interface AutoFillConfigFile {
   portalSources: PortalSource[]
   portalHomeUrl: string
   hideWindowWhileFilling: boolean
+  /** Opt-in local zero-PII engagement log (default false). */
+  engagementLogEnabled: boolean
+  /** 30-day rotating anonymous install ID for local engagement-log.jsonl (never linked to auth). */
+  engagementInstallId?: string
+  engagementInstallIdCreatedAt?: number
   listenerEnabled: boolean
   /** Browser driven when no tab is named (browser/transport.ts). Default the student's own browser. */
   browserTransport: BrowserTransport
@@ -139,6 +145,8 @@ export interface AutoFillSettings {
   portalSources: PortalSource[]
   portalHomeUrl: string
   hideWindowWhileFilling: boolean
+  /** Opt-in local zero-PII engagement log (default false). */
+  engagementLogEnabled: boolean
   listenerEnabled: boolean
   browserTransport: BrowserTransport
   defaultCompletionMode: DefaultCompletionMode
@@ -165,6 +173,7 @@ const DEFAULTS: AutoFillConfigFile = {
   portalSources: [],
   portalHomeUrl: '',
   hideWindowWhileFilling: true,
+  engagementLogEnabled: false,
   listenerEnabled: false,
   // A new install works in the app's own browser (roadmap A4): nothing to set up in the student's
   // browser, the sign-in is one step of the first run. A saved choice is kept as it is.
@@ -302,6 +311,16 @@ export class AutoFillConfigStore {
         typeof parsed.hideWindowWhileFilling === 'boolean'
           ? parsed.hideWindowWhileFilling
           : DEFAULTS.hideWindowWhileFilling,
+      engagementLogEnabled:
+        typeof parsed.engagementLogEnabled === 'boolean' ? parsed.engagementLogEnabled : false,
+      engagementInstallId:
+        typeof parsed.engagementInstallId === 'string' && parsed.engagementInstallId.trim()
+          ? parsed.engagementInstallId.trim().slice(0, 32)
+          : undefined,
+      engagementInstallIdCreatedAt:
+        typeof parsed.engagementInstallIdCreatedAt === 'number'
+          ? parsed.engagementInstallIdCreatedAt
+          : undefined,
       listenerEnabled:
         typeof parsed.listenerEnabled === 'boolean' ? parsed.listenerEnabled : DEFAULTS.listenerEnabled,
       browserTransport:
@@ -350,6 +369,7 @@ export class AutoFillConfigStore {
       portalSources,
       portalHomeUrl,
       hideWindowWhileFilling,
+      engagementLogEnabled,
       listenerEnabled,
       browserTransport,
       defaultCompletionMode
@@ -374,10 +394,37 @@ export class AutoFillConfigStore {
       portalSources: portalSources.map((s) => ({ ...s })),
       portalHomeUrl,
       hideWindowWhileFilling,
+      engagementLogEnabled: Boolean(engagementLogEnabled),
       listenerEnabled,
       browserTransport,
       defaultCompletionMode
     }
+  }
+
+  /**
+   * 30-day rotating anonymous install ID for the opt-in local engagement log.
+   * Never linked to user identity, auth, or school URLs.
+   */
+  getRotatingEngagementInstallId(now = Date.now()): string {
+    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
+    const current = this.load()
+    const createdAt = current.engagementInstallIdCreatedAt ?? 0
+    if (
+      current.engagementInstallId &&
+      createdAt > 0 &&
+      now - createdAt >= 0 &&
+      now - createdAt < THIRTY_DAYS_MS
+    ) {
+      return current.engagementInstallId
+    }
+    const fresh = randomBytes(8).toString('hex')
+    this.data = {
+      ...current,
+      engagementInstallId: fresh,
+      engagementInstallIdCreatedAt: now
+    }
+    this.persist()
+    return fresh
   }
 
   update(patch: Partial<AutoFillSettings>): AutoFillSettings {

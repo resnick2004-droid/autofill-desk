@@ -67,6 +67,13 @@ import { clearReplayServing, makeReplayWindow, setReplayServing } from './bench/
 import { nothingDoneVerdict } from './quality/honest-status'
 import { reportTaskScorecard } from './quality/live-scorecard'
 import { TaskTelemetryTracker } from './quality/task-telemetry'
+import {
+  classifyLmsFamilyFromUrl,
+  EngagementLogStore,
+  type EngagementObstacleType,
+  type EngagementResolutionStrategy,
+  type EngagementVoiceSource
+} from './quality/engagement-log'
 import { deliverablesRoot } from './portal/deliver/deliverables-root'
 import { classifyControl, gateControlClick, gateReadingWalkAddress, gateReadingWalkClick, gateTaskActionClick, navControlDescription, resolveReloadedNavElement, stepGroupControlDescription, testBuildRunMode } from './portal/safety/persist-gate'
 import { applyDefaultCompletionMode, buildTaskResult, deliverableReadyNote, isDefaultCompletionMode, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from './portal/mission/task-outcome'
@@ -402,6 +409,11 @@ export class AutoFillController {
   private readonly telemetry = new TaskTelemetryTracker(
     isEvalMode() ? null : join(app.getPath('userData'), 'task-telemetry.jsonl')
   )
+  /** Opt-in, zero-PII local engagement log (<userData>/engagement-log.jsonl). Disabled by default. */
+  private readonly engagementLog = new EngagementLogStore(
+    isEvalMode() ? null : join(app.getPath('userData'), 'engagement-log.jsonl')
+  )
+  private readonly refineRoundsByFolder = new Map<string, number>()
   private readonly missionStore = new MissionStore()
   private mission: PortalMissionPlan | null = null
   /** Checklist items the list has already given a mode (new ones take the saved default: task-outcome.ts) */
@@ -885,6 +897,8 @@ export class AutoFillController {
       // Read from the gate itself (never changes it): a test build runs a submit mode as Review First
       submitOff: testBuildRunMode('fill-and-submit', { isPackaged: app.isPackaged, env: process.env }).downgraded,
       hideWindowWhileFilling: settings.hideWindowWhileFilling,
+      engagementLogEnabled: settings.engagementLogEnabled,
+      engagementLogCount: this.engagementLog.countEntries(),
       listening: this.listening,
       status: this.status,
       running: this.run !== null,
@@ -1247,6 +1261,27 @@ export class AutoFillController {
 
   private async detectAutosaveHold(tab: BrowserTabTarget, title: string, policy: ExecutionPolicy): Promise<AutosaveVerdict | null> {
     if (policy.typeIntoAutosavingPage) return null
+    if (tab.url && this.campusMemory.isKnownAutosaveRoute(tab.url)) {
+      const rememberedVerdict: AutosaveVerdict = {
+        autosave: true,
+        signals: ['remembered autosave route from earlier run']
+      }
+      this.flightRecorder.record('autosave_check', {
+        autosave: true,
+        signals: rememberedVerdict.signals,
+        remembered: true
+      })
+      if (policy.typeAnswers && this.evalOverrides?.typeOnSavingPages?.() === true) {
+        this.log('info', `[Eval] "${title}" matches a remembered autosave route — typing into the saved page for this eval run only.`)
+        this.flightRecorder.record('autosave_eval_typing', { signals: rememberedVerdict.signals })
+        return null
+      }
+      this.log(
+        'warn',
+        `[Safety] "${title}" matches a remembered autosave route — preparing the answers in a file instead of entering them (nothing is saved on the page).`
+      )
+      return rememberedVerdict
+    }
     let verdict: AutosaveVerdict | null = null
     try {
       verdict = parseAutosaveVerdict(await executeInLockedTab(tab, buildAutosaveProbeScript()))
@@ -1712,6 +1747,7 @@ export class AutoFillController {
       stealthBookmarkLabel?: string
       stealthBookmarkIcon?: string | null
       hideWindowWhileFilling?: boolean
+      engagementLogEnabled?: boolean
       defaultCompletionMode?: AutoFillOptionsPatch['defaultCompletionMode']
     } = {}
 
@@ -1768,6 +1804,9 @@ export class AutoFillController {
     }
     if (typeof patch.hideWindowWhileFilling === 'boolean') {
       next.hideWindowWhileFilling = patch.hideWindowWhileFilling
+    }
+    if (typeof patch.engagementLogEnabled === 'boolean') {
+      next.engagementLogEnabled = patch.engagementLogEnabled
     }
     if (isDefaultCompletionMode(patch.defaultCompletionMode)) {
       next.defaultCompletionMode = patch.defaultCompletionMode
@@ -2034,6 +2073,38 @@ export class AutoFillController {
 
   updateVoiceSettings(patch: WritingVoiceSettingsPatch): AutoFillState {
     this.voiceStore.updateSettings(patch)
+    return this.getState()
+  }
+
+  private voiceSourceForEngagement(): EngagementVoiceSource {
+    const profile = this.voiceStore.getProfile()
+    const hasManual = profile.samples.length > 0
+    const hasPortal = (profile.learning?.samples.length ?? 0) > 0
+    if (hasManual && hasPortal) return 'mixed'
+    if (hasManual) return 'manual'
+    if (hasPortal) return 'portal'
+    return 'none'
+  }
+
+  recordVoiceTestOutcome(outcome: 'accepted' | 'regenerated' | 'adjusted'): void {
+    const settings = this.store.getSettings()
+    if (!settings.engagementLogEnabled) return
+    const profile = this.voiceStore.getProfile()
+    this.engagementLog.append(true, {
+      installId: this.store.getRotatingEngagementInstallId(),
+      taskType: 'voice-test',
+      autonomyMode: 'other',
+      voiceSource: this.voiceSourceForEngagement(),
+      styleVector: profile.styleVector,
+      voiceTestOutcome: outcome,
+      acceptedWithoutFurtherEdit: outcome === 'accepted',
+      resolutionStrategy: 'none',
+      resolutionSuccess: true
+    })
+  }
+
+  clearEngagementLog(): AutoFillState {
+    this.engagementLog.clear()
     return this.getState()
   }
 
@@ -2890,6 +2961,23 @@ export class AutoFillController {
       }
     }
     const settings = this.store.getSettings()
+    const refineStarted = Date.now()
+    const countBlueprintWords = (folder: string): number => {
+      const stored = loadStoredBlueprint(folder)?.blueprint
+      if (!stored) return 0
+      const parts: string[] = []
+      for (const sec of stored.sections || []) {
+        if (sec.heading) parts.push(sec.heading)
+        if (Array.isArray(sec.paragraphs)) parts.push(...sec.paragraphs)
+      }
+      for (const sl of stored.slides || []) {
+        if (sl.heading) parts.push(sl.heading)
+        if (Array.isArray(sl.bullets)) parts.push(...sl.bullets)
+        if (sl.speakerNotes) parts.push(sl.speakerNotes)
+      }
+      return parts.join(' ').trim().split(/\s+/).filter(Boolean).length
+    }
+    const wordsBefore = countBlueprintWords(resolved)
     const ac = new AbortController()
     this.run = ac
     this.registerAbortKey()
@@ -2938,6 +3026,42 @@ export class AutoFillController {
         summary.groundedSources = input.groundedSources
       }
       this.applyRefinedDeliverable(resolved, summary)
+      const wordsAfter = countBlueprintWords(resolved)
+      const lengthDeltaRatio = wordsBefore > 0 && wordsAfter > 0 ? wordsAfter / wordsBefore : undefined
+      const round = (this.refineRoundsByFolder.get(resolved) ?? 0) + 1
+      this.refineRoundsByFolder.set(resolved, round)
+      const critiqueTags = Array.isArray(input.critiqueTags) ? input.critiqueTags : []
+      if (critiqueTags.length > 0) {
+        const biasResult = this.voiceStore.recordCritiqueTags(
+          input.taskType || summary.kind || 'paper',
+          resolved,
+          critiqueTags
+        )
+        if (biasResult.newlyApplied.length > 0) {
+          this.log(
+            'info',
+            `[Voice] Auto-learned style preference from repeat feedback: ${biasResult.newlyApplied.join(' · ')}`
+          )
+        }
+      }
+      if (settings.engagementLogEnabled) {
+        const profile = this.voiceStore.getProfile()
+        this.engagementLog.append(true, {
+          installId: this.store.getRotatingEngagementInstallId(),
+          taskType: input.taskType || summary.kind || 'other',
+          autonomyMode: 'refine',
+          voiceSource: this.voiceSourceForEngagement(),
+          styleVector: profile.styleVector,
+          critiqueTags,
+          freeTextUsed: Boolean(refinementPrompt),
+          revisionRound: round,
+          lengthDeltaRatio,
+          acceptedWithoutFurtherEdit: false,
+          resolutionStrategy: 'refine-in-place',
+          resolutionSuccess: true,
+          timeToSettleMs: Date.now() - refineStarted
+        })
+      }
       const labels = summary.files.map((f) => f.label).join(' + ')
       this.log(
         'success',
@@ -6917,11 +7041,15 @@ export class AutoFillController {
           // current watch, so a held request turns every one of them into a prepared answer
           const watchedWrites: Array<{ row: AutoFillRunItem; label: string; prepared: string; ok: boolean; written: { label: string; value: string; kind?: string } | null }> = []
           let runtimeHold = null as { notRestored: string[] } | null
-          const holdOnRuntimeSave = async (): Promise<void> => {
+          const holdOnRuntimeSave = async (pageUrl?: string): Promise<void> => {
             if (!typingWatch || answerHold) return
             const res = await typingWatch.restoreAndStop()
             const verdict = runtimeAutosaveVerdict(res)
             const notRestored = res.notRestored.map((n) => n.label)
+            const rememberedPattern = this.campusMemory.recordAutosaveRoute(pageUrl || item.url || '')
+            if (rememberedPattern) {
+              this.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
+            }
             this.flightRecorder.record('autosave_check', {
               autosave: true,
               signals: verdict.signals,
@@ -7727,7 +7855,7 @@ export class AutoFillController {
                   }
                   if (!typingWatch) typingWatch = TypingSaveWatch.forFill(policy, activeTab, taskSignal)
                   // The page already sent a written value by itself: stop writing, put it back, prepare the rest
-                  if (typingWatch && typingWatch.heldCount() > 0) await holdOnRuntimeSave()
+                  if (typingWatch && typingWatch.heldCount() > 0) await holdOnRuntimeSave(activeTab.url)
                 }
                 if (answerHold) {
                   preparedAnswers.push({ label: ans.label, value: preparedAnswerText(ans.value, origField?.options, origField?.kind) })
@@ -7791,7 +7919,7 @@ export class AutoFillController {
               // After the last write the watch stays on a moment: a page that sends an answer when it
               // changes (or a moment after) shows now. Nothing sent: the watch stops, the fill stands.
               if (!answerHold && typingWatch && typingWatch.hasUnsettledWrites() && !taskSignal.aborted) {
-                if (await typingWatch.settle()) await holdOnRuntimeSave()
+                if (await typingWatch.settle()) await holdOnRuntimeSave(activeTab.url)
                 else this.flightRecorder.record('autosave_check', { autosave: false, signals: [], runtime: true, watched: watchedWrites.length })
               }
             }
@@ -8229,7 +8357,62 @@ export class AutoFillController {
                 : taskAbort.signal.aborted || run.signal.aborted
                   ? 'stopped'
                   : 'failed'
-          this.telemetry.finishTask(telemetryOutcome)
+          const telemetryRecord = this.telemetry.finishTask(telemetryOutcome)
+          if (settings.engagementLogEnabled) {
+            const recentEvents = this.flightRecorder.getRecentEvents(80)
+            let obstacleType: EngagementObstacleType = 'none'
+            if (item.questionNeeded) {
+              obstacleType = 'missing-question'
+            } else if (item.pagePopupBlocked) {
+              obstacleType = 'modal-dialog'
+            } else {
+              const autoEv = [...recentEvents]
+                .reverse()
+                .find((e) => {
+                  const d = e.data as Record<string, unknown> | undefined
+                  return e.event === 'autosave_check' && d?.autosave === true
+                })
+              if (autoEv) {
+                const d = autoEv.data as Record<string, unknown> | undefined
+                obstacleType = d?.remembered
+                  ? 'autosave-remembered'
+                  : d?.runtime
+                    ? 'autosave-runtime'
+                    : 'autosave-static'
+              }
+            }
+            const resolutionStrategy: EngagementResolutionStrategy =
+              telemetryOutcome === 'stopped'
+                ? 'stopped'
+                : item.questionNeeded || item.pagePopupBlocked
+                  ? 'ask-student'
+                  : item.deliverable
+                    ? 'build-deliverable'
+                    : taskFilled > 0
+                      ? 'fill-page'
+                      : item.result?.files?.length
+                        ? 'prepare-file'
+                        : 'none'
+            const voiceAfter = this.voiceStore.getProfile()
+            this.engagementLog.append(true, {
+              installId: this.store.getRotatingEngagementInstallId(),
+              taskType: item.deliverable?.kind || item.workLane || item.itemType || 'other',
+              autonomyMode: policy.mode,
+              voiceSource: this.voiceSourceForEngagement(),
+              styleVector: voiceAfter.styleVector,
+              acceptedWithoutFurtherEdit: item.status === 'completed',
+              lmsFamily: classifyLmsFamilyFromUrl(item.url || this.mission?.portalUrl),
+              obstacleType,
+              resolutionStrategy,
+              resolutionSuccess: item.status === 'completed' || item.status === 'ready-review',
+              timeToSettleMs: Date.now() - taskStarted,
+              llmCalls: telemetryRecord?.llmCalls,
+              promptTokens: telemetryRecord?.promptTokens,
+              cachedReadTokens: telemetryRecord?.cachedReadTokens,
+              completionTokens: telemetryRecord?.completionTokens,
+              estimatedCostUsd: telemetryRecord?.estimatedCostUsd
+            })
+          }
         }
       }
 
@@ -9037,6 +9220,10 @@ export class AutoFillController {
         const res = await typingWatch.restoreAndStop()
         const verdict = runtimeAutosaveVerdict(res)
         runtimeNotRestored = res.notRestored.map((n) => n.label)
+        const rememberedPattern = this.campusMemory.recordAutosaveRoute(activeSnapshot.target.url || snapshot.url || '')
+        if (rememberedPattern) {
+          this.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
+        }
         this.flightRecorder.record('autosave_check', {
           autosave: true,
           signals: verdict.signals,

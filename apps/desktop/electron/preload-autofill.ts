@@ -52,6 +52,8 @@ const autofillApi: AutoFillBridgeApi = {
     ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_UPDATE_SETTINGS, patch),
   analyzeVoice: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_ANALYZE),
   testVoice: (prompt) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_TEST, prompt),
+  recordVoiceTestOutcome: (outcome) => ipcRenderer.invoke(AUTOFILL_CHANNELS.VOICE_TEST_OUTCOME, outcome),
+  clearEngagementLog: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.ENGAGEMENT_LOG_CLEAR),
   scanPortal: (opts) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_SCAN, opts),
   scanAndMergePortal: (opts) => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_SCAN_MERGE, opts),
   scanAllPortalSources: (opts) =>

@@ -304,7 +304,9 @@ export function buildWritingStyleBlock(
         register: kind === 'discussion' || kind === 'reply' ? 'discussion' : 'academic',
         seed: voice.profile?.baselineSeed,
         avoidWords: voice.profile?.avoidWords,
-        customNotes: voice.profile?.customNotes
+        customNotes: voice.profile?.customNotes,
+        preferences: voice.profile?.preferences,
+        learnedBiases: voice.profile?.learnedBiases
       })
     )
   }
