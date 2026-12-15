@@ -901,6 +901,8 @@ async function gather(
     }
     outsideReadOk = true
     const got = accept({ title: fromPage ? label : oneLine(page.title) || label, role: 'outside', kind, text, linkText: oneLine(link.text), host: hostOf(link.href) })
+    // A duplicate of an already-packed source must not consume one of the unique outside-page slots
+    if (!got) outsideOpened = Math.max(0, outsideOpened - 1)
     outsideByHref.set(hrefKey(link.href), { source: got })
     if (listShare && linkShare.get(link) === 'own' && addressedLines(text, listShare.identity).length > 0) splitCertain = true
   }

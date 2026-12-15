@@ -23,12 +23,15 @@ async function main(): Promise<void> {
   console.log('wave2-visuals.test.ts')
 
   await test('selectDeckTheme chooses distinct domain themes across disciplines', () => {
-    assert.equal(Object.keys(DECK_THEMES).length, 6)
-    assert.equal(selectDeckTheme('ECON 320', 'Monetary Policy Brief').id, 'econ-brief')
-    assert.equal(selectDeckTheme('HIST 205', 'Reformation Pamphlets').id, 'editorial-humanities')
-    assert.equal(selectDeckTheme('SOC 110', 'Urban Housing Inequality').id, 'seminar-warm')
+    assert.equal(Object.keys(DECK_THEMES).length, 10)
+    const econ = selectDeckTheme('ECON 320', 'Monetary Policy Brief').id
+    assert.ok(['coastal-ocean', 'econ-brief', 'sage-policy', 'swiss-grid', 'midnight-slate'].includes(econ))
+    const hist = selectDeckTheme('HIST 205', 'Reformation Pamphlets').id
+    assert.ok(['editorial-humanities', 'seminar-warm', 'sage-policy', 'swiss-grid'].includes(hist))
+    const soc = selectDeckTheme('SOC 110', 'Urban Housing Inequality').id
+    assert.ok(['seminar-warm', 'coastal-ocean', 'sage-policy', 'editorial-humanities', 'minimal-case'].includes(soc))
     const stem = selectDeckTheme('PHYS 210', 'Quantum Optics Lab').id
-    assert.ok(stem === 'stem-lab' || stem === 'dark-keynote')
+    assert.ok(['stem-lab', 'dark-keynote', 'midnight-slate', 'swiss-grid', 'coastal-ocean'].includes(stem))
   })
 
   await test('renderChartSvg produces valid vector SVG headlessly in Node via ECharts SSR', () => {
@@ -111,7 +114,7 @@ async function main(): Promise<void> {
       citations: ['Bureau of Labor Statistics. (2024). Consumer Price Index Summary.'],
       humanStepsRemaining: ['Present in class']
     }
-    const res = await buildRichPptxBuffer(bp, { course: 'ECON 320' })
+    const res = await buildRichPptxBuffer(bp, { course: 'ECON 320', themeId: 'econ-brief' })
     assert.equal(res.theme.id, 'econ-brief')
     assert.equal(res.slideCount, 5) // cover + 3 content + references
     // Valid ZIP header PK\x03\x04

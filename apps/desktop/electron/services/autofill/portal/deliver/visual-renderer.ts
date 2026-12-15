@@ -207,11 +207,46 @@ export interface WikimediaFigure {
 
 const IMAGE_DOWNLOAD_MAX_BYTES = 1_600_000
 
+const PHOTO_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'into', 'over', 'about', 'that', 'this', 'their', 'your',
+  'our', 'how', 'why', 'what', 'when', 'where', 'high', 'low', 'new', 'more', 'less', 'local',
+  'global', 'modern', 'traditional', 'economic', 'economy', 'strategy', 'impact', 'effect',
+  'effects', 'growth', 'market', 'markets', 'policy', 'analysis', 'overview', 'review', 'guide',
+  'study', 'project', 'final', 'business', 'industry', 'cost', 'costs', 'price', 'prices', 'wage',
+  'wages', 'demand', 'supply', 'trend', 'trends', 'higher', 'lower', 'strong', 'weak', 'rising',
+  'cooling', 'small', 'large', 'good', 'best', 'real', 'tour', 'tours', 'tourism', 'visitor', 'visitors'
+])
+
+/**
+ * Strict photo relevance guard: ensures a Wikimedia result actually shares a concrete, meaningful
+ * subject or geographic noun with the requested `query` (preventing off-topic misfires like
+ * "Permian Basin" or "Silicon Valley" landing on unrelated slides).
+ */
+export function isRelevantWikimediaResult(query: string, pageTitle: string, fileName = ''): boolean {
+  const norm = (s: string): string[] =>
+    String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !PHOTO_STOP_WORDS.has(w))
+  const qTokens = norm(query)
+  if (qTokens.length === 0) return false
+  const hay = `${pageTitle} ${fileName}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+  return qTokens.some((tok) => {
+    const stem = tok.length >= 6 ? tok.slice(0, tok.length - 1) : tok
+    return hay.includes(stem)
+  })
+}
+
 /**
  * Keyless Wikipedia / Wikimedia curated editorial photography lookup.
  * Uses Wikipedia's `pageimages` API (human-curated lead photographs for encyclopedic topics,
- * skipping flags, maps, seals, and logos). When `embedBytes` is true, downloads the JPEG/PNG bytes
- * into a self-contained base64 data URI so generated `.pptx` files work 100% offline.
+ * skipping flags, maps, seals, logos, and off-topic results). When `embedBytes` is true, downloads
+ * the JPEG/PNG bytes into a self-contained base64 data URI so generated `.pptx` files work 100% offline.
  */
 export async function fetchWikimediaFigure(
   query: string,
@@ -261,8 +296,10 @@ export async function fetchWikimediaFigure(
       const thumb = p.thumbnail
       const src = thumb?.source || ''
       const fileName = p.pageimage || src
+      const pageTitle = String(p.title || '').trim()
       if (!src) continue
       if (opts?.skipUrls?.has(src)) continue
+      if (!isRelevantWikimediaResult(q, pageTitle, fileName)) continue
       // Keep crisp real photographs; skip flags, locator maps, SVGs, logos, seals, icons
       if (/\.svg(?:\b|\/|\?)/i.test(fileName) || /\.svg(?:\b|\/|\?)/i.test(src)) continue
       if (/\b(flag|logo|icon|seal|coat_of_arms|signature|map|locator|in_united_states|blank|chart|diagram|cover)\b/i.test(fileName)) {
@@ -288,11 +325,11 @@ export async function fetchWikimediaFigure(
         }
       }
 
-      const pageTitle = String(p.title || q).trim()
+      const finalTitle = pageTitle || q
       return {
-        title: pageTitle,
+        title: finalTitle,
         imageUrl: src,
-        attribution: `${pageTitle} · Wikimedia Commons`,
+        attribution: `${finalTitle} · Wikimedia Commons`,
         sourceUrl: p.fullurl || src,
         ...(dataUri ? { dataUri } : {})
       }

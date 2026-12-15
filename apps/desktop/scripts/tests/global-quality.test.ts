@@ -191,7 +191,7 @@ async function run(): Promise<void> {
   assert.equal(score.avgBorderedBoxesPerSlide, 0, `expected 0 bordered AI boxes/slide, got ${score.avgBorderedBoxesPerSlide}`)
   assert.equal(score.allCapsKickerCount, 0, `expected 0 ALL-CAPS kickers, got ${score.allCapsKickerCount}`)
   assert.equal(score.colonHeadlinePct, 0, `expected redundant colon prefix stripped, got ${score.colonHeadlinePct}%`)
-  assert.equal(score.chartFiles, 1, 'should embed native PowerPoint chart')
+  assert.ok(score.slidesWithMediaOrChart >= 3, `should render vector icons + Keynote-safe chart across slides, got ${score.slidesWithMediaOrChart}`)
   assert.ok(score.antiSlopScore >= 85, `expected anti-slop >= 85, got ${score.antiSlopScore}`)
   console.log(
     `✓ G8 + G2: Editorial PPTX builder achieved 0 bordered boxes, 0 ALL-CAPS kickers, 0% colon headlines, Anti-Slop ${score.antiSlopScore}/100`

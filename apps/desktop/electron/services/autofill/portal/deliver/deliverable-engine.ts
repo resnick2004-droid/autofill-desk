@@ -27,6 +27,7 @@ import { formatGenreBlueprintBlock, selectGenreBlueprint } from '../writing/genr
 import { lintAcademicProse } from '../writing/prose-linter'
 import { auditBodyGrounding } from '../writing/grounding-audit'
 import { formatStudentAngleBlock, synthesizeStudentAngle } from '../writing/student-angle'
+import { buildTaskSkillPack, computePresentationPacing } from '../writing/skill-packs'
 import { buildEvidenceAnchoredOutline, formatEvidenceOutlineBlock } from '../writing/evidence-outline'
 import { computeVoiceFidelityScore } from '../../quality/quality-grader'
 import { isAdministrativeSource, unitNumberOf } from '../course/course-span'
@@ -75,6 +76,9 @@ export type DeliverableSlideLayout =
   | 'chart-split'
   | 'diagram'
   | 'statement'
+  | 'roadmap'
+  | 'timeline'
+  | 'comparison'
 
 export interface DeliverableMetricCard {
   value: string
@@ -108,6 +112,10 @@ export interface DeliverableSlideSpec {
   steps?: DeliverableProcessStep[]
   /** Optional 2-5 concrete visual keywords for Wikimedia Commons photography (e.g. "Oahu valley rainforest Hawaii"). */
   imageQuery?: string
+  /** Optional contextual section eyebrow (e.g. "1 · Market Structure", "3 · Macro Conditions"). */
+  sectionLabel?: string
+  /** Optional crisp vector icon name (from icon-library.ts). */
+  icon?: string
 }
 
 export interface DeliverableSectionSpec {
@@ -3097,6 +3105,8 @@ const SLIDE_ITEM_SCHEMA: Schema = {
       }
     },
     imageQuery: { type: Type.STRING },
+    sectionLabel: { type: Type.STRING },
+    icon: { type: Type.STRING },
     speakerNotes: { type: Type.STRING }
   },
   required: ['heading', 'bullets', 'speakerNotes']
@@ -3158,7 +3168,10 @@ function normalizeSlideLayout(raw: unknown): DeliverableSlideLayout {
     val === 'photo-split' ||
     val === 'chart-split' ||
     val === 'diagram' ||
-    val === 'statement'
+    val === 'statement' ||
+    val === 'roadmap' ||
+    val === 'timeline' ||
+    val === 'comparison'
   ) {
     return val
   }
@@ -3194,7 +3207,7 @@ function normalizeProcessSteps(raw: unknown): DeliverableProcessStep[] | undefin
       return { stepTitle, detail } as DeliverableProcessStep
     })
     .filter((s): s is DeliverableProcessStep => Boolean(s))
-    .slice(0, 4)
+    .slice(0, 6)
   return steps.length >= 2 ? steps : undefined
 }
 
@@ -3233,12 +3246,17 @@ function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
   const steps = normalizeProcessSteps(r.steps)
   const layout = normalizeSlideLayout(r.layout)
   const imageQuery = typeof r.imageQuery === 'string' && r.imageQuery.trim() ? r.imageQuery.trim() : undefined
+  const sectionLabel =
+    typeof r.sectionLabel === 'string' && r.sectionLabel.trim() ? r.sectionLabel.trim().slice(0, 48) : undefined
+  const icon = typeof r.icon === 'string' && r.icon.trim() ? r.icon.trim().toLowerCase() : undefined
 
   return {
     heading,
     bullets,
     speakerNotes,
     ...(kicker ? { kicker } : {}),
+    ...(sectionLabel ? { sectionLabel } : {}),
+    ...(icon ? { icon } : {}),
     layout,
     ...(callout ? { callout } : {}),
     ...(leftHeading ? { leftHeading } : {}),
@@ -4163,17 +4181,18 @@ export async function generateDeliverableFromPage(params: {
   })
   const outlineBlock = formatEvidenceOutlineBlock(evidenceOutline)
 
-  const SLIDE_DESIGN_RULES = `SLIDE DESIGN & TELEPROMPTER STANDARDS (editorial Keynote / Economist quality — NEVER generic AI boxed templates):
-- Produce 7-9 substantive content slides (do NOT include a cover or references slide — those are rendered automatically).
-- HEADLINES: Write crisp, human, thesis-driven headlines of 4–8 words (e.g. "Why small eco-tours outprice bus chains", "Strong U.S. dollar squeezes Japanese arrivals"). STRICTLY BAN the "Topic: Long Rhetoric Subtitle" colon formula and NEVER set ALL-CAPS corporate kickers (omit "kicker" or leave it empty).
-- ANTI-SLOP VARIETY: Vary visual compositions cleanly across the deck using "layout" values: "photo-split", "chart-split", "table", "diagram", "statement", "metrics", "two-column", "bullets". NEVER repeat the same layout twice in a row and NEVER dump 4 identical boxed cards on multiple slides.
-- REAL PHOTOGRAPHY ("imageQuery"): On 2-3 slides (especially cover/setting/case/geography slides), set "layout": "photo-split" and provide "imageQuery" with 2–4 concrete, photographable nouns (e.g. "Oahu lush valley rainforest Hawaii", "Waikiki Honolulu coastline", "solar farm panels"). Never use abstract words like "economy" or "strategy".
-- REAL DATA & CHARTS: Whenever <course_materials> (or verified figures you are certain are real) contain concrete numbers, put a compact numeric 2D array in "tableRows" (1 header row + 3–4 rows, clean numeric cells) with "layout": "chart-split" or "table" so a real editable chart renders automatically. Use "metrics" ONLY for 2-3 real verified stats with their source in "detail".
-- CAUSAL / MECHANISM FLOWS: Use "layout": "diagram" (with 3-4 concise "steps" { stepTitle, detail }) ONLY for true causal chains (e.g. Direct -> Indirect -> Induced stimulus rounds) — rendered as a clean open flow diagram, never 4 heavy boxes.
-- STATEMENT / PULL-QUOTE: Use "layout": "statement" on 1 slide with a punchy 1-sentence thesis in "callout" and 2-3 concise supporting points in "bullets".
-- TWO-COLUMN: For "two-column", set crisp plain "leftHeading" and "rightHeading" (2-4 words, zero corporate jargon) with 3 concise points in "bullets" and 3 in "rightColumn".
-- SCANNABLE COPY: Max 3-4 short bullets per slide, ≤14 words each (~35-65 total words per slide). Do NOT start every bullet with a bold "Label: explanation" colon prefix — write clean direct phrases.
-- SPOKEN SCRIPT: Write rich, natural, conversational "speakerNotes" (~110-150 spoken words per slide) matching <writing_voice> so a 7-9 slide deck delivers a smooth 6-9 minute talk.`
+  const reqLineCount = (requirementsChecklist || '')
+    .split('\n')
+    .filter((l) => /^\s*(?:[-*]|\d+\.)\s+\S/.test(l)).length
+  const presentationPacing = computePresentationPacing({
+    statedFormat,
+    requirementCount: reqLineCount,
+    pageText: `${snapshot.documentText}\n${requirementsChecklist || ''}`
+  })
+  const SLIDE_DESIGN_RULES = buildTaskSkillPack({
+    kind: detection.kind,
+    pacing: presentationPacing
+  })
 
   const SUBSTANCE_RULES = SUBSTANCE_RULES_SHARED
 
@@ -4218,14 +4237,14 @@ export async function generateDeliverableFromPage(params: {
     }
     const checkedMock = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
     const mockGrounding: StoredGroundingSnapshot = {
-      ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 24_000) } : {}),
+      ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 64_000) } : {}),
       ...(courseSources?.length ? { courseSources: courseSources.map((s) => ({ title: s.title, sourceKind: s.sourceKind })) } : {}),
       ...(requirementsChecklist?.trim() || snapshot.documentText?.trim()
         ? {
-            assignmentSpecBlock: [requirementsChecklist?.trim() || '', snapshot.documentText?.trim().slice(0, 6_000) || '']
+            assignmentSpecBlock: [requirementsChecklist?.trim() || '', snapshot.documentText?.trim().slice(0, 10_000) || '']
               .filter(Boolean)
               .join('\n\n')
-              .slice(0, 8_000)
+              .slice(0, 14_000)
           }
         : {})
     }
@@ -4255,12 +4274,12 @@ export async function generateDeliverableFromPage(params: {
       stage1System,
       [
         outlineBlock,
-        'Generate Stage 1 (7-9 visual slides + ~110-150 word speakerNotes per slide) as strict JSON now.'
+        `Generate Stage 1 (${presentationPacing.minSlides}–${presentationPacing.maxSlides} focused content slides + ~${presentationPacing.wordsPerSlideMin}–${presentationPacing.wordsPerSlideMax} word natural speakerNotes per slide) as strict JSON now.`
       ]
         .filter(Boolean)
         .join('\n\n'),
       PRESENTATION_STAGE_SCHEMA,
-      14_000,
+      16_000,
       sharedContextBlocks
     )
 
@@ -4355,26 +4374,26 @@ export async function generateDeliverableFromPage(params: {
       presentation: [
         'DELIVERABLE TARGET: Standalone Publication-Grade Presentation Deck & Timed Teleprompter Script.',
         SLIDE_DESIGN_RULES,
-        '- You may leave "sections" as an empty array [] and invest full output depth into rich slides and ~110-150 word speakerNotes per slide.'
+        '- You may leave "sections" as an empty array [] and invest full output depth into rich slides and natural speakerNotes per slide.'
       ].join('\n'),
       paper: [
         'DELIVERABLE TARGET: Standalone Full-Depth Academic Paper / Essay / Report.',
+        buildTaskSkillPack({ kind: 'paper' }),
         genreBlock,
-        '- Produce 5-7 thorough, logically structured academic sections in "sections" with 2-3 substantive paragraphs per section (~90-150 words per paragraph).',
-        '- Integrate specific frameworks, readings, and terminology from <course_materials> whenever provided, plus substantive counterarguments, concrete evidence, and formatted academic citations.',
+        '- Produce thorough, logically structured academic sections in "sections" with substantive paragraphs backed by specific course readings and formatted citations.',
         '- You may leave "slides" as an empty array [] and invest full output depth into rich academic prose.'
       ].join('\n'),
       'video-script': [
         'DELIVERABLE TARGET: Timed Spoken Video/Audio Teleprompter Script & Printable Talking-Points Sheet.',
-        '- Produce 5-7 timed spoken segments in "slides" (e.g., heading "0:00–0:50 — Opening Hook & Thesis", category kicker, 2-3 crisp visual/delivery bullet cues, and ~110-150 natural spoken words in "speakerNotes" ready to read aloud on a teleprompter).',
-        '- Produce 3-5 structured printable outline sections in "sections" (2-3 concrete paragraphs/cues per section covering delivery pacing, core evidence, and transitions).',
-        '- Integrate <course_materials> and <student_topic_angle> naturally in conversational spoken language.'
+        buildTaskSkillPack({ kind: 'video-script' }),
+        '- Produce timed spoken segments in "slides" (crisp visual/delivery bullet cues and natural spoken words in "speakerNotes" ready to read aloud on a teleprompter).',
+        '- Produce structured printable outline sections in "sections" covering delivery pacing, core evidence, and transitions.'
       ].join('\n'),
       'study-guide': [
         'DELIVERABLE TARGET: Comprehensive Proctored-Exam Study Guide, Formula Reference & Quick-Review Flash Cards.',
-        '- Produce 5-7 thorough exam-prep sections in "sections" (2-3 substantive paragraphs per section) covering core concepts, exact formulas, step-by-step worked examples, common exam traps/pitfalls, and a pre-exam readiness checklist.',
-        '- Produce 5-7 crisp flash-review cards in "slides" (varied layouts including comparison "table" where helpful, concise key takeaways, and compact spoken/HUD review cues in "speakerNotes").',
-        '- Ground formulas, definitions, and examples directly in <course_materials> whenever provided.',
+        buildTaskSkillPack({ kind: 'study-guide' }),
+        '- Produce thorough exam-prep sections in "sections" covering core concepts, exact formulas, step-by-step worked examples, common exam traps, and a pre-exam readiness checklist.',
+        '- Produce crisp flash-review cards in "slides" (varied layouts including comparison "table" where helpful, concise key takeaways, and compact spoken/HUD review cues in "speakerNotes").',
         '- NEVER attempt to answer or submit a proctored exam.'
       ].join('\n')
     }
@@ -4392,7 +4411,7 @@ export async function generateDeliverableFromPage(params: {
       singleSystem,
       [outlineBlock, 'Generate the complete, high-depth JSON blueprint now.'].filter(Boolean).join('\n\n'),
       DELIVERABLE_SCHEMA,
-      14_000,
+      16_000,
       sharedContextBlocks
     )
 
@@ -4447,14 +4466,14 @@ export async function generateDeliverableFromPage(params: {
 
   const finalBlueprint = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
   const persistedGrounding: StoredGroundingSnapshot = {
-    ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 24_000) } : {}),
+    ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 64_000) } : {}),
     ...(courseSources?.length ? { courseSources: courseSources.map((s) => ({ title: s.title, sourceKind: s.sourceKind })) } : {}),
     ...(requirementsChecklist?.trim() || snapshot.documentText?.trim()
       ? {
-          assignmentSpecBlock: [requirementsChecklist?.trim() || '', snapshot.documentText?.trim().slice(0, 6_000) || '']
+          assignmentSpecBlock: [requirementsChecklist?.trim() || '', snapshot.documentText?.trim().slice(0, 10_000) || '']
             .filter(Boolean)
             .join('\n\n')
-            .slice(0, 8_000)
+            .slice(0, 14_000)
         }
       : {})
   }

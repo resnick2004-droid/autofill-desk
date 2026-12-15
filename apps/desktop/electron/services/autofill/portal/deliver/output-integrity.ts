@@ -2,6 +2,7 @@ import { readFileSync } from 'fs'
 import { extractTextFromBuffer } from '../documents/document-extractor'
 import { markupPlainText, parseMarkup } from '../../format/markup'
 import { chartSpecFromTableRows } from './visual-renderer'
+import { cleanSlideHeadline } from './pptx-builder'
 import type { DeliverableBlueprint } from './deliverable-engine'
 
 /**
@@ -45,13 +46,14 @@ interface WrittenFile {
   path: string
 }
 
-/** Lowercase, accents stripped, quotes/dashes unified, every non-alphanumeric run → one space. */
+/** Lowercase, accents stripped, quotes/dashes unified, thousands commas collapsed, non-alphanumeric → space. */
 export function normalizeForIntegrity(text: string): string {
   return ` ${String(text || '')
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/&amp;/g, '&')
+    .replace(/(\d),(?=\d{3}\b)/g, '$1')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()} `
 }
@@ -61,7 +63,7 @@ function unitsForDeck(bp: DeliverableBlueprint, label: string): ExpectedUnit[] {
   if (bp.subtitle) units.push({ where: `${label} · subtitle`, text: bp.subtitle })
   bp.slides.forEach((s, i) => {
     const at = `${label} · slide ${i + 2} "${s.heading.slice(0, 40)}"`
-    units.push({ where: `${at} · heading`, text: s.heading })
+    units.push({ where: `${at} · heading`, text: cleanSlideHeadline(s.heading) })
     // Cosmetic ALL-CAPS kickers are intentionally omitted by the editorial PPTX builder (G8 anti-slop).
     s.bullets.forEach((b, j) => units.push({ where: `${at} · bullet ${j + 1}`, text: b }))
     ;(s.rightColumn || []).forEach((b, j) => units.push({ where: `${at} · right column ${j + 1}`, text: b }))

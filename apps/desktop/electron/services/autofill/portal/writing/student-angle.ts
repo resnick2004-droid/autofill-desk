@@ -16,6 +16,7 @@ export interface StudentAnglePlan {
   argumentArc: string
   evidenceLens: string
   headlineStyle: string
+  caseFocusGuidance: string
   visualAestheticFamily: DeckThemeId
   rhetoricalCadence: string
 }
@@ -52,12 +53,24 @@ const HEADLINE_STYLES = [
 ]
 
 const THEME_POOL: readonly DeckThemeId[] = [
+  'coastal-ocean',
   'econ-brief',
+  'sage-policy',
+  'swiss-grid',
   'minimal-case',
   'editorial-humanities',
   'stem-lab',
   'dark-keynote',
+  'midnight-slate',
   'seminar-warm'
+]
+
+const CASE_UNIQUENESS_LENSES = [
+  'Choose a concrete, grounded real-world focus that feels specific and distinct — avoid the single most generic textbook cliché unless the prompt mandates it.',
+  'Anchor your analysis on a smaller, realistic local operator or community-level example rather than a vague national conglomerate.',
+  'Frame your example around a measurable real-world tradeoff (pricing vs. capacity, short-run cost vs. long-run resilience, or local vs. external stakeholders).',
+  'Spotlight a realistic niche segment or institutional constraint from the course materials so your perspective clearly stands apart from a generic summary.',
+  'Build around a specific operational decision a real practitioner would face, connecting each course framework back to that decision.'
 ]
 
 function fnv1a(input: string): number {
@@ -99,13 +112,13 @@ function pickVisualAestheticFamily(
   const hay = `${course} ${title}`.toLowerCase()
   let candidates: DeckThemeId[]
   if (/\b(econ|fin|acct|bus|mkt|mgmt|policy|macro|micro|trade|gdp|market|finance|tourism)\b/.test(hay)) {
-    candidates = ['econ-brief', 'minimal-case', 'dark-keynote']
+    candidates = ['coastal-ocean', 'econ-brief', 'sage-policy', 'swiss-grid', 'midnight-slate', 'minimal-case']
   } else if (/\b(cs|comp|phys|chem|bio|math|stat|engr|data|algorithm|lab|climate|medicine)\b/.test(hay)) {
-    candidates = ['stem-lab', 'dark-keynote', 'minimal-case']
+    candidates = ['stem-lab', 'dark-keynote', 'midnight-slate', 'swiss-grid', 'coastal-ocean']
   } else if (/\b(hist|engl|lit|phil|art|rel|classics|hum|ethics|film|music)\b/.test(hay)) {
-    candidates = ['editorial-humanities', 'seminar-warm', 'minimal-case']
-  } else if (/\b(soc|psyc|anth|wgss|pols|comm|edu|law|crim|urban)\b/.test(hay)) {
-    candidates = ['seminar-warm', 'editorial-humanities', 'minimal-case']
+    candidates = ['editorial-humanities', 'seminar-warm', 'sage-policy', 'swiss-grid', 'minimal-case']
+  } else if (/\b(soc|psyc|anth|wgss|pols|comm|edu|law|crim|urban|sust)\b/.test(hay)) {
+    candidates = ['seminar-warm', 'coastal-ocean', 'sage-policy', 'editorial-humanities', 'minimal-case']
   } else {
     candidates = [...THEME_POOL]
   }
@@ -145,6 +158,7 @@ export function synthesizeStudentAngle(params: {
     argumentArc: ARGUMENT_ARCS[(taskHash >>> 3) % ARGUMENT_ARCS.length],
     evidenceLens: EVIDENCE_LENSES[(taskHash >>> 6) % EVIDENCE_LENSES.length],
     headlineStyle: HEADLINE_STYLES[(taskHash >>> 9) % HEADLINE_STYLES.length],
+    caseFocusGuidance: CASE_UNIQUENESS_LENSES[(taskHash >>> 12) % CASE_UNIQUENESS_LENSES.length],
     visualAestheticFamily: pickVisualAestheticFamily(params.course, params.title, studentHash),
     rhetoricalCadence
   }
@@ -154,6 +168,7 @@ export function formatStudentAngleBlock(plan: StudentAnglePlan): string {
   return [
     `<student_angle seed="${plan.seedId}">`,
     'PURPOSE: Ensure this work reflects an independent, authentic student perspective — never a generic template shared across classmates.',
+    `- UNIQUE FOCUS: ${plan.caseFocusGuidance}`,
     `- OPENING: ${plan.openingStrategy}`,
     `- STRUCTURE: ${plan.argumentArc}`,
     `- ANALYTICAL LENS: ${plan.evidenceLens}`,

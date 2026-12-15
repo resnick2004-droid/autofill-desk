@@ -1,9 +1,9 @@
 /**
- * Domain-specific presentation design systems (`portal/deliver/pptx-themes.ts`).
+ * Domain-specific & Per-Student Presentation Design Systems (`portal/deliver/pptx-themes.ts`).
  *
- * Six distinct visual identities so consecutive assignments and different courses never share one
- * repetitive template. Selected deterministically by discipline/course/title (or explicit override
- * for the upcoming flywheel).
+ * Ten genuinely distinct visual identities (varying color palettes, typography, cover geometry,
+ * and surface style) so two students in the same course — or consecutive assignments — never
+ * receive cloned visual templates.
  */
 
 export type DeckThemeId =
@@ -13,6 +13,13 @@ export type DeckThemeId =
   | 'dark-keynote'
   | 'minimal-case'
   | 'seminar-warm'
+  | 'coastal-ocean'
+  | 'swiss-grid'
+  | 'midnight-slate'
+  | 'sage-policy'
+
+export type DeckCoverStyle = 'split-accent' | 'editorial-band' | 'full-typographic' | 'dark-split'
+export type DeckSurfaceStyle = 'tonal-cards' | 'hairline-open' | 'accent-rail'
 
 export interface DeckTheme {
   id: DeckThemeId
@@ -33,6 +40,10 @@ export interface DeckTheme {
   headingFont: string
   bodyFont: string
   darkSlideMode: boolean
+  /** Structural cover layout variant so students don't share one identical cover geometry. */
+  coverStyle: DeckCoverStyle
+  /** Content surface style variant (tonal cards, clean hairlines, or accent-rail strips). */
+  surfaceStyle: DeckSurfaceStyle
 }
 
 export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
@@ -53,7 +64,9 @@ export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
     chartPalette: ['9A3412', '2E5B4F', 'B47B2B', '475569', '7C3AED'],
     headingFont: 'Georgia',
     bodyFont: 'Calibri',
-    darkSlideMode: false
+    darkSlideMode: false,
+    coverStyle: 'full-typographic',
+    surfaceStyle: 'hairline-open'
   },
   'stem-lab': {
     id: 'stem-lab',
@@ -72,7 +85,9 @@ export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
     chartPalette: ['0284C7', '0D9488', '6366F1', 'F59E0B', 'EF4444'],
     headingFont: 'Helvetica Neue',
     bodyFont: 'Helvetica Neue',
-    darkSlideMode: false
+    darkSlideMode: false,
+    coverStyle: 'split-accent',
+    surfaceStyle: 'tonal-cards'
   },
   'econ-brief': {
     id: 'econ-brief',
@@ -91,7 +106,9 @@ export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
     chartPalette: ['0F766E', 'B45309', '1D4ED8', '4D7C0F', '9333EA'],
     headingFont: 'Calibri',
     bodyFont: 'Calibri',
-    darkSlideMode: false
+    darkSlideMode: false,
+    coverStyle: 'editorial-band',
+    surfaceStyle: 'tonal-cards'
   },
   'dark-keynote': {
     id: 'dark-keynote',
@@ -110,7 +127,9 @@ export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
     chartPalette: ['60A5FA', '34D399', 'FBBF24', 'F472B6', 'A78BFA'],
     headingFont: 'Helvetica Neue',
     bodyFont: 'Helvetica Neue',
-    darkSlideMode: true
+    darkSlideMode: true,
+    coverStyle: 'dark-split',
+    surfaceStyle: 'accent-rail'
   },
   'minimal-case': {
     id: 'minimal-case',
@@ -129,7 +148,9 @@ export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
     chartPalette: ['4F46E5', 'E11D48', '0891B2', 'D97706', '16A34A'],
     headingFont: 'Calibri',
     bodyFont: 'Calibri',
-    darkSlideMode: false
+    darkSlideMode: false,
+    coverStyle: 'split-accent',
+    surfaceStyle: 'accent-rail'
   },
   'seminar-warm': {
     id: 'seminar-warm',
@@ -148,17 +169,107 @@ export const DECK_THEMES: Record<DeckThemeId, DeckTheme> = {
     chartPalette: ['7E22CE', 'C2410C', '0369A1', '15803D', 'B45309'],
     headingFont: 'Georgia',
     bodyFont: 'Calibri',
-    darkSlideMode: false
+    darkSlideMode: false,
+    coverStyle: 'editorial-band',
+    surfaceStyle: 'tonal-cards'
+  },
+  'coastal-ocean': {
+    id: 'coastal-ocean',
+    name: 'Coastal Editorial',
+    coverBg: '0D3B4C',
+    coverText: 'F7FBFC',
+    coverMuted: '9CC6D4',
+    slideBg: 'F6FAFB',
+    cardBg: 'EAF3F6',
+    cardBorder: 'CBE1E8',
+    text: '0F2933',
+    muted: '486873',
+    accent: '0E7490',
+    accentSoft: 'CFFAFE',
+    secondary: 'D97706',
+    chartPalette: ['0E7490', 'D97706', '059669', '2563EB', 'DC2626'],
+    headingFont: 'Avenir Next',
+    bodyFont: 'Calibri',
+    darkSlideMode: false,
+    coverStyle: 'editorial-band',
+    surfaceStyle: 'tonal-cards'
+  },
+  'swiss-grid': {
+    id: 'swiss-grid',
+    name: 'Swiss Editorial Grid',
+    coverBg: '171717',
+    coverText: 'FAFAFA',
+    coverMuted: 'A3A3A3',
+    slideBg: 'FAFAFA',
+    cardBg: 'F0F0EE',
+    cardBorder: 'D4D4D0',
+    text: '171717',
+    muted: '525252',
+    accent: 'DC2626',
+    accentSoft: 'FEE2E2',
+    secondary: '1D4ED8',
+    chartPalette: ['DC2626', '1D4ED8', '0F766E', 'CA8A04', '525252'],
+    headingFont: 'Helvetica Neue',
+    bodyFont: 'Helvetica Neue',
+    darkSlideMode: false,
+    coverStyle: 'full-typographic',
+    surfaceStyle: 'hairline-open'
+  },
+  'midnight-slate': {
+    id: 'midnight-slate',
+    name: 'Midnight Slate',
+    coverBg: '0F172A',
+    coverText: 'F8FAFC',
+    coverMuted: '94A3B8',
+    slideBg: '131C31',
+    cardBg: '1E293B',
+    cardBorder: '334155',
+    text: 'F1F5F9',
+    muted: '94A3B8',
+    accent: 'F59E0B',
+    accentSoft: '3B2F14',
+    secondary: '38BDF8',
+    chartPalette: ['F59E0B', '38BDF8', '34D399', 'F472B6', 'A78BFA'],
+    headingFont: 'Avenir Next',
+    bodyFont: 'Helvetica Neue',
+    darkSlideMode: true,
+    coverStyle: 'dark-split',
+    surfaceStyle: 'tonal-cards'
+  },
+  'sage-policy': {
+    id: 'sage-policy',
+    name: 'Sage Policy Review',
+    coverBg: '1E3329',
+    coverText: 'F5F8F6',
+    coverMuted: 'A8C4B6',
+    slideBg: 'F7F9F7',
+    cardBg: 'EBF1EC',
+    cardBorder: 'CEDCD2',
+    text: '1B2A22',
+    muted: '4E6357',
+    accent: '2F6F4E',
+    accentSoft: 'DCF2E4',
+    secondary: 'B45309',
+    chartPalette: ['2F6F4E', 'B45309', '0369A1', '7C3AED', 'BE123C'],
+    headingFont: 'Georgia',
+    bodyFont: 'Calibri',
+    darkSlideMode: false,
+    coverStyle: 'split-accent',
+    surfaceStyle: 'accent-rail'
   }
 }
 
-const ALL_THEME_IDS: readonly DeckThemeId[] = [
+export const ALL_THEME_IDS: readonly DeckThemeId[] = [
   'editorial-humanities',
   'stem-lab',
   'econ-brief',
   'dark-keynote',
   'minimal-case',
-  'seminar-warm'
+  'seminar-warm',
+  'coastal-ocean',
+  'swiss-grid',
+  'midnight-slate',
+  'sage-policy'
 ]
 
 function stableHash(s: string): number {
@@ -171,31 +282,32 @@ function stableHash(s: string): number {
 }
 
 /**
- * Picks a discipline-matched design theme deterministically from course + title, with deterministic
- * variation across assignments so decks look uniquely tailored rather than one-size-fits-all.
+ * Deterministically picks a rich academic theme from the course/title (or honors an explicit
+ * themeId override). Avoids assigning the exact same theme to unrelated courses.
  */
 export function selectDeckTheme(
   course: string,
   title: string,
-  explicit?: DeckThemeId
+  override?: DeckThemeId
 ): DeckTheme {
-  if (explicit && DECK_THEMES[explicit]) return DECK_THEMES[explicit]
+  if (override && DECK_THEMES[override]) return DECK_THEMES[override]
   const hay = `${course} ${title}`.toLowerCase()
-  if (/\b(econ|fin|acct|bus|mkt|mgmt|policy|macro|micro|trade|gdp|market|finance|budget)\b/.test(hay)) {
-    return DECK_THEMES['econ-brief']
+  const hash = stableHash(hay || 'default')
+  if (/\b(econ|fin|acct|bus|mkt|mgmt|policy|macro|micro|trade|gdp|market|finance|tourism)\b/.test(hay)) {
+    const pool: DeckThemeId[] = ['coastal-ocean', 'econ-brief', 'sage-policy', 'swiss-grid', 'midnight-slate']
+    return DECK_THEMES[pool[hash % pool.length]]
   }
-  if (/\b(cs|comp|phys|chem|bio|math|stat|engr|data|algorithm|neural|genome|lab|climate|medicine)\b/.test(hay)) {
-    return stableHash(title) % 3 === 0 ? DECK_THEMES['dark-keynote'] : DECK_THEMES['stem-lab']
+  if (/\b(cs|comp|phys|chem|bio|math|stat|engr|data|algorithm|lab|climate|medicine|health)\b/.test(hay)) {
+    const pool: DeckThemeId[] = ['stem-lab', 'dark-keynote', 'midnight-slate', 'swiss-grid', 'coastal-ocean']
+    return DECK_THEMES[pool[hash % pool.length]]
   }
   if (/\b(hist|engl|lit|phil|art|rel|classics|hum|ethics|film|music)\b/.test(hay)) {
-    return DECK_THEMES['editorial-humanities']
+    const pool: DeckThemeId[] = ['editorial-humanities', 'seminar-warm', 'sage-policy', 'swiss-grid']
+    return DECK_THEMES[pool[hash % pool.length]]
   }
-  if (/\b(soc|psyc|anth|wgss|pols|comm|edu|law|crim|urban)\b/.test(hay)) {
-    return DECK_THEMES['seminar-warm']
+  if (/\b(soc|psyc|anth|wgss|pols|comm|edu|law|crim|urban|sust)\b/.test(hay)) {
+    const pool: DeckThemeId[] = ['seminar-warm', 'coastal-ocean', 'sage-policy', 'editorial-humanities', 'minimal-case']
+    return DECK_THEMES[pool[hash % pool.length]]
   }
-  if (/\b(case|strategy|pitch|startup|design|product|ux)\b/.test(hay)) {
-    return DECK_THEMES['minimal-case']
-  }
-  const idx = stableHash(hay) % ALL_THEME_IDS.length
-  return DECK_THEMES[ALL_THEME_IDS[idx]]
+  return DECK_THEMES[ALL_THEME_IDS[hash % ALL_THEME_IDS.length]]
 }

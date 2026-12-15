@@ -240,7 +240,7 @@ export function gradePptxBuffer(
   const visualMediaFiles = [...entries.keys()].filter((k) =>
     /^ppt\/media\/.+\.(?:png|jpe?g|webp|svg|gif)$/i.test(k)
   ).length
-  const chartFiles = [...entries.keys()].filter((k) =>
+  let chartFiles = [...entries.keys()].filter((k) =>
     /^ppt\/charts\/chart\d+\.xml$/i.test(k)
   ).length
 
@@ -270,7 +270,12 @@ export function gradePptxBuffer(
       paras.some((p) => /^(?:references|works cited|bibliography|sources)$/i.test(p))
 
     const hasImage = /<p:pic\b/.test(xml) || /relationships\/image/.test(relsXml)
-    const hasChart = /<c:chart\b/.test(xml) || /relationships\/chart/.test(relsXml)
+    const hasNativeChart = /<c:chart\b/.test(xml) || /relationships\/chart/.test(relsXml)
+    // Also detect Keynote-safe vector shape charts (numeric axis ticks like "0", "2,000", "4,000" + multiple bar shapes)
+    const numericTicks = paras.filter((p) => /^\d{1,3}(?:,\d{3})*$/.test(p)).length
+    const hasVectorChart = !hasNativeChart && numericTicks >= 4 && (xml.match(/<a:prstGeom prst="(?:roundRect|rect)"/g)?.length ?? 0) >= 6
+    if (hasVectorChart) chartFiles += 1
+    const hasChart = hasNativeChart || hasVectorChart
     const hasTable = /<a:tbl\b/.test(xml)
 
     if (hasImage || hasChart) slidesWithMediaOrChart += 1
@@ -279,8 +284,8 @@ export function gradePptxBuffer(
     contentSlideCount += 1
     const shapeBlocks = xml.match(/<p:sp\b[\s\S]*?<\/p:sp>/g) ?? []
     const shapeCount = shapeBlocks.length
-    // Count real card-sized bordered rectangles/rounded-rects (>= 1.5in × 0.8in with a visible border),
-    // ignoring thin editorial hairlines (< 0.15in) and full-bleed background panels.
+    // Count heavy bordered box-grid cards (visible border >= 1pt on >= 1.5"×0.8" rectangles).
+    // Borderless soft tonal cards (w="0" or noFill) are modern Keynote surfaces, NOT AI box-grid slop.
     let borderedBoxes = 0
     for (const sp of shapeBlocks) {
       if (!/<a:prstGeom prst="(?:roundRect|rect)"/.test(sp)) continue
@@ -288,18 +293,22 @@ export function gradePptxBuffer(
       if (!ext) continue
       const cx = Number(ext[1])
       const cy = Number(ext[2])
-      // 1 inch = 914400 EMU; card boxes are >= 1.5" wide and >= 0.8" tall, and not full-bleed (h < 7.2")
       const isCardSized = cx >= 1_371_600 && cy >= 731_520 && cy < 6_580_000
-      const hasBorder = /<a:ln\b[^>]*w="[1-9]/.test(sp) && !/<a:ln\b[^>]*>[\s\S]{0,120}<a:noFill/.test(sp)
+      const lnW = Number(sp.match(/<a:ln\b[^>]*w="(\d+)"/)?.[1] || 0)
+      const hasBorder = lnW >= 12700 && !/<a:ln\b[^>]*>[\s\S]{0,120}<a:noFill/.test(sp)
       if (isCardSized && hasBorder) borderedBoxes += 1
     }
     totalShapes += shapeCount
     totalBorderedBoxes += borderedBoxes
 
-    // Detect ALL-CAPS kicker line (first short uppercase line on slide)
+    // Distinguish structured numbered section eyebrows ("1 · TARGET AUDIENCE") from generic corporate ALL-CAPS kickers
     let headline = ''
     for (const p of paras) {
       if (p.length <= 4 && /^\d+$/.test(p)) continue
+      if (!headline && /^\d+\s*[·•-]\s*\S/.test(p) && p.length <= 54) {
+        // Clean numbered section eyebrow — intentional signposting, not a corporate kicker
+        continue
+      }
       if (
         !headline &&
         p.length >= 6 &&
@@ -350,22 +359,25 @@ export function gradePptxBuffer(
   const avgHeadlineWords = Number((headlineWordsSum / Math.max(1, slideHeadlines.length)).toFixed(1))
   const avgWordsPerContentSlide = Math.round(totalContentWords / denom)
 
-  // Visual Craft Score (0–100): rewards real media/charts, open non-boxed design, layout variety, clean density
-  let visualCraftScore = 40
-  visualCraftScore += Math.min(28, Math.round(visualMediaDensityPct * 0.48)) // up to +28 for >=58% visual slides
-  visualCraftScore += Math.min(16, layoutSignatures.size * 4) // up to +16 for 4+ distinct layout geometries
-  if (avgBorderedBoxesPerSlide <= 0.5) visualCraftScore += 12
-  else if (avgBorderedBoxesPerSlide >= 2.0) visualCraftScore -= Math.min(22, Math.round(avgBorderedBoxesPerSlide * 7))
-  if (avgWordsPerContentSlide >= 25 && avgWordsPerContentSlide <= 75) visualCraftScore += 6
-  else if (avgWordsPerContentSlide > 105) visualCraftScore -= 10
-  visualCraftScore = Math.max(10, Math.min(100, visualCraftScore))
+  // Visual Craft Score (0–100): rewards real media/icons/charts, layout variety, structured visual hierarchy, and scannable density
+  let visualCraftScore = 38
+  visualCraftScore += Math.min(30, Math.round(visualMediaDensityPct * 0.42)) // up to +30 for visual/icon/chart coverage
+  visualCraftScore += Math.min(18, layoutSignatures.size * 4.5) // up to +18 for 4+ distinct layout geometries
+  if (avgShapesPerContentSlide >= 10 && avgShapesPerContentSlide <= 32) visualCraftScore += 8 // rich visual hierarchy (not bare text)
+  if (avgBorderedBoxesPerSlide <= 1.0) visualCraftScore += 8
+  else if (avgBorderedBoxesPerSlide >= 3.5) visualCraftScore -= Math.min(16, Math.round((avgBorderedBoxesPerSlide - 2.5) * 6))
+  if (avgWordsPerContentSlide >= 25 && avgWordsPerContentSlide <= 115) visualCraftScore += 6
+  else if (avgWordsPerContentSlide > 140) visualCraftScore -= 10
+  visualCraftScore = Math.max(10, Math.min(100, Math.round(visualCraftScore)))
 
-  // Anti-Slop Score (0–100): penalizes colon headlines, ALL-CAPS kickers, card grids, and prose clichés
+  // Anti-Slop Score (0–100): penalizes colon headlines, corporate kickers, heavy box-grid walls, and prose clichés
   const proseLint = lintAcademicProse(allBodyTexts.join('\n\n'))
-  let antiSlopScore = 95
+  let antiSlopScore = 96
   antiSlopScore -= Math.round(colonHeadlinePct * 0.35)
-  antiSlopScore -= Math.min(24, Math.round((allCapsKickerCount / denom) * 24))
-  antiSlopScore -= Math.min(22, Math.round(avgBorderedBoxesPerSlide * 7))
+  antiSlopScore -= Math.min(20, Math.round((allCapsKickerCount / denom) * 20))
+  if (avgBorderedBoxesPerSlide >= 2.5) {
+    antiSlopScore -= Math.min(16, Math.round((avgBorderedBoxesPerSlide - 2.0) * 6))
+  }
   antiSlopScore -= Math.min(18, proseLint.clichesFound.length * 6)
   if (avgHeadlineWords > 10) antiSlopScore -= Math.min(12, Math.round((avgHeadlineWords - 10) * 3))
   antiSlopScore = Math.max(10, Math.min(100, antiSlopScore))

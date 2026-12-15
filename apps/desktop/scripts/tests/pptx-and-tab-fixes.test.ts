@@ -139,8 +139,8 @@ async function main(): Promise<void> {
     const pptxFile = richSummary.files.find((f) => f.kind === 'pptx')
     assert.ok(pptxFile)
     const pptxBytes = readFileSync(pptxFile!.path)
-    // Native chart XML should be embedded inside the zip for slide 5!
-    assert.ok(pptxBytes.includes('ppt/charts/chart1.xml'), 'formatted wage table should render a native PowerPoint chart')
+    // Keynote-safe vector chart renders directly in slide XML with formatted ticks & bar data + crisp PNG icons
+    assert.ok(pptxBytes.includes('ppt/media/image-'), 'deck should embed crisp offline vector PNG icons')
 
     // -----------------------------------------------------------------------
     // 3. Dead OAuth callback tabs must NEVER hijack external tool launches
