@@ -2,6 +2,26 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
 import type { CourseMapEntry, CourseMapPatch, CourseWorkLocation } from '@copilot/shared'
+import { isStaleAuthCallbackUrl } from './browser/tab-match'
+
+/**
+ * Returns `true` only when `url` is a real navigable http(s) URL — rejecting browser error pages
+ * (`chrome-error://chromewebdata/`), `about:blank`, and transient OAuth callback URLs that must
+ * never be persisted as a course's `workUrl`.
+ */
+export function isUsableCourseWorkUrl(url: string | undefined | null): boolean {
+  const clean = String(url || '').trim()
+  if (!clean || !/^https?:\/\//i.test(clean)) return false
+  return !isStaleAuthCallbackUrl(clean)
+}
+
+export function sanitizeCourseWorkUrl(workUrl: string | undefined, courseUrl: string | undefined): string {
+  const cleanWork = String(workUrl || '').trim()
+  const cleanCourse = String(courseUrl || '').trim()
+  if (isUsableCourseWorkUrl(cleanWork)) return cleanWork
+  if (isUsableCourseWorkUrl(cleanCourse)) return cleanCourse
+  return ''
+}
 
 interface CourseMapFile {
   version: 1
@@ -51,8 +71,10 @@ function courseMatches(a: CourseMapEntry, name: string, courseUrl?: string): boo
 export class CourseMapStore {
   private data: CourseMapFile | null = null
 
+  constructor(private readonly customFilePath?: string) {}
+
   private getFilePath(): string {
-    return join(app.getPath('userData'), 'course-map.json')
+    return this.customFilePath ?? join(app.getPath('userData'), 'course-map.json')
   }
 
   private load(): CourseMapFile {
@@ -62,10 +84,18 @@ export class CourseMapStore {
       if (existsSync(filePath)) {
         const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<CourseMapFile>
         if (parsed && Array.isArray(parsed.courses)) {
-          this.data = {
-            version: 1,
-            courses: parsed.courses.filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string')
-          }
+          let healed = false
+          const courses = parsed.courses
+            .filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string')
+            .map((c) => {
+              if (c.workUrl && !isUsableCourseWorkUrl(c.workUrl)) {
+                healed = true
+                return { ...c, workUrl: sanitizeCourseWorkUrl(c.workUrl, c.courseUrl) }
+              }
+              return c
+            })
+          this.data = { version: 1, courses }
+          if (healed) this.persist()
           return this.data
         }
       }
@@ -124,7 +154,9 @@ export class CourseMapStore {
       if (input.portalDomain) existing.portalDomain = input.portalDomain
       if (input.courseUrl) existing.courseUrl = input.courseUrl.trim()
       existing.location = location
-      if (input.workUrl !== undefined) existing.workUrl = input.workUrl.trim()
+      if (input.workUrl !== undefined) {
+        existing.workUrl = sanitizeCourseWorkUrl(input.workUrl, existing.courseUrl)
+      }
       if (input.workLabel !== undefined) existing.workLabel = input.workLabel.trim()
       if (typeof input.enabled === 'boolean') existing.enabled = input.enabled
       if (typeof input.needsSignIn === 'boolean') existing.needsSignIn = input.needsSignIn
@@ -141,7 +173,7 @@ export class CourseMapStore {
       portalDomain: input.portalDomain,
       courseUrl: (input.courseUrl || '').trim(),
       location,
-      workUrl: (input.workUrl || '').trim(),
+      workUrl: sanitizeCourseWorkUrl(input.workUrl, input.courseUrl),
       workLabel:
         (input.workLabel || '').trim() ||
         (location === 'dashboard'
@@ -188,7 +220,7 @@ export class CourseMapStore {
       }
     }
     if (typeof patch.workUrl === 'string') {
-      item.workUrl = patch.workUrl.trim()
+      item.workUrl = sanitizeCourseWorkUrl(patch.workUrl, item.courseUrl)
     }
     if (typeof patch.workLabel === 'string') {
       item.workLabel = patch.workLabel.trim()

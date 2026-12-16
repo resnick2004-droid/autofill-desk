@@ -1132,8 +1132,8 @@ export interface AutoFillBridgeApi {
     filePath?: string
     text?: string
   }) => Promise<AutoFillResult>
-  /** Opens AutoFill Desk's sign-in window at the school portal (the student signs in by hand) */
-  signInToSchool: () => Promise<AutoFillResult>
+  /** Opens AutoFill Desk's sign-in window at the school portal or an optional https URL (e.g. school email) */
+  signInToSchool: (url?: string) => Promise<AutoFillResult>
   checkSchoolSignIn: () => Promise<SchoolSignInPayload>
   onSchoolSignIn: (callback: (payload: SchoolSignInPayload) => void) => AutoFillUnsubscribe
   onStatus: (callback: (payload: AutoFillStatusPayload) => void) => AutoFillUnsubscribe

@@ -280,8 +280,10 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, (_event, mission: unknown) =>
     controller.restoreMission(mission as PortalMissionPlan)
   )
-  // AutoFill Desk's own browser: the student signs in to their school by hand, in its window
-  ipcMain.handle(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN, () => controller.openSchoolSignIn())
+  // AutoFill Desk's own browser: the student signs in to their school (or school email) by hand, in its window
+  ipcMain.handle(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN, (_event, url?: unknown) =>
+    controller.openSchoolSignIn(typeof url === 'string' && url.trim() ? url.trim() : undefined)
+  )
   ipcMain.handle(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_CHECK, async () => {
     await controller.checkSchoolSignIn()
     return controller.getSchoolSignIn()

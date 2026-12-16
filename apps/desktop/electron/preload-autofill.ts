@@ -106,7 +106,7 @@ const autofillApi: AutoFillBridgeApi = {
   toggleStealthLock: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_TOGGLE_LOCK),
   loadTeleprompterScript: (input) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.STEALTH_LOAD_SCRIPT, input),
-  signInToSchool: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN),
+  signInToSchool: (url?: string) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN, url),
   checkSchoolSignIn: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_CHECK),
   onSchoolSignIn: (callback) =>
     subscribe<SchoolSignInPayload>(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_STATE, callback),

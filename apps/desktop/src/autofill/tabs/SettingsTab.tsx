@@ -232,7 +232,7 @@ export function SettingsTab({
         <div className="section-head">
           <h2>School and sign-in</h2>
         </div>
-        <SchoolSignInCard state={state} patchOptions={patchOptions} />
+        <SchoolSignInCard state={state} patchOptions={patchOptions} applyState={applyState} />
         {permissions && (permissions.screen !== 'granted' || !permissions.accessibility) && (
           <div className="row-list">
             {permissions.screen !== 'granted' && (

@@ -14,6 +14,12 @@ import {
   type LlmAttemptEvent
 } from './llm-router'
 import { CourseContextStore, isLowSubstanceSnippet, normalizeCourseKey } from './portal/course/course-context-store'
+import { harvestInstructorContactsForCourses } from './portal/course/instructor-contacts'
+import {
+  applyEmailSweepToMission,
+  extractEmailAssignmentsAndUpdates,
+  readMatchingEmailThreads
+} from './portal/course/email-sweep'
 import { applySpecCoverage, coverageNotePhrase, prepareSpecPlan } from './portal/deliver/spec-coverage'
 import { summarizeIntegrityReport } from './portal/deliver/output-integrity'
 import { findReusableAssignmentTab } from './portal/fallback/tab-matching'
@@ -240,7 +246,7 @@ import {
 } from './policy/execution-policy'
 import { AutoFillConfigStore, maskApiKey } from './config-store'
 import { CampusMemoryStore } from './campus-memory'
-import { CourseMapStore } from './course-map-store'
+import { CourseMapStore, isUsableCourseWorkUrl } from './course-map-store'
 import { solveDomSnapshot, type SolvedDomAnswer } from './dom-solver'
 import { FlightRecorder, redactUrlForTrace, type FlightEvent } from './flight-recorder'
 import {
@@ -699,8 +705,19 @@ export class AutoFillController {
    * (only ever on the student's click). While it is open its page is checked immediately after each
    * navigation and on a 2 s fallback poll; when it closes, the portal is checked once more.
    */
-  openSchoolSignIn(): { ok: boolean; error?: string } {
+  openSchoolSignIn(targetUrl?: string): { ok: boolean; error?: string } {
     if (isEvalMode()) return { ok: false, error: 'Not available during an offline eval run.' }
+    // Optional explicit https:// URL (e.g. School Email sign-in window) opens directly in the app's persistent session
+    if (targetUrl) {
+      const clean = normalizePortalHomeUrl(targetUrl)
+      if (!clean) {
+        return { ok: false, error: 'Address must start with https://.' }
+      }
+      const tab = openPortalSignInWindow(clean)
+      if (!tab) return { ok: false, error: 'The sign-in window could not be opened.' }
+      this.log('info', `Sign-in window opened for ${this.getHostname(clean)} — you sign in there yourself; AutoFill never sees your password.`)
+      return { ok: true }
+    }
     const home = this.store.getSettings().portalHomeUrl
     if (!home) return { ok: false, error: ADD_SCHOOL_ADDRESS_FIRST }
     if (normalizePortalHomeUrl(home) === null) {
@@ -4171,6 +4188,7 @@ export class AutoFillController {
     }
 
     const followedEmbedded = new Set<string>()
+    let freeEmbeddedHops = 0
     for (let hop = 0; hop < hopLimit; hop++) {
       if (params.signal.aborted || Date.now() > destDeadline) break
       const cap = await captureWithRetry(activeExternalTab)
@@ -4204,6 +4222,12 @@ export class AutoFillController {
       if (toolTab) {
         spawnedTabs.push(toolTab)
         activeExternalTab = toolTab
+        // Following an embedded LTI frame (e.g. LMS content page -> Cengage/WebAssign frame)
+        // is an automatic wrapper handoff, not a user click — don't burn a navigation hop (up to 2).
+        if (freeEmbeddedHops < 2) {
+          freeEmbeddedHops += 1
+          hop -= 1
+        }
         this.log('info', `[External] ${params.courseName}: hop ${hop + 1} opened embedded tool in its own tab — ${embedded.reason}`)
         continue
       }
@@ -5379,7 +5403,11 @@ export class AutoFillController {
       ? this.courseMap.findById(input.courseId)
       : this.courseMap.find(input.name, input.courseUrl)
     const courseName = existing?.name || input.name.trim()
-    const targetUrl = existing?.workUrl || existing?.courseUrl || input.courseUrl || ''
+    const targetUrl =
+      (existing?.workUrl && isUsableCourseWorkUrl(existing.workUrl) ? existing.workUrl : '') ||
+      existing?.courseUrl ||
+      input.courseUrl ||
+      ''
     if (!targetUrl) {
       return {
         ok: false,
@@ -5654,9 +5682,9 @@ export class AutoFillController {
       // 1) Add every enabled non-dashboard Course Map destination (e.g. Cengage, Modules, WebAssign)
       for (const c of this.courseMap.list()) {
         if (!c.enabled || c.location === 'dashboard' || c.location === 'in-person') continue
-        // Self-heal if an earlier sweep accidentally saved a stale /logout or /login URL: fall back to courseUrl!
+        // Self-heal if an earlier sweep accidentally saved a broken/stale URL: fall back to courseUrl!
         const rawUrl =
-          c.workUrl && !this.isStaleAuthUrl(c.workUrl)
+          c.workUrl && isUsableCourseWorkUrl(c.workUrl)
             ? c.workUrl
             : c.courseUrl || c.workUrl
         const clean = rawUrl.split('#')[0]
@@ -5673,8 +5701,11 @@ export class AutoFillController {
         })
       }
 
-      // 2) Add any extra saved Portal Sources (e.g. School Email / Outlook / Gmail)
+      // 2) Add extra saved Portal Sources (non-email portals go through page scouting; email sources
+      // run through the dedicated syllabus-filtered read-only School Email Scanner below!)
+      const emailSources = settings.portalSources.filter((s) => s.kind === 'email' && /^https?:\/\//i.test(s.url))
       for (const src of settings.portalSources) {
+        if (src.kind === 'email') continue
         const clean = src.url.split('#')[0]
         if (!clean || visited.has(clean)) continue
         visited.add(clean)
@@ -5755,64 +5786,89 @@ export class AutoFillController {
           this.broadcastMission()
         }
         if (dest.isExternal) {
-          // For external platforms (e.g. WebAssign Cengage), check already-open tabs first,
-          // then follow LTI launch + newly opened tabs automatically!
+          // Self-heal poisoned or stale saved workUrls (e.g. chrome-error://, /oauth2/callback)
+          // directly back to the course's LMS LTI launch page before navigating!
+          const initialExtUrl = isUsableCourseWorkUrl(dest.url)
+            ? dest.url
+            : isUsableCourseWorkUrl(dest.courseUrl)
+              ? dest.courseUrl!
+              : dest.url
+          if (initialExtUrl !== dest.url && dest.courseId) {
+            this.log(
+              'info',
+              `[Daily Sweep] ${dest.label}: healed invalid saved external URL → launching via course page`
+            )
+            this.courseMap.update(dest.courseId, { workUrl: initialExtUrl })
+          }
+
+          // For external platforms (e.g. WebAssign Cengage, Pearson, McGraw Hill), check already-open
+          // tabs first, then follow LTI launch + newly opened tabs automatically!
           let extRes = await this.reachAndScoutExternalPlatform({
             baseTab: activeTab,
             portalDomain: this.getHostname(startUrl),
             courseName: dest.courseName || dest.label,
             expectedPlatform: dest.workLabel || dest.label,
-            startUrl: dest.url,
+            startUrl: initialExtUrl,
             apiKey,
             model: settings.model,
             pacingMode: combined.pacingMode,
             signal: run.signal,
-            progressLabel: `Checking for new work (${i + 2}/${totalSteps})`
+            progressLabel: `Checking for new work (${i + 2}/${totalSteps})`,
+            maxHops: 5
           })
           activeTab = extRes.baseTab
 
-          // If a saved direct external URL had an expired session (login/logout wall), automatically
-          // retry via the course's LMS LTI launch page so single sign-on re-authenticates seamlessly!
-          if (
-            extRes.loginNeeded &&
+          // If a saved direct external URL failed to load, hit a login wall, or returned 0 items,
+          // automatically retry via the course's LMS LTI launch page so SSO re-authenticates seamlessly!
+          const canRetryViaCourseLti =
             !run.signal.aborted &&
-            dest.courseUrl &&
-            dest.courseUrl.split('#')[0] !== dest.url.split('#')[0]
-          ) {
+            Boolean(dest.courseUrl && isUsableCourseWorkUrl(dest.courseUrl)) &&
+            dest.courseUrl!.split('#')[0] !== initialExtUrl.split('#')[0]
+          const shouldRetryViaLti =
+            canRetryViaCourseLti &&
+            (extRes.loginNeeded || extRes.loadFailed || (extRes.plan?.items.length ?? 0) === 0)
+
+          if (shouldRetryViaLti) {
+            const why = extRes.loginNeeded
+              ? 'external session expired'
+              : extRes.loadFailed
+                ? 'saved external URL did not load'
+                : 'saved external page showed no assignments'
             this.log(
               'info',
-              `[Daily Sweep] ${dest.label} external session expired — retrying via course LTI launch…`
+              `[Daily Sweep] ${dest.label} (${why}) — retrying via course LTI launch…`
             )
             extRes = await this.reachAndScoutExternalPlatform({
               baseTab: activeTab,
               portalDomain: this.getHostname(startUrl),
               courseName: dest.courseName || dest.label,
               expectedPlatform: dest.workLabel || dest.label,
-              startUrl: dest.courseUrl,
+              startUrl: dest.courseUrl!,
               apiKey,
               model: settings.model,
               pacingMode: combined.pacingMode,
               signal: run.signal,
               progressLabel: `Checking for new work (${i + 2}/${totalSteps})`,
-              maxHops: 3
+              maxHops: 5
             })
             activeTab = extRes.baseTab
           }
 
           if (extRes.loadFailed && !extRes.loginNeeded && !run.signal.aborted) {
+            const retryUrl = canRetryViaCourseLti ? dest.courseUrl! : initialExtUrl
             this.log('warn', `[Daily Sweep] ${dest.label}: the page did not load — trying once more…`)
             extRes = await this.reachAndScoutExternalPlatform({
               baseTab: activeTab,
               portalDomain: this.getHostname(startUrl),
               courseName: dest.courseName || dest.label,
               expectedPlatform: dest.workLabel || dest.label,
-              startUrl: dest.url,
+              startUrl: retryUrl,
               apiKey,
               model: settings.model,
               pacingMode: combined.pacingMode,
               signal: run.signal,
               progressLabel: `Checking for new work (${i + 2}/${totalSteps})`,
-              maxHops: 3
+              maxHops: 5
             })
             activeTab = extRes.baseTab
             if (extRes.loadFailed && !extRes.loginNeeded && !run.signal.aborted) {
@@ -5919,6 +5975,125 @@ export class AutoFillController {
         combined = mergeMissionPlans(combined, subPlan)
         this.mission = { ...combined, status: 'scanning' }
         this.broadcastMission()
+      }
+
+      // 3) Read-only School Email Scanner (professor emails matched from syllabi + course codes)
+      if (!run.signal.aborted && emailSources.length > 0) {
+        const mappedCourseNames = this.courseMap
+          .list()
+          .filter((c) => c.enabled)
+          .map((c) => c.name)
+        const userDataDir = app.getPath('userData')
+        const contactBook = harvestInstructorContactsForCourses({
+          userDataDir,
+          courseNames: mappedCourseNames
+        })
+        const knownProfCount = contactBook.allEmails.size
+        for (const emailSrc of emailSources) {
+          if (run.signal.aborted) break
+          this.emitHud('Checking email…', 'working')
+          this.emitOverlay(
+            'reading',
+            `Checking professor emails · ${emailSrc.name}`,
+            knownProfCount > 0
+              ? `Matching against ${knownProfCount} instructor email${knownProfCount === 1 ? '' : 's'} from your syllabi`
+              : 'Scanning recent course emails (read-only)',
+            totalSteps,
+            totalSteps + 1,
+            true,
+            undefined,
+            undefined,
+            { step: 'finding-work', item: emailSrc.name }
+          )
+          try {
+            const readRes = await readMatchingEmailThreads({
+              baseTab: activeTab,
+              emailUrl: emailSrc.url,
+              contactBook,
+              courseNames: mappedCourseNames,
+              userDataDir,
+              signal: run.signal,
+              onProgress: (detail, done, total) => {
+                this.emitOverlay(
+                  'reading',
+                  `Checking professor emails · ${emailSrc.name}`,
+                  detail,
+                  done,
+                  Math.max(1, total),
+                  true,
+                  undefined,
+                  undefined,
+                  { step: 'finding-work', item: emailSrc.name, itemIndex: done + 1, itemTotal: total }
+                )
+              }
+            })
+
+            if (readRes.needsSignIn) {
+              this.log(
+                'warn',
+                `[Email Sweep] ${emailSrc.name} needs sign-in — open Settings → School and sign-in to sign in to school email.`
+              )
+              const alert = uncheckedClassAlert({
+                courseName: emailSrc.name,
+                label: emailSrc.name,
+                url: emailSrc.url,
+                why: 'sign in to school email in Settings first',
+                missionId: combined.id,
+                index: combined.items.length
+              })
+              combined = mergeMissionPlans(combined, { ...combined, items: [alert] })
+              continue
+            }
+
+            if (!readRes.ok) {
+              this.log('warn', `[Email Sweep] ${emailSrc.name}: ${readRes.error || 'could not read inbox'}`)
+              continue
+            }
+
+            if (readRes.threads.length === 0) {
+              this.log(
+                'info',
+                `[Email Sweep] ${emailSrc.name}: scanned ${readRes.scannedRows} inbox row(s) — no new professor emails.`
+              )
+              continue
+            }
+
+            const extraction = await extractEmailAssignmentsAndUpdates({
+              apiKey,
+              backupApiKey: this.getBackupKey(),
+              model: settings.model,
+              threads: readRes.threads,
+              enrolledCourses: mappedCourseNames,
+              existingItems: combined.items.map((it) => ({
+                course: it.course,
+                title: it.title,
+                dueLabel: it.dueLabel
+              })),
+              signal: run.signal
+            })
+
+            const merged = applyEmailSweepToMission({
+              mission: combined,
+              extraction,
+              emailUrl: emailSrc.url,
+              defaultCompletionMode: settings.defaultCompletionMode,
+              courseContext: this.courseContextStore
+            })
+            combined = merged.mission
+            this.mission = { ...combined, status: 'scanning' }
+            this.broadcastMission()
+            this.log(
+              'info',
+              `[Email Sweep] ${emailSrc.name}: scanned ${readRes.scannedRows} row(s) → ${readRes.threads.length} professor email(s) → +${merged.addedTasks} new, ${merged.updatedTasks} updated, ${merged.savedNotes} note(s) saved.`
+            )
+          } catch (emailErr) {
+            if (run.signal.aborted || isAbortLikeError(emailErr)) break
+            this.log(
+              'warn',
+              `[Email Sweep] ${emailSrc.name} skipped cleanly (${emailErr instanceof Error ? emailErr.message : String(emailErr)})`
+            )
+          }
+        }
       }
 
       if (!run.signal.aborted && destinations.length > 0 && activeTab.url.split('#')[0] !== startUrl.split('#')[0]) {
