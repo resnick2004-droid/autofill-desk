@@ -126,7 +126,9 @@ export default defineConfig({
           'nerdamer',
           'exceljs',
           'roughjs',
-          'pptx-automizer'
+          'pptx-automizer',
+          'compromise',
+          'text-readability'
         ]
       }),
       pdfjsInMain(),

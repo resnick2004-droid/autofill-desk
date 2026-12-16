@@ -25,6 +25,11 @@ import { parseSolverJsonWithRepair } from '../../calc-engine'
 import { detectOpenWritingTask } from '../writing/open-writing'
 import { formatGenreBlueprintBlock, selectGenreBlueprint } from '../writing/genre-blueprints'
 import { lintAcademicProse } from '../writing/prose-linter'
+import {
+  analyzeProseMetrics,
+  buildMetricPolishInstruction,
+  shouldKeepMetricPolish
+} from '../writing/prose-metrics'
 import { auditBodyGrounding } from '../writing/grounding-audit'
 import { formatStudentAngleBlock, synthesizeStudentAngle, type VisualLanguageId } from '../writing/student-angle'
 import { buildTaskSkillPack, computePresentationPacing } from '../writing/skill-packs'
@@ -3879,16 +3884,20 @@ async function polishPaperSectionsWithVoice(params: {
     .map((sec) => `## ${sec.heading}\n\n${sec.paragraphs.join('\n\n')}`)
     .join('\n\n')
 
-  // Global zero-token craft + grounding + voice fidelity gate (G5 & G6):
-  // Skip extra polish call when the draft already clears all three bars cleanly.
+  // Global zero-token craft + grounding + 6-signal statistical prose + voice fidelity gate:
+  // Skip extra polish call when the draft already clears all bars cleanly.
   const lint = lintAcademicProse(serialized)
   const grounding = auditBodyGrounding({
     bodyText: serialized,
     courseMaterials: params.courseContextBlock
   })
+  const beforeMetrics = analyzeProseMetrics(serialized, 'paper', {
+    courseTerms: grounding.matchedCourseTerms
+  })
   const voiceSamples = writingVoice?.samples.map((s) => s.response) ?? []
   const voiceScore = computeVoiceFidelityScore(serialized, voiceSamples)
   const shouldPolish =
+    !beforeMetrics.passing ||
     lint.needsPolish ||
     grounding.needsGroundingRepair ||
     (voiceSamples.length > 0 && voiceScore < 76)
@@ -3896,14 +3905,19 @@ async function polishPaperSectionsWithVoice(params: {
     return sections
   }
 
+  const metricDirective = buildMetricPolishInstruction(beforeMetrics)
   const craftFixes = [
     ...lint.feedback,
     ...(grounding.repairHint ? [grounding.repairHint] : [])
   ]
-  const lintGuidance =
+  const lintGuidance = [
+    metricDirective ? `\n${metricDirective}` : '',
     craftFixes.length > 0
       ? `\nLocal craft & grounding fixes to apply in this same pass:\n${craftFixes.map((f) => `- ${f}`).join('\n')}`
       : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
 
   try {
     const polished = await polishWithVoiceFidelity({
@@ -3920,6 +3934,14 @@ async function polishPaperSectionsWithVoice(params: {
     })
 
     if (!polished || polished === serialized) return sections
+
+    // Rollback guard: only keep the polished text when objective statistical metrics do not regress
+    const afterMetrics = analyzeProseMetrics(polished, 'paper', {
+      courseTerms: grounding.matchedCourseTerms
+    })
+    if (!shouldKeepMetricPolish(beforeMetrics, afterMetrics)) {
+      return sections
+    }
 
     const blocks = polished
       .split(/\n(?=##\s+)/)

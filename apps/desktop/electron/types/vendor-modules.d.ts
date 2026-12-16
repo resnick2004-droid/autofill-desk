@@ -28,3 +28,21 @@ declare module '@citation-js/core' {
 
 declare module '@citation-js/plugin-csl' {}
 
+declare module 'text-readability' {
+  interface TextReadability {
+    fleschReadingEase(text: string): number
+    fleschKincaidGrade(text: string): number
+    gunningFog(text: string): number
+    smogIndex(text: string): number
+    colemanLiauIndex(text: string): number
+    automatedReadabilityIndex(text: string): number
+    daleChallReadabilityScore(text: string): number
+    syllableCount(text: string): number
+    sentenceCount(text: string): number
+    lexiconCount(text: string, removePunctuation?: boolean): number
+    difficultWords(text: string, syllableThreshold?: number): number
+  }
+  const readability: TextReadability
+  export default readability
+}
+

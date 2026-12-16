@@ -11,6 +11,11 @@
  */
 import { inflateRawSync } from 'zlib'
 import { lintAcademicProse } from '../portal/writing/prose-linter'
+import {
+  analyzeProseMetrics,
+  type ProseGenre,
+  type ProseMetricsReport
+} from '../portal/writing/prose-metrics'
 import { computeStylometricFingerprint } from '../portal/writing/stylometry'
 import { auditBodyGrounding } from '../portal/writing/grounding-audit'
 
@@ -19,10 +24,25 @@ export interface ProseQualityScore {
   antiSlopScore: number
   voiceFidelityScore: number
   rubricCoverageScore: number
+  /** Objective 6-signal linguistic craft score (0–100) from `prose-metrics.ts`. */
+  statisticalCraftScore: number
   compositeScore: number
   clichesFound: string[]
   colonHeadingsPct: number
   burstiness: number
+  /** Bidirectional MTLD lexical diversity (McCarthy & Jarvis 2010). */
+  mtld: number
+  /** Syntactic opener Shannon entropy in bits (`compromise` POS tags). */
+  openerEntropyBits: number
+  /** Formal discourse-marker density per 1,000 words. */
+  discourseMarkerPer1k: number
+  /** Flesch-Kincaid Grade Level (`text-readability`). */
+  fleschKincaidGrade: number
+  /** Passive-voice sentence share (0–100%). */
+  passiveVoicePct: number
+  /** Concrete specificity (entities, numbers, dates, course terms) per 100 words. */
+  specificityPer100: number
+  metricsReport: ProseMetricsReport
   fillerFlags: string[]
   matchedCourseTerms: number
 }
@@ -109,6 +129,7 @@ export function computeVoiceFidelityScore(outputText: string, voiceSamples?: str
 /** Grade any written output (discussion post, paper, essay, short answer, or speaker script). */
 export function gradeProseDeliverable(params: {
   text: string
+  genre?: ProseGenre
   headings?: string[]
   courseMaterials?: string
   courseSources?: Array<{ title: string }>
@@ -120,6 +141,9 @@ export function gradeProseDeliverable(params: {
     bodyText: params.text,
     courseMaterials: params.courseMaterials,
     courseSources: params.courseSources
+  })
+  const metricsReport = analyzeProseMetrics(params.text, params.genre ?? 'paper', {
+    courseTerms: grounding.matchedCourseTerms
   })
   const voiceFidelityScore = computeVoiceFidelityScore(params.text, params.voiceSamples)
 
@@ -139,10 +163,11 @@ export function gradeProseDeliverable(params: {
     rubricTerms.length > 0 ? Math.round((rubricHits / rubricTerms.length) * 100) : 100
 
   const compositeScore = Math.round(
-    grounding.score * 0.30 +
-      antiSlopScore * 0.30 +
-      voiceFidelityScore * 0.20 +
-      rubricCoverageScore * 0.20
+    grounding.score * 0.25 +
+      antiSlopScore * 0.20 +
+      metricsReport.overallScore * 0.25 +
+      voiceFidelityScore * 0.15 +
+      rubricCoverageScore * 0.15
   )
 
   return {
@@ -150,10 +175,18 @@ export function gradeProseDeliverable(params: {
     antiSlopScore,
     voiceFidelityScore,
     rubricCoverageScore,
+    statisticalCraftScore: metricsReport.overallScore,
     compositeScore,
     clichesFound: lint.clichesFound,
     colonHeadingsPct,
-    burstiness: lint.burstiness,
+    burstiness: metricsReport.burstiness || lint.burstiness,
+    mtld: metricsReport.mtld,
+    openerEntropyBits: metricsReport.openerEntropyBits,
+    discourseMarkerPer1k: metricsReport.discourseMarkerPer1k,
+    fleschKincaidGrade: metricsReport.fleschKincaidGrade,
+    passiveVoicePct: metricsReport.passiveVoicePct,
+    specificityPer100: metricsReport.specificityPer100,
+    metricsReport,
     fillerFlags: grounding.fillerFlags,
     matchedCourseTerms: grounding.matchedCourseTerms.length
   }
