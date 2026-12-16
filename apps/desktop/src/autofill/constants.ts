@@ -11,7 +11,7 @@ export type NavTab = 'today' | 'stealth' | 'voice' | 'settings'
 /** The four groups of Settings (polish plan C8) */
 export type SettingsSection = 'school' | 'modes' | 'writing' | 'advanced'
 /** The views inside Today */
-export type TodayView = 'list' | 'alerts' | 'done' | 'classes'
+export type TodayView = 'list' | 'calendar' | 'alerts' | 'done' | 'classes'
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
 
 export const PACING_META: Record<PortalPacingMode, { label: string; hint: string }> = {

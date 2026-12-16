@@ -51,6 +51,7 @@ import {
 } from '../today-model'
 import { Chip, Segmented } from '../components/UiPrimitives'
 import { TodayProblems } from '../components/ProblemNotice'
+import { MissionCalendar } from '../components/MissionCalendar'
 import { TaskSteps } from '../components/TaskSteps'
 import { TaskResult, hasTaskResult } from '../components/TaskResult'
 import { ModeConfirm } from '../components/ModeConfirm'
@@ -1948,6 +1949,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             onChange={setView}
             options={[
               { value: 'list', label: 'To do', count: activeTasks.length },
+              { value: 'calendar', label: 'Calendar' },
               { value: 'alerts', label: 'Alerts', count: activeAlerts.length },
               { value: 'done', label: 'Done', count: doneItems.length },
               { value: 'classes', label: 'Classes', count: state.courseMap.length }
@@ -1995,6 +1997,31 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
       )}
 
       {view === 'list' && renderList()}
+      {view === 'calendar' && (
+        <MissionCalendar
+          items={allItems.filter((item) => {
+            if (effectiveCourse !== 'all' && item.course !== effectiveCourse) return false
+            if (search.trim()) {
+              const q = search.trim().toLowerCase()
+              return `${item.title} ${item.course} ${item.summary}`.toLowerCase().includes(q)
+            }
+            return true
+          })}
+          missionStatus={mission?.status}
+          busy={busy || portalScanning || isMissionRunning}
+          onRunItem={(item) => {
+            void api
+              .updateMissionItem(item.id, { status: 'pending', selected: true })
+              .then((next) => {
+                setMission(next)
+                setView('list')
+                void api.runMission({ itemIds: [item.id] })
+              })
+          }}
+          onOpenDeliverableFolder={(folderPath) => void api.openLocalPath(folderPath)}
+          onShowInList={() => setView('list')}
+        />
+      )}
       {view === 'alerts' && renderAlerts()}
       {view === 'done' && renderDone()}
       {view === 'classes' && renderClasses()}

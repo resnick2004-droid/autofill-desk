@@ -3,6 +3,7 @@ import { tmpdir } from 'os'
 import { basename, join, resolve } from 'path'
 import { app, dialog, globalShortcut, screen, shell, systemPreferences, type Display } from 'electron'
 import { MissionStore } from './storage/mission-store'
+import { DeadlineNotifier } from './deadline-notifier'
 import { courseReadSummary, ProgressPosition, ProgressThrottle, stepOfCourseRead, type StepDetail } from './progress-position'
 import type { CourseReadProgress } from './portal/course/course-source'
 import {
@@ -431,6 +432,11 @@ export class AutoFillController {
     { written: PortalTaskWrittenText[]; draftStart?: string; fileBackups: Array<{ path: string; content: string }> }
   >()
   private readonly missionStore = new MissionStore()
+  private readonly deadlineNotifier = new DeadlineNotifier({
+    isEnabled: () => this.store.getSettings().deadlineRemindersEnabled !== false,
+    getMission: () => this.mission,
+    onOpenApp: () => this.window.show()
+  })
   private mission: PortalMissionPlan | null = null
   /** Checklist items the list has already given a mode (new ones take the saved default: task-outcome.ts) */
   private readonly modeKnownItemIds = new Set<string>()
@@ -485,6 +491,7 @@ export class AutoFillController {
     })
     if (!isEvalMode()) {
       setLlmUsageObserver((ev) => this.telemetry.recordUsage(ev))
+      this.deadlineNotifier.start()
     }
   }
 
@@ -850,6 +857,7 @@ export class AutoFillController {
   }
 
   dispose(): void {
+    this.deadlineNotifier.stop()
     this.clearHudTimer()
     this.run?.abort()
     this.overlay.dispose()
@@ -925,6 +933,7 @@ export class AutoFillController {
       submitOff: testBuildRunMode('fill-and-submit', { isPackaged: app.isPackaged, env: process.env }).downgraded,
       hideWindowWhileFilling: settings.hideWindowWhileFilling,
       engagementLogEnabled: settings.engagementLogEnabled,
+      deadlineRemindersEnabled: settings.deadlineRemindersEnabled,
       engagementLogCount: this.engagementLog.countEntries(),
       listening: this.listening,
       status: this.status,
@@ -1775,6 +1784,7 @@ export class AutoFillController {
       stealthBookmarkIcon?: string | null
       hideWindowWhileFilling?: boolean
       engagementLogEnabled?: boolean
+      deadlineRemindersEnabled?: boolean
       defaultCompletionMode?: AutoFillOptionsPatch['defaultCompletionMode']
     } = {}
 
@@ -1834,6 +1844,9 @@ export class AutoFillController {
     }
     if (typeof patch.engagementLogEnabled === 'boolean') {
       next.engagementLogEnabled = patch.engagementLogEnabled
+    }
+    if (typeof patch.deadlineRemindersEnabled === 'boolean') {
+      next.deadlineRemindersEnabled = patch.deadlineRemindersEnabled
     }
     if (isDefaultCompletionMode(patch.defaultCompletionMode)) {
       next.defaultCompletionMode = patch.defaultCompletionMode

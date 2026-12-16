@@ -115,6 +115,8 @@ interface AutoFillConfigFile {
   hideWindowWhileFilling: boolean
   /** Opt-in local zero-PII engagement log (default false). */
   engagementLogEnabled: boolean
+  /** Local OS deadline reminders 24h & 3h before unstarted tasks are due (default true). */
+  deadlineRemindersEnabled: boolean
   /** 30-day rotating anonymous install ID for local engagement-log.jsonl (never linked to auth). */
   engagementInstallId?: string
   engagementInstallIdCreatedAt?: number
@@ -147,6 +149,8 @@ export interface AutoFillSettings {
   hideWindowWhileFilling: boolean
   /** Opt-in local zero-PII engagement log (default false). */
   engagementLogEnabled: boolean
+  /** Local OS deadline reminders 24h & 3h before unstarted tasks are due (default true). */
+  deadlineRemindersEnabled: boolean
   listenerEnabled: boolean
   browserTransport: BrowserTransport
   defaultCompletionMode: DefaultCompletionMode
@@ -174,6 +178,7 @@ const DEFAULTS: AutoFillConfigFile = {
   portalHomeUrl: '',
   hideWindowWhileFilling: true,
   engagementLogEnabled: false,
+  deadlineRemindersEnabled: true,
   listenerEnabled: false,
   // A new install works in the app's own browser (roadmap A4): nothing to set up in the student's
   // browser, the sign-in is one step of the first run. A saved choice is kept as it is.
@@ -313,6 +318,8 @@ export class AutoFillConfigStore {
           : DEFAULTS.hideWindowWhileFilling,
       engagementLogEnabled:
         typeof parsed.engagementLogEnabled === 'boolean' ? parsed.engagementLogEnabled : false,
+      deadlineRemindersEnabled:
+        typeof parsed.deadlineRemindersEnabled === 'boolean' ? parsed.deadlineRemindersEnabled : true,
       engagementInstallId:
         typeof parsed.engagementInstallId === 'string' && parsed.engagementInstallId.trim()
           ? parsed.engagementInstallId.trim().slice(0, 32)
@@ -370,6 +377,7 @@ export class AutoFillConfigStore {
       portalHomeUrl,
       hideWindowWhileFilling,
       engagementLogEnabled,
+      deadlineRemindersEnabled,
       listenerEnabled,
       browserTransport,
       defaultCompletionMode
@@ -395,6 +403,7 @@ export class AutoFillConfigStore {
       portalHomeUrl,
       hideWindowWhileFilling,
       engagementLogEnabled: Boolean(engagementLogEnabled),
+      deadlineRemindersEnabled: deadlineRemindersEnabled !== false,
       listenerEnabled,
       browserTransport,
       defaultCompletionMode

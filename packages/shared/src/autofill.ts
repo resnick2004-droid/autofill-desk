@@ -962,6 +962,8 @@ export interface AutoFillState {
   hideWindowWhileFilling: boolean
   /** Explicit opt-in for sanitized local engagement-log.jsonl (default false) */
   engagementLogEnabled?: boolean
+  /** Local OS deadline notifications 24h and 3h before unstarted tasks are due (default true). */
+  deadlineRemindersEnabled?: boolean
   engagementLogCount?: number
   listening: boolean
   status: AutoFillStatus
@@ -988,6 +990,8 @@ export interface AutoFillOptionsPatch {
   stealthBookmarkIcon?: string | null
   hideWindowWhileFilling?: boolean
   engagementLogEnabled?: boolean
+  /** Local OS deadline notifications 24h and 3h before unstarted tasks are due (default true). */
+  deadlineRemindersEnabled?: boolean
   browserTransport?: BrowserTransport
   /** The school portal's address: https only (an empty string clears it) */
   portalHomeUrl?: string

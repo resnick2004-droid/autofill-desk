@@ -66,6 +66,7 @@ import { suite as courseOutlineSuite } from './course-outline.test'
 import { suite as pdfExportSuite } from './pdf-export.test'
 import { suite as externalAndEmailSweepSuite } from './external-and-email-sweep.test'
 import { suite as proseMetricsSuite } from './prose-metrics.test'
+import { suite as calendarAndRemindersSuite } from './calendar-and-reminders.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -140,5 +141,6 @@ export const SUITES: TestSuite[] = [
   courseOutlineSuite,
   pdfExportSuite,
   externalAndEmailSweepSuite,
-  proseMetricsSuite
+  proseMetricsSuite,
+  calendarAndRemindersSuite
 ]

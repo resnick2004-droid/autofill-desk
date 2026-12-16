@@ -385,6 +385,17 @@ export function SettingsTab({
               Open My Voice
             </button>
           </div>
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Deadline reminders</span>
+              <small>Notify 24 hours and 3 hours before an unstarted task is due</small>
+            </div>
+            <ToggleSwitch
+              label="Deadline reminders"
+              checked={state.deadlineRemindersEnabled !== false}
+              onChange={(v) => void patchOptions({ deadlineRemindersEnabled: v })}
+            />
+          </div>
         </div>
       </section>
 
