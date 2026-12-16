@@ -5734,6 +5734,48 @@ export class AutoFillController {
         if (!due) continue
         dueClasses.push(due)
         if (due.served) dueServed.set(c.id, due)
+
+        // Universal external-tool discovery: whenever a class's course tree contains an external
+        // homework/courseware LTI tool (Cengage, WebAssign, Pearson, McGraw Hill, Gradescope, etc.),
+        // NEVER let LMS course-data skip it — auto-promote to an external destination so Daily Sweep
+        // always launches directly into the external tool and reads its due assignments!
+        if (due.externalTools.length > 0) {
+          const primaryTool = due.externalTools[0]
+          if (c.location !== 'external' || !isUsableCourseWorkUrl(c.workUrl)) {
+            this.log(
+              'info',
+              `[Daily Sweep] ${c.name}: detected external tool "${primaryTool.title}" in course data — sweeping it directly.`
+            )
+            this.courseMap.update(c.id, {
+              location: 'external',
+              workUrl: primaryTool.url,
+              workLabel: primaryTool.title
+            })
+          }
+          const existingIdx = destinations.findIndex((d) => d.courseId === c.id)
+          if (existingIdx >= 0) {
+            destinations[existingIdx] = {
+              ...destinations[existingIdx],
+              label: `${c.name} (${primaryTool.title})`,
+              url: isUsableCourseWorkUrl(destinations[existingIdx].url) && destinations[existingIdx].isExternal
+                ? destinations[existingIdx].url
+                : primaryTool.url,
+              courseUrl: c.courseUrl,
+              isExternal: true,
+              workLabel: primaryTool.title
+            }
+          } else {
+            destinations.push({
+              label: `${c.name} (${primaryTool.title})`,
+              url: primaryTool.url,
+              courseUrl: c.courseUrl,
+              courseId: c.id,
+              courseName: c.name,
+              isExternal: true,
+              workLabel: primaryTool.title
+            })
+          }
+        }
       }
       const duePlan = await this.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Checking for new work')
       if (duePlan) combined = mergeMissionPlans(combined, duePlan)

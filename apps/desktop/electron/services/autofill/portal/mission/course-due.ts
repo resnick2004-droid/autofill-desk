@@ -405,6 +405,44 @@ export interface ClassDueResult {
    * not work either.
    */
   settledAddresses: string[]
+  /**
+   * External homework/courseware LTI tools discovered in the course tree (`kind === 'tool'`),
+   * excluding pure e-textbook/video/conferencing utilities. Daily Sweep ALWAYS checks these even
+   * when the LMS's own dropbox/quiz API reports 0 due!
+   */
+  externalTools: Array<{ title: string; url: string }>
+}
+
+/** Pure utility/media/e-textbook LTI tools that never host graded homework assignments. */
+const NON_HOMEWORK_TOOL_RE =
+  /\b(?:vitalsource|redshelf|brytewave|follett|bookstore|etext|e-?textbook|textbook\s+reader|zoom|webex|microsoft\s+teams|panopto|kaltura|echo360|yuja|media\s+gallery|library\s+reserves?|course\s+reserves?|tutoring|brainfuse|smarthinking|turnitin\s+help|respondus|honorlock|proctorio|examity|lockdown\s+browser|attendance|namecoach|office\s+hours|course\s+evaluation|syllabus\s+tool)\b/i
+
+/**
+ * Extracts external homework/courseware LTI tool launch nodes (`kind === 'tool'`) from a course tree.
+ * Prioritizes top-level platform hub links over individual chapter deep-links and caps at 2 per course.
+ */
+export function externalToolNodesOf(tree: CourseTree | null): Array<{ title: string; url: string }> {
+  if (!tree) return []
+  const seen = new Set<string>()
+  const candidates: Array<{ title: string; url: string; priority: number }> = []
+  for (const n of tree.nodes) {
+    if (n.kind !== 'tool' || !n.url || !/^https?:\/\//i.test(n.url)) continue
+    const cleanUrl = n.url.split('#')[0]
+    if (seen.has(cleanUrl)) continue
+    const title = (n.title || '').trim()
+    if (NON_HOMEWORK_TOOL_RE.test(title) || NON_HOMEWORK_TOOL_RE.test(cleanUrl)) continue
+    seen.add(cleanUrl)
+    // Prefer top-level hub links (e.g., "Cengage", "WebAssign", "Homework") over chapter-specific links
+    const looksLikeHub = !/\b(?:ch(?:apter)?\.?\s*\d+|section\s*\d+|lesson\s*\d+|hw\s*#?\d+|quiz\s*#?\d+|lab\s*#?\d+)\b/i.test(title)
+    const looksLikeHomeworkPlatform =
+      /\b(?:cengage|webassign|mindtap|owlmind|pearson|mylab|mastering|mcgraw|connect|aleks|zybooks|gradescope|wileyplus|achieve|macmillan|knewton|top\s*hat|hawkes|mymathlab|homework|assignments?)\b/i.test(
+        title
+      )
+    const priority = (looksLikeHomeworkPlatform ? 4 : 0) + (looksLikeHub ? 2 : 0)
+    candidates.push({ title: title || 'External Tool', url: n.url, priority })
+  }
+  candidates.sort((a, b) => b.priority - a.priority)
+  return candidates.slice(0, 2).map(({ title, url }) => ({ title, url }))
 }
 
 /** Every address of every self-tracking list (`checklist` node) in a tree. */
@@ -480,7 +518,8 @@ export async function readClassDue(
     settledAddresses: (read.items ?? [])
       .filter((i) => i.kind !== 'checklist' && !listed.includes(i))
       .flatMap((i) => [i.url, ...(i.altUrls ?? [])])
-      .filter((u): u is string => Boolean(u))
+      .filter((u): u is string => Boolean(u)),
+    externalTools: externalToolNodesOf(read.tree)
   }
 }
 

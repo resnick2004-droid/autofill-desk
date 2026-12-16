@@ -27,6 +27,7 @@ import {
   isUsableCourseWorkUrl,
   sanitizeCourseWorkUrl
 } from '../../electron/services/autofill/course-map-store'
+import { externalToolNodesOf } from '../../electron/services/autofill/portal/mission/course-due'
 import {
   PAGE_EMAIL_INBOX_READ,
   PAGE_EMAIL_ROW_OPEN,
@@ -109,6 +110,60 @@ export const suite: TestSuite = {
       // Updating with a poisoned URL must never overwrite the valid URL
       const afterBadUpdate = mapStore.update('course_ext_1', { workUrl: 'chrome-error://chromewebdata/' })
       assert.equal(afterBadUpdate?.workUrl, 'https://portal.school.edu/d2l/home/199932')
+
+      // Course-tree external LTI tool discovery: detects Cengage/WebAssign hubs, skips e-books/Zoom
+      ctx.step?.('course-tree external LTI tool discovery')
+      const foundTools = externalToolNodesOf({
+        version: 1,
+        sourceId: 'd2l',
+        courseName: 'ECON-321-351',
+        courseUrl: 'https://portal.school.edu/d2l/home/199932',
+        readAt: Date.now(),
+        nodes: [
+          {
+            id: 't1',
+            parentId: null,
+            kind: 'tool',
+            title: 'VitalSource eTextbook Reader',
+            order: 0,
+            url: 'https://portal.school.edu/d2l/le/content/199932/viewContent/101/View',
+            readable: false
+          },
+          {
+            id: 't2',
+            parentId: null,
+            kind: 'tool',
+            title: 'Zoom Class Meetings',
+            order: 1,
+            url: 'https://portal.school.edu/d2l/le/content/199932/viewContent/102/View',
+            readable: false
+          },
+          {
+            id: 't3',
+            parentId: null,
+            kind: 'tool',
+            title: 'Chapter 11 Homework — Cengage',
+            order: 2,
+            url: 'https://portal.school.edu/d2l/le/content/199932/viewContent/103/View',
+            readable: false
+          },
+          {
+            id: 't4',
+            parentId: null,
+            kind: 'tool',
+            title: 'Cengage WebAssign Course Home',
+            order: 3,
+            url: 'https://portal.school.edu/d2l/le/content/199932/viewContent/104/View',
+            readable: false
+          }
+        ]
+      })
+      assert.equal(foundTools.length, 2, 'Should skip VitalSource & Zoom and keep homework tools')
+      assert.equal(
+        foundTools[0].title,
+        'Cengage WebAssign Course Home',
+        'Top-level platform hub must rank ahead of chapter-specific links'
+      )
 
       // ── 2. Syllabus instructor-email scraper ────────────────────────────────────────────
       ctx.step?.('syllabus instructor contact scraper')
