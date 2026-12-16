@@ -41,7 +41,7 @@ import {
 } from '../fallback/reactive-grounding'
 import { buildPortalScoutScript } from '../mission/page-scripts'
 import type { PortalScoutSnapshot } from '../types'
-import type { CourseItemContent, CourseLink, CourseNode, CourseSource, CourseSourceContext, CourseTree, DocumentText } from './course-source'
+import type { CourseItemContent, CourseLink, CourseNode, CourseNodeKind, CourseSource, CourseSourceContext, CourseTree, DocumentText } from './course-source'
 
 export const OUTLINE_SOURCE_ID = 'outline'
 
@@ -227,6 +227,34 @@ export function outlineDraftFromSections(sections: OutlineSectionRead[]): Outlin
  * An address listed twice is kept once, where it stands first. null with fewer than two units or
  * when no unit holds anything.
  */
+/**
+ * Classifies an outline entry's kind from its URL path structure (universal across LMS families,
+ * no site-specific lock-in). Quizzes, checklists, and LTI tool launches are marked non-readable
+ * so they are never packed as teaching material or launched during reading.
+ */
+export function inferOutlineItemKind(url: string, onSite: boolean): { kind: CourseNodeKind; readable: boolean } {
+  if (!onSite) return { kind: 'link', readable: false }
+  let path = ''
+  try {
+    path = new URL(url).pathname.toLowerCase()
+  } catch {
+    path = url.toLowerCase()
+  }
+  if (/\/(?:quizzing|quizzes|quiz|mod\/quiz|assessments?)\b/.test(path)) {
+    return { kind: 'quiz', readable: false }
+  }
+  if (/\/(?:lti|mod\/lti|external_tools?|checklists?|mod\/checklist)\b/.test(path)) {
+    return { kind: 'tool', readable: false }
+  }
+  if (/\/(?:discussions?|discussion_topics|mod\/forum|forums?)\b/.test(path)) {
+    return { kind: 'discussion', readable: true }
+  }
+  if (/\/(?:dropbox|assignments?|mod\/assign)\b/.test(path)) {
+    return { kind: 'assignment', readable: true }
+  }
+  return { kind: 'file', readable: true }
+}
+
 export function outlineTreeFrom(p: {
   draft: OutlineDraft
   course: { name: string; courseUrl: string }
@@ -256,15 +284,16 @@ export function outlineTreeFrom(p: {
       seen.add(key)
       const onSite = site.has(originOf(key))
       const fileName = onSite ? fileNameOf(key) : ''
+      const inferred = inferOutlineItemKind(key, onSite)
       nodes.push({
-        id: uniqueId(`${onSite ? 'file' : 'link'}:${shortHash(key)}`),
+        id: uniqueId(`${inferred.kind}:${shortHash(key)}`),
         parentId,
-        kind: onSite ? 'file' : 'link',
+        kind: inferred.kind,
         title: l.text,
         order: order++,
         url: key,
         ...(fileName ? { fileName } : {}),
-        readable: onSite
+        readable: inferred.readable
       })
       if (parentId) unitItems++
     }
@@ -779,9 +808,29 @@ export function createOutlineSource(deps: {
     listCourse,
     look,
     readItem: (tree, node, ctx) => {
+      if (ctx.signal.aborted) return Promise.resolve(null)
       const run = queue.then(() => readItemNow(tree, node, ctx))
       queue = run.catch(() => undefined)
-      return run
+      // Honor cancellation immediately even if a long document/OCR read is currently in flight
+      return new Promise<CourseItemContent | null>((resolve, reject) => {
+        if (ctx.signal.aborted) {
+          resolve(null)
+          return
+        }
+        const onAbort = (): void => resolve(null)
+        ctx.signal.addEventListener('abort', onAbort, { once: true })
+        run.then(
+          (val) => {
+            ctx.signal.removeEventListener('abort', onAbort)
+            resolve(ctx.signal.aborted ? null : val)
+          },
+          (err) => {
+            ctx.signal.removeEventListener('abort', onAbort)
+            if (ctx.signal.aborted) resolve(null)
+            else reject(err)
+          }
+        )
+      })
     }
   }
 }

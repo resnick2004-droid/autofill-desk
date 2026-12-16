@@ -7,8 +7,13 @@ import { Type, type Schema } from '@google/genai'
 import type { PortalTaskWrittenText, RefineCritiqueTag, WritingVoiceProfile } from '@copilot/shared'
 import { generateStructuredJson } from '../../llm-router'
 import { parseSolverJsonWithRepair } from '../../calc-engine'
-import { buildWritingVoiceBlock, detectWritingRegister } from '../../voice-engine'
+import { buildWritingVoiceBlock, detectWritingRegister, polishWithVoiceFidelity } from '../../voice-engine'
 import { buildBaselineHumanVoiceBlock } from './baseline-voice'
+import {
+  analyzeProseMetrics,
+  buildMetricPolishInstruction,
+  shouldKeepMetricPolish
+} from './prose-metrics'
 
 const WRITING_REFINE_SCHEMA: Schema = {
   type: Type.OBJECT,
@@ -222,5 +227,58 @@ export async function refineWritingDraftText(params: {
     throw new Error(guarded.rejectedReason)
   }
   return guarded
+}
+
+/**
+ * Zero-token-gated statistical polish for open-writing / discussion posts (`genre: 'discussion'`).
+ * Skips immediately (0 extra LLM calls) when the draft already passes all 6 numeric bands, and
+ * rolls back cleanly if a polish pass regresses the objective metrics.
+ */
+export async function polishDiscussionBodyIfNeeded(params: {
+  body: string
+  apiKey: string
+  backupApiKey?: string
+  model?: string
+  promptContext: string
+  writingVoice?: WritingVoiceProfile
+  courseContextBlock?: string
+  signal: AbortSignal
+}): Promise<{ body: string; polished: boolean }> {
+  const original = (params.body || '').trim()
+  if (!original || original.split(/\s+/).length < 60 || params.signal.aborted) {
+    return { body: params.body, polished: false }
+  }
+  if (params.writingVoice?.strength === 'off') {
+    return { body: params.body, polished: false }
+  }
+
+  const before = analyzeProseMetrics(original, 'discussion')
+  if (before.passing) return { body: params.body, polished: false }
+
+  const directive = buildMetricPolishInstruction(before)
+  if (!directive) return { body: params.body, polished: false }
+
+  try {
+    const revised = await polishWithVoiceFidelity({
+      apiKey: params.apiKey,
+      backupApiKey: params.backupApiKey,
+      model: params.model,
+      draftText: original,
+      promptContext: `${params.promptContext}\n${directive}`,
+      writingVoice: params.writingVoice,
+      allowBaselineFallback: true,
+      courseContextBlock: params.courseContextBlock,
+      kind: 'discussion',
+      signal: params.signal
+    })
+    const clean = (revised || '').trim()
+    if (!clean || clean === original) return { body: params.body, polished: false }
+
+    const after = analyzeProseMetrics(clean, 'discussion')
+    if (!shouldKeepMetricPolish(before, after)) return { body: params.body, polished: false }
+    return { body: clean, polished: true }
+  } catch {
+    return { body: params.body, polished: false }
+  }
 }
 

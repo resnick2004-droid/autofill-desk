@@ -1,6 +1,6 @@
-appId: com.hudcopilot.desktop
-productName: HUD Copilot
-copyright: Copyright © 2026 HUD Copilot
+appId: com.autofilldesk.desktop
+productName: AutoFill Desk
+copyright: Copyright © 2026 AutoFill Desk
 
 directories:
   buildResources: build
@@ -27,8 +27,9 @@ asarUnpack:
   - out/main/pdfjs-cmaps/**
 
 protocols:
-  - name: HUD Copilot Auth
+  - name: AutoFill Desk Auth
     schemes:
+      - autofilldesk
       - hudcopilot
 
 mac:

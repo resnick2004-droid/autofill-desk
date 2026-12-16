@@ -13,6 +13,7 @@ import {
   type ProseGenre,
   type ProseMetricsReport
 } from '../electron/services/autofill/portal/writing/prose-metrics'
+import { gradePptxBuffer } from '../electron/services/autofill/quality/quality-grader'
 
 interface BenchSample {
   name: string
@@ -132,6 +133,72 @@ function main(): void {
   for (const s of samples) {
     const report = analyzeProseMetrics(s.text, s.genre)
     console.log(formatRow(s.name, report))
+  }
+
+  // Slide Visual Craft Scorecard (.pptx OOXML audit — 0 LLM tokens)
+  const pptxArgs = cliPaths.filter((p) => p.toLowerCase().endsWith('.pptx'))
+  const pptxCandidates =
+    pptxArgs.length > 0
+      ? pptxArgs
+      : [
+          join(
+            homedir(),
+            'Documents/AutoFill Deliverables/Human-Archetypes-Proof/1-Swiss-Editorial/Koʻolau Reef & Canoe Tours - Slides.pptx'
+          ),
+          join(
+            homedir(),
+            'Documents/AutoFill Deliverables/Human-Archetypes-Proof/2-Consulting-Brief/Koʻolau Reef & Canoe Tours - Slides.pptx'
+          ),
+          join(
+            homedir(),
+            'Documents/AutoFill Deliverables/Human-Archetypes-Proof/3-Whiteboard-Sketchnote/Koʻolau Reef & Canoe Tours - Slides.pptx'
+          ),
+          join(
+            homedir(),
+            'Library/Application Support/Claude/scratch-workspaces/f5ffa3a3-9fb9-4ff8-8b56-c9a576cf3162/dfbce96e-53a7-4a25-8970-278de721430d/scratch-2026-12-15-30ffa0/Malama_Kai_Final_Project.pptx'
+          )
+        ].filter((p) => existsSync(p))
+
+  if (pptxCandidates.length > 0) {
+    console.log('\nSlide Visual Craft Scorecard (OOXML audit — 0 LLM tokens)\n')
+    const sHeader = [
+      pad('Deck', 34),
+      pad('Slides', 7),
+      pad('Media%', 7),
+      pad('Boxes', 7),
+      pad('Layouts', 8),
+      pad('Words/S', 8),
+      pad('Colon%', 7),
+      pad('Visual', 7),
+      pad('AntiSlop', 9),
+      pad('Composite', 9)
+    ].join(' | ')
+    console.log(sHeader)
+    console.log('-'.repeat(sHeader.length))
+    for (const p of pptxCandidates) {
+      try {
+        const score = gradePptxBuffer(readFileSync(p))
+        const label = p.includes('Human-Archetypes-Proof')
+          ? basename(join(p, '..')).slice(0, 34)
+          : basename(p).slice(0, 34)
+        console.log(
+          [
+            pad(label, 34),
+            pad(String(score.slideCount), 7),
+            pad(`${score.visualMediaDensityPct}%`, 7),
+            pad(String(score.avgBorderedBoxesPerSlide), 7),
+            pad(String(score.layoutSignatureCount), 8),
+            pad(String(score.avgWordsPerContentSlide), 8),
+            pad(`${score.colonHeadlinePct}%`, 7),
+            pad(`${score.visualCraftScore}`, 7),
+            pad(`${score.antiSlopScore}`, 9),
+            pad(`${score.compositeScore}/100`, 9)
+          ].join(' | ')
+        )
+      } catch {
+        /* skip unreadable pptx */
+      }
+    }
   }
   console.log('')
 }

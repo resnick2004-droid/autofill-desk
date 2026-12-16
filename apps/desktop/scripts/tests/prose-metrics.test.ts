@@ -6,12 +6,18 @@
  * Zero network, zero LLM calls.
  */
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   analyzeProseMetrics,
   buildMetricPolishInstruction,
   computeMTLD,
   shouldKeepMetricPolish
 } from '../../electron/services/autofill/portal/writing/prose-metrics'
+import { polishDiscussionBodyIfNeeded } from '../../electron/services/autofill/portal/writing/draft-refine'
+import { inferOutlineItemKind } from '../../electron/services/autofill/portal/course/outline-source'
+import { migrateLegacyUserDataIfNeeded } from '../../electron/services/autofill/storage/userdata-migration'
 import { gradeProseDeliverable } from '../../electron/services/autofill/quality/quality-grader'
 import type { SuiteContext, TestSuite } from './suites'
 
@@ -86,6 +92,69 @@ export const suite: TestSuite = {
     assert.ok(graded.openerEntropyBits >= 2.5)
     assert.ok(graded.statisticalCraftScore >= 88)
     assert.ok(graded.compositeScore >= 85)
+
+    ctx.step?.('discussion metric polish skips passing draft with 0 calls')
+    const discRes = await polishDiscussionBodyIfNeeded({
+      body: NATURAL_PAPER_SAMPLE,
+      apiKey: 'fake-key-must-not-be-called',
+      promptContext: 'Discussion Week 6',
+      signal: new AbortController().signal
+    })
+    assert.equal(discRes.polished, false)
+    assert.equal(discRes.body, NATURAL_PAPER_SAMPLE)
+
+    ctx.step?.('B6 generic outline item kind classification')
+    assert.deepEqual(inferOutlineItemKind('https://lms.edu/d2l/lms/quizzing/user/quiz_summary.d2l?qi=5', true), {
+      kind: 'quiz',
+      readable: false
+    })
+    assert.deepEqual(inferOutlineItemKind('https://lms.edu/courses/10/external_tools/3', true), {
+      kind: 'tool',
+      readable: false
+    })
+    assert.deepEqual(inferOutlineItemKind('https://lms.edu/d2l/lms/checklist/view.d2l', true), {
+      kind: 'tool',
+      readable: false
+    })
+    assert.deepEqual(inferOutlineItemKind('https://lms.edu/courses/10/discussion_topics/4', true), {
+      kind: 'discussion',
+      readable: true
+    })
+    assert.deepEqual(inferOutlineItemKind('https://lms.edu/courses/10/assignments/9', true), {
+      kind: 'assignment',
+      readable: true
+    })
+    assert.deepEqual(inferOutlineItemKind('https://lms.edu/content/enforced/10/Week6.pdf', true), {
+      kind: 'file',
+      readable: true
+    })
+    assert.deepEqual(inferOutlineItemKind('https://docs.google.com/document/d/xyz', false), {
+      kind: 'link',
+      readable: false
+    })
+
+    ctx.step?.('C11 non-destructive userData migration to AutoFill Desk')
+    const baseTmp = mkdtempSync(join(tmpdir(), 'af-migrate-'))
+    try {
+      const legacyDir = join(baseTmp, 'HUD Copilot')
+      const targetDir = join(baseTmp, 'AutoFill Desk')
+      mkdirSync(legacyDir, { recursive: true })
+      writeFileSync(join(legacyDir, 'config.json'), JSON.stringify({ portalHomeUrl: 'https://lamaku.hawaii.edu' }))
+      writeFileSync(join(legacyDir, 'course-map.json'), JSON.stringify({ version: 1, courses: [] }))
+
+      const first = migrateLegacyUserDataIfNeeded(targetDir)
+      assert.equal(first.migrated, true)
+      assert.ok(first.copiedFiles.includes('config.json'))
+      assert.ok(first.copiedFiles.includes('course-map.json'))
+      assert.equal(existsSync(join(legacyDir, 'config.json')), true, 'Legacy folder must remain untouched')
+      assert.ok(readFileSync(join(targetDir, 'config.json'), 'utf8').includes('lamaku.hawaii.edu'))
+
+      // Second run must be a no-op
+      const second = migrateLegacyUserDataIfNeeded(targetDir)
+      assert.equal(second.migrated, false)
+    } finally {
+      rmSync(baseTmp, { recursive: true, force: true })
+    }
   }
 }
 

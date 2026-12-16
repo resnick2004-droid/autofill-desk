@@ -24,6 +24,7 @@ import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
 import { configureSavedRecognition, shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
 import { pruneManagedStorage } from './services/autofill/storage/storage-hygiene'
+import { migrateLegacyUserDataIfNeeded } from './services/autofill/storage/userdata-migration'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
 import { installCrashGuard } from './services/crash-guard'
@@ -48,6 +49,9 @@ if (selfCheckDataDir) {
 } else if (!app.isPackaged && process.env.AUTOFILL_DEV_USER_DATA) {
   // Isolated dev-only userData path for automated Simulated Student walkthroughs
   app.setPath('userData', process.env.AUTOFILL_DEV_USER_DATA)
+} else if (app.isPackaged && !isEvalMode()) {
+  // Non-destructive one-time migration when upgrading from legacy HUD Copilot / @copilot/desktop
+  migrateLegacyUserDataIfNeeded(app.getPath('userData'))
 }
 
 // Scans recognised on this computer are kept (by file content and engine version) so a course's

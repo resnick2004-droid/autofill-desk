@@ -3968,6 +3968,75 @@ async function polishPaperSectionsWithVoice(params: {
 }
 
 /**
+ * Zero-token-gated statistical polish for slide speaker notes (`kind: 'script'`).
+ * Runs `analyzeProseMetrics` locally (<15 ms); skips completely (0 extra LLM calls) whenever
+ * the script already clears all 6 objective spoken-script bands, and rolls back cleanly if a
+ * polish pass regresses the statistical score.
+ */
+async function polishSlideSpeakerNotesIfNeeded(params: {
+  apiKey: string
+  backupApiKey?: string
+  model?: string
+  slides: DeliverableSlideSpec[]
+  promptContext: string
+  writingVoice?: WritingVoiceProfile
+  courseContextBlock?: string
+  signal: AbortSignal
+}): Promise<DeliverableSlideSpec[]> {
+  const { slides, writingVoice, signal } = params
+  if (slides.length === 0 || signal.aborted || !isCraftPolishEligible(writingVoice) || isMockSolverEnabled()) {
+    return slides
+  }
+
+  const withNotes = slides
+    .map((s, idx) => ({ idx, note: (s.speakerNotes || '').trim() }))
+    .filter((entry) => entry.note.length > 0)
+  if (withNotes.length === 0) return slides
+
+  const serialized = withNotes.map((e) => `## Slide ${e.idx + 1}\n\n${e.note}`).join('\n\n')
+  const beforeMetrics = analyzeProseMetrics(serialized, 'script')
+  if (beforeMetrics.passing) return slides
+
+  const directive = buildMetricPolishInstruction(beforeMetrics)
+  if (!directive) return slides
+
+  try {
+    const polished = await polishWithVoiceFidelity({
+      apiKey: params.apiKey,
+      backupApiKey: params.backupApiKey,
+      model: params.model,
+      draftText: serialized,
+      promptContext: `${params.promptContext}\n${directive}\nKeep every "## Slide N" header verbatim and keep the exact same ${withNotes.length} slide speaker notes.`,
+      writingVoice,
+      allowBaselineFallback: true,
+      courseContextBlock: params.courseContextBlock,
+      kind: 'script',
+      signal
+    })
+    if (!polished || polished === serialized) return slides
+
+    const afterMetrics = analyzeProseMetrics(polished, 'script')
+    if (!shouldKeepMetricPolish(beforeMetrics, afterMetrics)) return slides
+
+    const blocks = polished
+      .split(/\n(?=##\s+Slide\s+\d+)/i)
+      .map((b) => b.trim())
+      .filter(Boolean)
+    if (blocks.length !== withNotes.length) return slides
+
+    const updated = slides.map((s) => ({ ...s }))
+    for (let i = 0; i < withNotes.length; i++) {
+      const body = blocks[i].replace(/^##\s+Slide\s+\d+\s*/i, '').trim()
+      if (!body) return slides
+      updated[withNotes[i].idx].speakerNotes = body
+    }
+    return updated
+  } catch {
+    return slides
+  }
+}
+
+/**
  * Prompt caps — exceeding them is reported as a bucket-A (context) finding. Course material is
  * selected and sized before it gets here (course-source.ts COURSE_PACKAGE_CHAR_BUDGET, measured
  * against the free key's limits), so the writer sends the whole package and does not cut it again.
@@ -4320,7 +4389,7 @@ export async function generateDeliverableFromPage(params: {
       'Assignment Deliverable'
     const deckSubtitle =
       (typeof stage1Obj.subtitle === 'string' && stage1Obj.subtitle.trim()) || course
-    const slides = Array.isArray(stage1Obj.slides)
+    let slides = Array.isArray(stage1Obj.slides)
       ? stage1Obj.slides.map(normalizeSlideSpec).filter((s): s is DeliverableSlideSpec => Boolean(s))
       : []
     const stage1Citations = Array.isArray(stage1Obj.citations)
@@ -4377,6 +4446,18 @@ export async function generateDeliverableFromPage(params: {
       : []
 
     // Conditional zero-token-gated craft & voice polish (works even with 0 voice samples)
+    if (slides.length > 0 && isCraftPolishEligible(writingVoice) && !signal.aborted) {
+      slides = await polishSlideSpeakerNotesIfNeeded({
+        apiKey,
+        backupApiKey,
+        model,
+        slides,
+        promptContext: `Course: ${course}\nPresentation: ${deckTitle}\n${topicHint || ''}`,
+        writingVoice,
+        courseContextBlock,
+        signal
+      })
+    }
     if (sections.length > 0 && isCraftPolishEligible(writingVoice) && !signal.aborted) {
       sections = await polishPaperSectionsWithVoice({
         apiKey,
@@ -4446,12 +4527,30 @@ export async function generateDeliverableFromPage(params: {
       sharedContextBlocks
     )
 
-    const slides = Array.isArray(obj.slides)
+    let slides = Array.isArray(obj.slides)
       ? obj.slides.map(normalizeSlideSpec).filter((s): s is DeliverableSlideSpec => Boolean(s))
       : []
     let sections = Array.isArray(obj.sections)
       ? obj.sections.map(normalizeSectionSpec).filter((s): s is DeliverableSectionSpec => Boolean(s))
       : []
+
+    if (
+      detection.kind === 'presentation' &&
+      slides.length > 0 &&
+      isCraftPolishEligible(writingVoice) &&
+      !signal.aborted
+    ) {
+      slides = await polishSlideSpeakerNotesIfNeeded({
+        apiKey,
+        backupApiKey,
+        model,
+        slides,
+        promptContext: `Course: ${course}\nPresentation: ${assignmentTitle}\n${topicHint || ''}`,
+        writingVoice,
+        courseContextBlock,
+        signal
+      })
+    }
 
     if (
       detection.kind === 'paper' &&

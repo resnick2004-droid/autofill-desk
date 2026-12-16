@@ -33,7 +33,7 @@ import {
   refineDeliverableFromFeedback,
   restoreDeliverableUndoSnapshot
 } from './portal/deliver/deliverable-engine'
-import { countWrittenWords, refineWritingDraftText } from './portal/writing/draft-refine'
+import { countWrittenWords, polishDiscussionBodyIfNeeded, refineWritingDraftText } from './portal/writing/draft-refine'
 import { findEmptySections, repairCoverageGaps, snapshotDeliverableFolder } from './portal/deliver/coverage-repair'
 import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources } from './portal/writing/outside-research'
 import { isMockSolverEnabled } from './mock-solver'
@@ -8202,6 +8202,26 @@ export class AutoFillController {
                 }
                 const targetIdSet = new Set(targetFields.map((f) => f.id))
                 solved = batchSolved.filter((a) => targetIdSet.has(a.id))
+                // Zero-token-gated statistical polish for long discussion/writing bodies (skipped in eval)
+                if (writingTask.isWriting && !isEvalMode() && !taskSignal.aborted) {
+                  for (const ans of solved) {
+                    if (ans.action === 'fill' && typeof ans.value === 'string' && ans.value.length >= 280) {
+                      const res = await polishDiscussionBodyIfNeeded({
+                        body: ans.value,
+                        apiKey,
+                        backupApiKey: this.getBackupKey(),
+                        model: settings.model,
+                        promptContext: `Course: ${item.course}\nAssignment: ${item.title}`,
+                        writingVoice: voiceProfile,
+                        courseContextBlock: reactiveFormContext,
+                        signal: taskSignal
+                      })
+                      if (res.polished) {
+                        ans.value = res.body
+                      }
+                    }
+                  }
+                }
                 if (solved.length === 0 && fieldsToSolve.length > targetFields.length) {
                   hadMultiGroupBatchMiss = true
                 }
