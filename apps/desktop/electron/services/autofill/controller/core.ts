@@ -797,7 +797,7 @@ export abstract class ControllerCore {
   }
 
   /**
-   * Course-first lookup for one assignment page (docs/roadmap.md R2): the course read once as a
+   * Course-first lookup for one assignment page (docs/archive/roadmap-2026-12-13.md R2): the course read once as a
    * tree, the assignment placed in it, its instructions and its unit's material selected by rule.
    * The portal's connector reads the course when there is one; on every other portal, and when the
    * connector gives nothing, the generic outline reader does (portal/course/outline-source.ts).

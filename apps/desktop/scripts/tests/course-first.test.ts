@@ -1,5 +1,5 @@
 /**
- * Course-first grounding (docs/roadmap.md R2): place an assignment in an invented course tree,
+ * Course-first grounding (docs/archive/roadmap-2026-12-13.md R2): place an assignment in an invented course tree,
  * select by rule, read and pack whole sources inside a budget, save the course on disk.
  * Invented, generic course trees only (no portal, no school); a temp folder for the store;
  * zero network/API use.

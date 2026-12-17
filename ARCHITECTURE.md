@@ -22,7 +22,7 @@ Paths under `apps/desktop/electron/services/autofill/` unless noted. New code go
 
 | Stage | Modules |
 |---|---|
-| **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course/course-discovery.ts`, `portal/course/course-due-list.ts`, `portal/mission/course-due.ts`, `portal/mission/mission-dedup.ts`, `portal/mission/upcoming.ts`, `portal/mission/instructor-contacts.ts`, `portal/mission/email-inbox.ts`, `portal/mission/email-sweep.ts`, `portal/deliver/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
+| **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course/course-discovery.ts`, `portal/course/course-due-list.ts`, `portal/mission/course-due.ts`, `portal/mission/mission-dedup.ts`, `portal/mission/upcoming.ts`, `portal/course/instructor-contacts.ts`, `portal/course/email-sweep.ts` (inbox page script: `page-scripts/src/course/email-inbox.ts`), `portal/deliver/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
 | **Perceive & Navigate** | `browser/transport.ts` (router) → `browser/transport-owned.ts` (app browser + `request-hub.ts` + `app-browser-start.ts` + `page-popup-relay.ts`) & `browser/transport-applescript.ts` (legacy macOS Chrome), `browser/dom-extractor.ts`, `browser/page-script-call.ts`, `portal/mission/page-scripts.ts`, `portal/fallback/tab-matching.ts`, `portal/fallback/embedded-frames.ts`, `portal/fallback/embedded-tool-follow.ts` |
 | **Classify & Safety** | `portal/deliver/deliverable-engine.ts` (lane/page classification), `portal/course/hand-in.ts`, `policy/execution-policy.ts` (single policy table for all 4 completion modes), `portal/safety/self-tracking.ts`, `portal/safety/persist-gate.ts`, `browser/autosave-guard.ts`, `browser/save-watch.ts`, `browser/typing-save-watch.ts`, `browser/page-dialog.ts`, `browser/reading-tabs.ts` |
 | **Ground** (context) | **Course-first:** `portal/course/course-source.ts`, `portal/course/connectors/` (`d2l.ts`, `canvas.ts`, `moodle.ts`, `moodle-pages.ts`, `shared-documents.ts`, `portal-addresses.ts`), `portal/course/outline-source.ts`, `portal/course/course-context.ts`, `portal/course/course-select.ts`, `portal/course/course-first-grounding.ts`, `portal/course/course-snapshot-store.ts`, `portal/course/student-share.ts`, `portal/course/portal-fetch-tab.ts`. **Documents & OCR:** `portal/documents/document-reader.ts`, `text-recognition.ts`, `page-picture.ts`, `page-picture-worker.ts`, `pdfjs-node.ts`, `outside-page-reader.ts`, `screen-page-reader.ts`, `document-extractor.ts`, `scanned-document-reader.ts`. **Fallback:** `portal/fallback/reactive-grounding.ts`, `relevance-ranker.ts`, `ai-course-navigator.ts`. **Missing prompt:** `portal/writing/question-ask.ts`. **Voice:** `portal/writing/voice-learning.ts` |
@@ -44,7 +44,7 @@ Paths under `apps/desktop/electron/services/autofill/` unless noted. New code go
 
 ## 4. Execution Policy & Verification Buckets
 
-- **Execution policy (`policy/execution-policy.ts`):** Single frozen boolean table for `Prepare Only`, `Review First`, `Step-by-Step`, and `Auto-Fill & Submit`. Enforced by `persist-gate.ts`, `autosave-guard.ts`, `save-watch.ts`, and `controller.ts`. Test builds always clamp submit modes to `Review First` unless the owner starts with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
+- **Execution policy (`policy/execution-policy.ts`):** Single frozen boolean table for `Prepare Only`, `Review First`, `Step-by-Step`, and `Auto-Fill & Submit`. Enforced by `persist-gate.ts`, `autosave-guard.ts`, `save-watch.ts`, and the controller runners (`controller/`). Test builds always clamp submit modes to `Review First` unless the owner starts with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
 - **Failure buckets (always separate harness vs. model):**
   - **A (`A-wrapper`):** Missing/clipped context, figure, or course material → fix extraction/grounding.
   - **B (`B-model`):** Clean context delivered, weak reasoning/prose → test on stronger model (`npm run bench:models`).
@@ -55,7 +55,11 @@ Paths under `apps/desktop/electron/services/autofill/` unless noted. New code go
 
 ## 5. Controller Modularization & Guardrails
 
-- `controller.ts` (15-line facade) composes six focused modules under `controller/`:
+- `controller.ts` (15-line entry) is the last link of one class split across six files under `controller/`.
+  The split is by file, not yet by dependency: each file's class extends the one before it
+  (`core` ← `bench-and-refine` ← `sweep-runner` ← `mission-runner` ← `quick-fill-runner`), all share
+  the state declared in `core.ts`, and three files are still over 2,000 lines. A runner that gets
+  real work next should be pulled out to take a narrow context object instead of `this`.
   - `controller/helpers.ts` — pure utilities, error formatting, `StealthHudBridge`
   - `controller/core.ts` — shared state, lifecycle, app-browser auth, grounding/writing helpers, mission & course-map CRUD
   - `controller/bench-and-refine.ts` — grounding bench capture/replay, deliverable & writing refinement

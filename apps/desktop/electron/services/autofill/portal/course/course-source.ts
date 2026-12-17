@@ -1,5 +1,5 @@
 /**
- * Course material as data — the R2 contract (docs/roadmap.md R2, docs/decisions.md "Course-first plan").
+ * Course material as data — the R2 contract (docs/archive/roadmap-2026-12-13.md R2, docs/decisions.md "Course-first plan").
  *
  * One universal interface (`CourseSource`): list a course as a tree, read one item of it. Behind it,
  * a small read-only connector per major portal (the portal's own data interface, reached through the

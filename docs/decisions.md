@@ -3,6 +3,12 @@
 > Architectural and product decisions, newest first.
 > Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
+## 2026-12-17 — Review of the structure cleanup (fixes)
+- **Every test file runs in the gate:** 17 standalone test scripts (the click-gate audit `walk-safety.test.ts` among them) were in no npm script. `scripts/tests/run-standalone.mjs` now runs every `*.test.ts` that `suites.ts` does not import, at the end of `npm run test:autofill`.
+- **Pre-commit key scan:** it missed a key in a large commit (`grep -q` ending a pipeline under `pipefail`). Fixed, with `pre-commit-hook.test.ts` running the real hook in a throwaway repo.
+- **Owner rules the AGENTS.md trim dropped** are back in [product/goals.md](product/goals.md) §5 (references pulled not supplied, rate limits pause, real portals are the proof, instructor AI statements, course facts found not asked, what the eval set must hold) and the unrestorable-action stops are back in `AGENTS.md` How to Work 3.
+- **Controller split described as it is:** one class across six files joined by inheritance, not six independent modules ([../ARCHITECTURE.md](../ARCHITECTURE.md) §5).
+
 ## 2026-12-17 — v1 Rescope: Automate + Adaptive Study Engine & Shared Course Brain
 - **Product scope:** Added Stage 2B (`S1–S5` in [../PLAN.md](../PLAN.md)) to build a local Adaptive Study Engine + shared Course Brain before Stage 4 packaging/Windows/proxy work, since local automation mechanics are proven.
 - **Shared Course Brain flywheel:** Course units are distilled once into structured, source-cited JSON (`concepts`, `formulas`, `definitions`, `keyArguments`, `examTopics`, `studentNotes`) with deterministic local BM25/keyword retrieval—powering adaptive study guides/timelines and feeding cleaner, bounded context back into Automate with zero vector-DB infrastructure.

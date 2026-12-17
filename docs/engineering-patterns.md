@@ -250,6 +250,10 @@ readable, relevant text?) and escalate or report honestly instead of passing jun
   stale capture: only the whole eval can, so a builder's "gate green" is never the last word.
 - Browser control on macOS is AppleScript (`execute javascript` in Chrome tabs). Scripts must be a
   single expression returning a string; results travel through `osascript` (32 MB buffer, 15 s timeout).
+- A test file under `apps/desktop/scripts/tests/` runs in the gate one of two ways: its `suite` is
+  imported in `suites.ts`, or it is a standalone script (runs its checks when loaded, exits non-zero
+  on a failure) and `run-standalone.mjs` picks it up at the end of `npm run test:autofill`. Before
+  2026-12-17 the standalone files, the click-gate audit among them, ran in no npm script.
 - Dev harness (dev builds only) on `http://127.0.0.1:17923` — see docs/live-testing.md.
   **Never call `/student/reset`** against the owner's real data.
 - Secrets: never print, log or commit API keys, `.env` values or session tokens; redact URLs with

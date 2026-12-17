@@ -1,6 +1,6 @@
 /**
  * The saved course: one tree per course and the content of each item read from it
- * (portal/course/course-source.ts, docs/roadmap.md R2). Files on the student's computer only:
+ * (portal/course/course-source.ts, docs/archive/roadmap-2026-12-13.md R2). Files on the student's computer only:
  *
  *   <baseDir>/course-snapshots/<courseKey>/tree.json
  *   <baseDir>/course-snapshots/<courseKey>/items/<sha1 of nodeId>.json

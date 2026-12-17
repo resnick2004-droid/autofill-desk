@@ -2,7 +2,7 @@ export const meta = {
   name: 'eval-round',
   description: 'One eval round: run the offline eval, then explain the failing cases (cheap model; Opus only for patterns shared by 2+ cases)',
   whenToUse:
-    'After a product change, or to plan the next fix (docs/quality/process.md §0, docs/handoff.md §8). Offline only: saved pages, no portal, no model calls. args (optional): { runDir: "<absolute path of an existing eval run folder>", evalSet: "<absolute path of the eval set>", onlyCases: ["<caseId>", …], reviewModel: "sonnet" | "haiku" | "opus" }',
+    'After a product change, or to plan the next fix (docs/quality/process.md §0, .agents/workflows/build-verify-review.md). Offline only: saved pages, no portal, no model calls. args (optional): { runDir: "<absolute path of an existing eval run folder>", evalSet: "<absolute path of the eval set>", onlyCases: ["<caseId>", …], reviewModel: "sonnet" | "haiku" | "opus" }',
   phases: [
     { title: 'Run eval', detail: 'npm run eval on the whole set (rules, free), or read an existing run' },
     { title: 'Audit packages', detail: 'context-auditor, failing cases only', model: 'sonnet' },

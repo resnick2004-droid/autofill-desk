@@ -39,7 +39,7 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 
 1. **Check [PLAN.md](PLAN.md) first.** Respect the Two-Bucket rule (**Blocks v1 Launch** vs. **Parking Lot**). Work outside active launch blockers requires an explicit owner request.
 2. **Plan before editing:** For non-trivial changes, align on a short plan with a binary verification check first (see `.agents/workflows/goal-to-plan.md`).
-3. **Work autonomously within Hard Limits:** Run tests, read logs, fix, re-run, and commit locally when green. Push only when asked. Keep `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09` tags intact.
+3. **Work autonomously within Hard Limits:** Run tests, read logs, fix, re-run, and commit locally when green. Push only when asked. Keep `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09` tags intact. Stop and tell the owner instead of: rewriting or force-pushing history, deleting the private data folder, or working around a refused tool permission.
 4. **Verify every change:** Run `npm run check` (`check:page-scripts && test:autofill && typecheck && build:desktop`). Run `npm run eval -- --synthetic` when touching `eval/` or its seams, and `npm run eval` on the whole set for AutoFill behavior changes. Add a synthetic regression test for every bug fixed.
 5. **Report plainly:** State evidence level (**Live / Eval / Replay / Mock / Unit**), bucket (**A** context · **B** model · **C** math · **D** delivery), and update [PLAN.md](PLAN.md) / [docs/product/capabilities.md](docs/product/capabilities.md) / [docs/decisions.md](docs/decisions.md) when state or rules change.
 6. **Proactive hygiene alerts (always speak up):**
@@ -75,7 +75,7 @@ npm run testbed:moodle       # verify Moodle connector on local Moodle testbed (
 | Current stage, launch blockers, parking lot | [PLAN.md](PLAN.md) |
 | Module map by pipeline stage & transports | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Full universal patterns catalog & detailed gotchas | [docs/engineering-patterns.md](docs/engineering-patterns.md) |
-| Product bar & finite task types | [docs/product/goals.md](docs/product/goals.md) |
+| Product bar, finite task types & standing owner rules | [docs/product/goals.md](docs/product/goals.md) |
 | Capability evidence matrix | [docs/product/capabilities.md](docs/product/capabilities.md) |
 | Eval harness, scorecards, fix protocol & results | [docs/quality/process.md](docs/quality/process.md) · [docs/quality/benchmark.md](docs/quality/benchmark.md) |
 | Live portal testing & local Canvas/Moodle testbeds | [docs/live-testing.md](docs/live-testing.md) |

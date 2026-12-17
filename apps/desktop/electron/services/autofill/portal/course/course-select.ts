@@ -1,6 +1,6 @@
 /**
  * Place an assignment in its course tree and select, by rule, what it needs
- * (portal/course/course-source.ts, docs/roadmap.md R2). Pure: no I/O, no clock, no model.
+ * (portal/course/course-source.ts, docs/archive/roadmap-2026-12-13.md R2). Pure: no I/O, no clock, no model.
  *
  * Placement (first that succeeds): the node whose address is the assignment's (`address`), a node
  * with the same item title (`title`), a module carrying the unit number the assignment's title names

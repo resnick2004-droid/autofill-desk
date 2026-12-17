@@ -1,5 +1,5 @@
 /**
- * The course-first lookup as the controller calls it (docs/roadmap.md R2): wires the connector(s),
+ * The course-first lookup as the controller calls it (docs/archive/roadmap-2026-12-13.md R2): wires the connector(s),
  * the read-only fetch through the signed-in tab, the whole-document reader, the saved course and
  * the reading ladder for outside pages into one call. The readers are the portal's connector, when
  * one knows the course address, then the generic outline reader (outline-source.ts), which reads

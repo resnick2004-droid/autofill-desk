@@ -1,5 +1,5 @@
 /**
- * Course-first grounding (portal/course/course-source.ts, docs/roadmap.md R2): read the course once as a
+ * Course-first grounding (portal/course/course-source.ts, docs/archive/roadmap-2026-12-13.md R2): read the course once as a
  * tree, place the assignment in it, select by rule what it needs (portal/course/course-select.ts), read each
  * pick whole, keep only real text, and pack the sources whole inside a measured budget into the same
  * `<course_materials course="…">` block the prompt builders and the eval's package reader already
