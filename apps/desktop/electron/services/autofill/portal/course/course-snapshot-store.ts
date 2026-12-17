@@ -11,9 +11,10 @@
  *
  * No `electron` import: the caller passes the folder, so tests run without the app.
  */
-import { createHash, randomBytes } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'fs'
+import { createHash } from 'crypto'
+import { existsSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
+import { writeJsonAtomic } from '../../storage/json-file'
 import type { CourseItemContent, CourseNode, CourseTree, DocumentTextQuality } from './course-source'
 
 const SNAPSHOT_DIR = 'course-snapshots'
@@ -90,24 +91,6 @@ function readJson(file: string): unknown {
   }
 }
 
-/** Writes `data` as JSON through a temp file in the same folder, then renames it into place. */
-function writeJsonAtomic(file: string, data: unknown, dir: string): boolean {
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(tmp, JSON.stringify(data), 'utf8')
-    renameSync(tmp, file)
-    return true
-  } catch {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp)
-    } catch {
-      /* nothing more to do */
-    }
-    return false
-  }
-}
-
 export class CourseSnapshotStore {
   private readonly root: string
 
@@ -146,7 +129,7 @@ export class CourseSnapshotStore {
     try {
       const previous = this.loadTree(tree.courseName)
       if (!previous || previous.readAt !== tree.readAt) this.clearItems(tree.courseName)
-      return writeJsonAtomic(this.treeFile(tree.courseName), tree, this.courseDir(tree.courseName))
+      return writeJsonAtomic(this.treeFile(tree.courseName), tree, { dir: this.courseDir(tree.courseName) })
     } catch {
       return false
     }
@@ -161,7 +144,7 @@ export class CourseSnapshotStore {
   /** Saves one node's content (whatever its quality). Never throws; false on failure. */
   saveItem(courseName: string, item: CourseItemContent): boolean {
     try {
-      return writeJsonAtomic(this.itemFile(courseName, item.nodeId), item, this.itemsDir(courseName))
+      return writeJsonAtomic(this.itemFile(courseName, item.nodeId), item, { dir: this.itemsDir(courseName) })
     } catch {
       return false
     }

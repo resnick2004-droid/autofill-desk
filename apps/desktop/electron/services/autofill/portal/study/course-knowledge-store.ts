@@ -14,11 +14,12 @@
  *
  * No `electron` import: callers pass `baseDir` so unit tests and offline evals run standalone.
  */
-import { createHash, randomBytes } from 'crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
+import { createHash } from 'crypto'
+import { existsSync, readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { courseSnapshotKey, type CourseSnapshotStore } from '../course/course-snapshot-store'
 import type { CourseNode } from '../course/course-source'
+import { writeJsonAtomic } from '../../storage/json-file'
 
 const KNOWLEDGE_DIR = 'course-knowledge'
 
@@ -616,23 +617,6 @@ function validIndex(v: unknown): v is CourseKnowledgeIndex {
   )
 }
 
-function writeJsonAtomic(file: string, data: unknown, dir: string): boolean {
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
-    renameSync(tmp, file)
-    return true
-  } catch {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp)
-    } catch {
-      /* ignore cleanup error */
-    }
-    return false
-  }
-}
-
 export class CourseKnowledgeStore {
   private readonly root: string
 
@@ -673,7 +657,7 @@ export class CourseKnowledgeStore {
   save(index: CourseKnowledgeIndex): boolean {
     index.subjectSignals = inferSubjectSignals(index.entries)
     index.updatedAt = Date.now()
-    return writeJsonAtomic(this.filePath(index.courseName), index, this.root)
+    return writeJsonAtomic(this.filePath(index.courseName), index, { pretty: true, dir: this.root })
   }
 
   listCourseFiles(): string[] {

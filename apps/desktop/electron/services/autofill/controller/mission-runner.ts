@@ -5,7 +5,7 @@ import { findReusableAssignmentTab } from '../portal/fallback/tab-matching'
 import { followEmbeddedToolFromSnapshot } from '../portal/fallback/embedded-tool-follow'
 import { detectDeliverablePage, generateDeliverableFromPage } from '../portal/deliver/deliverable-engine'
 import { polishDiscussionBodyIfNeeded } from '../portal/writing/draft-refine'
-import { handInRoute } from '../portal/course/hand-in'
+import { handInRoute, isExamOrQuizWork } from '../portal/course/hand-in'
 import { withHandInFileTypes } from '../portal/deliver/stated-format'
 import { createScannedDocumentReader } from '../portal/documents/scanned-document-reader'
 import { createAiCourseNavigator } from '../portal/fallback/ai-course-navigator'
@@ -731,7 +731,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           }
 
           const maxSteps = policy.maxSteps
-          const isExamOrQuiz = handInRoute(item.handIn) === 'quiz' || /\b(exam|midterm|final|test|quiz)\b/i.test(`${item.title} ${item.itemType}`)
+          const isExamOrQuiz = isExamOrQuizWork(item)
           let lastDocSig = ''
           let submittedFinal = false
           let submittedStepsCount = 0

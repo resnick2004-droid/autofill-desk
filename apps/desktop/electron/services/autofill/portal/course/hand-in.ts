@@ -32,6 +32,18 @@ export function handInRoute(handIn: readonly CourseHandIn[] | null | undefined):
   return null
 }
 
+/** The words an exam or a quiz goes by, for an item whose course data states no hand-in. */
+const EXAM_OR_QUIZ_WORDS_RE = /\b(exam|midterm|final|test|quiz)\b/i
+
+/**
+ * Whether a piece of work is an exam or a quiz: the course data says it is handed in as a quiz,
+ * or — the data saying nothing that decides — its title or kind is worded as one. The app's one
+ * word rule for it (the run's step limits and the study timeline both ask here).
+ */
+export function isExamOrQuizWork(item: { title: string; itemType?: string; handIn?: readonly CourseHandIn[] | null }): boolean {
+  return handInRoute(item.handIn) === 'quiz' || EXAM_OR_QUIZ_WORDS_RE.test(`${item.title} ${item.itemType ?? ''}`)
+}
+
 /** The hand-in a discussion, quiz or outside-tool node states by its kind alone (no record of its own). */
 export function handInOfKind(kind: CourseNodeKind): CourseHandIn[] | undefined {
   if (kind === 'discussion') return ['post']
