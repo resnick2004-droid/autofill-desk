@@ -84,6 +84,9 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   (they guard the fallback). *Course-first* cases are the assignment's own saved page plus the saved
   course snapshot. A writing case also needs the page state after the "new post" control was
   clicked (saved once, live, nothing typed: `"only":"item-acts"` on the capture request).
+- **A student who studied the course.** A case may carry `studentNotes` (`title`, `body`, optional
+  `unitTitle`): they are put into the Course Brain before the case runs, as if kept in Study, and
+  the sheet lists the notes as a source of their own when they should arrive.
 - **An editor the task chooser opens.** The run opens a writing task's editor in one of two ways:
   a word rule knows the compose or reply control, or — when none is known — the task chooser is
   asked for the control that opens the place to write (`goal: open-writing-editor`) and its click

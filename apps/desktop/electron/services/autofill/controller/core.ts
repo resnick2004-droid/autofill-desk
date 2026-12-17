@@ -1,5 +1,5 @@
 import { readFileSync, rmSync } from 'fs'
-import { basename, join, resolve } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 import { app, dialog, globalShortcut, shell, systemPreferences } from 'electron'
 import { MissionStore } from '../storage/mission-store'
 import { DeadlineNotifier } from '../deadline-notifier'
@@ -15,6 +15,8 @@ import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources }
 import { isMockSolverEnabled } from '../mock-solver'
 import { gatherReactiveCourseContext, type ReactiveGroundingResult } from '../portal/fallback/reactive-grounding'
 import { CourseSnapshotStore } from '../portal/course/course-snapshot-store'
+import { CourseKnowledgeStore } from '../portal/study/course-knowledge-store'
+import { studyNotesFor, withStudyNotes } from '../portal/study/study-grounding'
 import { gatherCourseFirst } from '../portal/course/course-context'
 import type { CourseFirstResult } from '../portal/course/course-source'
 import { readPageFromScreen } from '../portal/documents/screen-page-reader'
@@ -104,6 +106,8 @@ export abstract class ControllerCore {
   protected readonly courseContextStore = new CourseContextStore()
   /** Courses read once as data (portal/course/course-source.ts) and saved on this computer. */
   protected readonly courseSnapshotStore = new CourseSnapshotStore(app.getPath('userData'))
+  /** What each course's material says, distilled, with the student's own notes (portal/study, the Course Brain). */
+  protected readonly courseKnowledgeStore = new CourseKnowledgeStore(app.getPath('userData'))
   /** One course-first lookup per assignment page and run (classification and grounding share it). */
   protected readonly courseFirstRuns = new Map<string, Promise<CourseFirstResult | null>>()
   /**
@@ -923,7 +927,7 @@ export abstract class ControllerCore {
       if (cf.missingQuestion) {
         this.log('info', `[Course] The question for "${args.assignmentTitle}" could not be read in ${cf.missingQuestion.where} — using the question the student gave (first in the package).`)
       }
-      if (cf.block) return { block: cf.block, sources: cf.sources, fetchedCount: cf.fetchedCount, courseInstructions: cf.instructionsText }
+      if (cf.block) return this.withStudyNotes({ block: cf.block, sources: cf.sources, fetchedCount: cf.fetchedCount, courseInstructions: cf.instructionsText }, args, cf.instructionsText || args.pageText)
       this.log('info', '[Course] The course tree had nothing for this task — using the older lookup.')
     }
     if (this.run && this.position.active) {
@@ -931,7 +935,21 @@ export abstract class ControllerCore {
       const label = now?.taskIndex && now.taskTotal ? `Task ${now.taskIndex}/${now.taskTotal} · ` : ''
       this.emitOverlay('reading', `${label}Reading ${args.courseName || 'the course'}`, `Looking through the course for what “${args.assignmentTitle}” needs`, 0, 0, true, undefined, undefined, { step: 'reading-course' })
     }
-    return gatherReactiveCourseContext(args)
+    return this.withStudyNotes(await gatherReactiveCourseContext(args), args, args.pageText)
+  }
+
+  /**
+   * The course material with what the student wrote down or starred while studying this course
+   * as its last source (portal/study/study-grounding.ts). A course never studied adds nothing.
+   */
+  private withStudyNotes<T extends { block: string }>(result: T, args: { courseName?: string; assignmentTitle: string }, instructions: string): T {
+    if (!result.block || !args.courseName) return result
+    const notes = studyNotesFor(this.courseKnowledgeStore.load(args.courseName), { title: args.assignmentTitle, instructions })
+    const block = withStudyNotes(result.block, notes)
+    if (!notes || block === result.block) return result
+    this.log('info', `[Course] The student's own study notes for this course go with the material (${notes.notes} note(s), ${notes.starred} starred).`)
+    this.flightRecorder.record('study_notes', { notes: notes.notes, starred: notes.starred, chars: notes.text.length })
+    return { ...result, block }
   }
 
   /** The question the student gave for the checklist item being worked on, when its title matches ('' otherwise). */
@@ -2218,6 +2236,8 @@ export abstract class ControllerCore {
         this.clearHistory()
         try {
           rmSync(join(app.getPath('userData'), 'spec-requirements-cache.json'), { force: true })
+          // A case's study notes never reach the next case
+          rmSync(dirname(this.courseKnowledgeStore.filePath('x')), { recursive: true, force: true })
         } catch {
           // nothing cached
         }
@@ -2236,6 +2256,9 @@ export abstract class ControllerCore {
       },
       seedCourse: ({ name, courseUrl }) => {
         this.courseMap.upsert({ name, portalDomain: this.getHostname(courseUrl), courseUrl, location: 'course-page' })
+      },
+      seedStudyNotes: (course, notes) => {
+        for (const n of notes) this.courseKnowledgeStore.upsertStudentNote(course, n)
       },
       setMission: (plan, tab) => {
         this.mission = plan

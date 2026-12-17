@@ -87,6 +87,13 @@ export interface EvalCase {
    * (`PortalMissionItem.studentQuestion`). Absent: the student has given none.
    */
   studentQuestion?: string
+  /**
+   * Notes the student wrote for this course in Study and kept for assignments
+   * (portal/study/course-knowledge-store.ts `StudentKnowledgeNote`), put into the eval's own app
+   * data before the run and cleared before the next case. A note with no `unitTitle` is about the whole course.
+   * Absent: the student has studied nothing, and the package is what the course alone gives.
+   */
+  studentNotes?: Array<{ title: string; body: string; unitTitle?: string }>
   /** Why the case is in the set, or what is known to be unmeasurable offline. */
   notes?: string
 }

@@ -18,6 +18,7 @@
  * Universal: page vocabulary, document titles and text statistics only — no site markup or URLs.
  * Never throws (model failures degrade to "not measured").
  */
+import { STUDENT_NOTES_SOURCE_KIND } from '../course/course-source'
 import { detectCourseWideScope, isAdministrativeSource } from '../course/course-span'
 import type { DeliverableBlueprint } from '../deliver/deliverable-engine'
 import type { OpenWritingKind, OpenWritingTask } from './open-writing'
@@ -55,7 +56,8 @@ export function parseGroundingBlock(block: string): GroundedSourceText[] {
     const start = (m.index ?? 0) + m[0].length
     const end = i + 1 < heads.length ? heads[i + 1].index ?? body.length : body.length
     const title = m[2].trim()
-    if (title) out.push({ title, sourceKind: m[1].trim(), text: body.slice(start, end).trim() })
+    // The student's own study notes are read by the writer but are not one of the course's sources
+    if (title && m[1].trim() !== STUDENT_NOTES_SOURCE_KIND) out.push({ title, sourceKind: m[1].trim(), text: body.slice(start, end).trim() })
   })
   return out
 }

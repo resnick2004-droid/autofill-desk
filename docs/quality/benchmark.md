@@ -676,6 +676,21 @@ reader a portal with no connector gets.
   before the ECON 320 helper reply was recorded again, 2 after.
 - Synthetic set: all pass.
 
+### The student's study notes in the package (2026-12-17, 30 cases)
+
+`S4`: the notes a student kept for assignments in Study, and the entries they starred, arrive as
+the last source of the course material (kind `student-notes`, never cited). No case in the saved
+set has notes, so the measure here is that nothing moved:
+
+| | Context | Delivery | Sources | Requirement lines |
+|---|---|---|---|---|
+| Before | 29/30 | 30/30 | 133/134 | 256/256 |
+| After | 29/30 | 30/30 | 133/134 | 256/256 |
+
+The synthetic set gains `syn-course-first-study-notes` (a case may now carry `studentNotes`, put
+into the Course Brain before it runs): the whole-course note and the note about the task arrive,
+the note about another module does not; 20/20 context and delivery.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

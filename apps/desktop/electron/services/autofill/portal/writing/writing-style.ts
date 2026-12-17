@@ -16,6 +16,7 @@
  */
 import type { WritingVoiceProfile, WritingVoiceRegister, WritingVoiceSample } from '@copilot/shared'
 import { buildWritingVoiceBlock, computeVoiceMetrics, countWords } from '../../voice-engine'
+import { STUDENT_NOTES_SOURCE_KIND } from '../course/course-source'
 import { buildBaselineHumanVoiceBlock } from './baseline-voice'
 import type { OpenWritingKind, OpenWritingTask } from './open-writing'
 import { courseVoiceKey } from './voice-learning'
@@ -160,6 +161,8 @@ export function anchorsFromContext(groundingBlock: string, promptText = ''): str
     }
   }
   for (const m of String(groundingBlock || '').matchAll(/^\[Source \d+ \| ([^\]]+)\] (.+)$/gm)) {
+    // The student's own study notes are not a course item to build a post around and name
+    if (m[1].trim() === STUDENT_NOTES_SOURCE_KIND) continue
     add(`${m[2]} (${m[1].trim()})`)
   }
   for (const m of String(promptText || '').slice(0, 6000).matchAll(NUMBERED_CUE_RE)) add(m[0].replace(/\b\w/, (c) => c.toUpperCase()))

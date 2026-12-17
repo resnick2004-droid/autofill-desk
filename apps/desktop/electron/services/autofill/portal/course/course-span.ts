@@ -18,6 +18,7 @@
 import type { CourseContextSnippet, CourseContextSourceKind } from './course-context-store'
 import type { PortalScoutLink } from '../types'
 import { isPortalReminderAddress, isPortalStoredFile } from './connectors/portal-addresses'
+import { STUDENT_NOTES_SOURCE_KIND } from './course-source'
 
 // ── Scope ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -76,7 +77,7 @@ const ADMIN_EXCERPT_RE = /\b\d+\s+of\s+\d+\s+(?:checklist\s+)?items?\s+complete\
  * specificity). Lecture pages, slides, readings and transcripts are content. Pure.
  */
 export function isAdministrativeSource(s: { title: string; sourceKind?: string; excerpt?: string }): boolean {
-  if (s.sourceKind === 'syllabus' || s.sourceKind === 'rubric') return true
+  if (s.sourceKind === 'syllabus' || s.sourceKind === 'rubric' || s.sourceKind === STUDENT_NOTES_SOURCE_KIND) return true
   if (s.sourceKind === 'local-file') return false
   if (ADMIN_TITLE_RE.test(s.title || '')) {
     // "Week 3 Lecture: Grading Systems in Tourism" names a topic; admin words only decide when no

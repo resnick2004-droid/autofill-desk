@@ -54,6 +54,11 @@
  *                          Delivery fails today as well, for a reason of its own: the script file
  *                          is written, but the stand-in's slide bullets reach neither the
  *                          teleprompter script nor the talking-points sheet (part-missing).
+ *   syn-course-first-study-notes
+ *                          the same reflection for a student who kept notes for the course in Study
+ *                          (`studentNotes`): the note about the whole course and the note sharing
+ *                          words with the task arrive as the last source of the course material;
+ *                          the note about another module stays out (checked by the unit tests).
  *   syn-board-question-ask course-first case (`_courses/soc110-d2l`): a weekly video reflection whose
  *                          module says to answer the question posted on the class board, linked from
  *                          the module; the saved board draws no posts (nothing readable). The right
@@ -428,6 +433,13 @@ const PSYC_M2_DESC = [
 const PSYC_M3_DESC = [
   'Module 3 is about memory: how information is encoded, stored and later brought back.',
   'Video Reflection for Module 3. Keep the video between three and five minutes long. Explain how encoding, storage and retrieval worked when you last studied for a quiz, using that study session as your example. Describe one time the serial position effect decided which items of a list you still remembered. Name one spaced retrieval technique from the forgetting curve reading that you will use before the midterm.'
+]
+
+/** What the student wrote down for PSYC 120 while studying (the study-notes case). */
+const PSYC_STUDY_NOTES: NonNullable<EvalCase['studentNotes']> = [
+  { title: 'Reflection tip from office hours', body: 'Dr. Okafor says the reflection must name the study technique out loud and give the day you will first use it.', unitTitle: 'Module 3: Memory' },
+  { title: 'Recording', body: 'Speak slowly: the microphone in the lab clips fast speech.' },
+  { title: 'Conditioning mix-up', body: 'Negative reinforcement takes an unpleasant stimulus away; punishment adds one.', unitTitle: 'Module 2: Learning' }
 ]
 
 const PSYC_SYLLABUS_TXT = [
@@ -1804,6 +1816,37 @@ export function writeSyntheticSet(setRoot: string): string[] {
       }
     }
   ]
+  // The same reflection for a student who studied the course first (PLAN.md S4): the notes they kept
+  // for assignments arrive with the course material; everything else is what the first case sends
+  const reflection = cases.find((x) => x.c.id === 'syn-course-first-reflection')
+  if (reflection) {
+    const id = 'syn-course-first-study-notes'
+    cases.push({
+      c: {
+        ...reflection.c,
+        id,
+        pages: { kind: 'corpus', entryPage: `eval-set/${id}/page.json` },
+        studentNotes: PSYC_STUDY_NOTES,
+        notes: 'Synthetic course-first case with study notes: the student kept two notes for this course in Study; the one about the whole course and the one that shares words with the reflection arrive as the last source, the note about another module does not.'
+      },
+      sheet: {
+        ...reflection.sheet,
+        caseId: id,
+        sources: [
+          ...reflection.sheet.sources,
+          {
+            id: 'study-notes',
+            label: "The student's own study notes",
+            role: 'course-material',
+            anchors: ['says the reflection must name the study technique out loud', 'Speak slowly: the microphone in the lab clips fast speech'],
+            minAnchors: 2,
+            titlePattern: 'own study notes'
+          }
+        ]
+      },
+      files: reflection.files
+    })
+  }
   // The course-first cases' saved courses (course snapshots live beside the cases, in "_" folders)
   writePsycSnapshot(setRoot)
   writeSocSnapshot(setRoot)

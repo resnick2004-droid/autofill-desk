@@ -63,6 +63,12 @@ export function validateEvalCase(raw: unknown): Validation<EvalCase> {
   checkOptStr(raw.itemType, 'itemType', errors)
   checkOptStr(raw.notes, 'notes', errors)
   checkOptStr(raw.studentQuestion, 'studentQuestion', errors)
+  if (raw.studentNotes !== undefined) {
+    const notes = raw.studentNotes
+    if (!Array.isArray(notes) || !notes.every((n) => isObj(n) && isStr(n.title) && isStr(n.body) && (n.unitTitle === undefined || isStr(n.unitTitle)))) {
+      errors.push('studentNotes must be a list of { title, body, unitTitle? } with non-empty strings')
+    }
+  }
   if (raw.completionMode !== undefined && !(EVAL_COMPLETION_MODES as readonly unknown[]).includes(raw.completionMode)) {
     errors.push(`completionMode must be one of: ${EVAL_COMPLETION_MODES.join(', ')} (the eval never runs a submit mode)`)
   }

@@ -579,6 +579,7 @@ async function runOneCase(
     if (!handIn.handIn?.length) handIn = handInOfCapture(c, caseStore)
     access.resetForCase()
     access.seedCourse({ name: c.course, courseUrl: c.courseUrl })
+    if (c.studentNotes?.length) access.seedStudyNotes(c.course, c.studentNotes)
     mark('load')
 
     // Item tab: a fresh window on the case-only session

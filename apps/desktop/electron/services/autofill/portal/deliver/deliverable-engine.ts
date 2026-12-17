@@ -36,7 +36,7 @@ import { buildTaskSkillPack, computePresentationPacing } from '../writing/skill-
 import { buildEvidenceAnchoredOutline, formatEvidenceOutlineBlock } from '../writing/evidence-outline'
 import { computeVoiceFidelityScore } from '../../quality/quality-grader'
 import { isAdministrativeSource, unitNumberOf } from '../course/course-span'
-import { COURSE_PACKAGE_CHAR_BUDGET } from '../course/course-source'
+import { COURSE_PACKAGE_CHAR_BUDGET, STUDENT_NOTES_SOURCE_KIND } from '../course/course-source'
 import { fileKindOfTypes, handInRoute, type HandInRoute } from '../course/hand-in'
 import { detectProviderFromKey, generateStructuredJson, type LlmJsonRequest } from '../../llm-router'
 import { isMockSolverEnabled } from '../../mock-solver'
@@ -3500,7 +3500,8 @@ export function sentSourcesFromBlock(block: string, listed: Array<{ title: strin
   let course: { title: string; kind: string; body: string[] } | null = null
   let record: SentSource | null = null
   const closeCourse = (c: { title: string; kind: string; body: string[] } | null): void => {
-    if (!c) return
+    // The student's own study notes are not a course source a reference can be checked against
+    if (!c || c.kind === STUDENT_NOTES_SOURCE_KIND) return
     out.push({ title: c.title, kind: c.kind, origin: 'course', ...(HEAD_IDENTITY_KINDS.has(c.kind) ? { head: sourceHead(c.body) } : {}) })
   }
   for (const raw of (block || '').split('\n')) {

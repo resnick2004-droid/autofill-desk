@@ -54,6 +54,8 @@ export interface EvalControllerAccess {
   /** Clean state for one case: no mission, course map, saved course material or requirement cache. */
   resetForCase(): void
   seedCourse(entry: { name: string; courseUrl: string }): void
+  /** The notes the student kept for a course while studying it (`EvalCase.studentNotes`), into the eval's own app data. */
+  seedStudyNotes(course: string, notes: ReadonlyArray<{ title: string; body: string; unitTitle?: string }>): void
   setMission(plan: PortalMissionPlan, tab: BrowserTabTarget | null): void
   /** Runs the mission; rejects when a previous run is still active, no item is set or no key. */
   runMission(): Promise<void>

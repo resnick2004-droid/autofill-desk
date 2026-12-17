@@ -559,6 +559,13 @@ export function sourceHeadLine(n: number, kind: string, title: string): string {
   return `[Source ${n} | ${kind}] ${title}`
 }
 
+/**
+ * The head-line kind of what the student wrote or starred while studying the course
+ * (portal/study/study-grounding.ts). It is the student's own, not a course source: never offered
+ * as something to cite and never counted as a reference that was sent.
+ */
+export const STUDENT_NOTES_SOURCE_KIND = 'student-notes'
+
 /** Kind labels used in head lines by the course-first package. */
 export type CoursePackageSourceKind = 'instructions' | 'rubric' | 'syllabus' | 'reading' | 'slides' | 'transcript' | 'board'
 

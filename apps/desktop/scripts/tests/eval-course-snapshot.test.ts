@@ -364,9 +364,18 @@ export const suite: TestSuite = {
       assert.ok(cf && cf.sheet && cf.case.courseSnapshot)
       assert.deepEqual(
         syn.cases.filter((c) => c.case.courseSnapshot).map((c) => c.case.id).sort(),
-        ['syn-board-question-ask', 'syn-board-question-given', 'syn-course-first-reflection', 'syn-text-entry-response'],
+        ['syn-board-question-ask', 'syn-board-question-given', 'syn-course-first-reflection', 'syn-course-first-study-notes', 'syn-text-entry-response'],
         'only the course-first cases name a snapshot'
       )
+      // The student's study notes travel with their case and no other (PLAN.md S4); a malformed list is refused
+      const noted = syn.cases.filter((c) => c.case.studentNotes)
+      assert.deepEqual(noted.map((c) => [c.case.id, c.case.studentNotes!.length]), [['syn-course-first-study-notes', 3]])
+      const notedCase = noted[0].case
+      assert.equal(validateEvalCase({ ...notedCase }).ok, true)
+      for (const bad of [[{ title: 'x' }], [{ title: '', body: 'y' }], 'a note', [{ title: 'x', body: 'y', unitTitle: 3 }]]) {
+        const v = validateEvalCase({ ...notedCase, studentNotes: bad })
+        assert.ok(!v.ok && v.errors.some((e) => e.includes('studentNotes')), JSON.stringify(bad))
+      }
       // Every saved course a case names loads cleanly (the board-question cases share theirs)
       for (const c of syn.cases.filter((x) => x.case.courseSnapshot)) {
         const d = resolveCourseSnapshotDir(synRoot, c.case.courseSnapshot!)
