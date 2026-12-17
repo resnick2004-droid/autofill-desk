@@ -7,6 +7,10 @@
 - **Every test file runs in the gate:** 17 standalone test scripts (the click-gate audit `walk-safety.test.ts` among them) were in no npm script. `scripts/tests/run-standalone.mjs` now runs every `*.test.ts` that `suites.ts` does not import, at the end of `npm run test:autofill`.
 - **Pre-commit key scan:** it missed a key in a large commit (`grep -q` ending a pipeline under `pipefail`). Fixed, with `pre-commit-hook.test.ts` running the real hook in a throwaway repo.
 - **Owner rules the AGENTS.md trim dropped** are back in [product/goals.md](product/goals.md) §5 (references pulled not supplied, rate limits pause, real portals are the proof, instructor AI statements, course facts found not asked, what the eval set must hold) and the unrestorable-action stops are back in `AGENTS.md` How to Work 3.
+- **`B6` moved ahead of `S2`** in [../PLAN.md](../PLAN.md): the two failing cases are fixed before more Study work, since `S4` is judged on "zero eval regression". Full eval after the controller split: context 28/30, delivery 30/30, unchanged.
+- **File-size rule made mechanical:** the "~800 lines" alert fired on 39 existing files, so it is now `file-size-ratchet.test.ts` (no new product file past 800 lines; a recorded oversized file grows by at most 200).
+- **CI cost guards:** one run per branch (push and pull-request events no longer both run), 30-minute cap. Git hooks install themselves on `npm install` (`prepare`).
+- **Stale worktrees:** the three `wt/*` folders from 2026-12-10 were removed after checking all their exports exist on this branch; the branches are kept.
 - **Controller split described as it is:** one class across six files joined by inheritance, not six independent modules ([../ARCHITECTURE.md](../ARCHITECTURE.md) §5).
 
 ## 2026-12-17 — v1 Rescope: Automate + Adaptive Study Engine & Shared Course Brain

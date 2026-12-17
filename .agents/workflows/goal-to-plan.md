@@ -7,7 +7,7 @@ Use this playbook whenever the owner states a broad goal, starts a new milestone
 1. **Read current state:** Read `AGENTS.md` and `PLAN.md` first.
 2. **Interview the owner (3–5 crisp questions max):**
    - Who is the target user and what is the single end-to-end action they complete?
-   - Does this **Block v1 Launch** (Bucket 1) or belong in the **Parking Lot / Sidecar** (Bucket 3)?
+   - Does this **Block v1 Launch** (Bucket 1) or belong in the **Parking Lot / Sidecar** (Bucket 2b)?
    - What is the **thinnest local proof** before touching deployment/cloud?
    - What is the **binary "done" check** (test command, eval score, or concrete user test)?
    - What is explicitly **out of scope** for this pass?

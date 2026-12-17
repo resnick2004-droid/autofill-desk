@@ -4,10 +4,19 @@ on:
   push:
     branches: [main, 'refactor/**']
   pull_request:
+  workflow_dispatch:
+
+# One run per branch: a push to a branch that has an open pull request fires both events, and a
+# newer push replaces the run before it. macOS minutes count many times over against the free
+# allowance of a private repo, so neither duplicate runs nor a hung job are affordable.
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   verify:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

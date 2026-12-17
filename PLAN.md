@@ -9,8 +9,8 @@
 ## Two-Bucket Rule
 
 Every task must belong to one bucket before work starts:
-1. **Blocks v1 Launch** — work here in order (`S1–S5`, `B6`, `D-1`, `C11`, `D-2`, `G0–G4`).
-2. **Parking Lot / Isolated Sidecar** — do **not** touch unless the owner explicitly asks.
+1. **Blocks v1 Launch** — work here in order (`B6`, `S2–S5`, `D-1`, `C11`, `D-2`, `G0–G4`). `D-1` depends on none of the Study work: it can run as soon as the owner enables the writer model.
+2. **Does not block launch** — two lists: **2a** live checks waiting on a real account, **2b** Parking Lot / Isolated Sidecars. Do **not** touch 2b unless the owner explicitly asks.
 
 ---
 
@@ -19,8 +19,8 @@ Every task must belong to one bucket before work starts:
 | Stage | Goal | Status |
 |---|---|---|
 | **Stage 1 — Local Core (Automate)** | Desktop autopilot works end-to-end on D2L + mocks | Done |
-| **Stage 2 — Hardening & Evals (Automate)** | Course-first grounding, OCR, compiled page scripts, app browser, offline evals | Nearly done (1 open item: `B6`) |
-| **Stage 2B — Adaptive Study Engine & Course Brain** | Shared local knowledge index, exam timelines, adaptive learner profile, study sessions/cheat sheets, clean 4-tab UX | **Active** (`S1–S5`) |
+| **Stage 2 — Hardening & Evals (Automate)** | Course-first grounding, OCR, compiled page scripts, app browser, offline evals | Nearly done (1 open item: `B6`, **next**) |
+| **Stage 2B — Adaptive Study Engine & Course Brain** | Shared local knowledge index, exam timelines, adaptive learner profile, study sessions/cheat sheets, clean 4-tab UX | **Active** (`S1` done; `S2–S5` after `B6`) |
 | **Stage 3 — Launch Proof** | Prove copy-paste bar on launch model + cold friend test across Automate & Study | Next (`D-1`, `C11`, `D-2`) |
 | **Stage 4 — Distribution & Ops** | Zero-setup hosted proxy, Windows build, signed installers, auto-update | After Stage 3 (`G0–G4`) |
 
@@ -28,26 +28,33 @@ Every task must belong to one bucket before work starts:
 
 ## Bucket 1 — Blocks v1 Launch (Ordered Micro-Goals)
 
-### Phase A — Adaptive Study Engine & Course Brain (`S1–S5`, local)
+### Phase A — Close the automation eval gap first (`B6`)
+
+`B6` goes before `S2`: a failing case is fixed, never parked (AGENTS.md), and `S4`'s done-check is "zero eval regression", which needs a baseline with nothing failing.
+
+| ID | Micro-Goal | Binary "Done" Check | Status |
+|---|---|---|---|
+| **B6** | Fix the 2 remaining context-failing eval cases on the generic outline fallback: `econ320-pm-13-1` (source-missing) and `econ361-final-project` (source-missing, requirement-missing), both `not-captured` (unknown entry kinds, address mismatch, named page lookup, stop-on-abort). Full set on 2026-12-17 after the controller split: context 28/30, delivery 30/30. | `npm run eval` passes **100%** on context & delivery with zero fallback regressions. | **Next** |
+
+### Phase B — Adaptive Study Engine & Course Brain (`S1–S5`, local)
 
 | ID | Micro-Goal | Binary "Done" Check | Status |
 |---|---|---|---|
 | **S1** | **Shared Course Brain (`portal/study/course-knowledge-store.ts`)** — Distill cached course units into structured, source-cited knowledge (`concepts`, `formulas`, `definitions`, `keyArguments`, `examTopics`, `studentNotes`) + deterministic local BM25/keyword retrieval. | Unit tests prove structured extraction, source citation fidelity, BM25 ranking, persistence, and student-note overrides; `npm run check` green. | **Done** |
-| **S2** | **Exam Detector & Auto-Rebalancing Timeline (`portal/study/study-planner.ts`)** — Detect upcoming exams/quizzes from sweep + syllabi (+ manual add), schedule backward day-by-day study blocks, auto-rebalance missed days. | Unit tests prove exam detection, syllabus weight prioritization, backward scheduling, and missed-day rebalancing. | **Next** |
+| **S2** | **Exam Detector & Auto-Rebalancing Timeline (`portal/study/study-planner.ts`)** — Detect upcoming exams/quizzes from sweep + syllabi (+ manual add), schedule backward day-by-day study blocks, auto-rebalance missed days. | Unit tests prove exam detection, syllabus weight prioritization, backward scheduling, and missed-day rebalancing. | After `B6` |
 | **S3** | **Adaptive Learner Profile & Mastery Tracker (`portal/study/learner-profile.ts`)** — Course subject DNA detection (quant vs. seminar vs. memorization), spaced-repetition mastery (`unseen / shaky / solid`), and 1-click in-flow adaptation (*Simpler / Example / Quiz me / session length*). | Unit tests prove mastery decay, spaced-repetition prioritization, and format adaptation per course type. | Pending |
 | **S4** | **Study Sessions, Cheat Sheet Export & Automation Flywheel (`portal/study/study-engine.ts`)** — Generate adaptive study blocks + 1-page weak-spot `.pdf`/`.docx` cheat sheets, and wire Course Brain + student notes into Automate grounding (completing the flywheel). | Synthetic eval + unit tests prove source-cited sessions, valid `.pdf` cheat-sheet round-trip, and Automate grounding using Course Brain with zero eval regression. | Pending |
 | **S5** | **Clean 4-Tab UX (`Automate · Study · Stealth · Settings`)** — Build 2-level `Study` tab (Exam countdowns → Plan / Session / Guide & Cheat Sheet), rename Today → `Automate` with subtle study prompt, fold `My Voice` into `Settings → Writing & Voice`. | `npm run check` + headless Chromium layout audit (720–1200 px, light & dark) + local walkthrough. | Pending |
 
-### Phase B — Close Automation Eval Gap & Launch Proof
+### Phase C — Launch Proof
 
 | ID | Micro-Goal | Binary "Done" Check | Owner Action Needed? |
 |---|---|---|---|
-| **B6** | Fix the 2 remaining context-failing eval cases on the generic outline fallback (unknown entry kinds, address mismatch, named page lookup, stop-on-abort). | `npm run eval` passes **100%** on context & delivery with zero fallback regressions. | No |
 | **D-1** | **Quality proof:** Run ~10 real assignments on the launch-quality writer model; blind-grade against a student copy-pasting into a chatbot for 30 min. | Results table recorded in [docs/quality/benchmark.md](docs/quality/benchmark.md); clear go/fix verdict per task type. | **Yes** — owner enables paid writer model |
 | **C11** | **Cold friend test:** 2–3 friends install AutoFill Desk and complete 5 Automate + Study tasks unaided. | Every friction point logged and fixed; fresh install works with zero guidance. | **Yes** — owner runs test with friends |
 | **D-2** | **Submit-mode live check:** Exercise `Auto-Fill & Submit` once on a real assignment. | Single named item submits cleanly end-to-end; nothing unintended touched. | **Yes** — owner names exact item or practice course |
 
-### Phase C — Stage 4 Distribution & Ops
+### Phase D — Stage 4 Distribution & Ops
 
 | ID | Micro-Goal | Binary "Done" Check | Owner Action Needed? |
 |---|---|---|---|
@@ -59,7 +66,7 @@ Every task must belong to one bucket before work starts:
 
 ---
 
-## Bucket 2 — Live Verification Backlog (Verify Already-Built Features)
+## Bucket 2a — Live Verification Backlog (Verify Already-Built Features; Needs a Real Account)
 
 - Real-school Canvas & Moodle live checks (currently verified on local Docker testbeds only).
 - School Email Scanner (`instructor-contacts.ts`, `email-sweep.ts`) on a real student inbox (read-only).
@@ -69,7 +76,7 @@ Every task must belong to one bucket before work starts:
 
 ---
 
-## Bucket 3 — Parking Lot & Sidecars (Frozen Until v1 Ships)
+## Bucket 2b — Parking Lot & Sidecars (Frozen Until v1 Ships)
 
 Do **not** invest tokens here unless explicitly requested by the owner:
 - **Blackboard connector (`F1`)** — wait until v1 ships on D2L / Canvas / Moodle (requires owner test account).
