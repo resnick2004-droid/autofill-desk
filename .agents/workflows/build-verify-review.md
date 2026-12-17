@@ -21,5 +21,5 @@ Standard execution loop for any micro-goal from `PLAN.md` or any root-cause fix 
    - Review `git diff` against `AGENTS.md` (no per-site hacks, no secrets, no ungated clicks, no monolith bloat, tests included). Fix any blockers and re-run `npm run check`.
 5. **Sync Docs (`doc-syncer`):**
    - Update `PLAN.md`, `docs/product/capabilities.md`, and (if a durable rule changed) `docs/decisions.md`.
-6. **Commit locally** (push only when asked) and report: files changed, verification output, evidence level, and remaining bucket/gaps.
+6. **Commit locally** (push only when asked) and report: files changed, verification output, evidence level, remaining bucket/gaps, **whether any touched file needs refactoring**, and **whether to move to a fresh chat** (with a short handoff prompt).
 

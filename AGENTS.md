@@ -42,6 +42,9 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 3. **Work autonomously within Hard Limits:** Run tests, read logs, fix, re-run, and commit locally when green. Push only when asked. Keep `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09` tags intact.
 4. **Verify every change:** Run `npm run check` (`check:page-scripts && test:autofill && typecheck && build:desktop`). Run `npm run eval -- --synthetic` when touching `eval/` or its seams, and `npm run eval` on the whole set for AutoFill behavior changes. Add a synthetic regression test for every bug fixed.
 5. **Report plainly:** State evidence level (**Live / Eval / Replay / Mock / Unit**), bucket (**A** context · **B** model · **C** math · **D** delivery), and update [PLAN.md](PLAN.md) / [docs/product/capabilities.md](docs/product/capabilities.md) / [docs/decisions.md](docs/decisions.md) when state or rules change.
+6. **Proactive hygiene alerts (always speak up):**
+   - **Fresh-chat alert:** At the end of a completed micro-goal, before switching to an unrelated domain/sidecar, or when a session gets long/noisy, explicitly recommend starting a fresh chat (or `/compact`) and give a 3-line handoff prompt.
+   - **Refactor / architecture alert:** Before piling onto an overgrown module (any file crossing ~800 lines or mixing unrelated concerns, or a pattern repeated 3+ times), flag it to the owner and propose extracting a focused module first.
 
 ## Commands (Repo Root)
 
