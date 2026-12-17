@@ -70,6 +70,7 @@ import { suite as calendarAndRemindersSuite } from './calendar-and-reminders.tes
 import { suite as courseKnowledgeSuite } from './course-knowledge.test'
 import { suite as courseActivityPagesSuite } from './course-activity-pages.test'
 import { suite as studyPlannerSuite } from './study-planner.test'
+import { suite as learnerProfileSuite } from './learner-profile.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -148,5 +149,6 @@ export const SUITES: TestSuite[] = [
   calendarAndRemindersSuite,
   courseKnowledgeSuite,
   courseActivityPagesSuite,
-  studyPlannerSuite
+  studyPlannerSuite,
+  learnerProfileSuite
 ]
