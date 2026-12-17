@@ -747,6 +747,9 @@ export interface ReplayWindow {
   destroy(): void
 }
 
+/** A script on a replayed page answers within this, or counts as unanswered (''). */
+export const REPLAY_SCRIPT_TIMEOUT_MS = 30_000
+
 /**
  * Offline browser over a capture. `makeWindow` creates a window whose session answers requests via
  * `serve` (set up by the caller with Electron's protocol API); `setServing` tells it which saved
@@ -757,19 +760,32 @@ export function createReplayBrowser(params: {
   makeWindow: () => ReplayWindow
   setServing: (url: string, html: string | null) => void
   misses: ReplayMiss[]
+  /** Default REPLAY_SCRIPT_TIMEOUT_MS. */
+  scriptTimeoutMs?: number
 }): GroundingBrowser & { closeAll(): void } {
   const { store, makeWindow, setServing, misses } = params
-  const tabs = new Map<string, { win: ReplayWindow; key: string }>()
+  const scriptTimeoutMs = params.scriptTimeoutMs ?? REPLAY_SCRIPT_TIMEOUT_MS
+  /** `dead`: a script on this tab's page did not answer in time; nothing more is asked of it until it shows another page. */
+  const tabs = new Map<string, { win: ReplayWindow; key: string; dead?: boolean }>()
   let seq = 0
 
   const show = async (tabIdStr: string, key: string): Promise<BrowserTabTarget> => {
     const entry = store.index.pages[key]
+    if (!/^https?:\/\//i.test(entry.finalUrl)) {
+      // The live tab ended on a page of the browser's own (a load that failed): there is nothing
+      // to load. The tab is one no script answers on, as it was live (a window asked to run a
+      // script on a page that never loads would wait for ever)
+      tabs.get(tabIdStr)?.win.destroy()
+      tabs.delete(tabIdStr)
+      return { appName: 'replay', engine: 'chromium', windowId: 'replay', tabId: tabIdStr, url: entry.finalUrl, title: entry.title }
+    }
     let t = tabs.get(tabIdStr)
     if (!t) {
       t = { win: makeWindow(), key }
       tabs.set(tabIdStr, t)
     }
     t.key = key
+    t.dead = false
     setServing(entry.finalUrl, inertCapturedHtml(store.readFile(entry.file)))
     for (const f of entry.frames) setServing(f.url, inertCapturedHtml(store.readFile(f.file)))
     await t.win.load(entry.finalUrl).catch(() => undefined)
@@ -790,8 +806,17 @@ export function createReplayBrowser(params: {
 
   const run = async (tab: BrowserTabTarget, js: string): Promise<string> => {
     const t = tabs.get(tab.tabId)
-    if (!t) return ''
-    const v = await t.win.run(js).catch(() => '')
+    if (!t || t.dead) return ''
+    // Bounded: a saved page that never finishes loading must not hold a replay for ever
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const LATE = Symbol('late')
+    const late = new Promise<typeof LATE>((resolve) => {
+      timer = setTimeout(() => resolve(LATE), scriptTimeoutMs)
+    })
+    const got = await Promise.race([t.win.run(js).catch(() => ''), late])
+    if (timer) clearTimeout(timer)
+    if (got === LATE) t.dead = true
+    const v = got === LATE ? '' : got
     return typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v)
   }
 

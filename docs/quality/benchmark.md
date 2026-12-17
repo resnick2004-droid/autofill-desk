@@ -652,6 +652,30 @@ watch's own checks. Whole set: context 28/30, delivery 30/30 in all three modes.
 Seen, not changed: the essay box is labelled by its field name, not its question (the question still
 reaches the model with the block).
 
+### Outline reader: entry kinds learned from the page, page-title placement (2026-12-17, 30 cases)
+
+Code `211673d` + the `B6` change. Before: context 28/30, delivery 30/30, sources 126/134,
+requirement lines 254/256 (failing: `econ320-pm-13-1`, `econ361-final-project`). Both cases now
+replay their course's outline capture (the walk of the table of contents saved 2026-12-13/14), the
+reader a portal with no connector gets.
+
+| | Context | Delivery | Sources | Requirement lines |
+|---|---|---|---|---|
+| Before | 28/30 | 30/30 | 126/134 | 254/256 |
+| After | **29/30** | 30/30 | **133/134** | **256/256** |
+
+- `econ320-pm-13-1` passes (sources 7/7, lines 23/23, noise 1%): the task is known to the checklist
+  under a name and address its table of contents does not carry; it is placed by the title of the
+  page it opens, in the workshop week, and the 15 weekly to-do lists and the quizzes are no longer
+  named or packed as material.
+- `econ361-final-project`: lines 16/16, sources 3/4. The lecture slides (web components, read as
+  empty before) now arrive for modules 5–12; `mod2-slides` is missing because the saved capture
+  never opened that page (run-side `not-captured`: 24 addresses the current reader asks for). The
+  case needs a new read-only capture of the walk, not a product change that can be seen offline.
+- No other case changed. Run-side codes: `not-captured` 7 cases (as before), `cassette-miss` 3
+  before the ECON 320 helper reply was recorded again, 2 after.
+- Synthetic set: all pass.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

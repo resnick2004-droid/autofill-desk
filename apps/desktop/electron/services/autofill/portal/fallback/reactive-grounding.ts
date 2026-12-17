@@ -857,6 +857,11 @@ export interface MaterialPageRead {
   iframeSrc?: string
   iframeText?: string
   docLinks?: Array<{ text: string; href: string; share: boolean; labelled: boolean }>
+  /**
+   * What the page's main content holds for the student to act on (page-scripts/src/shared/readable-text.ts):
+   * boxes to tick, other places to answer, file hand-ins, and the addresses of its frames.
+   */
+  holds?: { checkboxes: number; fields: number; files: number; frames: string[] }
 }
 
 /** Which part of a material page turned out to be its content. */

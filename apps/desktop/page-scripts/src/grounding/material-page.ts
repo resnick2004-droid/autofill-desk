@@ -1,11 +1,13 @@
 /**
  * A course material page read for grounding (electron/.../portal/fallback/reactive-grounding.ts
  * `buildMaterialPageExtractorScript`): its main text, a transcript panel, a download link, a
- * document frame and its text, the document behind a file viewer, and linked documents that hold
- * the work's details. Reads only. Names no site: which links are cloud-document share links is the
+ * document frame and its text, the document behind a file viewer, linked documents that hold
+ * the work's details, and what the page holds for the student to act on (`holds`: boxes to tick,
+ * places to answer, file hand-ins, frames — shared/readable-text.ts). Reads only. Names no site: which links are cloud-document share links is the
  * shared-document connectors' knowledge, passed in as `shareLinks`
  * (electron/.../portal/course/connectors/shared-documents.ts).
  */
+import { hasShadowText, pageHoldsUnder, readableTextUnder } from '../shared/readable-text'
 
 export interface MaterialPageArgs {
   /** Share-link patterns (RegExp sources, matched case-insensitively against a link's address). */
@@ -112,7 +114,14 @@ export function materialPage(args?: MaterialPageArgs): string {
   // container names, else the whole body. No product's class names (the portals that had them put
   // them inside their main landmark, which comes first in document order).
   const mainEl: any = mainContentRoot()
-  const bodyText = cleanMultiline(mainEl ? mainEl.innerText || mainEl.textContent || '' : '')
+  let bodyText = cleanMultiline(mainEl ? mainEl.innerText || mainEl.textContent || '' : '')
+  // Text a web component keeps in its shadow root is the page's text too (`innerText` stops at the
+  // host: an upload folder's whole instructions were missed that way). Read through the open
+  // shadow roots when one of them holds text, and kept when that read is the fuller one.
+  if (mainEl && hasShadowText(mainEl)) {
+    const deep = cleanMultiline(readableTextUnder(mainEl))
+    if (deep.length > bodyText.length) bodyText = deep
+  }
 
   let downloadHref = ''
   const dlCandidates: any = document.querySelectorAll(
@@ -222,6 +231,7 @@ export function materialPage(args?: MaterialPageArgs): string {
     downloadHref: downloadHref,
     iframeSrc: iframeSrc,
     iframeText: iframeText.slice(0, maxChars),
-    docLinks: docLinks
+    docLinks: docLinks,
+    holds: mainEl ? pageHoldsUnder(mainEl) : { checkboxes: 0, fields: 0, files: 0, frames: [] }
   })
 }

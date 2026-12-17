@@ -19,7 +19,7 @@ Every task must belong to one bucket before work starts:
 | Stage | Goal | Status |
 |---|---|---|
 | **Stage 1 — Local Core (Automate)** | Desktop autopilot works end-to-end on D2L + mocks | Done |
-| **Stage 2 — Hardening & Evals (Automate)** | Course-first grounding, OCR, compiled page scripts, app browser, offline evals | Nearly done (1 open item: `B6`, **next**) |
+| **Stage 2 — Hardening & Evals (Automate)** | Course-first grounding, OCR, compiled page scripts, app browser, offline evals | Nearly done (`B6`: code fixed, 1 read-only re-capture open) |
 | **Stage 2B — Adaptive Study Engine & Course Brain** | Shared local knowledge index, exam timelines, adaptive learner profile, study sessions/cheat sheets, clean 4-tab UX | **Active** (`S1` done; `S2–S5` after `B6`) |
 | **Stage 3 — Launch Proof** | Prove copy-paste bar on launch model + cold friend test across Automate & Study | Next (`D-1`, `C11`, `D-2`) |
 | **Stage 4 — Distribution & Ops** | Zero-setup hosted proxy, Windows build, signed installers, auto-update | After Stage 3 (`G0–G4`) |
@@ -34,7 +34,7 @@ Every task must belong to one bucket before work starts:
 
 | ID | Micro-Goal | Binary "Done" Check | Status |
 |---|---|---|---|
-| **B6** | Fix the 2 remaining context-failing eval cases on the generic outline fallback: `econ320-pm-13-1` (source-missing) and `econ361-final-project` (source-missing, requirement-missing), both `not-captured` (unknown entry kinds, address mismatch, named page lookup, stop-on-abort). Full set on 2026-12-17 after the controller split: context 28/30, delivery 30/30. | `npm run eval` passes **100%** on context & delivery with zero fallback regressions. | **Next** |
+| **B6** | Fix the 2 context-failing eval cases on the generic outline fallback. **Fixed in code (2026-12-17):** page text read through open shadow roots; an opened entry that turns out to be a quiz, to-do list, discussion or hand-in is never packed as material and has its own read limit; an assignment is placed by the title of the page it opens; a name a whole series of items shares names none of them; replay no longer hangs on a saved browser-error page. `econ320-pm-13-1` now passes. Full set: context **29/30**, delivery 30/30, sources 133/134, requirement lines 256/256. **Open — capture:** `econ361-final-project` lacks one source (`mod2-slides`): the 2026-12-14 outline capture never read that page (the old reader spent its 40 reads before reaching it), and the current reader asks for it. Needs one read-only re-capture of the ECON/WGSS 361 outline walk with the app running the current code (`POST /bench/course`, `mode: capture`, `reader: outline`, `ai: false`, a new `label`), then point the case at it and `--record` once. Not done here: the agent may not stop the owner's running dev app, which runs the older code. | `npm run eval` passes **100%** on context & delivery with zero fallback regressions. | **Code done · 1 capture open** (29/30) |
 
 ### Phase B — Adaptive Study Engine & Course Brain (`S1–S5`, local)
 

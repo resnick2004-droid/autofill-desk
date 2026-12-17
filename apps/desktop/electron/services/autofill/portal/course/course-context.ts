@@ -262,12 +262,21 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
     /* no account menu readable: a split, if any, is left unresolved */
   }
 
+  // The page's own title: the course may list this page under it (a one-line read)
+  let pageTitle = ''
+  try {
+    pageTitle = String((await browser.read(req.tabTarget, 'document.title')) || '').replace(/\s+/g, ' ').trim().slice(0, 300)
+  } catch {
+    /* no title readable: the page is placed by its address or the checklist's title */
+  }
+
   try {
     return await gatherCourseFirstContext({
       course: { name: req.courseName, courseUrl: req.courseUrl },
       assignment: {
         title: req.assignmentTitle,
         url: req.pageUrl,
+        ...(pageTitle ? { pageTitle } : {}),
         ...(accountMenuText ? { accountMenuText } : {}),
         ...(req.itemUrl && req.itemUrl !== req.pageUrl ? { altUrls: [req.itemUrl] } : {}),
         itemType: req.itemType,

@@ -3,7 +3,8 @@
  * (portal/course/course-source.ts, docs/archive/roadmap-2026-12-13.md R2). Pure: no I/O, no clock, no model.
  *
  * Placement (first that succeeds): the node whose address is the assignment's (`address`), a node
- * with the same item title (`title`), a module carrying the unit number the assignment's title names
+ * with the same item title (`title`), the one item listed under the title of the page the
+ * assignment opens (`page-title`), a module carrying the unit number the assignment's title names
  * (`number`), else `none`.
  *
  * Picks, in PICK_ROLE_ORDER: the assignment's own instructions (its node's description and content,
@@ -306,6 +307,7 @@ function modulesForUnit(tree: TreeIndex, ref: UnitRef): CourseNode[] {
 
 class TreeIndex {
   readonly nodes: CourseNode[]
+  readonly courseName: string
   readonly byId = new Map<string, CourseNode>()
   readonly position = new Map<string, number>()
   private readonly children = new Map<string, CourseNode[]>()
@@ -313,6 +315,7 @@ class TreeIndex {
 
   constructor(tree: CourseTree) {
     this.nodes = Array.isArray(tree.nodes) ? tree.nodes : []
+    this.courseName = typeof tree.courseName === 'string' ? tree.courseName : ''
     this.nodes.forEach((n, i) => {
       if (!this.byId.has(n.id)) {
         this.byId.set(n.id, n)
@@ -395,6 +398,42 @@ function kindRank(n: CourseNode): number {
   return 1
 }
 
+/** The parts a page title is made of ("Week 16 To-Do List - ECON 320: Tourism Economics"). */
+const PAGE_TITLE_SEPARATOR_RE = /\s+[-–—]\s+|:\s+|\s*[|·]\s*/
+
+/**
+ * The items listed under the page's own title: an item (never a container, a link or a
+ * self-tracking list a connector knows as one) whose title, eight characters or more of it, is
+ * the page title's first part or parts, or one of its parts. A part that is the course's own name
+ * (a page title very often ends with it) is no item's title here: an item called after the course
+ * is not where the page sits. The longest such title wins; every item carrying it is returned
+ * (the caller places only when there is one).
+ */
+function pageTitleNodes(t: TreeIndex, pageTitle: string, courseName: string): CourseNode[] {
+  const courseKey = itemTitleKey(courseName)
+  const raw = pageTitle.split(PAGE_TITLE_SEPARATOR_RE).map((x) => x.trim()).filter(Boolean)
+  if (raw.length === 0) return []
+  const parts = raw.map((x) => itemTitleKey(x))
+  // An item's own title may hold a separator ("Week 16: Lecture Video"): the first parts together
+  const leading = new Set<string>()
+  for (let i = 1; i <= raw.length; i++) leading.add(itemTitleKey(raw.slice(0, i).join(' - ')))
+  let best: CourseNode[] = []
+  let bestLen = 0
+  for (const n of t.nodes) {
+    if (n.kind === 'module' || n.kind === 'link' || n.kind === 'checklist' || t.isHidden(n)) continue
+    const key = itemTitleKey(n.title)
+    if (key.length < 8 || key.length < bestLen) continue
+    if (courseKey && (courseKey.includes(key) || key.includes(courseKey))) continue
+    if (!(leading.has(key) || parts.includes(key))) continue
+    if (key.length > bestLen) {
+      best = []
+      bestLen = key.length
+    }
+    best.push(n)
+  }
+  return best
+}
+
 function placeAssignment(t: TreeIndex, a: AssignmentRef): CoursePlacement {
   // 1. address
   let best: { node: CourseNode; spec: number } | null = null
@@ -420,7 +459,14 @@ function placeAssignment(t: TreeIndex, a: AssignmentRef): CoursePlacement {
     return { nodeId: node.id, moduleId: t.moduleOf(node)?.id ?? null, how: 'title' }
   }
 
-  // 3. number: the title first, then the first lines of the page
+  // 3. the page's own title: the checklist knows the task under another title and address than
+  //    the course lists its page under (an entry of a to-do list, a hand-in form). A page titles
+  //    itself "<its item> - <its course>": the one item whose whole title opens the page's title,
+  //    or stands as one of its parts, is that page. Two items under one title decide nothing.
+  const onPage = pageTitleNodes(t, a.pageTitle || '', t.courseName)
+  if (onPage.length === 1) return { nodeId: onPage[0].id, moduleId: t.moduleOf(onPage[0])?.id ?? null, how: 'page-title' }
+
+  // 4. number: the title first, then the first lines of the page
   const firstLines = (a.pageText || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 5).join('\n')
   for (const text of [a.title, firstLines]) {
     for (const ref of unitRefsIn(text)) {
@@ -470,6 +516,13 @@ export function titleCores(title: string): string[] {
   out.delete(name)
   return [...out]
 }
+
+/**
+ * Items of different titles that share one name once their unit prefix is taken off ("Week 3
+ * To-Do List", "Week 4 To-Do List", …): more than this many are a series, and the bare name
+ * points at none of them.
+ */
+const SERIES_NAME_MAX = 2
 
 /** A part of a title names the work only when it is this specific: three significant words. */
 const TITLE_CORE_MIN_WORDS = 3
@@ -864,7 +917,11 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   // ── instructions
   if (placed) {
     const how =
-      placement.how === 'address' ? 'its address is the assignment’s' : 'it has the same title as the assignment'
+      placement.how === 'address'
+        ? 'its address is the assignment’s'
+        : placement.how === 'page-title'
+          ? 'the page the assignment opens carries its title'
+          : 'it has the same title as the assignment'
     add(placed, 'instructions', 'description', `The assignment’s own instructions in the course (${how}).`)
     add(placed, 'instructions', 'content', `The assignment’s own page or document in the course (${how}).`)
   }
@@ -1029,9 +1086,22 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
     }
     return set
   }
+  // A name a whole series of items goes by ("To-Do List" of "Week 1 To-Do List" … "Week 16 To-Do
+  // List") points at none of them: such an item is named only by its whole title, unit and all
+  const titlesOfName = new Map<string, Set<string>>()
+  for (const n of t.nodes) {
+    if (n.kind === 'module') continue
+    const k = phraseNorm(nameForLookup(n.title))
+    titlesOfName.set(k, (titlesOfName.get(k) || new Set<string>()).add(phraseNorm(n.title)))
+  }
+  const titleNames = (title: string, src: NameSource): boolean => {
+    if (!titleNamedIn(title, src.norm)) return false
+    const series = (titlesOfName.get(phraseNorm(nameForLookup(title)))?.size || 0) > SERIES_NAME_MAX
+    return !series || src.norm.includes(phraseNorm(title))
+  }
   const namedIn = (n: CourseNode, src: NameSource): string | null => {
     if (src.links.some((l) => nodeAddresses(n).some((u) => isSameItemAddress(u, l.href)))) return 'The instructions link to it.'
-    if (titleNamedIn(n.title, src.norm) || (n.fileName && titleNamedIn(n.fileName, src.norm))) return 'The instructions name it by title.'
+    if (titleNames(n.title, src) || (n.fileName && titleNamedIn(n.fileName, src.norm))) return 'The instructions name it by title.'
     const ay = src.authors.length > 0 ? matchesAuthorYear(n, src.authors) : null
     if (ay) return `The instructions cite ${ay.surnames[0]} (${ay.year}).`
     if (n.kind === 'file') {

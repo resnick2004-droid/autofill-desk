@@ -41,7 +41,7 @@ import {
 } from '../fallback/reactive-grounding'
 import { buildPortalScoutScript } from '../mission/page-scripts'
 import type { PortalScoutSnapshot } from '../types'
-import type { CourseItemContent, CourseLink, CourseNode, CourseNodeKind, CourseSource, CourseSourceContext, CourseTree, DocumentText } from './course-source'
+import type { CourseActivityKind, CourseItemContent, CourseLink, CourseNode, CourseNodeKind, CourseSource, CourseSourceContext, CourseTree, DocumentText } from './course-source'
 
 export const OUTLINE_SOURCE_ID = 'outline'
 
@@ -221,13 +221,6 @@ export function outlineDraftFromSections(sections: OutlineSectionRead[]): Outlin
 }
 
 /**
- * The tree of a draft. An item's kind is read from its address alone: on the course's own site it
- * is something the portal stores (a document or a page, read by `readItem`); anywhere else it is
- * an outside address. Ids are made from titles and addresses, so they are the same on every read.
- * An address listed twice is kept once, where it stands first. null with fewer than two units or
- * when no unit holds anything.
- */
-/**
  * Classifies an outline entry's kind from its URL path structure (universal across LMS families,
  * no site-specific lock-in). Quizzes, checklists, and LTI tool launches are marked non-readable
  * so they are never packed as teaching material or launched during reading.
@@ -255,6 +248,57 @@ export function inferOutlineItemKind(url: string, onSite: boolean): { kind: Cour
   return { kind: 'file', readable: true }
 }
 
+const ACTIVITY_KINDS: ReadonlySet<string> = new Set<CourseActivityKind>(['assignment', 'discussion', 'quiz', 'tool', 'checklist'])
+/** What a frame can say its page is: an outside tool in a frame is how a lecture shows a video or its slides. */
+const FRAME_ACTIVITY_KINDS: ReadonlySet<string> = new Set<CourseActivityKind>(['assignment', 'discussion', 'quiz'])
+/** A page of boxes to tick is a to-do list when it holds no more text than this for each box. */
+export const CHECKLIST_TEXT_PER_BOX = 400
+
+/**
+ * What an opened entry turned out to be, when its page says it is something the student does and
+ * not something that teaches. A table of contents lists a quiz, a to-do list and a reading alike,
+ * and on many portals every entry has the same kind of address, so the kind is learned from the
+ * page, by structure:
+ *  - where it lands: the address the page ended on is an activity's by the same address rule the
+ *    tree is built with, or the page shows a frame of the course's own site that is a quiz, a
+ *    hand-in or a discussion (never an outside tool: that is how a lecture embeds its media);
+ *  - all it holds to act on are boxes to tick, two or more, with little text beside them
+ *    (`CHECKLIST_TEXT_PER_BOX`): a self-tracking list. A lecture with two switches, or a long page
+ *    with one multiple-answer question, is not one.
+ * null when nothing says so (a reading, a lecture page, a page with a comment box and its
+ * attach button: a file input alone says nothing).
+ */
+export function learnedActivityOf(p: {
+  /** The address the entry was opened at, and the address the page ended on. */
+  url: string
+  landedUrl?: string
+  holds?: MaterialPageRead['holds']
+  /** Characters of the page's own text. */
+  textChars?: number
+  courseUrl: string
+}): CourseActivityKind | null {
+  const site = originOf(p.courseUrl) || originOf(p.url)
+  const kindAt = (u: string | undefined): string | null => (u && originOf(u) === site ? inferOutlineItemKind(u, true).kind : null)
+  const landed = kindAt(p.landedUrl)
+  if (landed && ACTIVITY_KINDS.has(landed)) return landed as CourseActivityKind
+  const holds = p.holds
+  if (!holds) return null
+  for (const u of Array.isArray(holds.frames) ? holds.frames : []) {
+    const kind = kindAt(u)
+    if (kind && FRAME_ACTIVITY_KINDS.has(kind)) return kind as CourseActivityKind
+  }
+  if (holds.checkboxes >= 2 && holds.fields === 0 && (p.textChars ?? 0) <= holds.checkboxes * CHECKLIST_TEXT_PER_BOX) return 'checklist'
+  return null
+}
+
+/**
+ * The tree of a draft. An item's kind is read from its address alone: on the course's own site it
+ * is something the portal stores (a document or a page, read by `readItem`); anywhere else it is
+ * an outside address. What an entry of one address shape is — a reading, a quiz, a to-do list — is
+ * learned when its page is opened (`learnedActivityOf`); the tree keeps what the walk saw. Ids are made from titles and addresses, so they are the same on every read.
+ * An address listed twice is kept once, where it stands first. null with fewer than two units or
+ * when no unit holds anything.
+ */
 export function outlineTreeFrom(p: {
   draft: OutlineDraft
   course: { name: string; courseUrl: string }
@@ -728,7 +772,7 @@ export function createOutlineSource(deps: {
     return ctx.readDocument(bytes, fileName || fetched.mime || url, { signal: ctx.signal, baseUrl: url })
   }
 
-  const readPage = async (node: CourseNode, url: string, ctx: CourseSourceContext): Promise<CourseItemContent | null> => {
+  const readPage = async (tree: CourseTree, node: CourseNode, url: string, ctx: CourseSourceContext): Promise<CourseItemContent | null> => {
     const tab = await browser.open(deps.tab, url, ctx.signal, OUTLINE_LIMITS.openTimeoutMs).catch(() => null)
     if (!tab) return null
     try {
@@ -755,6 +799,8 @@ export function createOutlineSource(deps: {
       if (ctx.signal.aborted) return null
       const links: CourseLink[] = (page.docLinks || []).filter((l) => /^https?:\/\//i.test(l.href || '')).map((l) => ({ text: l.text, href: l.href }))
       if (content.document) return { nodeId: node.id, doc: content.document }
+      // What the entry is was not known from the table of contents: the opened page says it
+      const activity = learnedActivityOf({ url, landedUrl: page.url, holds: page.holds, textChars: (page.bodyText || '').length, courseUrl: tree.courseUrl })
       const text = content.text
       const doc: DocumentText = {
         text,
@@ -763,7 +809,7 @@ export function createOutlineSource(deps: {
         byteLength: Buffer.byteLength(text, 'utf8'),
         ...(content.part !== 'viewer' && links.length ? { links } : {})
       }
-      return { nodeId: node.id, doc }
+      return { nodeId: node.id, doc, ...(activity ? { activity } : {}) }
     } finally {
       await browser.close(tab).catch(() => undefined)
     }
@@ -795,7 +841,7 @@ export function createOutlineSource(deps: {
         }
       }
       // A page of the portal (or a document that answered with one): opened and read
-      return await readPage(node, url, ctx)
+      return await readPage(tree, node, url, ctx)
     } catch (e) {
       ctx.onLog?.('warn', `outline: "${node.title.slice(0, 60)}" could not be read (${(e instanceof Error ? e.message : String(e)).slice(0, 80)})`)
       return null

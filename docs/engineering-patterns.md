@@ -145,6 +145,19 @@ synthetic regression case so no other platform with that pattern can hit it agai
   that showed it, so an entry that shows the whole course at once owns nothing a unit shows. The reader is measured against a connector's tree of
   the same course (`reader: "outline"` on the bench routes, docs/live-testing.md), never by one
   assignment (`page-scripts/src/course/outline.ts`, `portal/course/outline-source.ts`)
+- What a listed entry is, when its address does not say (every entry of a table of contents can
+  have the same kind of address): learned from the opened page, by structure. It is an activity
+  when it lands on an activity's address, shows a frame of the course's site that is a quiz, a
+  hand-in or a discussion (never an outside tool: that is how a lecture embeds its media), or holds
+  nothing to act on but two or more boxes to tick with little text beside them; controls in page
+  chrome, disabled or not shown do not count, and a file input alone says nothing (a comment box
+  has one). An activity's page is packed as the assignment's own
+  instructions or when named, never as a unit's or the course's material, and its read has a limit
+  of its own. Text inside open shadow roots is the page's text. An assignment the table of contents
+  lists under another name is placed by the title of the page it opens when exactly one entry
+  carries it (never an entry called after the course, whose name page titles end with). A name a series of items shares ("Week N …") names none of them; the whole title
+  names one (`page-scripts/src/shared/readable-text.ts`, `learnedActivityOf`,
+  `portal/course/course-select.ts`)
 - Writer markup (a model answers with markdown, lists and LaTeX whatever it is told): the app reads
   it once into one structure and renders it in each target's own formatting — elements in a
   rich-text box, paragraphs, lists, links and runs in a Word file, runs on a slide. A plain box takes

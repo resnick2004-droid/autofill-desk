@@ -234,7 +234,17 @@ export interface CourseItemContent {
    * At most RECOGNITION_READ_AGAIN_MAX: a computer too slow for the document keeps what it read.
    */
   readAgain?: number
+  /**
+   * Set by a reader that learns what an item is only when it opens it (the generic outline reader:
+   * a table of contents lists a quiz, a to-do list and a reading alike): the page turned out to be
+   * something the student does, not something that teaches. `doc` is still the page's text (an
+   * activity's own page holds its instructions); it is never packed as course material.
+   */
+  activity?: CourseActivityKind
 }
+
+/** The kinds of course item a student acts on (`CourseNodeKind` without containers, documents and links). */
+export type CourseActivityKind = 'assignment' | 'discussion' | 'quiz' | 'tool' | 'checklist'
 
 /** Reads again of a document whose text recognition stopped early, at most (then it is kept as it is). */
 export const RECOGNITION_READ_AGAIN_MAX = 1
@@ -386,6 +396,12 @@ export interface AssignmentRef {
   /** The assignment page's text ('' when the page has none). */
   pageText: string
   /**
+   * The assignment page's own title (the document title), when it could be read. The checklist may
+   * know a task under another title and address than the course's table of contents does (an entry
+   * of a to-do list, a hand-in form): the page it opens is then found in the course by its title.
+   */
+  pageTitle?: string
+  /**
    * Text of the assignment's own instruction documents in the course, once they have been read (an
    * assignment handed out as a file). Trusted like a description: what it names is named.
    * Selection runs a second time with it, so material named inside such a document is found.
@@ -450,9 +466,10 @@ export interface CoursePlacement {
   moduleId: string | null
   /**
    * How it was placed: `address` (the node's address is the assignment's), `title` (same item
-   * title), `number` (a week/module/chapter/unit number shared with a module), `none`.
+   * title), `page-title` (the one item listed under the title of the page the assignment opens),
+   * `number` (a week/module/chapter/unit number shared with a module), `none`.
    */
-  how: 'address' | 'title' | 'number' | 'none'
+  how: 'address' | 'title' | 'page-title' | 'number' | 'none'
 }
 
 export interface CourseSelection {

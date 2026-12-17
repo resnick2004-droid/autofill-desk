@@ -375,6 +375,9 @@ export function detectMissingQuestion(p: {
 // The package
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Why a page a reader opened as a unit's material was left out: it turned out to be an activity. */
+const ACTIVITY_PAGE_WHY = 'a page the student acts on (a quiz, a to-do list, a hand-in), not course material'
+
 function errText(e: unknown): string {
   return oneLine(e instanceof Error ? e.message : String(e)).slice(0, 60)
 }
@@ -783,6 +786,8 @@ async function gather(
 
   const contentPicks = selection.picks.filter((x) => x.part !== 'description')
   const contentNodes = contentPicks.map((x) => byId.get(x.nodeId))
+  /** Items whose opened page turned out to be an activity (`CourseItemContent.activity`). */
+  const learnedActivities = new Set<string>()
   for (const pick of selection.picks) {
     const node = byId.get(pick.nodeId)
     if (!node) continue
@@ -814,6 +819,16 @@ async function gather(
     if (problem) {
       left.push({ title, role: pick.role, why: problem, nodeId: node.id })
       continue
+    }
+    // A reader that learns what an item is only when it opens it found a page the student acts on
+    // (a quiz, a to-do list, a hand-in): instructions when the assignment's own or named by it,
+    // never a unit's teaching material
+    if (item.activity) {
+      learnedActivities.add(node.id)
+      if (pick.role === 'unit-material') {
+        left.push({ title, role: pick.role, why: ACTIVITY_PAGE_WHY, nodeId: node.id })
+        continue
+      }
     }
     accept({ title, role: pick.role, kind: sourceKindFor(pick.role, node, item.doc.kind), nodeId: node.id, text: sanitizeBody(item.doc.text) })
     for (const l of documentLinksOf(item.doc)) pageDocLinks.push({ text: l.text, href: l.href, fromNodeId: node.id, fromTitle: title })
@@ -1031,6 +1046,7 @@ async function gather(
     s.sourceKind !== 'board' &&
     s.sourceKind !== 'instructions' &&
     !ACTIVITY_NODE_KINDS.has((s.nodeId && byId.get(s.nodeId)?.kind) || '') &&
+    !(s.nodeId && learnedActivities.has(s.nodeId)) &&
     !activityHandoutOf(s.title, tree.nodes)
   const materialChars = packed.filter(isMaterial).reduce((sum, s) => sum + s.chars, 0)
   const soFar = selection.courseSoFar
@@ -1041,13 +1057,17 @@ async function gather(
     let newReads = 0
     let unread = 0
     let linkedDocs = 0
+    /** Pages opened here that turned out to be activities: not material, and not counted as reads of it. */
+    let activityPages = 0
+    let activityReads = 0
+    const mayReadNew = (): boolean => newReads < COURSE_SO_FAR_MAX_NEW_READS && activityReads < COURSE_SO_FAR_MAX_NEW_READS
     const soFarNodes = soFar.nodeIds.map((id) => byId.get(id))
     const picksRead = contentPicks.length
     for (const [i, id] of soFar.nodeIds.entries()) {
       const node = byId.get(id)
       if (!node) continue
       const saved = Boolean(p.store.loadItem(courseName, node.id))
-      if (!saved && (p.ctx.signal.aborted || newReads >= COURSE_SO_FAR_MAX_NEW_READS)) {
+      if (!saved && (p.ctx.signal.aborted || !mayReadNew())) {
         unread++
         continue
       }
@@ -1059,8 +1079,16 @@ async function gather(
         node,
         title,
         { index: picksRead + i + 1, total: picksRead + soFar.nodeIds.length },
-        { keepSaved: p.ctx.signal.aborted || newReads >= COURSE_SO_FAR_MAX_NEW_READS }
+        { keepSaved: p.ctx.signal.aborted || !mayReadNew() }
       )
+      // A page that turned out to be a quiz, a to-do list or a hand-in teaches nothing: it is not
+      // course material, and its read does not use up the reads of material (it has a limit of its own)
+      if (item?.activity) {
+        if (fetchedCount > before) activityReads++
+        activityPages++
+        learnedActivities.add(node.id)
+        continue
+      }
       if (fetchedCount > before) newReads++
       if (!item?.doc || qualityProblem(item.doc)) continue
       const text = sanitizeBody(item.doc.text)
@@ -1128,6 +1156,7 @@ async function gather(
       `the course so far (${soFar.upTo === null ? 'every counted unit' : `units up to ${soFar.upTo}`}; ${why}): ${added} whole document(s) added of ${soFar.nodeIds.length} listed` +
         (linkedDocs ? ` and ${linkedDocs} document(s) their pages point at` : '') +
         (tooLarge ? `, ${tooLarge} too large for the room left` : '') +
+        (activityPages ? `, ${activityPages} left out as pages the student acts on (quizzes, to-do lists, hand-ins)` : '') +
         (unread ? `, ${unread} not read yet` : '')
     )
   }
