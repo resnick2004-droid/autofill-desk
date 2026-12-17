@@ -117,5 +117,9 @@ return {
   reviewModel: REVIEW_MODEL,
   cases: cases.map((c) => ({ id: c.id, contextPass: c.contextPass, deliveryPass: c.deliveryPass, codes: c.codes })),
   notes: done,
-  patterns
+  patterns,
+  nextStep:
+    failing.length > 0
+      ? 'Pick the highest-count shared root cause above and execute it via .agents/workflows/build-verify-review.md (fix in an isolated workspace, run npm run check + full npm run eval, keep only if scores rise without regressions, then run code-reviewer and doc-syncer).'
+      : 'All eval cases passed — no harness fixes needed.'
 }

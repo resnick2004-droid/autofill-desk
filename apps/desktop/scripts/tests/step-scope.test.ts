@@ -21,7 +21,7 @@
  * by the page itself.
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import type { PortalCompletionMode } from '@copilot/shared'
@@ -123,11 +123,16 @@ function seamCases(): void {
   assert.deepEqual(navControlDescription(undefined), { label: '', role: undefined, href: undefined, context: undefined, paymentForm: undefined, scope: undefined })
   for (const m of MODES) assert.equal(gateControlClick(navControlDescription(el), m).allowed, false, `${m}: the payment flag reaches the gate`)
 
-  // Every gate call in the run builds its description with the helpers (no hand-built literal that
+  // Every gate call across the controller modules builds its description with the helpers (no hand-built literal that
   // could drop the payment or scope signal)
-  const src = [join(process.cwd(), 'apps/desktop/electron/services/autofill/controller.ts'), join(process.cwd(), 'electron/services/autofill/controller.ts')].find((f) => existsSync(f))
-  assert.ok(src, 'controller.ts found from the repo root or the desktop workspace')
-  const text = readFileSync(src as string, 'utf8')
+  const autofillDir = [join(process.cwd(), 'apps/desktop/electron/services/autofill'), join(process.cwd(), 'electron/services/autofill')].find((d) => existsSync(join(d, 'controller.ts')))
+  assert.ok(autofillDir, 'autofill controller directory found from the repo root or the desktop workspace')
+  const controllerDir = join(autofillDir as string, 'controller')
+  const controllerFiles = [
+    join(autofillDir as string, 'controller.ts'),
+    ...(existsSync(controllerDir) ? readdirSync(controllerDir).filter((f) => f.endsWith('.ts')).map((f) => join(controllerDir, f)) : [])
+  ]
+  const text = controllerFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
   const calls = [...text.matchAll(/gateControlClick\(\s*([^,]+?),/g)].map((x) => x[1].trim())
   assert.ok(calls.length >= 5, `gate call sites: ${calls.length}`)
   for (const arg of calls) {

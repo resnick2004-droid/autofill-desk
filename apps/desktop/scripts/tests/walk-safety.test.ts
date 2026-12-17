@@ -101,23 +101,33 @@ test('gateReadingWalkAddress allows benign course URLs and blocks sign-out', () 
   assert.equal(gateReadingWalkAddress('https://lms.edu/logout').allowed, false)
 })
 
-test('static audit: every clickBrowserNavElement / clickAndFollowNewTab call in controller.ts sits behind a gate', () => {
-  const controllerPath = path.resolve(__dirname, '../../electron/services/autofill/controller.ts')
-  const lines = fs.readFileSync(controllerPath, 'utf8').split('\n')
+test('static audit: every clickBrowserNavElement / clickAndFollowNewTab call in controller modules sits behind a gate', () => {
+  const autofillDir = path.resolve(__dirname, '../../electron/services/autofill')
+  const controllerDir = path.join(autofillDir, 'controller')
+  const files = [
+    path.join(autofillDir, 'controller.ts'),
+    ...(fs.existsSync(controllerDir)
+      ? fs.readdirSync(controllerDir).filter((f) => f.endsWith('.ts')).map((f) => path.join(controllerDir, f))
+      : [])
+  ]
   const callRe = /\b(clickBrowserNavElement|clickAndFollowNewTab)\s*\(/
   const gateRe = /\b(gateReadingWalkClick|gateTaskActionClick|gateControlClick)\s*\(/
 
   const ungated: string[] = []
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (!callRe.test(line)) continue
-    if (/^\s*import\b/.test(line) || /^\s*\/\//.test(line)) continue
-    // Check a window around the call site (capture helper defines clickNow above its gated caller at lines 2376/2390)
-    const windowStart = Math.max(0, i - 25)
-    const windowEnd = Math.min(lines.length, i + 20)
-    const snippet = lines.slice(windowStart, windowEnd).join('\n')
-    if (!gateRe.test(snippet)) {
-      ungated.push(`controller.ts:${i + 1}: ${line.trim()}`)
+  for (const filePath of files) {
+    const label = path.relative(autofillDir, filePath)
+    const lines = fs.readFileSync(filePath, 'utf8').split('\n')
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]
+      if (!callRe.test(line)) continue
+      if (/^\s*import\b/.test(line) || /^\s*\/\//.test(line)) continue
+      // Check a window around the call site (capture helper defines clickNow above its gated caller)
+      const windowStart = Math.max(0, i - 25)
+      const windowEnd = Math.min(lines.length, i + 20)
+      const snippet = lines.slice(windowStart, windowEnd).join('\n')
+      if (!gateRe.test(snippet)) {
+        ungated.push(`${label}:${i + 1}: ${line.trim()}`)
+      }
     }
   }
   assert.deepEqual(ungated, [], `Found ungated click calls:\n${ungated.join('\n')}`)

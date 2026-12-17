@@ -8,6 +8,8 @@
     "apps/*"
   ],
   "scripts": {
+    "check": "npm run check:page-scripts && npm run test:autofill && npm run typecheck && npm run build:desktop",
+    "hooks:install": "git config core.hooksPath .githooks",
     "dev": "npm run dev --workspace=@copilot/desktop",
     "dev:desktop": "npm run dev --workspace=@copilot/desktop",
     "dev:api": "npm run dev --workspace=@copilot/api",

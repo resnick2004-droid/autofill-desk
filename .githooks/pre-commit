@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Mechanical guardrail: block accidental secret or private data commits and enforce fast checks.
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$staged" ] && exit 0
+
+# 1. Block .env files and private coursework folders
+if echo "$staged" | grep -Eq '(^|/)\.env($|\.[^e])|eval-set/|eval-runs/|course-context\.json$'; then
+  echo "[pre-commit] BLOCKED: Refusing to commit .env or private coursework data." >&2
+  exit 1
+fi
+
+# 2. Scan staged additions for common API key prefixes
+if git diff --cached -U0 | grep -E '^\+' | grep -Eq 'AIzaSy[0-9A-Za-z_-]{20,}|sk-or-v1-[0-9a-f]{20,}|sk-ant-[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9]{32,}'; then
+  echo "[pre-commit] BLOCKED: Staged diff appears to contain an API key/secret." >&2
+  exit 1
+fi
+
+# 3. Verify compiled page scripts are never stale
+if echo "$staged" | grep -Eq '^apps/desktop/page-scripts/|page-bundle\.generated\.ts$'; then
+  echo "[pre-commit] Checking compiled page scripts..."
+  npm run check:page-scripts
+fi
+
+# 4. Run typecheck when TypeScript sources change
+if echo "$staged" | grep -Eq '\.(ts|tsx)$'; then
+  echo "[pre-commit] Running workspace typecheck..."
+  npm run typecheck
+fi
+
