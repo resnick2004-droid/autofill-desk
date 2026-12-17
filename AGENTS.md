@@ -31,7 +31,7 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 - **Structure first, never per-site hacks:** Use ARIA roles, accessibility trees, course data connectors (D2L/Canvas/Moodle), and generic outline/browser fallback. Never hardcode site selectors or new English-only regexes.
 - **Course-first reactive grounding:** Read a course once as a tree when worked on, cache it, send selected sources whole inside budget. Never pre-crawl every class.
 - **Harness is the work, not cheap-model prose:** Measure **Context** (bucket A) and **Delivery** (bucket D) on the frozen offline eval set (`npm run eval`). Fix failures by shared root cause, never single-assignment patch loops. Never accept a failing eval case.
-- **Zero setup & UX Simplicity Gate:** Fits 4 tabs (`Today · Stealth · My Voice · Settings`) + always-on-top Status Bar. Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
+- **Zero setup & UX Simplicity Gate:** Fits 4 tabs (`Automate · Study · Stealth · Settings`, Voice inside Settings) + always-on-top Status Bar. Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
 - **Mode-aware safety floor:** Submit, save-on-click, autosave, and payment rules live in `policy/execution-policy.ts`. Payments are never clicked in any mode; page pop-ups are never auto-answered.
 - **Zero custom infra where free OSS exists:** Keep `pdf.js` and local `tesseract.js` WebAssembly OCR.
 

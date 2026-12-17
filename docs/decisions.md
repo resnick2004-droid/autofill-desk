@@ -3,6 +3,11 @@
 > Architectural and product decisions, newest first.
 > Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
+## 2026-12-17 — v1 Rescope: Automate + Adaptive Study Engine & Shared Course Brain
+- **Product scope:** Added Stage 2B (`S1–S5` in [../PLAN.md](../PLAN.md)) to build a local Adaptive Study Engine + shared Course Brain before Stage 4 packaging/Windows/proxy work, since local automation mechanics are proven.
+- **Shared Course Brain flywheel:** Course units are distilled once into structured, source-cited JSON (`concepts`, `formulas`, `definitions`, `keyArguments`, `examTopics`, `studentNotes`) with deterministic local BM25/keyword retrieval—powering adaptive study guides/timelines and feeding cleaner, bounded context back into Automate with zero vector-DB infrastructure.
+- **Clean 4-tab UX (`Automate · Study · Stealth · Settings`):** Top-level navigation maps to daily student jobs (`Automate` = one-button homework autopilot, `Study` = adaptive exam plans/sessions/guides, `Stealth` = isolated sidecar, `Settings` absorbs `My Voice` under Writing & Voice). Max 2 levels deep.
+
 ## 2026-12-17 — Repo Structure Cleanup & Launch-First Discipline
 - **Lean root instructions:** Trimmed `AGENTS.md` from 516 lines (44 KB, truncating in system prompts) to <140 lines acting as a table of contents + non-negotiable guardrails. Moved the full universal generalization catalog and gotchas to [engineering-patterns.md](engineering-patterns.md) (loaded on demand).
 - **Single source of truth (`PLAN.md`):** Consolidated overlapping status docs (`handoff.md`, `roadmap.md`, `polish-plan.md`, archived in `docs/archive/`) into root [../PLAN.md](../PLAN.md) with a strict Two-Bucket rule (**Blocks v1 Launch** vs. **Parking Lot**) and a v1 Feature Freeze until `D-1` (launch-model quality proof) and `C11` (cold friend test) are complete.
