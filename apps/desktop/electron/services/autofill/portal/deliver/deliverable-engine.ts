@@ -37,6 +37,7 @@ import { buildEvidenceAnchoredOutline, formatEvidenceOutlineBlock } from '../wri
 import { computeVoiceFidelityScore } from '../../quality/quality-grader'
 import { isAdministrativeSource, unitNumberOf } from '../course/course-span'
 import { COURSE_PACKAGE_CHAR_BUDGET, STUDENT_NOTES_SOURCE_KIND } from '../course/course-source'
+import { redactCrashText } from '../../../crash-guard'
 import { fileKindOfTypes, handInRoute, type HandInRoute } from '../course/hand-in'
 import { detectProviderFromKey, generateStructuredJson, type LlmJsonRequest } from '../../llm-router'
 import { isMockSolverEnabled } from '../../mock-solver'
@@ -2514,6 +2515,22 @@ export function writeDeliverableFiles(
   }
 }
 
+/** Where a deliverable step reports something the student or the logs should see. */
+export type DeliverableLog = (level: 'info' | 'warn', message: string) => void
+
+/** A step that failed soft (the deliverable is still made from its fallback): say so, never throw. */
+export function warnSoftFailure(onLog: DeliverableLog | undefined, what: string, error: unknown): void {
+  // Keys, auth headers, URL tokens and home-folder names never reach a log (AGENTS.md rule 3)
+  const reason = redactCrashText(error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 200)
+  const message = `${what} (${reason})`
+  console.warn(`[deliverable] ${message}`)
+  try {
+    onLog?.('warn', message)
+  } catch {
+    // A broken logger never stops the deliverable
+  }
+}
+
 /**
  * When the stated format asks to hand in a PDF and a paper `.docx` was built, renders a real
  * print-ready `.pdf` directly alongside it via Electron's `printToPDF()` and attaches it to the
@@ -2530,6 +2547,7 @@ export async function maybeAttachPdfDeliverable(
     customTemplatePath?: string
     allowNetworkMedia?: boolean
     contextFindings?: IntegrityFinding[]
+    onLog?: DeliverableLog
   }
 ): Promise<PortalDeliverableSummary> {
   let currentSummary = summary
@@ -2551,8 +2569,9 @@ export async function maybeAttachPdfDeliverable(
         writeFileSync(pptxFile.path, rich.buffer)
         pptxUpgraded = true
       }
-    } catch {
+    } catch (error) {
       // Non-fatal: sync `.pptx` written by writeDeliverableFiles remains intact
+      warnSoftFailure(opts?.onLog, 'Designed slide deck could not be built; kept the plain .pptx', error)
     }
   }
   // Re-run output integrity audit AFTER the rich `.pptx` replaces the sync fallback so
@@ -2577,8 +2596,9 @@ export async function maybeAttachPdfDeliverable(
       } else if (cleanedSteps.length !== currentSummary.humanSteps.length) {
         currentSummary = { ...currentSummary, humanSteps: cleanedSteps }
       }
-    } catch {
+    } catch (error) {
       // Diagnostic only — never block delivering the files.
+      warnSoftFailure(opts?.onLog, 'Output check of the designed deck failed; its report may be out of date', error)
     }
   }
 
@@ -2607,8 +2627,9 @@ export async function maybeAttachPdfDeliverable(
             ]
           }
         }
-      } catch {
+      } catch (error) {
         // Non-fatal: primary deck/paper files remain intact
+        warnSoftFailure(opts?.onLog, 'Data workbook (.xlsx) could not be built; the other files are unchanged', error)
       }
     }
   }
@@ -3774,6 +3795,25 @@ function isCraftPolishEligible(writingVoice?: WritingVoiceProfile): boolean {
 }
 
 /**
+ * Runs one polish pass; if it throws, says why and keeps the unpolished draft. A polish error never
+ * stops the deliverable (an aborted run stays quiet).
+ */
+export async function keepOnPolishFailure<T>(
+  what: string,
+  original: T,
+  signal: AbortSignal,
+  onLog: DeliverableLog | undefined,
+  run: () => Promise<T>
+): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    if (!signal.aborted) warnSoftFailure(onLog, `${what} skipped; kept the draft as written`, error)
+    return original
+  }
+}
+
+/**
  * Runs a single fast craft + voice-fidelity polish pass across all academic paper sections,
  * preserving exact section headings and paragraph structure with lossless fallback.
  * Works both with explicit `My Voice` samples AND on Day-1 zero-sample installs (only firing
@@ -3788,6 +3828,7 @@ async function polishPaperSectionsWithVoice(params: {
   writingVoice?: WritingVoiceProfile
   courseContextBlock?: string
   signal: AbortSignal
+  onLog?: DeliverableLog
 }): Promise<DeliverableSectionSpec[]> {
   const { sections, writingVoice, signal } = params
   if (sections.length === 0 || signal.aborted || !isCraftPolishEligible(writingVoice)) {
@@ -3833,7 +3874,7 @@ async function polishPaperSectionsWithVoice(params: {
     .filter(Boolean)
     .join('\n')
 
-  try {
+  return keepOnPolishFailure('Paper voice polish', sections, signal, params.onLog, async () => {
     const polished = await polishWithVoiceFidelity({
       apiKey: params.apiKey,
       backupApiKey: params.backupApiKey,
@@ -3876,9 +3917,7 @@ async function polishPaperSectionsWithVoice(params: {
       rebuilt.push({ heading: sections[i].heading, paragraphs })
     }
     return rebuilt
-  } catch {
-    return sections
-  }
+  })
 }
 
 /**
@@ -3896,6 +3935,7 @@ async function polishSlideSpeakerNotesIfNeeded(params: {
   writingVoice?: WritingVoiceProfile
   courseContextBlock?: string
   signal: AbortSignal
+  onLog?: DeliverableLog
 }): Promise<DeliverableSlideSpec[]> {
   const { slides, writingVoice, signal } = params
   if (slides.length === 0 || signal.aborted || !isCraftPolishEligible(writingVoice) || isMockSolverEnabled()) {
@@ -3914,7 +3954,7 @@ async function polishSlideSpeakerNotesIfNeeded(params: {
   const directive = buildMetricPolishInstruction(beforeMetrics)
   if (!directive) return slides
 
-  try {
+  return keepOnPolishFailure('Speaker-notes polish', slides, signal, params.onLog, async () => {
     const polished = await polishWithVoiceFidelity({
       apiKey: params.apiKey,
       backupApiKey: params.backupApiKey,
@@ -3945,9 +3985,17 @@ async function polishSlideSpeakerNotesIfNeeded(params: {
       updated[withNotes[i].idx].speakerNotes = body
     }
     return updated
-  } catch {
-    return slides
-  }
+  })
+}
+
+/**
+ * Gemini models a deliverable call tries, in order: the student's selected model first (Turbo picks
+ * the lite model), then the defaults as overload fallbacks.
+ */
+export function deliverableModelCascade(model?: string): string[] {
+  return [model, 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].filter(
+    (m, i, arr): m is string => Boolean(m) && arr.indexOf(m) === i
+  )
 }
 
 /**
@@ -3968,7 +4016,6 @@ function buildCourseMaterialsPromptBlock(
     courseSources && courseSources.length > 0
       ? `Indexed Course Sources: ${courseSources
           .map((s) => `${s.title} (${s.sourceKind})`)
-          .slice(0, 12)
           .join('; ')}\n`
       : ''
   return `<course_materials>\n${manifest}${trimmed.slice(0, COURSE_MATERIALS_PROMPT_CHARS)}\n</course_materials>`
@@ -4109,9 +4156,7 @@ export async function generateDeliverableFromPage(params: {
   }
 
   const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
-  const geminiCascade = ['gemini-3.5-flash', model, 'gemini-3.5-flash-lite'].filter(
-    (m, i, arr): m is string => Boolean(m) && arr.indexOf(m) === i
-  )
+  const geminiCascade = deliverableModelCascade(model)
 
   const callDeliverableStage = async (
     systemInstruction: string,
@@ -4251,7 +4296,7 @@ export async function generateDeliverableFromPage(params: {
     }
     const checkedMock = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
     const mockGrounding: StoredGroundingSnapshot = {
-      ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 64_000) } : {}),
+      ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, COURSE_PACKAGE_CHAR_BUDGET) } : {}),
       ...(courseSources?.length ? { courseSources: courseSources.map((s) => ({ title: s.title, sourceKind: s.sourceKind })) } : {}),
       ...(requirementsChecklist?.trim() || snapshot.documentText?.trim()
         ? {
@@ -4510,7 +4555,7 @@ export async function generateDeliverableFromPage(params: {
 
   const finalBlueprint = applyReferenceCheck(withStatedFormat(blueprint, statedFormat), referenceEvidence)
   const persistedGrounding: StoredGroundingSnapshot = {
-    ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, 64_000) } : {}),
+    ...(courseContextBlock?.trim() ? { courseContextBlock: courseContextBlock.trim().slice(0, COURSE_PACKAGE_CHAR_BUDGET) } : {}),
     ...(courseSources?.length ? { courseSources: courseSources.map((s) => ({ title: s.title, sourceKind: s.sourceKind })) } : {}),
     ...(requirementsChecklist?.trim() || snapshot.documentText?.trim()
       ? {
@@ -4557,6 +4602,8 @@ export async function refineDeliverableFromFeedback(params: {
   onReceipt?: (receipt: { changeReceipt: string; canUndo: boolean; guardNote?: string }) => void
   signal: AbortSignal
   onRateLimitWait?: (sec: number, idx: number, max: number) => void
+  /** Local fake model endpoint (tests only). */
+  endpointOverride?: LlmJsonRequest['endpointOverride']
 }): Promise<PortalDeliverableSummary> {
   const {
     apiKey,
@@ -4573,7 +4620,8 @@ export async function refineDeliverableFromFeedback(params: {
     saveUndoBackup,
     onReceipt,
     signal,
-    onRateLimitWait
+    onRateLimitWait,
+    endpointOverride
   } = params
 
   const stored = loadStoredBlueprint(folderPath)
@@ -4621,9 +4669,7 @@ export async function refineDeliverableFromFeedback(params: {
       : '')
 
   const isGeminiPrimary = detectProviderFromKey(apiKey) === 'gemini'
-  const geminiCascade = ['gemini-3.5-flash', model, 'gemini-3.5-flash-lite'].filter(
-    (m, i, arr): m is string => Boolean(m) && arr.indexOf(m) === i
-  )
+  const geminiCascade = deliverableModelCascade(model)
 
   const systemInstruction = [
     'You are the Academic Deliverable Builder inside AutoFill Desk performing a TARGETED in-place REFINEMENT of an existing deliverable blueprint.',
@@ -4680,7 +4726,8 @@ export async function refineDeliverableFromFeedback(params: {
         geminiSchema: DELIVERABLE_SCHEMA,
         thinkingLevel: 'MEDIUM',
         maxOutputTokens: 16_000,
-        signal
+        signal,
+        endpointOverride
       })
       const { parsed } = parseSolverJsonWithRepair(res.text)
       refined = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>

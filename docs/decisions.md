@@ -3,6 +3,11 @@
 > Architectural and product decisions, newest first.
 > Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
+## 2026-12-18 — Deliverables: the student's model first, Refine's full course budget, no silent fallbacks
+- **The selected model is tried first** for generation and Refine (`deliverableModelCascade`): Turbo's `gemini-3.5-flash-lite` is no longer overridden by `gemini-3.5-flash`. On a busy model a Turbo run falls back to flash.
+- **Refine gets the same course material as generation:** the saved grounding keeps up to `COURSE_PACKAGE_CHAR_BUDGET` (was 64,000 chars). The source list sent to the writer names every grounded source (was 12).
+- **A fallback says so:** a failed designed `.pptx`, `.xlsx`, post-upgrade output check or polish pass is warned with the cause (keys, URL tokens and home-folder names redacted), and the fallback is still delivered. Today the warnings go to the console only, because the controller callers do not pass `onLog` yet.
+
 ## 2026-12-18 — UI v2: six flat tabs, one schedule (reverses the 2026-12-17 four tabs)
 Owner request (`S6`, branch `ui-v2`); phases 3A and 3B. The Study tab (`StudyTab.tsx`) is gone: its pieces live in Courses (`tabs/study/`, `ExamPieces.tsx`).
 - **Tabs:** `Home · Courses · Calendar · My Voice · Stealth · Settings`. Home is the to-do list in a two-column Bento page (`HomeTab.tsx`; `TodayTab.tsx` stays the list's engine, since the size ratchet keys on paths). Courses replaces the Study tab: a course strip, then a course's progress, modules & mastery, upcoming work, exams and an autopilot override; Your classes moved here from Automate. Calendar and My Voice are tabs again.
