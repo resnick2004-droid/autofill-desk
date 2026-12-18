@@ -67,6 +67,7 @@ import { suite as pdfExportSuite } from './pdf-export.test'
 import { suite as externalAndEmailSweepSuite } from './external-and-email-sweep.test'
 import { suite as proseMetricsSuite } from './prose-metrics.test'
 import { suite as calendarAndRemindersSuite } from './calendar-and-reminders.test'
+import { suite as unifiedScheduleSuite } from './unified-schedule.test'
 import { suite as courseKnowledgeSuite } from './course-knowledge.test'
 import { suite as courseActivityPagesSuite } from './course-activity-pages.test'
 import { suite as studyPlannerSuite } from './study-planner.test'
@@ -150,6 +151,7 @@ export const SUITES: TestSuite[] = [
   externalAndEmailSweepSuite,
   proseMetricsSuite,
   calendarAndRemindersSuite,
+  unifiedScheduleSuite,
   courseKnowledgeSuite,
   courseActivityPagesSuite,
   studyPlannerSuite,
