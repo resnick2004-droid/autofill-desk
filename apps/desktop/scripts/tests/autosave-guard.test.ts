@@ -25,12 +25,12 @@ import { executionPolicy } from '../../electron/services/autofill/policy/executi
 import type { TestSuite } from './suites'
 
 function pureCases(): void {
-  // The autosave rule is a gate of the execution policy now (no hardcoded constant). Review First and
-  // Prepare Only never type into a page that saves as you type; the submit modes keep today's
-  // behaviour, which held every mode (the old constant applied to all of them).
-  for (const m of ['prepare-only', 'fill-and-review', 'submit-steps', 'fill-and-submit'] as const) {
+  // The autosave rule is a gate of the execution policy (no hardcoded constant). Prepare Only, Review
+  // First and Step-by-Step never type into a page that saves as you type; Fill and Submit does (D-2).
+  for (const m of ['prepare-only', 'fill-and-review', 'submit-steps'] as const) {
     assert.equal(executionPolicy(m).typeIntoAutosavingPage, false, `${m}: autosaving pages are not typed into`)
   }
+  assert.equal(executionPolicy('fill-and-submit').typeIntoAutosavingPage, true, 'Fill and Submit types into an autosaving page')
 
   const positives: Array<[string, Parameters<typeof classifyAutosaveSignals>[0]]> = [
     ['homework platform autosave manager', { scripts: ['if (window.HW) { var m = new HW.Assignment.AutosaveManager(assignment, { delay: 10000 }); }'], text: '' }],

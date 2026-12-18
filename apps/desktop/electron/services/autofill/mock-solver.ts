@@ -1291,7 +1291,7 @@ export async function mockDecideDiscoveryTargets(signal: AbortSignal): Promise<D
 export async function mockDecideUniversalTaskStep(params: {
   actionMap: UniversalActionMap
   completionMode: PortalCompletionMode
-  stage: 'before-solve' | 'after-solve'
+  stage: 'before-solve' | 'after-solve' | 'after-submit'
   unansweredCount: number
   signal: AbortSignal
 }): Promise<UniversalTaskDecision> {
@@ -1318,6 +1318,14 @@ export async function mockDecideUniversalTaskStep(params: {
     (e) =>
       !/\b(grades|lockdown|proctor|logout|sign\s*out|cancel|reset|delete)\b/i.test(e.label)
   )
+
+  // Right after a hand-in click: the mock portals' confirmation modal, else handed in
+  if (stage === 'after-submit') {
+    const confirm = safeElements.find((e) => /\b(confirm\s+(submission|submit|and\s+submit|&?\s*submit)|yes,?\s*submit)\b/i.test(e.label))
+    return confirm
+      ? { action: 'click', elementId: confirm.id, reason: `Confirming the hand-in via "${confirm.label}".` }
+      : { action: 'done', reason: 'Handed in.' }
+  }
 
   if (stage === 'before-solve') {
     if (unansweredCount > 0) {

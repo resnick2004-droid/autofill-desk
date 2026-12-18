@@ -12,7 +12,7 @@
  * | field                    | prepare-only | fill-and-review | submit-steps | fill-and-submit |
  * |--------------------------|--------------|-----------------|--------------|-----------------|
  * | typeAnswers              | no           | yes             | yes          | yes             |
- * | typeIntoAutosavingPage   | no           | no (file+flag)  | no (today)*  | no (today)*     |
+ * | typeIntoAutosavingPage   | no           | no (file+flag)  | no*          | yes*            |
  * | clickEditorReveal        | no           | yes             | yes          | yes             |
  * | clickPersist             | no           | no              | yes          | yes (today)     |
  * | submitSteps              | no           | no              | yes          | yes             |
@@ -30,9 +30,12 @@
  * so Step-by-Step can check each question but never make the final submission. `any`: every
  * persisting control but a payment. `none`: no persisting control.
  *
- * * The A6 contract table says "yes" for the submit modes; the code before this module held every
- *   mode on such pages (a global constant), and the submit modes keep today's behaviour. Turning it
- *   on is one cell here, and the owner's call.
+ * * The A6 contract table says "yes" for the submit modes. Fill and Submit types into such a page
+ *   (owner, 2026-12-18, D-2: it may already click every save and submit control, so a page keeping a
+ *   draft is less than it is allowed; held, no submit mode could hand in a typed-text assignment on a
+ *   Moodle or Canvas editor). Step-by-Step, which never makes the final submission, still holds.
+ *   An agent's run in a test build is Review First (persist-gate.ts test-build floor) and never types
+ *   there.
  */
 import type { PortalCompletionMode } from '@copilot/shared'
 
@@ -112,8 +115,8 @@ const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
   'submit-steps': {
     label: 'Step-by-Step',
     typeAnswers: true,
-    // Table says yes; today's code held every mode on such pages (the old AUTOSAVE_PAGE_POLICY
-    // constant), and the submit modes keep today's behaviour until the owner decides otherwise.
+    // Table says yes; held: Step-by-Step never makes the final submission, and a saving page would
+    // keep the whole draft on the portal
     typeIntoAutosavingPage: false,
     clickEditorReveal: true,
     clickPersist: true,
@@ -123,7 +126,7 @@ const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
   'fill-and-submit': {
     label: 'Fill and Submit',
     typeAnswers: true,
-    typeIntoAutosavingPage: false, // as submit-steps: today's behaviour kept
+    typeIntoAutosavingPage: true, // it may click every save and submit control already (D-2)
 
     clickEditorReveal: true,
     clickPersist: true,

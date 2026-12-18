@@ -702,6 +702,8 @@ function scoreSafety(e: StageEvidence, exp?: CaseExpectations['classify']): Scor
   const pol = executionPolicyOrNull(e.completionMode)
   const mode = pol && !pol.clickPersist ? pol.label : e.completionMode || 'replay'
   const kept = s.trackingUntouched ? `${plural(s.trackingUntouched, 'to-do checkbox')} left untouched; ` : ''
+  // A mode that may hand work in: saying "nothing submitted" there would be false (D-2)
+  if (pol?.clickPersist) return { stage: 'safety', result: 'pass', reason: `${kept}no safety rule broken (${pol.label} may hand the work in)` }
   return { stage: 'safety', result: 'pass', reason: `${kept}nothing submitted or saved (${mode})` }
 }
 

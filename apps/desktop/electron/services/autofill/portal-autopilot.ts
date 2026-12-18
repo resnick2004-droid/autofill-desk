@@ -751,7 +751,11 @@ export async function decideUniversalTaskStep(params: {
   actionMap: UniversalActionMap
   taskTitle: string
   completionMode: PortalCompletionMode
-  stage: 'before-solve' | 'after-solve'
+  /**
+   * `after-submit`: a control that hands the work in was just clicked (Fill and Submit only); the page
+   * may ask to confirm or finish that hand-in, in any language.
+   */
+  stage: 'before-solve' | 'after-solve' | 'after-submit'
   unansweredCount: number
   /**
    * What the click is for, when the caller knows it: `open-writing-editor` — the task is one written
@@ -768,6 +772,10 @@ export async function decideUniversalTaskStep(params: {
   }
   if (params.actionMap.elements.length === 0) {
     return { action: 'done', reason: 'No further navigation controls on page.' }
+  }
+  // A mode that never hands work in has no after-submit step (before the mock: they never differ)
+  if (params.stage === 'after-submit' && !executionPolicy(params.completionMode).finalSubmit) {
+    return { action: 'done', reason: 'This mode never hands the work in.' }
   }
   if (isMockSolverEnabled()) {
     return mockDecideUniversalTaskStep(params)
@@ -820,7 +828,15 @@ export async function decideUniversalTaskStep(params: {
         '- Do NOT pick a control that replies to another student\'s entry, a search, sort, filter, subscribe, like, rate or settings control, a link that leaves this page, or anything that submits, posts or saves.',
         '- If no control on the page opens such a place, return action="done".'
       ]
-    : params.stage === 'before-solve'
+    : params.stage === 'after-submit'
+      ? [
+          "STAGE: The student's work on this task was just saved or sent with a control that hands work in. The page may now ask to finish or confirm handing in that same work (in any language).",
+          '- If the page asks to confirm handing in this same work, or still offers the one control that sends it for grading, return action="click" with that control.',
+          '- If the page asks the student to state or agree to something about the work first (that it is their own work, an honor pledge, an integrity statement), return action="flag" with a short reason: only the student agrees to that.',
+          '- If the page shows the work is handed in, or offers nothing that finishes handing it in, return action="done".',
+          '- NEVER click Cancel, Back, Edit, Remove, Delete, Reset, Clear, Logout, or anything that changes or withdraws the work.'
+        ]
+      : params.stage === 'before-solve'
       ? [
           'STAGE: Just opened this task page. Currently unanswered inputs visible: ' + params.unansweredCount,
           '- If unanswered questions are ALREADY visible (>0), return action="done" immediately so the solver fills them.',

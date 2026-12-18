@@ -3,6 +3,15 @@
 > Architectural and product decisions, newest first.
 > Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
+## 2026-12-18 — D-2 on the local Moodle: Fill and Submit hands the work in, and says so only when it did
+Owner: submitting on the local test beds (Docker on this Mac, invented course and students) is allowed without asking; never on the real portal, never a payment. The practice app was started with `AUTOFILL_DEV_ALLOW_SUBMIT=1`; the owner's own app never is.
+- **Fill and Submit types into a page that saves as you type** (`typeIntoAutosavingPage`, owner's call): the mode may already click every save and submit control, so a page keeping a draft is less than it is allowed. Held, no submit mode could hand in a typed-text assignment on a Moodle or Canvas editor. Step-by-Step, Review First and Prepare Only still hold. An agent's run in a test build is still Review First.
+- **A hand-in is finished by the chooser, not a word list:** after a click that hands work in, the run takes up to 3 look-decide-act steps (`decideUniversalTaskStep` stage `after-submit`), every click through the gate. Moodle's "Continue" on "Are you sure you want to submit your work for grading?" was missed by the English "Confirm submission" pattern, and the task still said "submitted" while Moodle kept a draft. A statement the student must agree to (own work, honor pledge) is left to them.
+- **"Submitted" only when the course says so:** after a hand-in the class's due list is read again through its connector (GET only, `portal/mission/hand-in-check.ts`); "not handed in" flags the task with a plain note. No connector: the note is as before.
+- **Scorecard:** a mode that may hand the work in is no longer described as "nothing submitted or saved".
+- **Whose "done" counts:** Moodle and Canvas read it from the submission record (`submissionstatussubmitted`, `submitted_at`); D2L from its content-completion record, which may lag a dropbox hand-in. Check the read-back on the first real D2L hand-in.
+- **Seen in the same runs, not fixed here:** the prepared-answers file and the writer get the editor's screen-reader name ("Rich text area. Press ALT-0 for help.") as the question label; a sweep with no portal tab ends with "No browser tab detected. Open your school portal in Chrome, Safari…" in the app's own browser, and that error is not in the log.
+
 ## 2026-12-18 — Deliverables: the student's model first, Refine's full course budget, no silent fallbacks
 - **The selected model is tried first** for generation and Refine (`deliverableModelCascade`): Turbo's `gemini-3.5-flash-lite` is no longer overridden by `gemini-3.5-flash`. On a busy model a Turbo run falls back to flash.
 - **Refine gets the same course material as generation:** the saved grounding keeps up to `COURSE_PACKAGE_CHAR_BUDGET` (was 64,000 chars). The source list sent to the writer names every grounded source (was 12).

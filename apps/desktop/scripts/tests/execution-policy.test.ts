@@ -50,8 +50,8 @@ const MODES: PortalCompletionMode[] = ['prepare-only', 'fill-and-review', 'submi
 type Row = [field: keyof ReturnType<typeof executionPolicy>, prepareOnly: unknown, review: unknown, steps: unknown, submit: unknown]
 const TABLE: Row[] = [
   ['typeAnswers', false, true, true, true],
-  // Contract says yes for the submit modes; today's code held every mode (kept, reported)
-  ['typeIntoAutosavingPage', false, false, false, false],
+  // Contract says yes for the submit modes; Fill and Submit types there, Step-by-Step still holds
+  ['typeIntoAutosavingPage', false, false, false, true],
   ['clickEditorReveal', false, true, true, true],
   ['clickPersist', false, false, true, true],
   ['submitSteps', false, false, true, true],
@@ -373,8 +373,8 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       }
     }
 
-    // A page that saves as you type: never typed into in Review First (today: in no mode)
-    for (const m of MODES) {
+    // A page that saves as you type: never typed into in Prepare Only, Review First or Step-by-Step
+    for (const m of MODES.filter((mode) => mode !== 'fill-and-submit')) {
       await load(win, AUTOSAVE)
       const r = await walk(win, m, out)
       assert.equal((await valuesOf(win, ['a1'])).a1, '', `${m}: autosaving page not typed into`)
@@ -384,6 +384,16 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       if (m === 'prepare-only') assert.match(r.note, /^Prepare Only:/)
       else assert.match(r.note, /saves answers as soon as they're typed/)
       assert.match(readFileSync(r.file!, 'utf8'), /Answer: answer for /)
+    }
+    // Fill and Submit types into it and hands it in (D-2: held, a typed-text hand-in could never be made)
+    {
+      await load(win, AUTOSAVE)
+      const r = await walk(win, 'fill-and-submit', out)
+      assert.match((await valuesOf(win, ['a1'])).a1, /^answer for /, 'Fill and Submit: typed into the saving page')
+      assert.equal(r.typed, 1)
+      assert.equal(r.status, 'completed')
+      assert.equal(r.file, undefined, 'no prepared-answers file')
+      assert.ok(r.clicked.some((c) => /Submit Quiz/.test(c)), `Fill and Submit: handed in (${r.clicked.join(', ')})`)
     }
 
     // Checkout page, all four modes

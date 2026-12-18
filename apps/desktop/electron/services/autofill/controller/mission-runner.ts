@@ -17,6 +17,7 @@ import { classifyLmsFamilyFromUrl, type EngagementObstacleType, type EngagementR
 import { gateControlClick, gateTaskActionClick, navControlDescription, stepGroupControlDescription, testBuildRunMode } from '../portal/safety/persist-gate'
 import { buildTaskResult, deliverableReadyNote, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from '../portal/mission/task-outcome'
 import { waitUntilSignedIn } from '../portal/mission/run-control'
+import { HAND_IN_CONFIRM_STEPS, handInLeftNote, handInStateFromDue, notHandedInNote, type HandInState } from '../portal/mission/hand-in-check'
 import { buildWritingSolverContext, detectOpenWritingTask, openWritingEditorGoal, restrictToWritingFields, writingPageReady, withoutLeftAloneBoxes, revealWritingEditor, saveWritingDraft, writingFilledNote, heldWritingBody, WRITING_BODY_HELD_WHY, waitForOpenedWritingBox, type OpenWritingTask } from '../portal/writing/open-writing'
 import { buildWritingRequirementsContext, existingSubjectFrom, splitWrittenPost, type WritingPlan } from '../portal/writing/writing-coverage'
 import { type AutoFillRunItem, type AutoFillSpeed, type PortalRunMissionOptions, type PortalMissionPlan } from '@copilot/shared'
@@ -734,6 +735,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           const isExamOrQuiz = isExamOrQuizWork(item)
           let lastDocSig = ''
           let submittedFinal = false
+          // The portal asked the student to agree to something before the hand-in (left to them)
+          let handInLeft: string | null = null
           let submittedStepsCount = 0
           let retriedIncorrectSteps = 0
           let pausedAtAnswerWall = false
@@ -926,13 +929,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   )
                 }
                 // Reactive Pull-on-Demand Grounding: inspect assignment & pull only referenced rubrics/readings/slides
-                const matchedCourseEntry = this.courseMap
-                  .list()
-                  .find((c) => {
-                    const a = normalizeCourseKey(c.name)
-                    const b = normalizeCourseKey(item.course)
-                    return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
-                  })
+                const matchedCourseEntry = this.courseEntryFor(item.course)
                 const pageScoutForLinks = await captureExternalPortalScout(activeTab).catch(() => null)
                 const grounding = await this.gatherCourseContext({
                   tabTarget: activeTab,
@@ -1786,15 +1783,15 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
 
             // Universal Observe -> Decide -> Act step progression (multi-page Next Question / final Submit Assignment)
             const postMap = await captureBrowserUniversalActionMap(activeTab)
-            if (postMap) {
-              const nextDecision = await decideUniversalTaskStep({
+            const decideStep = (actionMap: NonNullable<typeof postMap>, stage: 'after-solve' | 'after-submit') =>
+              decideUniversalTaskStep({
                 apiKey,
                 backupApiKey: this.getBackupKey(),
                 model: settings.model,
-                actionMap: postMap,
+                actionMap,
                 taskTitle: `${item.course} — ${item.title}`,
                 completionMode: policy.mode,
-                stage: 'after-solve',
+                stage,
                 unansweredCount: 0,
                 signal: taskSignal,
                 onRateLimitWait: (sec) => {
@@ -1810,6 +1807,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   )
                 }
               })
+            if (postMap) {
+              const nextDecision = await decideStep(postMap, 'after-solve')
               if (nextDecision.action === 'flag') {
                 item.status = 'flagged'
                 item.note = nextDecision.reason
@@ -1831,32 +1830,38 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     'info',
                     `[Autopilot] Universal agent clicked "${clk.label || nextDecision.elementId}" — ${nextDecision.reason}`
                   )
+                  this.flightRecorder.record('universal_click', { stage: 'after-solve', label: (clk.label || '').slice(0, 60), effect: nextGate.effect })
                   if (
                     policy.finalSubmit &&
                     /submit\s+(assignment|quiz|exam|all|problem\s+set)|turn\s+in|finish|complete\s+module|post\s+reply|publish\s+post|confirm\s+submission/i.test(
                       `${clk.label || ''} ${nextDecision.reason}`
                     )
                   ) {
-                    // Handle two-step confirmation modals (e.g. "Confirm Submission") universally
-                    await delay(450, taskSignal)
-                    const confirmMap = await captureBrowserUniversalActionMap(activeTab)
-                    const confirmEl = confirmMap?.elements.find((e) =>
-                      /\b(confirm\s+(submission|submit|and\s+submit|&?\s*submit)|yes,?\s*submit)\b/i.test(e.label)
-                    )
-                    // The confirm click passes the gate too: in this mode it only ever stops a payment
-                    const confirmGate = confirmEl ? gateControlClick(navControlDescription(confirmEl), policy.mode) : null
-                    if (confirmEl && confirmGate && !confirmGate.allowed) {
-                      this.log('warn', `[Autopilot] ${confirmGate.reason}`)
-                      this.flightRecorder.record('click_blocked', { stage: 'confirm', label: confirmEl.label.slice(0, 60), effect: confirmGate.effect })
-                    } else if (confirmEl) {
-                      const confirmClk = await clickBrowserNavElement(activeTab, confirmEl.id, taskSignal)
-                      if (confirmClk.ok) {
-                        activeTab = { ...activeTab, url: confirmClk.url }
-                        this.log(
-                          'info',
-                          `[Autopilot] Confirmed submission via "${confirmClk.label || confirmEl.id}".`
-                        )
+                    // Finish the hand-in: a confirmation or "send for grading" step after it, in any
+                    // language (stage `after-submit`); every click passes the gate (here it only ever
+                    // stops a payment). Whether it worked is read back from the course afterwards.
+                    for (let k = 0; k < HAND_IN_CONFIRM_STEPS && !taskSignal.aborted; k++) {
+                      await delay(450, taskSignal)
+                      const afterMap = await captureBrowserUniversalActionMap(activeTab)
+                      if (!afterMap) break
+                      const d = await decideStep(afterMap, 'after-submit')
+                      if (d.action === 'flag') {
+                        handInLeft = d.reason
+                        break
                       }
+                      if (d.action !== 'click' || !d.elementId) break
+                      const el = afterMap.elements.find((e) => e.id === d.elementId)
+                      const g = el ? gateControlClick(navControlDescription(el), policy.mode) : gateTaskActionClick(el, policy.mode)
+                      if (!g.allowed) {
+                        this.log('warn', `[Autopilot] ${g.reason}`)
+                        this.flightRecorder.record('click_blocked', { stage: 'after-submit', label: (el?.label || '').slice(0, 60), effect: g.effect })
+                        break
+                      }
+                      const c = await clickBrowserNavElement(activeTab, d.elementId, taskSignal)
+                      if (!c.ok) break
+                      activeTab = { ...activeTab, url: c.url }
+                      this.log('info', `[Autopilot] Hand-in step: clicked "${c.label || d.elementId}" — ${d.reason}`)
+                      this.flightRecorder.record('universal_click', { stage: 'after-submit', label: (c.label || '').slice(0, 60), effect: g.effect })
                     }
                     submittedFinal = true
                     // Allow async SPA fetch() submission requests to finish before navigating away
@@ -1885,6 +1890,10 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           }
 
           this.lastTaskTab = activeTab
+          // What the course says after a hand-in (portal/mission/hand-in-check.ts): read only when one
+          // was made and nothing is left for the student
+          const handIn: HandInState =
+            policy.finalSubmit && submittedFinal && !handInLeft && !taskSignal.aborted ? await this.readHandInState(activeTab, item, taskSignal) : 'unknown'
           outcome.prepared = preparedAnswers.length
           outcome.submitted = outcome.submitted || submittedFinal || submittedStepsCount > 0
           if (!outcome.draft && writingTask.isWriting) {
@@ -1943,6 +1952,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             if (nothingDone) {
               item.status = nothingDone.status
               item.note = nothingDone.note
+            } else if (policy.finalSubmit && submittedFinal && handInLeft) {
+              item.status = 'flagged'
+              item.note = handInLeftNote(taskFilled, handInLeft)
+              outcome.submitted = false
+            } else if (policy.finalSubmit && submittedFinal && handIn === 'not-handed-in') {
+              item.status = 'flagged'
+              item.note = notHandedInNote(taskFilled)
+              outcome.submitted = false
             } else if (policy.finalSubmit && submittedFinal) {
               item.status = 'completed'
               item.note =
@@ -1951,6 +1968,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     ? `Filled ${taskFilled} answer(s), submitted ${submittedStepsCount} step(s) & finished assignment.`
                     : `Submitted ${submittedStepsCount} saved question step(s) & finished assignment.`
                   : `Filled ${taskFilled} answer(s) & submitted.`
+              if (handIn === 'handed-in') item.note += ' The course shows it handed in.'
               completedTasks += 1
             } else if (policy.finalSubmit) {
               // Only look for a final whole-assignment submit button if this isn't purely per-question graded
@@ -2203,4 +2221,31 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     }
   }
 
+  /** The class-map entry for a task's course name (same name, or one name inside the other). */
+  protected courseEntryFor(course: string): ReturnType<ControllerMissionRunner['courseMap']['list']>[number] | undefined {
+    const b = normalizeCourseKey(course)
+    return this.courseMap.list().find((c) => {
+      const a = normalizeCourseKey(c.name)
+      return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
+    })
+  }
+
+  /**
+   * After a hand-in click: what the course's own data says now (portal/mission/hand-in-check.ts). One
+   * GET read of the class's due list through its connector; `unknown` when no connector serves it.
+   */
+  protected async readHandInState(tab: BrowserTabTarget, item: PortalMissionPlan['items'][number], signal: AbortSignal): Promise<HandInState> {
+    const entry = this.courseEntryFor(item.course)
+    if (!entry?.courseUrl || signal.aborted) return 'unknown'
+    try {
+      const due = await this.readClassDueFor(tab, entry.name, entry.courseUrl, signal)
+      const state = handInStateFromDue(due?.read.items, item)
+      this.flightRecorder.record('hand_in_check', { state })
+      if (state !== 'unknown') this.log(state === 'handed-in' ? 'info' : 'warn', `[Autopilot] "${item.title}": the course shows it ${state === 'handed-in' ? 'handed in' : 'not handed in'}.`)
+      return state
+    } catch (err) {
+      if (signal.aborted) throw err
+      return 'unknown'
+    }
+  }
 }
