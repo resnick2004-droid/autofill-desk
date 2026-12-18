@@ -34,9 +34,13 @@ const LONG_WORD_CHARS = 6
 /** Writing with no spaces between words: a word there is two or three characters, and the short ones carry the meaning. */
 const UNSPACED_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 const UNSPACED_MIN_CHARS = 2
-/** With this many texts in a course's Course Brain, a word in more than a quarter of them tells nothing either. */
-const COMMON_MIN_TEXTS = 12
-const COMMON_SHARE = 0.25
+/**
+ * A word found all over a course tells nothing about one assignment: with this many units, a word
+ * in more than two thirds of them. A unit's own subject stays telling however often that unit says
+ * it, and a course with fewer units cannot say what is common (the long word below is for that).
+ */
+const COMMON_MIN_UNITS = 3
+const COMMON_UNIT_SHARE = 2 / 3
 /** A note goes with an assignment that shares this many of its telling words: two at least, a quarter of them, four at most. */
 const SHARED_MIN = 2
 const SHARED_SHARE = 0.25
@@ -71,20 +75,29 @@ export interface StudyNotesSource {
  * A note with no unit is about the whole course and always goes. A note of a unit, and a starred
  * entry, go when they share enough telling words with the assignment (its title and the start of
  * its instructions): two at least and a quarter of their own, one of them a long word, the ones
- * sharing the most first. A telling word has four letters or more and is not in a quarter of
- * everything the course's Course Brain holds (a small one cannot say what is common, which is
- * what the long word is for); the words compared are the note's or the entry's own, since a
+ * sharing the most first. A telling word has four letters or more and is not found all over the
+ * course (in more than two thirds of its units; a course just begun cannot say what is common, which
+ * is what the long word is for); the words compared are the note's or the entry's own, since a
  * unit's name ("Unit 2") is in every title of a course.
  */
 export function studyNotesFor(index: CourseKnowledgeIndex | null, p: { title: string; instructions?: string; maxChars?: number }): StudyNotesSource | null {
   if (!index) return null
   const maxChars = p.maxChars ?? STUDY_NOTES_MAX_CHARS
-  const texts = [...index.entries.map((e) => `${e.title} ${e.summary}`), ...index.studentNotes.map((n) => `${n.title} ${n.body}`)]
+  // What is said about the whole course belongs to no unit and is not counted
+  const unitOf = (x: { unitId?: string; unitTitle?: string }): string => x.unitId || (x.unitTitle || '').trim().toLowerCase()
+  const texts = [...index.entries.map((e) => ({ unit: unitOf(e), text: `${e.title} ${e.summary}` })), ...index.studentNotes.map((n) => ({ unit: unitOf(n), text: `${n.title} ${n.body}` }))].filter((t) => t.unit)
+  const units = new Set(texts.map((t) => t.unit))
   const common = new Set<string>()
-  if (texts.length >= COMMON_MIN_TEXTS) {
-    const seenIn = new Map<string, number>()
-    for (const t of texts) for (const w of new Set(wordsOf(t))) seenIn.set(w, (seenIn.get(w) || 0) + 1)
-    for (const [w, n] of seenIn) if (n / texts.length > COMMON_SHARE) common.add(w)
+  if (units.size >= COMMON_MIN_UNITS) {
+    const seenIn = new Map<string, Set<string>>()
+    for (const t of texts) {
+      for (const w of wordsOf(t.text)) {
+        const set = seenIn.get(w)
+        if (set) set.add(t.unit)
+        else seenIn.set(w, new Set([t.unit]))
+      }
+    }
+    for (const [w, where] of seenIn) if (where.size / units.size > COMMON_UNIT_SHARE) common.add(w)
   }
   const asked = new Set(wordsOf(`${p.title} ${(p.instructions || '').slice(0, STUDY_QUERY_MAX_CHARS)}`).filter((w) => !common.has(w)))
   /** How many of its own telling words a text shares with the assignment, when that is enough; else 0. */

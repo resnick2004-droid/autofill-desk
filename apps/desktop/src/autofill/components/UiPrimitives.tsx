@@ -1,4 +1,5 @@
 import type React from 'react'
+import { useEffect, useRef } from 'react'
 import type { NavTab } from '../constants'
 
 export function NavIcon({ name }: { name: NavTab }): React.JSX.Element {
@@ -13,7 +14,7 @@ export function NavIcon({ name }: { name: NavTab }): React.JSX.Element {
     strokeLinejoin: 'round' as const
   }
   switch (name) {
-    case 'today':
+    case 'automate':
       return (
         <svg {...common}>
           <path d="M9 11l3 3L22 4" />
@@ -27,11 +28,11 @@ export function NavIcon({ name }: { name: NavTab }): React.JSX.Element {
           <circle cx="12" cy="12" r="3" />
         </svg>
       )
-    case 'voice':
+    case 'study':
       return (
         <svg {...common}>
-          <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-          <path d="m15 5 4 4" />
+          <path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2Z" />
+          <path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7Z" />
         </svg>
       )
     case 'settings':
@@ -134,3 +135,16 @@ export function ToggleSwitch({
   )
 }
 
+
+/**
+ * A page opened from inside another one puts the keyboard on its heading, so the next Tab starts
+ * at the page's top and a screen reader says where it is. `when` is anything that changes each
+ * time the page is opened this way; nothing is moved while it is 0 or false.
+ */
+export function useHeadingFocus(when: number | boolean = true): React.RefObject<HTMLHeadingElement | null> {
+  const ref = useRef<HTMLHeadingElement | null>(null)
+  useEffect(() => {
+    if (when) ref.current?.focus({ preventScroll: true })
+  }, [when])
+  return ref
+}

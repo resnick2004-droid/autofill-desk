@@ -166,15 +166,24 @@ export function gapOf(entry: KnowledgeEntry): { front: string; back: string } | 
   return null
 }
 
+/**
+ * A card that only shows: the title over the text. An entry whose title is the start of its own
+ * text (an example is named by its first words) is shown once, not twice.
+ */
+function shown(title: string, text: string): { front: string; body?: string } {
+  const start = title.replace(/[\s.…]+$/u, '').toLowerCase()
+  return start && text.toLowerCase().startsWith(start) ? { front: text } : { front: title, body: text }
+}
+
 function cardOf(format: StudyFormat, topicId: string, entries: KnowledgeEntry[], depth: 'plain' | 'standard'): StudyCard | null {
   const e = entries[0]
   if (!e) return null
   const base = { id: `${e.id}:${format}`, topicId, format, entryIds: [e.id], citations: e.citations.slice(0, 2), minutes: CARD_MINUTES[format] }
   switch (format) {
     case 'explain':
-      return { ...base, front: e.title, body: depth === 'plain' ? e.summary : fullText(e) }
+      return { ...base, ...shown(e.title, depth === 'plain' ? e.summary : fullText(e)) }
     case 'worked-example':
-      return { ...base, front: e.title, body: fullText(e) }
+      return { ...base, ...shown(e.title, fullText(e)) }
     case 'practice-problem':
       return { ...base, front: e.title, back: fullText(e) }
     case 'flashcard':
@@ -278,7 +287,7 @@ export function buildStudySession(p: { index: CourseKnowledgeIndex; profile: Cou
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface CheatSheetLine {
-  /** The term, the formula's name, the note's title. */
+  /** The term, the formula's name, the note's title; empty when the text says it all. */
   label: string
   text: string
   kind: KnowledgeItemKind | 'note'
@@ -373,7 +382,9 @@ export function buildCheatSheet(p: { index: CourseKnowledgeIndex; profile: Cours
       ...notes.map((n) => (): CheatSheetLine => ({ label: clip(n.title, 60), text: clip(n.body, CHEAT_SHEET_LINE_MAX), kind: 'note', source: 0 })),
       ...entries.map((e) => (): CheatSheetLine => {
         const text = e.kind === 'formula' && e.detail ? e.detail : e.summary
-        return { label: clip(e.title, 60), text: clip(text, CHEAT_SHEET_LINE_MAX), kind: e.kind, source: sourceNo(e.citations[0]), ...(e.citations[0].page ? { page: e.citations[0].page } : {}) }
+        // An entry named by its own first words is written once: the line has no label
+        const named = shown(e.title, text).body !== undefined
+        return { label: named ? clip(e.title, 60) : '', text: clip(text, CHEAT_SHEET_LINE_MAX), kind: e.kind, source: sourceNo(e.citations[0]), ...(e.citations[0].page ? { page: e.citations[0].page } : {}) }
       })
     ])
   }
@@ -411,7 +422,9 @@ export function buildCheatSheet(p: { index: CourseKnowledgeIndex; profile: Cours
         added++
       }
     }
-    if (added === 0) break
+    // The first time round gives nothing to a topic that is solid: a course the student knows
+    // well still gets its sheet from the rounds after it
+    if (added === 0 && round > 0) break
   }
   const leftOut = [...waiting.values()].reduce((a, l) => a + l.length, 0)
   // Sections in the order of the queue: the weakest topic first
@@ -436,7 +449,7 @@ export function cheatSheetHtml(sheet: CheatSheet): string {
     .map(
       (s) =>
         `<section><h2>${esc(s.heading)} <span class="lvl">${esc(LEVEL_WORDS[s.level])}</span></h2>` +
-        s.lines.map((l) => `<p class="${l.kind === 'note' ? 'note' : 'line'}"><b>${esc(l.label)}</b> ${esc(l.text)} <span class="src">${esc(sourceTagOf(l))}</span></p>`).join('') +
+        s.lines.map((l) => `<p class="${l.kind === 'note' ? 'note' : 'line'}">${l.label ? `<b>${esc(l.label)}</b> ` : ''}${esc(l.text)} <span class="src">${esc(sourceTagOf(l))}</span></p>`).join('') +
         `</section>`
     )
     .join('')
@@ -461,5 +474,5 @@ export function cheatSheetHtml(sheet: CheatSheet): string {
 
 /** The sheet as headed paragraphs, for the Word file (portal/study/study-export.ts). */
 export function cheatSheetOutline(sheet: CheatSheet): Array<{ heading: string; paragraphs: string[] }> {
-  return sheet.sections.map((s) => ({ heading: `${s.heading} (${LEVEL_WORDS[s.level]})`, paragraphs: s.lines.map((l) => `${l.label}: ${l.text} ${sourceTagOf(l)}`) }))
+  return sheet.sections.map((s) => ({ heading: `${s.heading} (${LEVEL_WORDS[s.level]})`, paragraphs: s.lines.map((l) => `${l.label ? `${l.label}: ` : ''}${l.text} ${sourceTagOf(l)}`) }))
 }

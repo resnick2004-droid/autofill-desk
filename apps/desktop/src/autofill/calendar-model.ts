@@ -1,5 +1,5 @@
 /**
- * Pure local calendar model for AutoFill Desk's in-app Academic Calendar (`Today → Calendar`).
+ * Pure local calendar model for AutoFill Desk's in-app Academic Calendar (`Automate → Calendar`).
  *
  * Zero external dependencies, zero UTC off-by-one shifts: every swept LMS, Cengage/external-tool,
  * and professor-emailed item is bucketed onto its exact local calendar date.

@@ -6,7 +6,7 @@ import type {
   WritingVoiceStrength,
   WritingVoiceTestResult
 } from '@copilot/shared'
-import { Segmented, ToggleSwitch } from '../components/UiPrimitives'
+import { Segmented, ToggleSwitch, useHeadingFocus } from '../components/UiPrimitives'
 import {
   CONTEXT_PLACEHOLDER,
   SUBJECT_PRESETS,
@@ -17,6 +17,8 @@ import {
 } from '../constants'
 
 export interface VoiceTabProps {
+  /** Back to Settings: this page is Settings → Writing & Voice */
+  onBack?: () => void
   state: AutoFillState
   noKey: boolean
   applyState: (next: AutoFillState) => void
@@ -52,6 +54,7 @@ export interface VoiceTabProps {
 }
 
 export function VoiceTab({
+  onBack,
   state,
   noKey,
   applyState,
@@ -115,6 +118,7 @@ export function VoiceTab({
     }
   }
 
+  const heading = useHeadingFocus(Boolean(onBack))
   const answered = VOICE_PROMPTS.filter((p) => state.writingVoice.samples.some((s) => s.promptId === p.id)).length
   const pasted = state.writingVoice.samples.filter((s) => !s.promptId)
 
@@ -122,7 +126,14 @@ export function VoiceTab({
     <div className="dash-page">
       <header className="dash-page-head">
         <div>
-          <h1>My Voice</h1>
+          {onBack && (
+            <button type="button" className="af-link-btn page-back" onClick={onBack}>
+              ← Settings
+            </button>
+          )}
+          <h1 ref={heading} tabIndex={-1}>
+            Writing & Voice
+          </h1>
           <p>
             A few short examples of how you really write, so discussion posts, short answers and essays sound like
             you.

@@ -139,6 +139,10 @@ export function SettingsTab({
       // The top of the page scrolls the whole pane back, padding included
       if (id === 'settings-top') el?.closest('.dash-content')?.scrollTo({ top: 0, behavior: 'smooth' })
       else el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      // The keyboard goes where the page went
+      const heading = el?.querySelector<HTMLElement>('h1, h2, h3')
+      heading?.setAttribute('tabindex', '-1')
+      heading?.focus({ preventScroll: true })
     }, 60)
     return () => clearTimeout(t)
   }, [focus])
@@ -353,10 +357,10 @@ export function SettingsTab({
         </div>
       </section>
 
-      {/* 3 · Writing ------------------------------------------------------------- */}
+      {/* 3 · Writing & Voice ------------------------------------------------------------- */}
       <section className="section" id="settings-writing">
         <div className="section-head">
-          <h2>Writing</h2>
+          <h2>Writing & Voice</h2>
         </div>
         <div className="row-list">
           <div className="af-row">
@@ -378,11 +382,11 @@ export function SettingsTab({
           </div>
           <div className="af-row">
             <div className="af-row-label">
-              <span>My Voice</span>
+              <span>My voice</span>
               <small>{voiceLine}</small>
             </div>
             <button type="button" className="af-btn af-btn--sm" onClick={openVoice}>
-              Open My Voice
+              Set up my voice
             </button>
           </div>
           <div className="af-row">

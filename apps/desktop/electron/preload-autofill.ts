@@ -11,6 +11,7 @@ import {
   type PortalMissionPlan,
   type SchoolSignInPayload
 } from '@copilot/shared/autofill'
+import { STUDY_CHANNELS, type StudyBridgeApi } from '@copilot/shared/study'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: IpcRendererEvent, payload: T): void => callback(payload)
@@ -120,4 +121,23 @@ const autofillApi: AutoFillBridgeApi = {
   onMission: (callback) => subscribe<PortalMissionPlan | null>(AUTOFILL_CHANNELS.PORTAL_MISSION, callback)
 }
 
+/** The Study tab's side of the bridge (electron/ipc/study-handlers.ts). */
+const studyApi: StudyBridgeApi = {
+  overview: () => ipcRenderer.invoke(STUDY_CHANNELS.OVERVIEW),
+  addExam: (input) => ipcRenderer.invoke(STUDY_CHANNELS.ADD_EXAM, input),
+  dismissExam: (examId) => ipcRenderer.invoke(STUDY_CHANNELS.DISMISS_EXAM, examId),
+  setDailyMinutes: (minutes) => ipcRenderer.invoke(STUDY_CHANNELS.SET_DAILY_MINUTES, minutes),
+  markBlock: (examId, blockId, done) => ipcRenderer.invoke(STUDY_CHANNELS.MARK_BLOCK, examId, blockId, done),
+  course: (course) => ipcRenderer.invoke(STUDY_CHANNELS.COURSE, course),
+  session: (input) => ipcRenderer.invoke(STUDY_CHANNELS.SESSION, input),
+  answer: (input) => ipcRenderer.invoke(STUDY_CHANNELS.ANSWER, input),
+  adapt: (input) => ipcRenderer.invoke(STUDY_CHANNELS.ADAPT, input),
+  guide: (input) => ipcRenderer.invoke(STUDY_CHANNELS.GUIDE, input),
+  exportSheet: (input) => ipcRenderer.invoke(STUDY_CHANNELS.EXPORT_SHEET, input),
+  saveNote: (input) => ipcRenderer.invoke(STUDY_CHANNELS.SAVE_NOTE, input),
+  deleteNote: (input) => ipcRenderer.invoke(STUDY_CHANNELS.DELETE_NOTE, input),
+  star: (input) => ipcRenderer.invoke(STUDY_CHANNELS.STAR, input)
+}
+
 contextBridge.exposeInMainWorld('autofillApi', autofillApi)
+contextBridge.exposeInMainWorld('studyApi', studyApi)

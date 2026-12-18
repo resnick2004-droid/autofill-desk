@@ -72,6 +72,7 @@ import { suite as courseActivityPagesSuite } from './course-activity-pages.test'
 import { suite as studyPlannerSuite } from './study-planner.test'
 import { suite as learnerProfileSuite } from './learner-profile.test'
 import { suite as studyEngineSuite } from './study-engine.test'
+import { suite as studyServiceSuite } from './study-service.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -152,5 +153,6 @@ export const SUITES: TestSuite[] = [
   courseActivityPagesSuite,
   studyPlannerSuite,
   learnerProfileSuite,
-  studyEngineSuite
+  studyEngineSuite,
+  studyServiceSuite
 ]

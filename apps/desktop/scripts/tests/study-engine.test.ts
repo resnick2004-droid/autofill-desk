@@ -200,6 +200,14 @@ function sessionCases(): void {
   assert.ok(gap.front.includes(QUIZ_GAP) && !/sovereign/i.test(gap.front))
   assert.equal(gap.back.toLowerCase(), 'sovereign')
   assert.equal(gapOf(entry('definition', 'Rent', 'Paid for land.', null, { keywords: [] })), null, 'nothing to hide: the card asks for the whole of it')
+  // An example named by its own first words is shown once, not as a title over the same words
+  const named = quantIndex()
+  named.entries = [entry('worked-example', 'When the price rises from 10 to 12, the quantity…', 'When the price rises from 10 to 12, the quantity demanded falls from 80 to 72 units.', U1), ...named.entries]
+  const first = buildStudySession({ index: named, profile: profileFor(emptyProfile(NOW), 'ECON 210'), nowMs: NOW, topicIds: ['m1'] }).cards.find((c) => c.format === 'worked-example')!
+  assert.deepEqual([first.front, first.body], ['When the price rises from 10 to 12, the quantity demanded falls from 80 to 72 units.', undefined])
+  const namedLine = buildCheatSheet({ index: named, profile: profileFor(emptyProfile(NOW), 'ECON 210'), nowMs: NOW }).sections.flatMap((x) => x.lines).find((l) => l.text.startsWith('When the price rises from 10 to 12'))!
+  assert.equal(namedLine.label, '', 'and written once on the sheet')
+  assert.ok(!cheatSheetHtml(buildCheatSheet({ index: named, profile: profileFor(emptyProfile(NOW), 'ECON 210'), nowMs: NOW })).includes('<b></b>'))
   const twice = gapOf(entry('definition', 'Elasticity', 'Elasticity of demand measures how much buyers respond, and elasticity above one is called elastic.', null))!
   assert.ok(!/elasticity/i.test(twice.front) && twice.front.split(QUIZ_GAP).length === 3, 'the word is hidden wherever it stands')
 
@@ -237,6 +245,16 @@ function sheetCases(): void {
   // Every line names its source
   for (const s of sheet.sections) for (const l of s.lines) assert.ok(l.source === 0 ? l.kind === 'note' : sheet.sources[l.source - 1], l.label)
   assert.deepEqual([...sheet.sources].sort(), ['Course syllabus', `${U1[1]} slides`, `${U2[1]} slides`, `${U3[1]} slides`].sort())
+
+  // A course the student knows well still has a sheet: every topic solid is not an empty page
+  let known = emptyProfile(NOW)
+  for (const id of ['m1', 'm2', 'm3', WHOLE_COURSE_TOPIC]) {
+    known = recordAnswer(known, 'ECON 210', id, 'good', NOW - 2 * DAY)
+    known = recordAnswer(known, 'ECON 210', id, 'good', NOW - DAY)
+  }
+  const knownSheet = buildCheatSheet({ index: quantIndex(), profile: profileFor(known, 'ECON 210'), nowMs: NOW })
+  assert.deepEqual(knownSheet.sections.map((x) => x.level), ['solid', 'solid', 'solid', 'solid'])
+  assert.ok(knownSheet.sections.every((x) => x.lines.length > 0))
 
   // A note that names its unit by title alone leads that unit's section; it does not make a second one
   const byTitle = quantIndex()
@@ -413,6 +431,24 @@ async function groundingCases(dir: string): Promise<void> {
   assert.equal(everyday, null, everyday?.text)
   const called = studyNotesFor(small.load('HIST 101'), { title: 'Research paper', instructions: 'Use primary sources from the archive and list them in a bibliography.' })!
   assert.ok(called.text.includes('count double') && !called.text.includes('Essay tip'), called.text)
+
+  // A word found in every unit of a course tells nothing about one assignment; a unit's own
+  // subject does, however often that unit says it
+  const spread = new CourseKnowledgeStore(join(dir, 'spread-brain'))
+  const weeks: Array<[string, string]> = [
+    ['Week 1', 'Mitosis splits one nucleus into two identical nuclei.'],
+    ['Week 2', 'Osmosis moves water across a membrane toward the saltier side.'],
+    ['Week 3', 'Enzymes lower the activation energy of a reaction.'],
+    ['Week 4', 'Alleles segregate when gametes form.']
+  ]
+  for (const [unitTitle, fact] of weeks) {
+    spread.upsertStudentNote('BIO 110', { title: `${unitTitle} laboratory`, body: `Remember the laboratory protocol and the safety goggles. ${fact}`, unitTitle })
+    spread.upsertStudentNote('BIO 110', { title: `${unitTitle} again`, body: `${fact} Remember the protocol.`, unitTitle, pinnedToAutomation: false })
+  }
+  assert.equal(studyNotesFor(spread.load('BIO 110'), { title: 'Laboratory safety', instructions: 'Remember the laboratory protocol and bring your safety goggles.' }), null, 'what every unit says carries no note')
+  const osmosis = studyNotesFor(spread.load('BIO 110'), { title: 'Laboratory report 2', instructions: 'Explain how osmosis moves water across the membrane of a red blood cell.' })!
+  assert.equal(osmosis.notes, 1, osmosis.text)
+  assert.ok(osmosis.text.includes('saltier side') && !osmosis.text.includes('Mitosis'))
 
   // Writing with no spaces between words is cut into words by the computer's own language tables
   const ja = new CourseKnowledgeStore(join(dir, 'ja-brain'))

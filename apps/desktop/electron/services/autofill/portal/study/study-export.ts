@@ -42,7 +42,8 @@ export const safeSheetName = (name: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^[.\s]+/, '')
-    .slice(0, 90) || 'Cheat sheet'
+    .slice(0, 90)
+    .replace(/[.\s]+$/, '') || 'Cheat sheet'
 
 export interface CheatSheetFiles {
   /** The sheet as it was written (the shortened one when the first did not fit its page). */

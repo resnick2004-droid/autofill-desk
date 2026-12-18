@@ -20,7 +20,7 @@ Every task must belong to one bucket before work starts:
 |---|---|---|
 | **Stage 1 — Local Core (Automate)** | Desktop autopilot works end-to-end on D2L + mocks | Done |
 | **Stage 2 — Hardening & Evals (Automate)** | Course-first grounding, OCR, compiled page scripts, app browser, offline evals | Nearly done (`B6`: code fixed, 1 read-only re-capture open) |
-| **Stage 2B — Adaptive Study Engine & Course Brain** | Shared local knowledge index, exam timelines, adaptive learner profile, study sessions/cheat sheets, clean 4-tab UX | **Active** (`S1`–`S4` done; `S5` next) |
+| **Stage 2B — Adaptive Study Engine & Course Brain** | Shared local knowledge index, exam timelines, adaptive learner profile, study sessions/cheat sheets, clean 4-tab UX | Done (`S1`–`S5`, 2026-12-17; not yet used on a real course) |
 | **Stage 3 — Launch Proof** | Prove copy-paste bar on launch model + cold friend test across Automate & Study | Next (`D-1`, `C11`, `D-2`) |
 | **Stage 4 — Distribution & Ops** | Zero-setup hosted proxy, Windows build, signed installers, auto-update | After Stage 3 (`G0–G4`) |
 
@@ -44,7 +44,7 @@ Every task must belong to one bucket before work starts:
 | **S2** | **Exam Detector & Auto-Rebalancing Timeline (`portal/study/study-planner.ts`)** — Detect upcoming exams/quizzes from sweep + syllabi (+ manual add), schedule backward day-by-day study blocks, auto-rebalance missed days. | Unit tests prove exam detection, syllabus weight prioritization, backward scheduling, and missed-day rebalancing. | **Done** (2026-12-17, Unit: `study-planner.test.ts`) |
 | **S3** | **Adaptive Learner Profile & Mastery Tracker (`portal/study/learner-profile.ts`)** — Course subject DNA detection (quant vs. seminar vs. memorization), spaced-repetition mastery (`unseen / shaky / solid`), and 1-click in-flow adaptation (*Simpler / Example / Quiz me / session length*). | Unit tests prove mastery decay, spaced-repetition prioritization, and format adaptation per course type. | **Done** (2026-12-17, Unit: `learner-profile.test.ts`) |
 | **S4** | **Study Sessions, Cheat Sheet Export & Automation Flywheel (`portal/study/study-engine.ts`)** — Generate adaptive study blocks + 1-page weak-spot `.pdf`/`.docx` cheat sheets, and wire Course Brain + student notes into Automate grounding (completing the flywheel). | Synthetic eval + unit tests prove source-cited sessions, valid `.pdf` cheat-sheet round-trip, and Automate grounding using Course Brain with zero eval regression. | **Done** (2026-12-17, Unit: `study-engine.test.ts`; Eval: synthetic 20/20 with `syn-course-first-study-notes`, whole set context 29/30 · delivery 30/30, unchanged — the one failing case is `B6`'s open re-capture). Automate gets the student's own notes and starred entries, not the distilled entries ([decisions](docs/decisions.md)) |
-| **S5** | **Clean 4-Tab UX (`Automate · Study · Stealth · Settings`)** — Build 2-level `Study` tab (Exam countdowns → Plan / Session / Guide & Cheat Sheet), rename Today → `Automate` with subtle study prompt, fold `My Voice` into `Settings → Writing & Voice`. | `npm run check` + headless Chromium layout audit (720–1200 px, light & dark) + local walkthrough. | Pending |
+| **S5** | **Clean 4-Tab UX (`Automate · Study · Stealth · Settings`)** — Build 2-level `Study` tab (Exam countdowns → Plan / Session / Guide & Cheat Sheet), rename Today → `Automate` with subtle study prompt, fold `My Voice` into `Settings → Writing & Voice`. | `npm run check` + headless Chromium layout audit (720–1200 px, light & dark) + local walkthrough. | **Done** (2026-12-17, Unit: `study-service.test.ts`; Mock: `npm run audit:layout` 14 screens × 5 widths × light/dark clean, walkthrough of the built app on a throwaway profile with a made-up course; Eval unchanged: synthetic 20/20, whole set context 29/30 · delivery 30/30). Not yet seen in the built app: the one study line in Automate (the throwaway profile stops at set-up), and any real course of the owner's |
 
 ### Phase C — Launch Proof
 
@@ -73,6 +73,7 @@ Every task must belong to one bucket before work starts:
 - Direct `.pdf` export (`pdf-exporter.ts`) on a real paper assignment.
 - Cengage / LTI self-healing sweep on a real embedded external tool.
 - In-app Academic Calendar & macOS Deadline Reminders across a full semester schedule.
+- Study tab on a real course of the owner's (read-only, local files only): exams found, the plan, a session, the cheat sheet, and the one study line in Automate.
 
 ---
 

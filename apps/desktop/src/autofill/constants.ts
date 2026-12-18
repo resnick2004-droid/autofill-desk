@@ -7,7 +7,7 @@ import type {
   WritingVoiceRegister
 } from '@copilot/shared'
 
-export type NavTab = 'today' | 'stealth' | 'voice' | 'settings'
+export type NavTab = 'automate' | 'study' | 'stealth' | 'settings'
 /** The four groups of Settings (polish plan C8) */
 export type SettingsSection = 'school' | 'modes' | 'writing' | 'advanced'
 /** The views inside Today */

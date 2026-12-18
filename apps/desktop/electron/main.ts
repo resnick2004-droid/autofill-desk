@@ -14,6 +14,7 @@ import {
 import { loadAppConfig } from './config/env'
 import { registerAutoFillIpcHandlers } from './ipc/autofill-handlers'
 import { registerIpcHandlers } from './ipc/handlers'
+import { registerStudyIpcHandlers } from './ipc/study-handlers'
 import { createAiProvider, formatAiErrorMessage } from './services/ai'
 import { AuthService } from './services/auth'
 import { AutoFillConfigStore } from './services/autofill/config-store'
@@ -22,7 +23,11 @@ import { startDevHarnessServer } from './services/autofill/dev-harness'
 import { isEvalMode } from './services/autofill/eval/eval-mode'
 import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
+import { CourseSnapshotStore } from './services/autofill/portal/course/course-snapshot-store'
+import { deliverablesRoot } from './services/autofill/portal/deliver/deliverables-root'
 import { configureSavedRecognition, shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
+import { safeSheetName } from './services/autofill/portal/study/study-export'
+import { StudyService } from './services/autofill/portal/study/study-service'
 import { pruneManagedStorage } from './services/autofill/storage/storage-hygiene'
 import { migrateLegacyUserDataIfNeeded } from './services/autofill/storage/userdata-migration'
 import { AutoFillWindowManager } from './services/autofill/window'
@@ -324,6 +329,16 @@ app.whenReady().then(() => {
 
   // Main Dashboard + Assignment Mode + Stealth Mode orchestration
   registerAutoFillIpcHandlers(autofill, assignmentOverlay)
+  // Study reads what the app already saved (the courses Automate worked on, the to-do list) and
+  // writes only its own local files; cheat sheets go beside the other files the app makes
+  registerStudyIpcHandlers(
+    new StudyService({
+      baseDir: app.getPath('userData'),
+      snapshots: new CourseSnapshotStore(app.getPath('userData')),
+      checklist: () => autofill.getState().mission?.items ?? [],
+      sheetsDir: (course) => join(deliverablesRoot(), 'Study', safeSheetName(course))
+    })
+  )
   autofill.init()
   devHarnessServer = startDevHarnessServer({
     autofill,

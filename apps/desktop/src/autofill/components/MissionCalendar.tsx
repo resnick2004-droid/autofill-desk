@@ -1,5 +1,5 @@
 /**
- * Interactive In-App Academic Calendar (`Today → Calendar`).
+ * Interactive In-App Academic Calendar (`Automate → Calendar`).
  *
  * Displays every swept LMS, Cengage/external-tool, and professor-emailed deadline in a native
  * Month or Week grid (Dark, Midnight & Light themes), with an inline day action panel so the

@@ -80,6 +80,8 @@ export interface TodayTabProps {
   view: TodayView
   setView: (v: TodayView) => void
   openSettings: (section: SettingsSection) => void
+  /** One line about the next exam, with the way into Study; null when none is near */
+  studyPrompt?: { text: string; open: () => void } | null
 }
 
 /** Ticks once a second while `on`, so elapsed times and "checked … ago" stay current */
@@ -116,7 +118,8 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     setClassCandidates,
     view,
     setView,
-    openSettings
+    openSettings,
+    studyPrompt
   } = props
   const api = window.autofillApi!
 
@@ -1779,7 +1782,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     <div className="dash-page">
       <header className="dash-page-head">
         <div>
-          <h1>Today</h1>
+          <h1>Automate</h1>
           <p className="today-summary">{summary}</p>
         </div>
         <div className="page-actions">
@@ -1804,6 +1807,15 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           )}
         </div>
       </header>
+
+      {studyPrompt && (
+        <div className="notice study-prompt">
+          <span>{studyPrompt.text}</span>
+          <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={studyPrompt.open}>
+            Open Study
+          </button>
+        </div>
+      )}
 
       {!isMissionRunning && redoConfirm && (
         <ModeConfirm

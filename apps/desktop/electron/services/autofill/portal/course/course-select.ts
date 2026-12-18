@@ -485,7 +485,8 @@ function placeAssignment(t: TreeIndex, a: AssignmentRef): CoursePlacement {
 
 const RUBRIC_TITLE_RE = /\b(?:rubrics?|grading\s+(?:criteria|guide|scheme)|scoring\s+(?:guide|rubric)|marking\s+(?:criteria|guide|scheme|rubric))\b/i
 const RUBRIC_WORDS = new Set(['rubric', 'rubrics', 'grading', 'criteria', 'scoring', 'guide', 'marking', 'scheme'])
-const SYLLABUS_TITLE_RE = /\b(?:syllabus|syllabi|course\s+outline|course\s+information|course\s+info)\b/i
+/** A title that names a course's syllabus (also read by the Study side for the grading scheme). */
+export const SYLLABUS_TITLE_RE = /\b(?:syllabus|syllabi|course\s+outline|course\s+information|course\s+info)\b/i
 const BACK_REFERENCE_RE =
   /\b(?:same|identical)\s+(?:instructions|guidelines|directions|format|requirements|prompt)\b|\b(?:see|follow|use)\s+(?:the\s+)?(?:instructions|guidelines|directions)\s+(?:from|in|given\s+in|posted\s+in|of)\s+(?:the\s+)?(?:first|earlier|previous|prior|week\s*1|module\s*1|unit\s*1)\b|\bas\s+(?:in|for|with|described\s+in)\s+(?:the\s+)?(?:first|earlier|previous|prior)\s+(?:week|module|unit|reflection|assignment|one)s?\b|\b(?:previous|earlier|prior)\s+(?:weeks?|modules?|units?)'?s?\s+(?:instructions|guidelines|directions)\b/i
 

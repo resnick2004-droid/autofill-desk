@@ -11,6 +11,7 @@ import {
   type DiscoveredClassCandidate,
   type KeybindActionId,
   type PortalMissionPlan,
+  type StudyOverview,
   type WritingVoiceRegister,
   type WritingVoiceTestResult
 } from '@copilot/shared'
@@ -34,13 +35,15 @@ import { StealthTab } from './tabs/StealthTab'
 import { VoiceTab } from './tabs/VoiceTab'
 import { SettingsTab } from './tabs/SettingsTab'
 import { TodayTab } from './tabs/TodayTab'
+import { StudyTab } from './tabs/StudyTab'
+import { studyPromptOf } from './study-words'
 import { toDoCountsOf } from './today-model'
 import { FirstRunSetup, useFirstRunGate } from './setup/FirstRunSetup'
 
 const NAV: Array<{ id: NavTab; label: string }> = [
-  { id: 'today', label: 'Today' },
+  { id: 'automate', label: 'Automate' },
+  { id: 'study', label: 'Study' },
   { id: 'stealth', label: 'Stealth' },
-  { id: 'voice', label: 'My Voice' },
   { id: 'settings', label: 'Settings' }
 ]
 
@@ -48,7 +51,12 @@ export default function AutoFillApp(): React.JSX.Element {
   const api = window.autofillApi
   const isMac = (api?.platform ?? '') === 'darwin'
 
-  const [tab, setTab] = useState<NavTab>('today')
+  const [tab, setTab] = useState<NavTab>('automate')
+  /** Settings → Writing & Voice: the voice page is the second level of Settings */
+  const [settingsVoice, setSettingsVoice] = useState(false)
+  /** What Study knows, for the one line Automate shows about the next exam */
+  const [studyOverview, setStudyOverview] = useState<StudyOverview | null>(null)
+  const [studyFocus, setStudyFocus] = useState<{ examId: string; n: number } | null>(null)
   const [todayView, setTodayView] = useState<TodayView>('list')
   /** Which Settings group to show when Settings is opened from elsewhere (n makes each request new) */
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; n: number } | null>(null)
@@ -171,9 +179,9 @@ export default function AutoFillApp(): React.JSX.Element {
       ) {
         setPortalScanning(false)
       }
-      // Only jump back to Today → To do when a scan just finished, never on routine item edits
+      // Only jump back to Automate → To do when a scan just finished, never on routine item edits
       if (prevStatus === 'scanning' && nextMission?.status === 'awaiting-approval') {
-        setTab('today')
+        setTab('automate')
         setTodayView('list')
       }
     })
@@ -238,8 +246,27 @@ export default function AutoFillApp(): React.JSX.Element {
 
   const openSettings = useCallback((section: SettingsSection) => {
     setTab('settings')
+    setSettingsVoice(false)
     setSettingsFocus({ section, n: Date.now() })
   }, [])
+
+  // Study looks for exams again when the to-do list changed (a sweep, a task done), not on every edit
+  const studyRefreshKey = mission ? `${mission.items.length}:${mission.items.filter((i) => i.status === 'completed' || i.status === 'skipped').length}:${mission.status === 'scanning' ? 'scanning' : 'ready'}` : ''
+  useEffect(() => {
+    const study = window.studyApi
+    if (!study || mission?.status === 'scanning') return
+    let live = true
+    void study.overview().then(
+      (o) => {
+        if (live) setStudyOverview(o)
+      },
+      () => undefined
+    )
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studyRefreshKey])
 
   const saveApiKey = async (): Promise<void> => {
     if (!api || !apiKeyDraft.trim()) return
@@ -471,6 +498,16 @@ export default function AutoFillApp(): React.JSX.Element {
     status === 'scrolling'
   // The same "to do" as Today's header, tab and footer (today-model.ts toDoCountsOf)
   const openTaskCount = toDoCountsOf(mission?.items ?? []).toDo
+  const prompt = studyPromptOf(studyOverview)
+  const studyPrompt = prompt
+    ? {
+        text: prompt.text,
+        open: () => {
+          setStudyFocus({ examId: prompt.examId, n: Date.now() })
+          setTab('study')
+        }
+      }
+    : null
 
   const renderKeybindRow = (row: KeybindMeta): React.JSX.Element => {
     const isRec = recordingAction === row.id
@@ -555,6 +592,7 @@ export default function AutoFillApp(): React.JSX.Element {
               className={`dash-nav-item ${tab === item.id ? 'is-active' : ''}`}
               onClick={() => {
                 setSettingsFocus(null)
+                setSettingsVoice(false)
                 setTab(item.id)
               }}
             >
@@ -562,7 +600,7 @@ export default function AutoFillApp(): React.JSX.Element {
                 <NavIcon name={item.id} />
               </span>
               <span>{item.label}</span>
-              {item.id === 'today' && openTaskCount > 0 && (
+              {item.id === 'automate' && openTaskCount > 0 && (
                 <span className="dash-badge" aria-label={`${openTaskCount} to do`}>
                   {openTaskCount}
                 </span>
@@ -593,7 +631,7 @@ export default function AutoFillApp(): React.JSX.Element {
       </aside>
 
       <main className="dash-content">
-        {tab === 'today' && showSetup && (
+        {tab === 'automate' && showSetup && (
           <FirstRunSetup
             state={state}
             mission={mission}
@@ -610,7 +648,7 @@ export default function AutoFillApp(): React.JSX.Element {
           />
         )}
 
-        {tab === 'today' && !showSetup && (
+        {tab === 'automate' && !showSetup && (
           <TodayTab
             state={state}
             mission={mission}
@@ -634,8 +672,11 @@ export default function AutoFillApp(): React.JSX.Element {
             view={todayView}
             setView={setTodayView}
             openSettings={openSettings}
+            studyPrompt={studyPrompt}
           />
         )}
+
+        {tab === 'study' && <StudyTab refreshKey={studyRefreshKey} focus={studyFocus} onFocusDone={() => setStudyFocus(null)} openAutomate={() => setTab('automate')} onOverview={setStudyOverview} />}
 
         {/* The owner's Stealth tab: unchanged */}
         {tab === 'stealth' && (
@@ -655,8 +696,9 @@ export default function AutoFillApp(): React.JSX.Element {
           />
         )}
 
-        {tab === 'voice' && (
+        {tab === 'settings' && settingsVoice && (
           <VoiceTab
+            onBack={() => openSettings('writing')}
             state={state}
             noKey={noKey}
             applyState={applyState}
@@ -692,7 +734,7 @@ export default function AutoFillApp(): React.JSX.Element {
           />
         )}
 
-        {tab === 'settings' && (
+        {tab === 'settings' && !settingsVoice && (
           <SettingsTab
             state={state}
             mission={mission}
@@ -731,7 +773,7 @@ export default function AutoFillApp(): React.JSX.Element {
             setExpandedRunId={setExpandedRunId}
             logRef={logRef}
             stickToBottom={stickToBottom}
-            openVoice={() => setTab('voice')}
+            openVoice={() => setSettingsVoice(true)}
             actionError={actionError}
           />
         )}

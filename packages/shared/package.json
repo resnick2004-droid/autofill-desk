@@ -20,6 +20,11 @@
       "types": "./dist/autofill.d.ts",
       "import": "./dist/autofill.js",
       "default": "./dist/autofill.js"
+    },
+    "./study": {
+      "types": "./dist/study.d.ts",
+      "import": "./dist/study.js",
+      "default": "./dist/study.js"
     }
   },
   "scripts": {
