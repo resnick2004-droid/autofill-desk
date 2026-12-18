@@ -17,7 +17,7 @@
  *   5. `modern-studio`     — Handled by `pptx-builder.ts`.
  */
 import type PptxGenJS from 'pptxgenjs'
-import { parseInlineMarkup, runsPlainText } from '../../format/markup'
+import { notesPlainText, parseInlineMarkup, runsPlainText } from '../../format/markup'
 import type { DeliverableBlueprint, DeliverableSlideSpec } from './deliverable-engine'
 import type { DeckTheme } from './pptx-themes'
 import {
@@ -604,7 +604,7 @@ function renderSwissSlide(
   rhythmVariant: number,
   photo: WikimediaFigure | null
 ): void {
-  if (s.speakerNotes) slide.addNotes(cleanText(s.speakerNotes))
+  if (s.speakerNotes) slide.addNotes(notesPlainText(s.speakerNotes))
   const ink = '111827'
   const muted = '52525B'
   const rule = 'D4D4D8'
@@ -1150,7 +1150,7 @@ function renderConsultingSlide(
   slideNum: number,
   photo: WikimediaFigure | null
 ): void {
-  if (s.speakerNotes) slide.addNotes(cleanText(s.speakerNotes))
+  if (s.speakerNotes) slide.addNotes(notesPlainText(s.speakerNotes))
   const navy = theme.darkPanelBg
   const accent = theme.accent
   const text = '1E293B'
@@ -1562,7 +1562,7 @@ function renderWhiteboardSlide(
   slideNum: number,
   photo: WikimediaFigure | null
 ): void {
-  if (s.speakerNotes) slide.addNotes(cleanText(s.speakerNotes))
+  if (s.speakerNotes) slide.addNotes(notesPlainText(s.speakerNotes))
   const ink = '1E293B'
   const muted = '475569'
   const pen1 = theme.accent

@@ -19,7 +19,8 @@
  *     10. Dark Verdict Hero (`statement`) & Elevated 2×2 / 3-Col Medallion Cards (`bullets`)
  */
 import PptxGenJS from 'pptxgenjs'
-import { parseInlineMarkup, runsPlainText } from '../../format/markup'
+import { notesPlainText, parseInlineMarkup, runsPlainText } from '../../format/markup'
+import { withNotesParagraphs } from './pptx-notes'
 import { isEvalMode } from '../../eval/eval-mode'
 import { hasLlmInterceptor } from '../../llm-router'
 import { isMockSolverEnabled } from '../../mock-solver'
@@ -1122,7 +1123,7 @@ function renderContentSlide(
   slidePhoto: WikimediaFigure | null
 ): void {
   if (s.speakerNotes) {
-    slide.addNotes(cleanText(s.speakerNotes))
+    slide.addNotes(notesPlainText(s.speakerNotes))
   }
 
   // 1. Photo-Split (only when an explicitly requested photo passed strict relevance check)
@@ -2261,7 +2262,7 @@ export async function buildRichPptxBuffer(
     })
   ) {
     const out = await pptx.write({ outputType: 'nodebuffer' })
-    const buffer = Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer)
+    const buffer = withNotesParagraphs(Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer))
     return {
       buffer,
       theme,
@@ -2352,7 +2353,7 @@ export async function buildRichPptxBuffer(
   }
 
   const out = await pptx.write({ outputType: 'nodebuffer' })
-  const buffer = Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer)
+  const buffer = withNotesParagraphs(Buffer.isBuffer(out) ? out : Buffer.from(out as ArrayBuffer))
   return {
     buffer,
     theme,

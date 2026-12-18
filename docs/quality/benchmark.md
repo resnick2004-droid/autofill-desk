@@ -691,6 +691,43 @@ The synthetic set gains `syn-course-first-study-notes` (a case may now carry `st
 into the Course Brain before it runs): the whole-course note and the note about the task arrive,
 the note about another module does not; 20/20 context and delivery.
 
+### `B6` closed: the final project re-captured, the course read by topic (2026-12-18, 30 cases)
+
+The ECON/WGSS 361 outline walk was captured again, read-only, with the app on the current code
+(`econ-wgss-361--outline-b6-2`; the case points at it, helper replies recorded once with the free
+key). The new capture showed what the old one hid: `mod2-slides` was never a capture gap. The
+final project has no unit of its own, so it reads the course so far, nearest unit first, 40 new
+reads at most; Module 2 is the second-oldest of twelve, so its slides sat at place 48 of 52 and
+were never read. The old capture only reached them because reads of pages it lacked did not count.
+
+- **The topic is asked of the assignment's own page** unless that page is a menu (`pageIsMenu`,
+  the rule naming already follows). The project's instructions are only on its hand-in page, so
+  no document shared its topic and the order was nearest unit first alone.
+- **The course so far is read in the order it is packed:** documents sharing the topic first,
+  nearest unit first among equals. A read limit stops before off-topic documents, not before an
+  early unit's on-topic ones. The Module 2 slides moved from place 48 to 18.
+- **Packing goes in two tiers of topic:** a document sharing at least half as much as the most,
+  then the rest, the shortest first within a tier. By score alone one 150,000-character reading
+  filled the room (8 documents in, the slides out); with "shares it or not" only, `econ361-paper2`
+  lost the two ethics readings its instructions point at.
+
+| | Context | Delivery | Sources | Requirement lines |
+|---|---|---|---|---|
+| Before | 29/30 | 30/30 | 133/134 | 256/256 |
+| After | **30/30** | 30/30 | **134/134** | 256/256 |
+
+The same in `--type-on-saving-pages` and `--messy`. Noise per case unchanged. Synthetic 20/20.
+Regression cases in `course-so-far.test.ts` (page text asked unless a menu, read order by topic,
+the top tier shortest first; the last fails on score-only packing).
+
+**Messy delivery, found on the way: 26/30 → 30/30.** All four presentation cases failed
+`structure-lost, format-leak` in `--messy`, unrecorded since the PptxGenJS deck builder replaced
+the hand-written one (Dec 13–15): speaker notes were read as one line of inline markup ("## "
+stayed, lines were joined) and PptxGenJS writes a slide's notes as one paragraph. Notes are now
+read as blocks (`notesPlainText`) and each notes page's lines are written as paragraphs
+(`portal/deliver/pptx-notes.ts`). Regression: `pptx-notes.test.ts` builds a real PptxGenJS deck and
+reads it back as PowerPoint does.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

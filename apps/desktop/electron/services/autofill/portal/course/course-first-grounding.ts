@@ -1138,9 +1138,13 @@ async function gather(
     }
     let added = 0
     let tooLarge = 0
-    // The documents that share the assignment's topic first (course-select.ts `topicShareOf`),
-    // then the shortest first
-    const topic = (c: Candidate): number => (c.nodeId && soFar.topicShare?.[c.nodeId]) || 0
+    // The documents that share the assignment's topic first (course-select.ts `topicShareOf`), in
+    // two tiers — those sharing at least half as much as the most, then the others — and the
+    // shortest first within a tier: by score alone one long reading would fill the room before
+    // the shorter works that share the topic about as much
+    const shareOf = (c: Candidate): number => (c.nodeId && soFar.topicShare?.[c.nodeId]) || 0
+    const topShare = Math.max(0, ...read.map(shareOf))
+    const topic = (c: Candidate): number => (shareOf(c) <= 0 ? 0 : shareOf(c) * 2 >= topShare ? 2 : 1)
     for (const c of [...read].sort((a, b) => topic(b) - topic(a) || a.text.length - b.text.length || a.order - b.order)) {
       const cost = (chunks.length > 0 ? 2 : 0) + headOf(c).length + c.text.length
       if (cost > remaining) {

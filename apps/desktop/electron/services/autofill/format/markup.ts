@@ -432,6 +432,16 @@ export function markupPlainText(blocks: MarkupBlock[], opts: { numbers?: boolean
   return lines.join('\n')
 }
 
+/**
+ * Speaker notes for a writer that takes plain text only (PptxGenJS `addNotes`): the writer's
+ * markup read as blocks, one block per paragraph, no markup marks; a link keeps its address after
+ * its text. Text that cannot be carried faithfully goes in as written.
+ */
+export function notesPlainText(text: string): string {
+  const blocks = parseMarkup(text)
+  return (blocks && blocks.length > 0 ? markupPlainText(blocks, { links: true }) : String(text ?? '')).trim()
+}
+
 /** True when the blocks hold anything a plain write would lose or show as markup. */
 export function hasFormatting(blocks: MarkupBlock[], source: string): boolean {
   if (blocks.some((b) => b.kind !== 'paragraph' || b.quote || b.runs.some((r) => r.bold || r.italic || r.strike || r.code || r.href))) return true

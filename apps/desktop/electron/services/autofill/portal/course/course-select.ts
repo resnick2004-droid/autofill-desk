@@ -1273,9 +1273,13 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
 
   // What became a pick after the course so far was listed (the syllabus) is not offered twice
   const soFarIds = courseSoFar.nodeIds.filter((id) => !taken.has(`${id}\u0000content`))
-  // Trusted text only (the assignment's title and its instructions in the course): a page's menu names other topics
-  const topicShare = topicShareOf(t, soFarIds, `${a.title}\n${trustedText}`)
-  return { placement, picks, outsideLinks, named, courseSoFar: { nodeIds: soFarIds, upTo: courseSoFar.upTo, courseLevel, topicShare } }
+  // The assignment's title, its instructions in the course, and its own page unless that page is a
+  // menu (the rule naming follows above): a menu names every topic of the course
+  const topicShare = topicShareOf(t, soFarIds, `${a.title}\n${trustedText}${pageIsMenu ? '' : `\n${pageOnlyText}`}`)
+  // Read in the order they are packed: the documents that share the assignment's topic first (stable
+  // sort: nearest unit first among equals), so a read limit never stops before the on-topic ones
+  const readOrder = [...soFarIds].sort((x, y) => (topicShare[y] || 0) - (topicShare[x] || 0))
+  return { placement, picks, outsideLinks, named, courseSoFar: { nodeIds: readOrder, upTo: courseSoFar.upTo, courseLevel, topicShare } }
 }
 
 /** `fromNodeId` of an outside link found on the assignment's own page. */

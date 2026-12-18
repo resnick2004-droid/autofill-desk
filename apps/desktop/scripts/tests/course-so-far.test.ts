@@ -152,7 +152,7 @@ function soFarCases(): void {
 
   // Instructions that point at material by topic, not by name: the documents whose own or unit's
   // title carries their words are scored, a rarer word counting more; a word no title carries, or
-  // one every title carries, counts nothing. The page's own text (its menu) is not asked.
+  // one every title carries, counts nothing. The page's own text counts unless it is a menu.
   const TOPIC = 'Drawing on the harm-focused readings of this course, write a code of conduct for harbour pilots.'
   const topical = sel(ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: 'Reflect.', instructionsText: TOPIC })).topicShare ?? {}
   assert.ok(topical['file:m1-r1'] > topical['file:m2-r1'], `two rare words beat one common one: ${JSON.stringify(topical)}`)
@@ -160,7 +160,18 @@ function soFarCases(): void {
   assert.ok(topical['file:m2-r1'] > topical['file:slides-2'] && topical['file:slides-2'] > 0, JSON.stringify(topical))
   assert.equal(topical['file:slides-1'], undefined, 'no shared word: no score')
   assert.deepEqual(paper.topicShare ?? {}, {}, 'no instructions in the course: nothing is scored from the page text')
-  assert.deepEqual(sel(ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: TOPIC })).topicShare ?? {}, {}, 'page text alone is not trusted for the topic')
+  // Instructions written only on the assignment's own page (a hand-in folder's text) are the
+  // instructions: scored like the same text in the course (ECON/WGSS 361 final project, 2026-12-18)
+  const onPage = sel(ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: TOPIC }))
+  assert.deepEqual(onPage.topicShare ?? {}, topical, 'the page that is no menu is asked for the topic')
+  // … and the course so far is read in that order, nearest unit first among equals: a read limit
+  // stops before the off-topic documents, never before the on-topic ones of an early unit
+  assert.deepEqual(onPage.nodeIds, ['file:m1-r1', 'file:m2-r1', 'file:m2-r2', 'file:slides-2', 'file:slides-1'])
+  // A page that lists the course (a menu: more than PAGE_NAMED_MAX items) is not asked
+  const MENU = ['Workshop plan', 'Tide Ledgers - Quillfeather (12 pp)', 'Ports Without Pilots - Okonjo', 'Brightwater - Saltmarsh Commons', 'Harbour Harm - Quillfeather & Marlowe', 'Module 1 Lecture Slides - Introduction', 'Module 2 Lecture Slides - Pilots', 'Module 3 Lecture Slides - Tides and Trade', 'How to use the portal']
+  const menuPage = sel(ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: `${MENU.join('\n')}\n${TOPIC}` }))
+  assert.deepEqual(menuPage.topicShare ?? {}, {}, 'a menu names every topic: not asked')
+  assert.deepEqual(menuPage.nodeIds, paper.nodeIds, 'and the order stays nearest unit first')
 
   // A project outside the sequence (above the newest module): every counted unit, latest first.
   // "Getting Started" and the syllabus belong to no unit and are never offered.
@@ -216,11 +227,11 @@ function soFarCases(): void {
 const body = (label: string, chars: number): string => `${label}. ${'Harbour pilots keep a ledger of every tide they advise on. '.repeat(Math.ceil(chars / 58))}`.slice(0, chars)
 const doc = (text: string): DocumentText => ({ text, quality: 'text', kind: 'pdf', byteLength: text.length })
 
-function fakeSource(docs: Record<string, DocumentText | null>, read: string[]): CourseSource {
+function fakeSource(docs: Record<string, DocumentText | null>, read: string[], tree: () => CourseTree = harbourCourse): CourseSource {
   return {
     id: 'fake',
     canServe: (u) => u.startsWith(ORIGIN),
-    listCourse: async () => harbourCourse(),
+    listCourse: async () => tree(),
     readItem: async (_t, node) => {
       read.push(node.id)
       const d = docs[node.id]
@@ -315,6 +326,52 @@ async function packCases(dir: string): Promise<void> {
   const gap = await run('gap', ref({ title: 'Reflection Paper #1', url: `${ORIGIN}/dropbox/view?db=21&ou=777`, pageText: 'Reflect on what the course has meant to you so far.' }))
   assert.equal(gap.material.length, 4)
   assert.ok(COURSE_SO_FAR_MAX_NEW_READS >= 20, 'a term of weekly decks and readings is read in one go')
+  await topicTierCases(dir)
+}
+
+/**
+ * A final project whose instructions are on its own page (ECON/WGSS 361, 2026-12-18): the first
+ * unit's slides share the topic about as much as one long reading that scores a little higher.
+ * By score alone the long reading filled the room and the slides were left out; within a tier the
+ * shortest goes first, so the slides and the works beside them go in.
+ */
+async function topicTierCases(dir: string): Promise<void> {
+  const tree = (): CourseTree => {
+    seq = 0
+    const nodes: CourseNode[] = [
+      n({ id: 'module:m1', kind: 'module', title: 'Module 1 - Introduction' }),
+      n({ id: 'file:slides', parentId: 'module:m1', kind: 'file', title: 'Module 1 Lecture Slides - Ethics and Harm', fileName: 'm1.pdf' }),
+      n({ id: 'file:tides', parentId: 'module:m1', kind: 'file', title: 'Tide Tables', fileName: 'tides.pdf' }),
+      n({ id: 'module:m2', kind: 'module', title: 'Module 2 - The Sea' }),
+      n({ id: 'file:long', parentId: 'module:m2', kind: 'file', title: 'Harm, Duty and Ethics - Quill (40 pp)', fileName: 'quill.pdf' }),
+      n({ id: 'file:rigging', parentId: 'module:m2', kind: 'file', title: 'Ship Rigging', fileName: 'rigging.pdf' }),
+      n({ id: 'module:m3', kind: 'module', title: 'Module 3 - Signals' }),
+      n({ id: 'file:knots', parentId: 'module:m3', kind: 'file', title: 'Knots', fileName: 'knots.pdf' }),
+      n({ id: 'file:weather', parentId: 'module:m3', kind: 'file', title: 'Weather Signs', fileName: 'weather.pdf' }),
+      n({ id: 'module:project', kind: 'module', title: 'FINAL PROJECT' }),
+      n({ id: 'assignment:project', parentId: 'module:project', kind: 'assignment', title: 'Final Project Presentation', readable: false, url: `${ORIGIN}/dropbox/view?db=90&ou=777` })
+    ]
+    return { version: 1, sourceId: 'fake', courseName: COURSE, courseUrl: COURSE_URL, readAt: Date.UTC(2031, 2, 1), nodes }
+  }
+  const docs: Record<string, DocumentText | null> = {
+    'file:slides': doc(body('Slides on ethics and harm', 6_000)),
+    'file:long': doc(body('Harm, Duty and Ethics', 38_000)),
+    'file:tides': doc(body('Tide Tables', 2_000)),
+    'file:rigging': doc(body('Ship Rigging', 2_000)),
+    'file:knots': doc(body('Knots', 2_000)),
+    'file:weather': doc(body('Weather Signs', 2_000))
+  }
+  const read: string[] = []
+  const logs: string[] = []
+  const a = ref({ title: 'Final Project Presentation', url: `${ORIGIN}/dropbox/view?db=90&ou=777`, pageText: 'Build a framework from the ethics of this course: harm and duty.' })
+  const share = selectForAssignment(tree(), a).courseSoFar.topicShare ?? {}
+  assert.ok(share['file:long'] > share['file:slides'] && share['file:slides'] * 2 >= share['file:long'], `one tier, the long reading a little higher: ${JSON.stringify(share)}`)
+  const r = await gatherCourseFirstContext({ course: { name: COURSE, courseUrl: COURSE_URL }, assignment: a, sources: [fakeSource(docs, read, tree)], ctx: ctx(logs), store: new CourseSnapshotStore(join(dir, 'tiers')), budgetChars: 44_000 })
+  assert.ok(r, 'a result')
+  const material = r.packed.filter((s) => s.role === 'course-material').map((s) => s.title)
+  assert.equal(material[0], 'Module 1 Lecture Slides - Ethics and Harm', `the shorter work of the top tier first: ${material.join(' | ')}`)
+  assert.ok(!material.includes('Harm, Duty and Ethics - Quill (40 pp)'), 'the long reading waits for room')
+  assert.ok(material.length >= 3, `the room carries several complete works: ${material.join(' | ')}`)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────

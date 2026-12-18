@@ -32,6 +32,7 @@ import { suite as canvasConnectorSuite } from './canvas-connector.test'
 import { suite as moodleConnectorSuite } from './moodle-connector.test'
 import { suite as evalCourseSnapshotSuite } from './eval-course-snapshot.test'
 import { suite as evalMessySuite } from './eval-messy.test'
+import { suite as pptxNotesSuite } from './pptx-notes.test'
 import { suite as courseFirstSuite } from './course-first.test'
 import { suite as documentReaderSuite } from './document-reader.test'
 import { suite as textRecognitionSuite } from './text-recognition.test'
@@ -116,6 +117,7 @@ export const SUITES: TestSuite[] = [
   moodleConnectorSuite,
   evalCourseSnapshotSuite,
   evalMessySuite,
+  pptxNotesSuite,
   courseFirstSuite,
   documentReaderSuite,
   textRecognitionSuite,
