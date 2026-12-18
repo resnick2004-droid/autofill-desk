@@ -7,11 +7,23 @@ import type {
   WritingVoiceRegister
 } from '@copilot/shared'
 
-export type NavTab = 'automate' | 'study' | 'stealth' | 'settings'
+/** The six flat tabs (UI v2, docs/decisions.md 2026-12-18) */
+export type NavTab = 'home' | 'courses' | 'calendar' | 'voice' | 'stealth' | 'settings'
 /** The four groups of Settings (polish plan C8) */
 export type SettingsSection = 'school' | 'modes' | 'writing' | 'advanced'
-/** The views inside Today */
-export type TodayView = 'list' | 'calendar' | 'alerts' | 'done' | 'classes'
+/** The views of Home's task list (Calendar and Classes are tabs of their own) */
+export type TodayView = 'list' | 'alerts' | 'done'
+/**
+ * What another tab asks Courses to open: a course, optionally one exam's plan or a study session
+ * (Start on a study block), or the class list. `n` makes each request new.
+ */
+export interface CoursesFocus {
+  course?: string
+  examId?: string
+  view?: 'plan' | 'session' | 'guide'
+  classes?: boolean
+  n: number
+}
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
 
 export const PACING_META: Record<PortalPacingMode, { label: string; hint: string }> = {

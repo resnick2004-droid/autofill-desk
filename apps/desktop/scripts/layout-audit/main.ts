@@ -1,6 +1,7 @@
 /**
- * Study layout audit (PLAN.md S5): the Study tab drawn in a hidden Chromium window at each width
- * a student's window can have, light and dark, screen by screen, and measured (page-checks.ts).
+ * Layout audit (UI v2): the app's Home, Courses (with Study's plan, session and guide inside it)
+ * and Calendar tabs drawn in a hidden Chromium window at each width a student's window can have,
+ * light and dark, screen by screen, and measured (page-checks.ts).
  * Run by `npm run audit:layout` (scripts/layout-audit/run.mjs builds the page first).
  *
  *   node scripts/layout-audit/run.mjs [--shots <folder>]
@@ -16,30 +17,57 @@ const WIDTHS = [720, 780, 860, 980, 1200]
 const THEMES = ['dark', 'light']
 const HEIGHT = 820
 
-type Step = { click: string } | { fill: string; value: string } | { variant: 'full' | 'empty' | 'unread' }
+/** click: a page button by its words · nav: a tab · press: the first element a selector finds · expect: words that must be on the page */
+type Step = { click: string } | { nav: string } | { press: string } | { expect: string }
 interface Screen {
   name: string
   variant: 'full' | 'empty' | 'unread'
   steps: Step[]
 }
 
-const SESSION: Step[] = [{ click: 'Midterm exam 2' }, { click: 'Session' }, { click: 'Start session' }]
+const COURSES: Step = { nav: 'Courses' }
+const SESSION: Step[] = [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }, { click: 'Start session' }]
 const SCREENS: Screen[] = [
-  { name: 'overview', variant: 'full', steps: [] },
-  { name: 'overview-add-exam', variant: 'full', steps: [{ click: 'Add an exam' }] },
-  { name: 'overview-empty', variant: 'empty', steps: [] },
-  { name: 'plan', variant: 'full', steps: [{ click: 'Midterm exam 2' }] },
-  { name: 'session-start', variant: 'full', steps: [{ click: 'Midterm exam 2' }, { click: 'Session' }] },
+  { name: 'home', variant: 'full', steps: [{ expect: 'Today’s Study Plan' }, { expect: 'Problem Set 5' }] },
+  { name: 'home-nothing-due', variant: 'empty', steps: [] },
+  // Start on today's study block opens that exam's session in Courses
+  { name: 'home-study-start', variant: 'full', steps: [{ press: '.home-side .study-start' }, { expect: '← Courses' }, { expect: 'Start session' }] },
+  { name: 'courses', variant: 'full', steps: [COURSES, { expect: 'Modules & mastery' }, { expect: 'Upcoming work' }] },
+  { name: 'courses-completed', variant: 'full', steps: [COURSES, { click: 'Show completed' }, { expect: 'Problem Set 4' }] },
+  { name: 'courses-add-exam', variant: 'full', steps: [COURSES, { click: 'Add an exam' }] },
+  { name: 'courses-classes', variant: 'full', steps: [COURSES, { click: 'Your classes' }, { expect: 'Find my classes again' }] },
+  { name: 'courses-empty', variant: 'empty', steps: [COURSES] },
+  { name: 'calendar', variant: 'full', steps: [{ nav: 'Calendar' }, { expect: 'Problem Set 5' }] },
+  { name: 'calendar-week', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }] },
+  // Start on a study block in the Selected Day Inspector opens its session too
+  { name: 'calendar-study-start', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-inspector .study-start' }, { expect: '← Courses' }] },
+  { name: 'plan', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }] },
+  { name: 'session-start', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] },
   { name: 'session-read-card', variant: 'full', steps: SESSION },
   { name: 'session-example-card', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }] },
   { name: 'session-question', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }] },
   { name: 'session-answer', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }] },
-  { name: 'session-two-views', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Show answer' }, { click: 'Knew it' }] },
   { name: 'session-done', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }] },
-  { name: 'guide', variant: 'full', steps: [{ click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Save one-page cheat sheet' }] },
-  { name: 'guide-note-form', variant: 'full', steps: [{ click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Add a note' }] },
-  { name: 'course-not-read', variant: 'unread', steps: [{ click: 'Midterm exam 2' }, { click: 'Session' }] }
+  { name: 'guide', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Save one-page cheat sheet' }] },
+  { name: 'guide-note-form', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Add a note' }] },
+  { name: 'course-not-read', variant: 'unread', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] }
 ]
+
+const navScript = (label: string): string => `(() => {
+  const hit = [...document.querySelectorAll('.dash-nav-item')].find((b) => (b.textContent || '').trim().startsWith(${JSON.stringify(label)}))
+  if (!hit) return false
+  hit.click()
+  return true
+})()`
+
+const pressScript = (selector: string): string => `(() => {
+  const hit = document.querySelector(${JSON.stringify(selector)})
+  if (!hit || hit.disabled) return false
+  hit.click()
+  return true
+})()`
+
+const expectScript = (words: string): string => `(document.querySelector('.dash-content')?.textContent || '').includes(${JSON.stringify(words)})`
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -73,17 +101,22 @@ async function audit(): Promise<number> {
       for (const screen of SCREENS) {
         const where = `${screen.name} · ${width}px · ${theme}`
         await run(`window.__audit.mount(${JSON.stringify(theme)}, ${JSON.stringify(screen.variant)})`)
-        await pause(80)
+        await pause(160)
         let lost = ''
         for (const step of screen.steps) {
-          if ('click' in step && !(await run<boolean>(clickScript(step.click)))) {
-            lost = step.click
+          const ok =
+            'click' in step ? await run<boolean>(clickScript(step.click))
+            : 'nav' in step ? await run<boolean>(navScript(step.nav))
+            : 'press' in step ? await run<boolean>(pressScript(step.press))
+            : await run<boolean>(expectScript(step.expect))
+          if (!ok) {
+            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : `"${step.expect}" is not on the page`
             break
           }
-          await pause(60)
+          await pause(90)
         }
         if (lost) {
-          failures.push({ where, problems: [{ check: 'overflow', what: 'walk', detail: `nothing to click for "${lost}"` }] })
+          failures.push({ where, problems: [{ check: 'overflow', what: 'walk', detail: lost }] })
           continue
         }
         const inner = await run<number>('window.innerWidth')
@@ -104,7 +137,7 @@ async function audit(): Promise<number> {
     }
   }
   win.destroy()
-  console.log(`Study layout audit: ${drawn} screens drawn (${SCREENS.length} screens × ${WIDTHS.join('/')} px × ${THEMES.join('/')}).`)
+  console.log(`Layout audit: ${drawn} screens drawn (${SCREENS.length} screens × ${WIDTHS.join('/')} px × ${THEMES.join('/')}).`)
   if (failures.length === 0) {
     console.log('No overflow, no clipped text, no control too small or overlapping, every text readable against its background.')
     return 0

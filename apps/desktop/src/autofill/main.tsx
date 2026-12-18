@@ -4,8 +4,9 @@ import AutoFillApp from './AutoFillApp'
 import './autofill.css'
 // After the shared stylesheet: Study's rules build on its pieces
 import './study.css'
-// UI v2 tokens: new names only, so they repaint nothing until screens use them
+// UI v2: the tokens (and the bridge from the older names), then the Bento layout
 import './design/tokens.css'
+import './design/bento.css'
 
 const rootElement = document.getElementById('root')
 if (rootElement) {

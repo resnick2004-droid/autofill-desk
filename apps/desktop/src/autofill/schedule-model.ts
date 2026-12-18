@@ -9,7 +9,8 @@
  * Joins:
  *  - A Study exam found on the checklist (`source: 'checklist'`) is the same thing as a task: the
  *    task's row takes the exam's kind (exam / quiz) and the exam rides along, nothing is listed
- *    twice. One sitting of several (`"Quiz 3 + Quiz 4"`) joins each of its tasks.
+ *    twice. Joined on the exam's `itemId`, titles only as a fallback; one sitting of several
+ *    (`"Quiz 3 + Quiz 4"`) joins each of its tasks.
  *  - Exams from the course data, the syllabus or added by hand have no task: they are entries of their own.
  *  - Every planned study block of every exam is an entry on its day (no time of day).
  *  - Announcements (`bucket: 'note'`) have no deadline and stay out.
@@ -133,13 +134,18 @@ function byTime(a: ScheduleEntry, b: ScheduleEntry): number {
   return KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.title.localeCompare(b.title) || (a.key < b.key ? -1 : 1)
 }
 
-/** The open checklist tasks a checklist exam was found as: same course, same minute, its title (or one part of a sitting). */
+/**
+ * The checklist tasks a checklist exam was found as: its `itemId` first (the task Study read it
+ * from); then, for a task the id does not name (the other parts of one sitting, a Study overview
+ * older than the id), the same course and title, or one part's title at the same minute.
+ */
 function tasksOfExam(exam: StudyExamView, tasks: readonly PortalMissionItem[]): PortalMissionItem[] {
   if (exam.source !== 'checklist') return []
   const course = scheduleKeyOf(exam.course)
   const title = scheduleKeyOf(exam.title)
   const parts = new Set(exam.title.split(' + ').map(scheduleKeyOf))
   return tasks.filter((t) => {
+    if (exam.itemId && t.id === exam.itemId) return true
     if (scheduleKeyOf(t.course) !== course) return false
     const own = scheduleKeyOf(t.title)
     if (own === title) return true

@@ -1,19 +1,13 @@
 /**
- * Regression suite for AutoFill Desk's In-App Academic Calendar (`src/autofill/calendar-model.ts`)
+ * Regression suite for AutoFill Desk's Calendar tab grid (`src/autofill/calendar-model.ts`, fed by schedule-model.ts)
  * and local macOS Deadline Notifier (`electron/services/autofill/deadline-notifier.ts`).
  *
  * Zero network, zero API spend.
  */
 import assert from 'node:assert/strict'
 import type { PortalMissionItem } from '@copilot/shared'
-import {
-  buildMonthGrid,
-  buildWeekGrid,
-  courseAccentColor,
-  itemDateKey,
-  toLocalDateKey,
-  undatedItemsOf
-} from '../../src/autofill/calendar-model'
+import { buildDayStrip, buildMonthGrid, buildWeekGrid, courseAccentColor, toLocalDateKey } from '../../src/autofill/calendar-model'
+import { buildUnifiedSchedule } from '../../src/autofill/schedule-model'
 import { pickDueNotifications } from '../../electron/services/autofill/deadline-notifier'
 import type { SuiteContext, TestSuite } from './suites'
 
@@ -51,29 +45,36 @@ export const suite: TestSuite = {
       makeItem({ id: 'd', title: 'Undated Reading', dueAt: undefined, dueLabel: '' })
     ]
 
+    const schedule = buildUnifiedSchedule(items, null, now)
     assert.equal(toLocalDateKey(now), '2026-12-15')
-    assert.equal(itemDateKey(items[1]), '2026-12-16')
-    assert.equal(undatedItemsOf(items).length, 1)
+    assert.equal(schedule.entries.find((e) => e.key === 'task:b')!.day, '2026-12-16')
+    assert.deepEqual(schedule.undated.map((e) => e.key), ['task:d'])
     assert.equal(courseAccentColor('ECON-321-351'), courseAccentColor('econ-321-351'))
 
-    const monthCells = buildMonthGrid(2026, 11, items, now)
+    const monthCells = buildMonthGrid(2026, 11, schedule.byDay, now)
     assert.ok(monthCells.length === 35 || monthCells.length === 42)
     const dec14 = monthCells.find((c) => c.key === '2026-12-14')!
     const dec15 = monthCells.find((c) => c.key === '2026-12-15')!
     const dec16 = monthCells.find((c) => c.key === '2026-12-16')!
     assert.equal(dec14.overdueCount, 1)
     assert.equal(dec15.isToday, true)
-    assert.equal(dec16.items.length, 2)
+    assert.equal(dec16.entries.length, 2)
     assert.equal(dec16.openCount, 1)
     assert.equal(dec16.doneCount, 1)
-    // Open items sort before completed items on the same day
-    assert.equal(dec16.items[0].id, 'b')
-    assert.equal(dec16.items[1].id, 'c')
+    // Open entries sort before completed ones on the same day
+    assert.equal(dec16.entries[0].task?.id, 'b')
+    assert.equal(dec16.entries[1].task?.id, 'c')
 
-    const weekCells = buildWeekGrid(now, items, now)
+    const weekCells = buildWeekGrid(now, schedule.byDay, now)
     assert.equal(weekCells.length, 7)
     assert.equal(weekCells.some((c) => c.key === '2026-12-15' && c.isToday), true)
     assert.equal(weekCells.some((c) => c.key === '2026-12-16' && c.openCount === 1), true)
+
+    // Home's This Week strip starts today
+    const strip = buildDayStrip(schedule.byDay, now)
+    assert.equal(strip.length, 7)
+    assert.equal(strip[0].key, '2026-12-15')
+    assert.equal(strip[1].openCount, 1)
 
     ctx.step?.('deadline notifier 24h/3h windows & deduplication')
     const baseMs = Date.parse('2026-12-15T18:00:00')

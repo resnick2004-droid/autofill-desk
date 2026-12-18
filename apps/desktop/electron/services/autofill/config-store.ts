@@ -66,7 +66,7 @@ const VALID_OPERATING_MODES: ReadonlySet<string> = new Set<AppOperatingMode>([
   'both'
 ])
 const VALID_SPEEDS: ReadonlySet<string> = new Set<AutoFillSpeed>(['smooth', 'fast', 'instant'])
-const VALID_THEMES: ReadonlySet<string> = new Set<AutoFillTheme>(['dark', 'midnight', 'light'])
+const VALID_THEMES: ReadonlySet<string> = new Set<AutoFillTheme>(['light', 'dark', 'system', 'midnight'])
 const VALID_ACCENTS: ReadonlySet<string> = new Set<AutoFillAccent>([
   'blue',
   'emerald',
@@ -167,7 +167,7 @@ const DEFAULTS: AutoFillConfigFile = {
   showFieldGlow: true,
   autoScrollToField: true,
   autoScrollFullPage: true,
-  theme: 'dark',
+  theme: 'light',
   accent: 'blue',
   overlayPosition: 'bottom-center',
   hotkey: AUTOFILL_DEFAULT_HOTKEY,

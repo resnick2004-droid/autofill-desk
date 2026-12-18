@@ -3,6 +3,16 @@
 > Architectural and product decisions, newest first.
 > Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
+## 2026-12-18 — UI v2: six flat tabs, one schedule (reverses the 2026-12-17 four tabs)
+Owner request (`S6`, branch `ui-v2`); phase 3A here, 3B after the owner's screenshot review.
+- **Tabs:** `Home · Courses · Calendar · My Voice · Stealth · Settings`. Home is the to-do list in a two-column Bento page (`HomeTab.tsx`; `TodayTab.tsx` stays the list's engine, since the size ratchet keys on paths). Courses replaces the Study tab: a course strip, then a course's progress, modules & mastery, upcoming work, exams and an autopilot override; Your classes moved here from Automate. Calendar and My Voice are tabs again.
+- **One schedule:** `schedule-model.ts` / `useUnifiedSchedule` merge the checklist's tasks, Study's exams and study blocks into one typed list. Read-only. `AutoFillApp` reads the Study overview once and passes it down. A checklist exam joins its task on the exam's `itemId` (now in Study's view), titles only as a fallback: nothing is listed twice.
+- **One way to start one task:** `components/TaskStarter.tsx` (`runMission` with that task; Fill and Submit asks first with `ModeConfirm`) on Home, Courses and Calendar. Start on a study block opens its session in Courses.
+- **Bulk bar:** shown only when two or more tasks are checked, above the list and not sticky. One task starts from its row.
+- **Per-course autopilot** sets the completion mode of the course's open tasks the app fills, as they are on the list now (`bulkUpdateMissionItems`). The backend has no per-course default, so a later sweep starts new tasks with the Settings default.
+- **Themes:** Light · Dark · System. `AutoFillTheme` adds `system`, new configs default to `light`, and `midnight` still loads (shown as Dark). Tokens use `light-dark()` in `design/tokens.css`, scoped to `.dash`, so the status bar and the Stealth overlay never read them. The status bar's own code is unchanged and shows its dark look for System.
+- **Layout audit:** draws the real `AutoFillApp` with the made-up student (`fixture.ts`, dates counted from today), 21 screens, including Start on a study block landing on its session.
+
 ## 2026-12-17 — Study on a real course: which courses it sees, what it reads
 Found by running Study (read-only, offline) on the owner's two saved real courses.
 - **Every course the app read is a Study course**, not only the last sweep's. A sweep can cover one site (here a homework platform) while the other courses were read earlier, and those were invisible: not in Study's list, their quizzes never found. For a read course that no checklist item belongs to, the course data's dated activities still ahead go through the sweep's own rule (`isListedOnChecklist`) and then the planner's one exam rule (`portal/study/study-courses.ts`). Exams found this way say "From your course page". A course the checklist covers is left to the checklist: its sweep knew what was done, and the saved tree does not.

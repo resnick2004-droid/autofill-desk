@@ -17,7 +17,7 @@ export function pageChecks(): LayoutProblem[] {
   }
   const content = document.querySelector('.dash-content') as HTMLElement | null
   const page = document.querySelector('.dash-page') as HTMLElement | null
-  if (!content || !page) return [{ check: 'overflow', what: 'page', detail: 'the Study page was not drawn' }]
+  if (!content || !page) return [{ check: 'overflow', what: 'page', detail: 'the page was not drawn' }]
 
   // 1. Nothing wider than its column: no sideways scrolling anywhere
   const doc = document.documentElement

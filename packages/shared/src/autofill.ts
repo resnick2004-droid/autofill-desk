@@ -167,7 +167,8 @@ export interface PagePopupPrompt {
 export type PagePopupChoice = 'ok' | 'cancel'
 export type AutoFillAnswerStyle = 'concise' | 'match-page' | 'detailed'
 export type AutoFillSpeed = 'smooth' | 'fast' | 'instant'
-export type AutoFillTheme = 'dark' | 'midnight' | 'light'
+/** 'system' follows the computer; 'midnight' is kept for older settings files (Settings offers Light · Dark · System). */
+export type AutoFillTheme = 'light' | 'dark' | 'system' | 'midnight'
 export type StealthBookmarkTheme = 'chrome-black' | 'chrome-warm' | 'chrome-light' | 'transparent'
 export type AutoFillAccent = 'blue' | 'emerald' | 'violet' | 'rose' | 'amber'
 export type AutoFillOverlayPosition = 'bottom-center' | 'top-right' | 'off'

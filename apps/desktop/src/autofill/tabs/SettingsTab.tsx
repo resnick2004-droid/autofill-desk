@@ -75,10 +75,12 @@ export interface SettingsTabProps {
 const MODE_CHOICES: readonly DefaultCompletionMode[] = DEFAULT_COMPLETION_MODE_CHOICES
 
 const THEMES: Array<{ id: AutoFillTheme; label: string; desc: string; bg: string; card: string; side: string }> = [
-  { id: 'dark', label: 'Dark', desc: 'Soft dark', bg: '#101217', card: '#1f232c', side: '#171a21' },
-  { id: 'midnight', label: 'Midnight', desc: 'Darkest', bg: '#07080c', card: '#161922', side: '#0e1016' },
-  { id: 'light', label: 'Light', desc: 'Daytime', bg: '#f7f8fa', card: '#ffffff', side: '#f0f2f5' }
+  { id: 'light', label: 'Light', desc: 'Daytime', bg: '#f6f7f9', card: '#ffffff', side: '#ffffff' },
+  { id: 'dark', label: 'Dark', desc: 'Soft dark', bg: '#0f1115', card: '#1f232c', side: '#181b22' },
+  { id: 'system', label: 'System', desc: 'Follows your computer', bg: 'linear-gradient(135deg, #f6f7f9 50%, #0f1115 50%)', card: '#8b93a3', side: 'transparent' }
 ]
+/** An older settings file may hold 'midnight': it shows as Dark */
+const shownTheme = (t: AutoFillTheme): AutoFillTheme => (t === 'midnight' ? 'dark' : t)
 
 export function SettingsTab({
   state,
@@ -625,8 +627,8 @@ export function SettingsTab({
                     key={t.id}
                     type="button"
                     role="radio"
-                    aria-checked={state.theme === t.id}
-                    className={`theme-card ${state.theme === t.id ? 'is-active' : ''}`}
+                    aria-checked={shownTheme(state.theme) === t.id}
+                    className={`theme-card ${shownTheme(state.theme) === t.id ? 'is-active' : ''}`}
                     onClick={() => void patchOptions({ theme: t.id })}
                   >
                     <div className="theme-mockup" style={{ background: t.bg }}>

@@ -65,6 +65,11 @@ export interface StudyExamView {
    * checklist does not cover), the syllabus, or added by the student.
    */
   source: 'checklist' | 'course' | 'syllabus' | 'manual'
+  /**
+   * The checklist task it was found as (`PortalMissionItem.id`, this sweep's), when it came from
+   * the checklist. For one sitting of several, the lead part's task; the others match by title.
+   */
+  itemId?: string
   /** Share of the course grade (0 to 1) when the syllabus gives it, and the row it came from. */
   weight?: number
   weightFrom?: string

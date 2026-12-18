@@ -9,7 +9,7 @@ import { BLOCK_WORDS, COURSE_TYPE_WORDS, LEVEL_CHIP, LEVEL_WORDS, WHY_WORDS, cou
 import { StudyGuide } from './StudyGuide'
 import { StudySession } from './StudySession'
 
-type CourseView = 'plan' | 'session' | 'guide'
+export type CourseView = 'plan' | 'session' | 'guide'
 
 export interface StudyCourseProps {
   api: StudyBridgeApi
@@ -18,10 +18,14 @@ export interface StudyCourseProps {
   today: string
   onBack: () => void
   onOverview: (overview: StudyOverview) => void
+  /** The page to open on (Start on a study block opens its session); by default the plan when there is one. */
+  initialView?: CourseView
+  /** Where the back link goes, in its words. */
+  backLabel?: string
 }
 
-export function StudyCourse({ api, course, exam, today, onBack, onOverview }: StudyCourseProps): React.JSX.Element {
-  const [view, setView] = useState<CourseView>(exam?.plan ? 'plan' : 'session')
+export function StudyCourse({ api, course, exam, today, onBack, onOverview, initialView, backLabel = 'Study' }: StudyCourseProps): React.JSX.Element {
+  const [view, setView] = useState<CourseView>(initialView === 'plan' && !exam?.plan ? 'session' : (initialView ?? (exam?.plan ? 'plan' : 'session')))
   const [info, setInfo] = useState<StudyCourseView | null>(null)
   const [failed, setFailed] = useState(false)
   const heading = useHeadingFocus()
@@ -56,7 +60,7 @@ export function StudyCourse({ api, course, exam, today, onBack, onOverview }: St
       <header className="dash-page-head">
         <div>
           <button type="button" className="af-link-btn page-back" onClick={onBack}>
-            ← Study
+            ← {backLabel}
           </button>
           <h1 ref={heading} tabIndex={-1}>
             {exam ? exam.title : course}

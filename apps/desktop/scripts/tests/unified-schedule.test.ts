@@ -52,7 +52,7 @@ export const suite: TestSuite = {
       dailyMinutes: 45,
       exams: [
         // One sitting of two checklist quizzes: joins both tasks, adds no row of its own
-        exam({ id: 'checklist:bio-110:quiz-3', course: 'bio 110', title: 'Quiz 3 + Quiz 4', at: '2026-12-18T09:00', kind: 'quiz', source: 'checklist' }),
+        exam({ id: 'checklist:bio-110:quiz-3', course: 'bio 110', title: 'Quiz 3 + Quiz 4', at: '2026-12-18T09:00', kind: 'quiz', source: 'checklist', itemId: 'q3' }),
         exam({
           id: 'syllabus:econ-321:midterm',
           source: 'syllabus',
@@ -111,6 +111,19 @@ export const suite: TestSuite = {
     assert.equal(econ.next?.key, 'task:hw')
     assert.equal(econ.nextExam?.key, 'exam:syllabus:econ-321:midterm')
     assert.equal(s.courses.find((c) => c.name === 'HIST 200')!.entries.length, 0)
+
+    ctx.step?.('the exam\'s task id joins first; titles only as a fallback')
+    const renamed: PortalMissionItem[] = [
+      task({ id: 'mid-task', title: 'Midterm Exam (in class)', course: 'Econ 321 - Sec 1', dueAt: '2026-12-20T10:00' }),
+      task({ id: 'other', title: 'Midterm', course: 'ECON 321', dueAt: '2026-12-21T10:00' })
+    ]
+    const linked = buildUnifiedSchedule(renamed, { ...study, exams: [exam({ id: 'checklist:econ-321:midterm', source: 'checklist', itemId: 'mid-task' })], agenda: [] }, now)
+    assert.equal(linked.entries.find((e) => e.key === 'task:mid-task')!.kind, 'exam', 'id join holds when course and title differ')
+    assert.ok(!linked.entries.some((e) => e.key.startsWith('exam:')), 'the linked exam is not listed again')
+    // A stale id (an earlier sweep's) falls back to the course + title match
+    const stale = buildUnifiedSchedule(renamed, { ...study, exams: [exam({ id: 'checklist:econ-321:midterm', source: 'checklist', itemId: 'gone' })], agenda: [] }, now)
+    assert.equal(stale.entries.find((e) => e.key === 'task:other')!.kind, 'exam')
+    assert.equal(stale.entries.find((e) => e.key === 'task:mid-task')!.kind, 'assignment')
 
     ctx.step?.('no Study overview yet: tasks alone')
     const bare = buildUnifiedSchedule(items, null, now)

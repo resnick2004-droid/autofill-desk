@@ -3,18 +3,19 @@
  * long names, a long formula and every kind of card, so each screen is drawn at its fullest.
  * Nothing here is real coursework.
  */
-import type { StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview } from '@copilot/shared'
+import type { AutoFillState, PortalMissionItem, PortalMissionPlan, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview } from '@copilot/shared'
 
 export type AuditVariant = 'full' | 'empty' | 'unread'
 
-const TODAY = '2031-03-03'
-const COURSE = 'ECON 210 — Principles of Microeconomics (Section 351, Spring)'
-const UNITS = ['Unit 1: Supply and Demand', 'Unit 2: Elasticity and Its Applications to Tax Incidence', 'Unit 3: Costs of Production', 'Unit 4: Perfect Competition', 'Unit 5: Monopoly and Antitrust Policy', 'Unit 6: Externalities']
-
+// Days count from the real today: Home and Calendar place work against the computer's clock
+const NOW = new Date()
 const day = (n: number): string => {
-  const d = new Date(2031, 2, 3 + n)
+  const d = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + n)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+const TODAY = day(0)
+const COURSE = 'ECON 210 — Principles of Microeconomics (Section 351, Spring)'
+const UNITS = ['Unit 1: Supply and Demand', 'Unit 2: Elasticity and Its Applications to Tax Incidence', 'Unit 3: Costs of Production', 'Unit 4: Perfect Competition', 'Unit 5: Monopoly and Antitrust Policy', 'Unit 6: Externalities']
 
 function blocks(): StudyBlockView[] {
   const out: StudyBlockView[] = [{ id: 'b0', day: day(0), kind: 'learn', minutes: 45, topicIds: ['m1'], topics: [UNITS[0]], done: true, movedFrom: day(-1) }]
@@ -29,7 +30,7 @@ function blocks(): StudyBlockView[] {
 function exams(): StudyExamView[] {
   const plan = { short: true, doneMinutes: 45, totalMinutes: 365, blocks: blocks() }
   return [
-    { id: 'e1', course: COURSE, title: 'Midterm exam 2 (Units 1–6, in person, bring a calculator)', at: `${day(7)}T10:00`, kind: 'exam', source: 'checklist', weight: 0.25, weightFrom: 'Midterm exams', daysLeft: 2, plan },
+    { id: 'e1', course: COURSE, title: 'Midterm exam 2 (Units 1–6, in person, bring a calculator)', at: `${day(7)}T10:00`, kind: 'exam', source: 'checklist', itemId: 'mid', weight: 0.25, weightFrom: 'Midterm exams', daysLeft: 2, plan },
     // Two quizzes the course closes together are one sitting, found in the course's own data
     { id: 'e2', course: 'HIST 152', title: 'Week 13: Quiz + Week 15: Quiz', at: `${day(9)}T23:59`, kind: 'quiz', source: 'course', weight: 0.018, weightFrom: 'Weekly quizzes', daysLeft: 9, plan: { short: false, doneMinutes: 0, totalMinutes: 60, blocks: [{ id: 'q1', day: day(8), kind: 'final-review', minutes: 60, topicIds: ['*'], topics: ['Week 13: Quiz + Week 15: Quiz'], done: false }] } },
     { id: 'e3', course: 'BIO 110', title: 'Final exam', at: `${day(40)}T08:30`, kind: 'exam', source: 'manual', weight: 0.4, daysLeft: 40, plan: null }
@@ -126,4 +127,75 @@ export function makeFakeStudyApi(variant: AuditVariant): StudyBridgeApi {
     deleteNote: async (n) => (c = { ...c, notes: c.notes.filter((x) => x.id !== n.id) }),
     star: async (s) => ({ starred: s.starred })
   }
+}
+
+// ---------------------------------------------------------------- the app around Study (UI v2 shell)
+
+function task(over: Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id' | 'title' | 'course'>): PortalMissionItem {
+  return {
+    importance: 'standard',
+    importanceReason: '',
+    bucket: 'task',
+    itemType: 'Assignment',
+    dueLabel: '',
+    summary: '',
+    url: 'https://learn.example.edu/d2l/le/content/1/viewContent/2/View',
+    selected: true,
+    completionMode: 'fill-and-review',
+    status: 'pending',
+    filledCount: 0,
+    totalFields: 0,
+    ...over
+  }
+}
+
+function mission(variant: AuditVariant): PortalMissionPlan {
+  const items: PortalMissionItem[] =
+    variant === 'empty'
+      ? []
+      : [
+          task({ id: 'mid', title: 'Midterm exam 2 (Units 1–6, in person, bring a calculator)', course: COURSE, dueAt: `${day(7)}T10:00`, workLane: 'student-only', selected: false }),
+          task({ id: 'ps5', title: 'Problem Set 5: Elasticity and Tax Incidence (Cengage MindTap, 24 questions)', course: COURSE, dueAt: `${day(0)}T23:59` }),
+          task({ id: 'rr4', title: 'Reading response 4', course: COURSE, dueAt: `${day(-1)}T23:59`, selected: false }),
+          task({ id: 'ps4', title: 'Problem Set 4', course: COURSE, dueAt: `${day(-5)}T23:59`, status: 'completed', selected: false }),
+          task({ id: 'essay', title: 'Primary source essay: Federalist No. 10 and No. 51', course: 'HIST 152', dueAt: `${day(2)}T17:00`, workLane: 'copilot-prep', itemType: 'Essay' }),
+          task({ id: 'lab', title: 'Lab 6 pre-lab quiz', course: 'BIO 110', dueAt: `${day(3)}T08:00`, completionMode: 'fill-and-submit' }),
+          task({ id: 'note', title: 'Office hours move to Thursday', course: 'HIST 152', bucket: 'note', url: '' })
+        ]
+  return { id: 1, portalTitle: 'Learn', portalUrl: 'https://learn.example.edu/d2l/home', scannedAt: NOW.getTime() - 12 * 60_000, pacingMode: 'balanced', status: 'awaiting-approval', summary: '', currentItemId: null, items }
+}
+
+/** What the main window's bridge hands the app at start: a made-up student, every list as full as it gets. */
+export function fakeState(variant: AuditVariant, theme: string): AutoFillState {
+  const keys = { fillPage: 'CommandOrControl+Shift+F' }
+  const classes = [COURSE, 'HIST 152', 'BIO 110'].map((name, i) => ({ id: `c${i}`, name, portalDomain: 'learn.example.edu', courseUrl: '', location: 'course-page', workUrl: 'https://learn.example.edu/d2l/home/1', workLabel: 'Class page', enabled: true, lastCheckedAt: NOW.getTime() - 3_600_000 }))
+  return {
+    platform: 'darwin',
+    apiKey: { source: 'config', hint: '' },
+    profile: '',
+    profileName: 'A Student',
+    theme,
+    accent: 'blue',
+    keybinds: keys,
+    defaultKeybinds: keys,
+    writingVoice: { strength: 'subtle', samples: [], metrics: {}, aiSummary: '', avoidWords: [], customNotes: '', analyzedAt: null },
+    stealthBookmarkLabel: '',
+    browserTransport: 'student-browser',
+    portalHomeUrl: 'https://learn.example.edu/d2l/home',
+    schoolSignIn: { state: 'signed-in', checking: false },
+    courseMap: classes,
+    courseContextCounts: {},
+    mission: mission(variant),
+    defaultCompletionMode: 'fill-and-review',
+    submitOff: true,
+    lastDeliverable: null,
+    listening: false,
+    status: 'idle',
+    running: false,
+    permissions: { screen: 'granted', accessibility: true },
+    history: [],
+    logs: [],
+    progress: { active: false, stage: 'idle', title: '', detail: '', completed: 0, total: 0 },
+    portalSources: []
+  } as unknown as AutoFillState
 }

@@ -19,44 +19,38 @@ import { acceleratorFromEvent, acceleratorParts } from './hotkey'
 import {
   KEYBIND_ROWS,
   PROFILE_AUTOSAVE_MS,
-  STATUS_LABELS,
   VOICE_TEST_PRESETS,
-  initialsFor,
   processPngFile,
   type KeybindMeta,
   type NavTab,
   type SaveState,
   type SettingsSection,
+  type CoursesFocus,
   type TodayView,
   type VoicePromptSpec
 } from './constants'
-import { NavIcon } from './components/UiPrimitives'
+import { AppSidebar } from './components/AppSidebar'
 import { StealthTab } from './tabs/StealthTab'
 import { VoiceTab } from './tabs/VoiceTab'
 import { SettingsTab } from './tabs/SettingsTab'
-import { TodayTab } from './tabs/TodayTab'
-import { StudyTab } from './tabs/StudyTab'
-import { studyPromptOf } from './study-words'
+import { HomeTab } from './tabs/HomeTab'
+import { CoursesTab } from './tabs/CoursesTab'
+import { CalendarTab } from './tabs/CalendarTab'
 import { toDoCountsOf } from './today-model'
+import { useUnifiedSchedule } from './useUnifiedSchedule'
+import type { ScheduleEntry } from './schedule-model'
 import { FirstRunSetup, useFirstRunGate } from './setup/FirstRunSetup'
 
-const NAV: Array<{ id: NavTab; label: string }> = [
-  { id: 'automate', label: 'Automate' },
-  { id: 'study', label: 'Study' },
-  { id: 'stealth', label: 'Stealth' },
-  { id: 'settings', label: 'Settings' }
-]
 
 export default function AutoFillApp(): React.JSX.Element {
   const api = window.autofillApi
   const isMac = (api?.platform ?? '') === 'darwin'
 
-  const [tab, setTab] = useState<NavTab>('automate')
-  /** Settings → Writing & Voice: the voice page is the second level of Settings */
-  const [settingsVoice, setSettingsVoice] = useState(false)
-  /** What Study knows, for the one line Automate shows about the next exam */
+  const [tab, setTab] = useState<NavTab>('home')
+  /** What Study knows (exams, plans, study blocks): read here once, shared through the schedule */
   const [studyOverview, setStudyOverview] = useState<StudyOverview | null>(null)
-  const [studyFocus, setStudyFocus] = useState<{ examId: string; n: number } | null>(null)
+  /** What Courses should open when another tab sends the student there */
+  const [coursesFocus, setCoursesFocus] = useState<CoursesFocus | null>(null)
   const [todayView, setTodayView] = useState<TodayView>('list')
   /** Which Settings group to show when Settings is opened from elsewhere (n makes each request new) */
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; n: number } | null>(null)
@@ -181,7 +175,7 @@ export default function AutoFillApp(): React.JSX.Element {
       }
       // Only jump back to Automate → To do when a scan just finished, never on routine item edits
       if (prevStatus === 'scanning' && nextMission?.status === 'awaiting-approval') {
-        setTab('automate')
+        setTab('home')
         setTodayView('list')
       }
     })
@@ -246,7 +240,6 @@ export default function AutoFillApp(): React.JSX.Element {
 
   const openSettings = useCallback((section: SettingsSection) => {
     setTab('settings')
-    setSettingsVoice(false)
     setSettingsFocus({ section, n: Date.now() })
   }, [])
 
@@ -267,6 +260,18 @@ export default function AutoFillApp(): React.JSX.Element {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studyRefreshKey])
+
+  // The one schedule Home, Courses and Calendar read (schedule-model.ts)
+  const schedule = useUnifiedSchedule(mission, studyOverview)
+  const openCourses = useCallback((focus: Omit<CoursesFocus, 'n'>) => {
+    setCoursesFocus({ ...focus, n: Date.now() })
+    setTab('courses')
+  }, [])
+  /** Start on a study block (Home, Calendar): its session in Courses */
+  const openStudy = useCallback(
+    (entry: ScheduleEntry) => openCourses({ course: entry.exam?.course ?? entry.course, examId: entry.exam?.id, view: 'session' }),
+    [openCourses]
+  )
 
   const saveApiKey = async (): Promise<void> => {
     if (!api || !apiKeyDraft.trim()) return
@@ -498,17 +503,6 @@ export default function AutoFillApp(): React.JSX.Element {
     status === 'scrolling'
   // The same "to do" as Today's header, tab and footer (today-model.ts toDoCountsOf)
   const openTaskCount = toDoCountsOf(mission?.items ?? []).toDo
-  const prompt = studyPromptOf(studyOverview)
-  const studyPrompt = prompt
-    ? {
-        text: prompt.text,
-        open: () => {
-          setStudyFocus({ examId: prompt.examId, n: Date.now() })
-          setTab('study')
-        }
-      }
-    : null
-
   const renderKeybindRow = (row: KeybindMeta): React.JSX.Element => {
     const isRec = recordingAction === row.id
     const currentAccel = state.keybinds[row.id]
@@ -572,66 +566,27 @@ export default function AutoFillApp(): React.JSX.Element {
       data-accent={state.accent}
     >
       {isMac && <div className="dash-drag-bar" aria-hidden="true" />}
-      <aside className="dash-sidebar">
-        <div className="dash-brand">
-          <div className="dash-avatar" aria-hidden="true">
-            {initialsFor(state.profileName)}
-          </div>
-          <div className="dash-brand-text">
-            <strong>AutoFill Desk</strong>
-            <span>{state.profileName}</span>
-          </div>
-        </div>
-
-        <nav className="dash-nav" aria-label="Main">
-          {NAV.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={tab === item.id ? 'page' : undefined}
-              className={`dash-nav-item ${tab === item.id ? 'is-active' : ''}`}
-              onClick={() => {
-                setSettingsFocus(null)
-                setSettingsVoice(false)
-                setTab(item.id)
-              }}
-            >
-              <span className="dash-nav-icon">
-                <NavIcon name={item.id} />
-              </span>
-              <span>{item.label}</span>
-              {item.id === 'automate' && openTaskCount > 0 && (
-                <span className="dash-badge" aria-label={`${openTaskCount} to do`}>
-                  {openTaskCount}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
-
-        <div className="dash-sidebar-foot">
-          <div className="dash-foot-row">
-            <span className={`af-pill af-pill--${status}`} role="status">
-              <span className="af-pill-dot" />
-              {STATUS_LABELS[status]}
-            </span>
-            {(running || portalScanning) && (
-              <button
-                className="af-btn af-btn--quiet af-btn--sm af-btn--danger"
-                onClick={() => {
-                  setPortalScanning(false)
-                  void api.stopRun()
-                }}
-              >
-                Stop
-              </button>
-            )}
-          </div>
-        </div>
-      </aside>
+      <AppSidebar
+        state={state}
+        mission={mission}
+        tab={tab}
+        onTab={(next) => {
+          setSettingsFocus(null)
+          setTab(next)
+        }}
+        toDo={openTaskCount}
+        status={status}
+        running={running}
+        portalScanning={portalScanning}
+        onOpenClasses={() => openCourses({ classes: true })}
+        onStop={() => {
+          setPortalScanning(false)
+          void api.stopRun()
+        }}
+      />
 
       <main className="dash-content">
-        {tab === 'automate' && showSetup && (
+        {tab === 'home' && showSetup && (
           <FirstRunSetup
             state={state}
             mission={mission}
@@ -648,8 +603,8 @@ export default function AutoFillApp(): React.JSX.Element {
           />
         )}
 
-        {tab === 'automate' && !showSetup && (
-          <TodayTab
+        {tab === 'home' && !showSetup && (
+          <HomeTab
             state={state}
             mission={mission}
             setMission={setMission}
@@ -661,7 +616,6 @@ export default function AutoFillApp(): React.JSX.Element {
             isMac={isMac}
             permissions={permissions}
             fillShortcutText={fillShortcutText}
-            deepCourses={deepCourses}
             portalScanning={portalScanning}
             setPortalScanning={setPortalScanning}
             portalErr={portalErr}
@@ -672,11 +626,54 @@ export default function AutoFillApp(): React.JSX.Element {
             view={todayView}
             setView={setTodayView}
             openSettings={openSettings}
-            studyPrompt={studyPrompt}
+            openClasses={() => openCourses({ classes: true })}
+            schedule={schedule}
+            onOverview={setStudyOverview}
+            openStudy={openStudy}
+            openCourse={(course) => openCourses(course ? { course } : {})}
+            openCalendar={() => setTab('calendar')}
+            openVoice={() => setTab('voice')}
           />
         )}
 
-        {tab === 'study' && <StudyTab refreshKey={studyRefreshKey} focus={studyFocus} onFocusDone={() => setStudyFocus(null)} openAutomate={() => setTab('automate')} onOverview={setStudyOverview} />}
+        {tab === 'courses' && (
+          <CoursesTab
+            schedule={schedule}
+            overview={studyOverview}
+            onOverview={setStudyOverview}
+            focus={coursesFocus}
+            onFocusDone={() => setCoursesFocus(null)}
+            state={state}
+            mission={mission}
+            setMission={setMission}
+            applyState={applyState}
+            running={running}
+            busy={busy || portalScanning}
+            noKey={noKey}
+            deepCourses={deepCourses}
+            portalScanning={portalScanning}
+            setPortalScanning={setPortalScanning}
+            portalErr={portalErr}
+            setPortalErr={setPortalErr}
+            classCandidates={classCandidates}
+            setClassCandidates={setClassCandidates}
+            openHome={() => {
+              setTodayView('list')
+              setTab('home')
+            }}
+          />
+        )}
+
+        {tab === 'calendar' && (
+          <CalendarTab
+            schedule={schedule}
+            mission={mission}
+            submitOff={state.submitOff}
+            busy={busy || portalScanning || mission?.status === 'running' || mission?.status === 'paused'}
+            openStudy={openStudy}
+            openCourse={(course) => openCourses({ course })}
+          />
+        )}
 
         {/* The owner's Stealth tab: unchanged */}
         {tab === 'stealth' && (
@@ -696,9 +693,9 @@ export default function AutoFillApp(): React.JSX.Element {
           />
         )}
 
-        {tab === 'settings' && settingsVoice && (
+        {/* My Voice: its own tab; restyled in Phase 3B */}
+        {tab === 'voice' && (
           <VoiceTab
-            onBack={() => openSettings('writing')}
             state={state}
             noKey={noKey}
             applyState={applyState}
@@ -734,7 +731,7 @@ export default function AutoFillApp(): React.JSX.Element {
           />
         )}
 
-        {tab === 'settings' && !settingsVoice && (
+        {tab === 'settings' && (
           <SettingsTab
             state={state}
             mission={mission}
@@ -773,7 +770,7 @@ export default function AutoFillApp(): React.JSX.Element {
             setExpandedRunId={setExpandedRunId}
             logRef={logRef}
             stickToBottom={stickToBottom}
-            openVoice={() => setSettingsVoice(true)}
+            openVoice={() => setTab('voice')}
             actionError={actionError}
           />
         )}

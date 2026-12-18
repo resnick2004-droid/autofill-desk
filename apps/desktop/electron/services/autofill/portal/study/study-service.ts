@@ -168,6 +168,7 @@ export class StudyService {
         at: e.at,
         kind: e.kind,
         source: e.source,
+        ...(e.itemId ? { itemId: e.itemId } : {}),
         ...(e.weight !== undefined ? { weight: e.weight } : {}),
         ...(e.weightFrom ? { weightFrom: e.weightFrom } : {}),
         daysLeft: Math.max(0, daysBetween(today, e.at.slice(0, 10)).length - 1),

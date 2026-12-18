@@ -1,4 +1,4 @@
-// Builds the Study layout audit's page and runs it in a hidden Electron window (main.ts).
+// Builds the layout audit's page (the app's own shell) and runs it in a hidden Electron window (main.ts).
 // From the repo root or apps/desktop: node apps/desktop/scripts/layout-audit/run.mjs [--shots <folder>]
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'

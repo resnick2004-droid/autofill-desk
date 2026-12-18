@@ -1,68 +1,39 @@
 /**
- * What the Study layout audit draws: the app's own shell (sidebar and content column, from the
- * real stylesheet) around the real Study tab, fed by the made-up student in fixture.ts.
+ * What the layout audit draws: the app itself (AutoFillApp, its six tabs and real stylesheets),
+ * fed by the made-up student in fixture.ts through stand-ins for the two bridges. Every bridge
+ * call that would read or change something resolves to nothing; no portal, no model, no file.
  */
 import { createRoot, type Root } from 'react-dom/client'
+import type { AutoFillBridgeApi } from '@copilot/shared'
 // The stylesheets in the order the app loads them (src/autofill/main.tsx)
 import '../../src/autofill/autofill.css'
 import '../../src/autofill/study.css'
-import { NavIcon } from '../../src/autofill/components/UiPrimitives'
-import { StudyTab } from '../../src/autofill/tabs/StudyTab'
-import { studyPromptOf } from '../../src/autofill/study-words'
-import { makeFakeStudyApi, type AuditVariant } from './fixture'
-
-const NAV = [
-  { id: 'automate', label: 'Automate' },
-  { id: 'study', label: 'Study' },
-  { id: 'stealth', label: 'Stealth' },
-  { id: 'settings', label: 'Settings' }
-] as const
+import '../../src/autofill/design/tokens.css'
+import '../../src/autofill/design/bento.css'
+import AutoFillApp from '../../src/autofill/AutoFillApp'
+import { fakeState, makeFakeStudyApi, type AuditVariant } from './fixture'
 
 let root: Root | null = null
 
+function fakeAutofillApi(variant: AuditVariant, theme: string): AutoFillBridgeApi {
+  const state = fakeState(variant, theme)
+  return new Proxy({} as AutoFillBridgeApi, {
+    get: (_target, key) => {
+      if (key === 'platform') return 'darwin'
+      if (key === 'getState') return async () => state
+      if (typeof key === 'string' && /^on[A-Z]/.test(key)) return () => () => undefined
+      return async () => null
+    }
+  })
+}
+
 async function mount(theme: string, variant: AuditVariant): Promise<void> {
   root?.unmount()
-  const api = makeFakeStudyApi(variant)
-  window.studyApi = api
-  const prompt = studyPromptOf(await api.overview())
+  window.studyApi = makeFakeStudyApi(variant)
+  window.autofillApi = fakeAutofillApi(variant, theme)
   const host = document.getElementById('root') as HTMLElement
   root = createRoot(host)
-  root.render(
-    <div className="dash" data-theme={theme} data-accent="blue">
-      <aside className="dash-sidebar">
-        <div className="dash-brand">
-          <div className="dash-avatar" aria-hidden="true">
-            AS
-          </div>
-          <div className="dash-brand-text">
-            <strong>AutoFill Desk</strong>
-            <span>A Student</span>
-          </div>
-        </div>
-        <nav className="dash-nav" aria-label="Main">
-          {NAV.map((item) => (
-            <button key={item.id} type="button" className={`dash-nav-item ${item.id === 'study' ? 'is-active' : ''}`}>
-              <span className="dash-nav-icon">
-                <NavIcon name={item.id} />
-              </span>
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </nav>
-      </aside>
-      <main className="dash-content">
-        {prompt && (
-          <div className="notice study-prompt" style={{ marginBottom: 24 }}>
-            <span>{prompt.text}</span>
-            <button type="button" className="af-btn af-btn--sm">
-              Open Study
-            </button>
-          </div>
-        )}
-        <StudyTab refreshKey="" focus={null} openAutomate={() => undefined} />
-      </main>
-    </div>
-  )
+  root.render(<AutoFillApp />)
 }
 
 declare global {
