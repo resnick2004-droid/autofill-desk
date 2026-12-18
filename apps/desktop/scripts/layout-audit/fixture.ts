@@ -30,7 +30,8 @@ function exams(): StudyExamView[] {
   const plan = { short: true, doneMinutes: 45, totalMinutes: 365, blocks: blocks() }
   return [
     { id: 'e1', course: COURSE, title: 'Midterm exam 2 (Units 1–6, in person, bring a calculator)', at: `${day(7)}T10:00`, kind: 'exam', source: 'checklist', weight: 0.25, weightFrom: 'Midterm exams', daysLeft: 2, plan },
-    { id: 'e2', course: 'HIST 152', title: 'Quiz 7', at: `${day(9)}T23:59`, kind: 'quiz', source: 'checklist', daysLeft: 9, plan: { short: false, doneMinutes: 0, totalMinutes: 60, blocks: [{ id: 'q1', day: day(8), kind: 'final-review', minutes: 60, topicIds: ['*'], topics: ['Quiz 7'], done: false }] } },
+    // Two quizzes the course closes together are one sitting, found in the course's own data
+    { id: 'e2', course: 'HIST 152', title: 'Week 13: Quiz + Week 15: Quiz', at: `${day(9)}T23:59`, kind: 'quiz', source: 'course', weight: 0.018, weightFrom: 'Weekly quizzes', daysLeft: 9, plan: { short: false, doneMinutes: 0, totalMinutes: 60, blocks: [{ id: 'q1', day: day(8), kind: 'final-review', minutes: 60, topicIds: ['*'], topics: ['Week 13: Quiz + Week 15: Quiz'], done: false }] } },
     { id: 'e3', course: 'BIO 110', title: 'Final exam', at: `${day(40)}T08:30`, kind: 'exam', source: 'manual', weight: 0.4, daysLeft: 40, plan: null }
   ]
 }

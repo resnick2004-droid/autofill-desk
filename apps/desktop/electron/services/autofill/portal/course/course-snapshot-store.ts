@@ -12,7 +12,7 @@
  * No `electron` import: the caller passes the folder, so tests run without the app.
  */
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, rmSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { writeJsonAtomic } from '../../storage/json-file'
 import type { CourseItemContent, CourseNode, CourseTree, DocumentTextQuality } from './course-source'
@@ -119,6 +119,17 @@ export class CourseSnapshotStore {
   loadTree(courseName: string): CourseTree | null {
     const v = readJson(this.treeFile(courseName))
     return validTree(v) ? v : null
+  }
+
+  /** Every saved tree: the courses the app has read, whatever list they were read from. */
+  listTrees(): CourseTree[] {
+    let dirs: string[] = []
+    try {
+      dirs = existsSync(this.root) ? readdirSync(this.root) : []
+    } catch {
+      return []
+    }
+    return dirs.map((dir) => readJson(join(this.root, dir, 'tree.json'))).filter((v): v is CourseTree => validTree(v))
   }
 
   /**

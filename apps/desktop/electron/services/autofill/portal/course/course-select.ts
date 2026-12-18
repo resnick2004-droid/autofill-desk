@@ -483,7 +483,7 @@ function placeAssignment(t: TreeIndex, a: AssignmentRef): CoursePlacement {
 // Picks
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const RUBRIC_TITLE_RE = /\b(?:rubrics?|grading\s+(?:criteria|guide|scheme)|scoring\s+(?:guide|rubric)|marking\s+(?:criteria|guide|scheme|rubric))\b/i
+export const RUBRIC_TITLE_RE = /\b(?:rubrics?|grading\s+(?:criteria|guide|scheme)|scoring\s+(?:guide|rubric)|marking\s+(?:criteria|guide|scheme|rubric))\b/i
 const RUBRIC_WORDS = new Set(['rubric', 'rubrics', 'grading', 'criteria', 'scoring', 'guide', 'marking', 'scheme'])
 /** A title that names a course's syllabus (also read by the Study side for the grading scheme). */
 export const SYLLABUS_TITLE_RE = /\b(?:syllabus|syllabi|course\s+outline|course\s+information|course\s+info)\b/i

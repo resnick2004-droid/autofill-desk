@@ -3,6 +3,7 @@
  * local stores. It joins the pieces built before it and adds nothing of its own to decide:
  *
  *   exams and day-by-day plans   study-planner.ts + study-timeline-store.ts          (S2)
+ *   which courses                study-courses.ts: the checklist's and every course the app read
  *   what the student knows       learner-profile.ts + learner-profile-store.ts       (S3)
  *   what the course says         course-knowledge-store.ts, filled from the course   (S1)
  *                                 the app already read and saved (no new reading)
@@ -49,6 +50,7 @@ import {
   type StudyTimeline,
   type StudyTopic
 } from './study-planner'
+import { courseActivityTitles, courseDataItems, studyCourseNames } from './study-courses'
 import { StudyTimelineStore } from './study-timeline-store'
 
 export interface StudyServiceDeps {
@@ -139,9 +141,12 @@ export class StudyService {
     const items = this.deps.checklist()
     const before = this.timeline.load(now)
     const changed = change ? change(before) : before
-    const courses = [...new Set([...items.map((i) => i.course), ...changed.exams.map((e) => e.course), ...changed.manual.map((e) => e.course)].filter(Boolean))]
+    // Every course the app read counts, not only the last sweep's (study-courses.ts)
+    const trees = this.deps.snapshots.listTrees()
+    const courseItems = courseDataItems(trees, items, now)
+    const courses = studyCourseNames([items.map((i) => i.course), courseItems.map((i) => i.course), changed.exams.map((e) => e.course), changed.manual.map((e) => e.course), trees.map((t) => t.courseName)])
     for (const course of courses) await this.brain(course)
-    const next = syncTimeline(changed, { items, syllabi: this.syllabi(courses), topicsOf: this.topicsOf, nowMs: now })
+    const next = syncTimeline(changed, { items, courseItems, activities: courseActivityTitles(trees), syllabi: this.syllabi(courses), topicsOf: this.topicsOf, nowMs: now })
     this.timeline.save(next)
     return next
   }
@@ -170,7 +175,7 @@ export class StudyService {
       }
     })
     const agenda = agendaFor(t, today).map(({ plan, block }) => ({ examId: plan.examId, examTitle: plan.title, course: plan.course, block: this.blockView(plan, block) }))
-    const courses = [...new Set([...this.deps.checklist().map((i) => i.course), ...t.exams.map((e) => e.course)].filter(Boolean))].sort((a, b) => a.localeCompare(b))
+    const courses = studyCourseNames([this.deps.checklist().map((i) => i.course), t.exams.map((e) => e.course), this.deps.snapshots.listTrees().map((tree) => tree.courseName)])
     return { today, dailyMinutes: t.dailyMinutes, exams, agenda, courses, ...(error ? { error } : {}) }
   }
 
@@ -193,8 +198,8 @@ export class StudyService {
         ...t,
         manual: t.manual.filter((e) => e.id !== examId),
         exams: t.exams.filter((e) => e.id !== examId),
-        // Only an exam the app found is remembered as "not an exam"; an id it never showed is nothing
-        dismissed: t.dismissed.includes(examId) || !t.exams.some((e) => e.id === examId && e.source !== 'manual') ? t.dismissed : [...t.dismissed, examId]
+        // Only an exam the app found is remembered as "not an exam" (each part of a sitting); an id it never showed is nothing
+        dismissed: [...new Set([...t.dismissed, ...t.exams.filter((e) => e.id === examId && e.source !== 'manual').flatMap((e) => e.parts ?? [e.id])])]
       }))
     )
   }

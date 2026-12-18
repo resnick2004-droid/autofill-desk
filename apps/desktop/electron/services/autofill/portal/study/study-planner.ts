@@ -6,7 +6,9 @@
  *
  *  1. Detection. From the checklist: an item the course data hands in as a quiz, one the checklist
  *     keeps for the student alone (proctored or in person), or — the course data saying nothing —
- *     one the app's one exam rule names (`isExamOrQuizWork`, portal/course/hand-in.ts). From the syllabus: its grading scheme (rows
+ *     one the app's one exam rule names (`isExamOrQuizWork`, portal/course/hand-in.ts). The same rule
+ *     reads the course data of a course the app read that the checklist does not cover (Study
+ *     sees every course the app read, not only the last sweep's). From the syllabus: its grading scheme (rows
  *     that end in a share of the grade and add up to the whole) gives each exam its weight; a
  *     heavy row no checklist item answers, written on a line of the syllabus that carries a date,
  *     is an exam the portal does not list. From the student: added by hand.
@@ -55,7 +57,8 @@ export function daysBetween(from: string, to: string): string[] {
 // 1. Detection
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export type ExamSource = 'checklist' | 'syllabus' | 'manual'
+/** `course`: a dated quiz or exam in the course data of a course the app read that the checklist does not cover. */
+export type ExamSource = 'checklist' | 'course' | 'syllabus' | 'manual'
 
 export interface StudyExam {
   /** The same on every sweep: made from where it came from, the course and the title. */
@@ -73,6 +76,8 @@ export interface StudyExam {
   weightFrom?: string
   /** The checklist item it was found as (this sweep's id). */
   itemId?: string
+  /** One sitting of several found exams (`oneSitting`): their ids, the sitting's own among them. */
+  parts?: string[]
 }
 
 /** Used when the syllabus gives no weight. */
@@ -83,7 +88,8 @@ export const SYLLABUS_EXAM_MIN_WEIGHT = 0.1
 
 export type ExamChecklistItem = Pick<PortalMissionItem, 'id' | 'title' | 'course' | 'itemType' | 'dueAt' | 'handIn' | 'workLane' | 'bucket' | 'status' | 'courseDataId'>
 
-const slug = (s: string): string =>
+/** A course or title as the planner compares it (case, accents and separators aside). */
+export const slug = (s: string): string =>
   (s || '')
     .toLowerCase()
     .normalize('NFKD')
@@ -97,7 +103,7 @@ export const examIdOf = (source: ExamSource, course: string, title: string): str
  * The exams and quizzes on the checklist that are still ahead: dated, not a note, not done or
  * skipped, and an exam by the course data, by the checklist's own lane, or by the app's exam rule.
  */
-export function examsFromChecklist(items: readonly ExamChecklistItem[], nowMs: number): StudyExam[] {
+export function examsFromChecklist(items: readonly ExamChecklistItem[], nowMs: number, source: 'checklist' | 'course' = 'checklist'): StudyExam[] {
   const out = new Map<string, StudyExam>()
   for (const item of items) {
     if (item.bucket === 'note' || item.status === 'completed' || item.status === 'skipped') continue
@@ -109,9 +115,9 @@ export function examsFromChecklist(items: readonly ExamChecklistItem[], nowMs: n
     const route = handInRoute(item.handIn)
     const worded = route === null && item.workLane !== 'copilot-prep' && isExamOrQuizWork(item)
     if (!alone && route !== 'quiz' && !worded) continue
-    const id = examIdOf('checklist', item.course, item.title)
+    const id = examIdOf(source, item.course, item.title)
     if (out.has(id)) continue
-    out.set(id, { id, course: item.course, title: item.title, at: (item.dueAt as string).slice(0, 16), source: 'checklist', kind: route === 'quiz' && !alone ? 'quiz' : 'exam', itemId: item.id })
+    out.set(id, { id, course: item.course, title: item.title, at: (item.dueAt as string).slice(0, 16), source, kind: route === 'quiz' && !alone ? 'quiz' : 'exam', itemId: item.id })
   }
   // Titles of one course that differ only in their numbers ("Quiz 3", "Quiz 4") are a run of small ones
   const runOf = (e: StudyExam): string => `${slug(e.course)}:${slug(e.title.replace(/\d+/g, ' '))}`
@@ -218,10 +224,12 @@ function rowFor(title: string, scheme: readonly GradeRow[]): { row: GradeRow; wh
 
 /**
  * Each exam with its share of the grade, from the grading row its title answers (`rowFor`). A row
- * several exams answer ("Quizzes 20%") is shared out among them. An exam no row names keeps no
- * weight (a default is used when planning).
+ * several exams answer ("Quizzes 20%") is shared out among them, and among every piece of work of
+ * the course that answers it when the course data lists them (`activities`: the titles of its dated
+ * work, done or not): two weekly quizzes left of fourteen are not half the "Weekly quizzes" row
+ * each. An exam no row names keeps no weight (a default is used when planning).
  */
-export function withSyllabusWeights(exams: readonly StudyExam[], scheme: readonly GradeRow[]): StudyExam[] {
+export function withSyllabusWeights(exams: readonly StudyExam[], scheme: readonly GradeRow[], activities: readonly string[] = []): StudyExam[] {
   const rowOf = new Map<string, GradeRow>()
   const count = new Map<GradeRow, number>()
   for (const e of exams) {
@@ -230,6 +238,12 @@ export function withSyllabusWeights(exams: readonly StudyExam[], scheme: readonl
     rowOf.set(e.id, row)
     count.set(row, (count.get(row) || 0) + 1)
   }
+  const inCourse = new Map<GradeRow, number>()
+  for (const title of activities) {
+    const row = rowFor(title, scheme)?.row
+    if (row && count.has(row)) inCourse.set(row, (inCourse.get(row) || 0) + 1)
+  }
+  for (const [row, n] of inCourse) count.set(row, Math.max(count.get(row) || 0, n))
   return exams.map((e) => {
     const row = rowOf.get(e.id)
     if (!row) return e
@@ -366,12 +380,17 @@ export function examsFromSyllabus(p: { course: string; text: string; known: read
 }
 
 /**
- * Everything known about what is coming: the checklist's exams, the syllabus's own, and the
- * student's, each with its weight where a syllabus gives one. `dismissed` exams are left out; an
- * exam the student added replaces a found one of the same course and title.
+ * Everything known about what is coming: the checklist's exams, the course data's (for courses the
+ * checklist does not cover), the syllabus's own, and the student's, each with its weight where a
+ * syllabus gives one. `dismissed` exams are left out; an exam the student added replaces a found
+ * one of the same course and title.
  */
 export function detectExams(p: {
   items: readonly ExamChecklistItem[]
+  /** What the course data lists for the courses the app read that the checklist does not cover. */
+  courseItems?: readonly ExamChecklistItem[]
+  /** The titles of every dated piece of work in a course's data, done or not, by course name. */
+  activities?: Readonly<Record<string, readonly string[]>>
   /** Syllabus text by course name. */
   syllabi?: Readonly<Record<string, string>>
   manual?: readonly StudyExam[]
@@ -382,7 +401,7 @@ export function detectExams(p: {
   const sameCourse = (a: string, b: string): boolean => slug(a) === slug(b)
   const manual = (p.manual || []).filter((e) => parseLocalDueAt(e.at) >= p.nowMs)
   const taken = new Set(manual.map((e) => `${slug(e.course)}:${slug(e.title)}`))
-  let found = examsFromChecklist(p.items, p.nowMs).filter((e) => !taken.has(`${slug(e.course)}:${slug(e.title)}`))
+  let found = [...examsFromChecklist(p.items, p.nowMs), ...examsFromChecklist(p.courseItems || [], p.nowMs, 'course')].filter((e) => !taken.has(`${slug(e.course)}:${slug(e.title)}`))
   const all: StudyExam[] = []
   const courses = new Map<string, string>()
   for (const c of [...found.map((e) => e.course), ...Object.keys(p.syllabi || {})]) if (!courses.has(slug(c))) courses.set(slug(c), c)
@@ -391,16 +410,50 @@ export function detectExams(p: {
     const mine = found.filter((e) => sameCourse(e.course, course))
     found = found.filter((e) => !sameCourse(e.course, course))
     const scheme = gradingSchemeOf(text)
-    const weighted = withSyllabusWeights(mine, scheme)
+    const weighted = withSyllabusWeights(mine, scheme, Object.entries(p.activities || {}).find(([c]) => sameCourse(c, course))?.[1])
     const own = manual.filter((e) => sameCourse(e.course, course))
     const listed = examsFromSyllabus({ course, text, known: [...weighted, ...own], nowMs: p.nowMs, locales: p.locales })
     // A row that turned out to be an exam of its own gives its weight to no other
     const rows = new Set(listed.map((e) => e.weightFrom))
     all.push(...weighted.map((e, i) => (rows.has(e.weightFrom) ? mine[i] : e)), ...listed.filter((e) => !taken.has(`${slug(e.course)}:${slug(e.title)}`)))
   }
-  all.push(...found, ...manual)
+  all.push(...found)
   const gone = new Set(p.dismissed || [])
-  return all.filter((e) => !gone.has(e.id)).sort(byDate)
+  // Said of each found exam before they are joined: a part the student set aside stays aside
+  return [...oneSitting(all.filter((e) => !gone.has(e.id))), ...manual.filter((e) => !gone.has(e.id))].sort(byDate)
+}
+
+/**
+ * Found exams of one course at the same time are one sitting (two quizzes a course closes at the
+ * same minute): one exam, studied for once, not two plans over the same topics on the same days.
+ * Its parts are named in the course's order ("Week 9" before "Week 10"); its weight adds the
+ * weights its parts have. Its id is the smallest of its parts' ids, whatever order they came in,
+ * and `parts` keeps them all: a "not an exam" on the sitting is said of each part.
+ */
+function oneSitting(exams: readonly StudyExam[]): StudyExam[] {
+  const groups = new Map<string, StudyExam[]>()
+  for (const e of exams) {
+    const key = `${slug(e.course)}|${e.at}`
+    groups.set(key, [...(groups.get(key) || []), e])
+  }
+  return [...groups.values()].map((group): StudyExam => {
+    if (group.length === 1) return group[0]
+    const parts = [...group].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }) || (a.id < b.id ? -1 : 1))
+    const ids = parts.map((e) => e.id).sort()
+    const lead = parts.find((e) => e.id === ids[0])!
+    const weighed = parts.filter((e) => e.weight !== undefined)
+    const weight = weighed.length > 0 ? Math.round(weighed.reduce((sum, e) => sum + (e.weight as number), 0) * 1000) / 1000 : undefined
+    const rows = new Set(weighed.map((e) => e.weightFrom))
+    const { weight: _w, weightFrom: _f, ...rest } = lead
+    return {
+      ...rest,
+      title: parts.map((e) => e.title).join(' + '),
+      kind: parts.some((e) => e.kind === 'exam') ? 'exam' : 'quiz',
+      parts: ids,
+      ...(weight !== undefined ? { weight } : {}),
+      ...(weight !== undefined && rows.size === 1 && weighed[0].weightFrom ? { weightFrom: weighed[0].weightFrom } : {})
+    }
+  })
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -695,15 +748,16 @@ export const emptyTimeline = (nowMs: number): StudyTimeline => ({ version: 1, da
  */
 export function syncTimeline(
   timeline: StudyTimeline,
-  p: { items: readonly ExamChecklistItem[]; syllabi?: Readonly<Record<string, string>>; topicsOf: (exam: StudyExam) => readonly StudyTopic[]; nowMs: number; locales?: readonly string[] }
+  p: { items: readonly ExamChecklistItem[]; courseItems?: readonly ExamChecklistItem[]; activities?: Readonly<Record<string, readonly string[]>>; syllabi?: Readonly<Record<string, string>>; topicsOf: (exam: StudyExam) => readonly StudyTopic[]; nowMs: number; locales?: readonly string[] }
 ): StudyTimeline {
   const manual = timeline.manual.filter((e) => parseLocalDueAt(e.at) >= p.nowMs)
-  const exams = detectExams({ items: p.items, syllabi: p.syllabi, manual, dismissed: timeline.dismissed, nowMs: p.nowMs, locales: p.locales })
+  const exams = detectExams({ items: p.items, courseItems: p.courseItems, activities: p.activities, syllabi: p.syllabi, manual, dismissed: timeline.dismissed, nowMs: p.nowMs, locales: p.locales })
   // An exam a sweep no longer lists (the portal was not read, or it left the list) keeps its plan
   // while it is still ahead
   const listed = new Set(exams.map((e) => e.id))
   const gone = new Set(timeline.dismissed)
-  for (const e of timeline.exams) if (!listed.has(e.id) && !gone.has(e.id) && e.source !== 'manual' && parseLocalDueAt(e.at) >= p.nowMs) exams.push(e)
+  // while it is still ahead (and is not now part of a listed sitting)
+  for (const e of timeline.exams) if (!listed.has(e.id) && !gone.has(e.id) && e.source !== 'manual' && parseLocalDueAt(e.at) >= p.nowMs && !exams.some((x) => x.parts?.includes(e.id))) exams.push(e)
   exams.sort(byDate)
   const kept: StudyPlan[] = []
   const fresh: StudyExam[] = []

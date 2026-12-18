@@ -3,6 +3,26 @@
 > Architectural and product decisions, newest first.
 > Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
+## 2026-12-17 — Study on a real course: which courses it sees, what it reads
+Found by running Study (read-only, offline) on the owner's two saved real courses.
+- **Every course the app read is a Study course**, not only the last sweep's. A sweep can cover one site (here a homework platform) while the other courses were read earlier, and those were invisible: not in Study's list, their quizzes never found. For a read course that no checklist item belongs to, the course data's dated activities still ahead go through the sweep's own rule (`isListedOnChecklist`) and then the planner's one exam rule (`portal/study/study-courses.ts`). Exams found this way say "From your course page". A course the checklist covers is left to the checklist: its sweep knew what was done, and the saved tree does not.
+- **A grading row is shared over all the course's work that answers it**, done or not. Two weekly quizzes left of fourteen are not half of the "Weekly quizzes" row each; each was shown as 13% of the grade.
+- **Exams of one course at the same minute are one sitting:** one exam ("Week 13: Quiz + Week 15: Quiz"), one plan, one "Not an exam". Two plans over the same topics had put 2 h 40 min of study on one day for two small quizzes.
+  - The sitting's id is the smallest of its parts' ids, so it does not change with the order they come in. It keeps its parts (`parts`).
+  - "Not an exam" on a sitting is recorded for every part, and dismissals are applied to each found exam before joining. A part set aside stays aside, and a dismissed sitting stays dismissed when one of its parts leaves the list.
+  - The sitting's weight adds the weights its parts have.
+- **The Course Brain reads only the course's teaching documents** (`isTeachingDocument`): documents and outside readings, not the syllabus, a rubric or an activity's handout. These are the lines Automate already draws. Descriptions are not read: a unit's description is its welcome and instructions (a real one held a roster of classmates' names), and an activity's is its prompt. A source that stops being one of these leaves the index on the next read. A starred entry is the student's and is never removed with a source; read again, the same entry keeps its star.
+- **The distiller reads statements, not lines:**
+  - A PDF's lines are joined where a sentence runs on and cut at sentence ends, using punctuation and letter case only.
+  - A line that only points at a link is not knowledge.
+  - A definition has five words or more (ten characters in writing without spaces), no web address, and is not a title.
+  - A numbered line that ends like a sentence is a footnote, not a heading.
+  - A bare "final" is not an exam cue.
+  - The app's own page marks (`[[page N]]`) now give page numbers.
+  - `DISTILLER_VERSION` is part of each source's hash, so anything an older distiller made is distilled again.
+- **The statement rules** live in `portal/study/knowledge-statements.ts`, out of the oversized `course-knowledge-store.ts`.
+- **Moved, not changed:** `isListedOnChecklist` and `itemTypeForKind` (now in `course/course-due-list.ts`) and `localDueAt` (now in `mission/upcoming.ts`) left `mission/course-due.ts`, which re-exports them. Study uses the sweep's rule without pulling in the sweep's model call.
+
 ## 2026-12-17 — S5: four tabs, Study two levels deep
 - **Tabs:** `Automate · Study · Stealth · Settings`. Today is Automate (the file is still `TodayTab.tsx`: the size ratchet keys on paths). My Voice is the second level of Settings (Settings → Writing & Voice → "Set up my voice"), not a tab.
 - **Study is two levels and no more:** what is ahead (exam countdowns, today's study, courses), then one exam or course with Plan · Session · Guide & Cheat Sheet. Notes live with the guide.

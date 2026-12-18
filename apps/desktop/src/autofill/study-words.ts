@@ -86,7 +86,7 @@ export function minutesWords(minutes: number): string {
 /** "25% of your grade", or nothing when the syllabus does not say. */
 export const weightWords = (exam: Pick<StudyExamView, 'weight'>): string => (exam.weight ? `${Math.round(exam.weight * 100)}% of your grade` : '')
 
-export const EXAM_SOURCE_WORDS: Record<StudyExamView['source'], string> = { checklist: 'From your to-do list', syllabus: 'From the syllabus', manual: 'Added by you' }
+export const EXAM_SOURCE_WORDS: Record<StudyExamView['source'], string> = { checklist: 'From your to-do list', course: 'From your course page', syllabus: 'From the syllabus', manual: 'Added by you' }
 
 /**
  * The one line Automate shows about studying: the nearest exam inside two weeks, with what is

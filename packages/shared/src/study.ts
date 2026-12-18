@@ -60,8 +60,11 @@ export interface StudyExamView {
   /** Local date and time, "YYYY-MM-DDTHH:MM". */
   at: string
   kind: 'exam' | 'quiz'
-  /** Where it was found: the checklist, the syllabus, or added by the student. */
-  source: 'checklist' | 'syllabus' | 'manual'
+  /**
+   * Where it was found: the checklist, the course's own data (a course the app read that the
+   * checklist does not cover), the syllabus, or added by the student.
+   */
+  source: 'checklist' | 'course' | 'syllabus' | 'manual'
   /** Share of the course grade (0 to 1) when the syllabus gives it, and the row it came from. */
   weight?: number
   weightFrom?: string

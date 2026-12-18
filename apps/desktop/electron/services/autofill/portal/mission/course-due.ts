@@ -17,9 +17,9 @@
  */
 import { Type, type Schema } from '@google/genai'
 import type { PortalItemBucket, PortalItemImportance, PortalMissionItem, PortalMissionPlan } from '@copilot/shared'
-import type { CourseDueItem, CourseNodeKind, CourseSource, CourseSourceContext, CourseTree } from '../course/course-source'
+import type { CourseDueItem, CourseSource, CourseSourceContext, CourseTree } from '../course/course-source'
 import { isSameItemAddress } from '../course/course-select'
-import { courseDueState, listCourseDue, type CourseDueRead } from '../course/course-due-list'
+import { isListedOnChecklist, itemTypeForKind, listCourseDue, OVERDUE_GRACE_DAYS, OVERDUE_GRACE_MS, type CourseDueRead } from '../course/course-due-list'
 import { classifyWorkLaneFromMetadata } from '../deliver/deliverable-engine'
 import { DEFAULT_COMPLETION_MODE } from '../../policy/execution-policy'
 import { detectProviderFromKey, generateStructuredJson, type LlmJsonRequest, type LlmJsonResponse } from '../../llm-router'
@@ -35,54 +35,19 @@ import {
 } from '../../rate-limit'
 import type { PortalScoutSnapshot } from '../types'
 import { UNCHECKED_ITEM_TYPE } from './mission-dedup'
-import { bucketByDueDate, parseLocalDueAt, UPCOMING_AFTER_MS } from './upcoming'
+import { bucketByDueDate, localDueAt, parseLocalDueAt, UPCOMING_AFTER_MS } from './upcoming'
 
-export { UPCOMING_AFTER_MS }
-
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-// The window: which course-data items the checklist lists
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * Overdue work is listed for at most this long after its due date, and only while the portal says
- * the student has not done it and still takes it. Two weeks covers the late windows instructors
- * usually leave; anything older is not today's work.
- */
-export const OVERDUE_GRACE_DAYS = 14
-export const OVERDUE_GRACE_MS = OVERDUE_GRACE_DAYS * 24 * 60 * 60 * 1000
-
-/** Default importance by time left (same thresholds the page scout enforces on its items). */
-export const DUE_CRITICAL_WITHIN_HOURS = 24
-export const DUE_HIGH_WITHIN_HOURS = 72
-
-/**
- * Whether the checklist lists this course-data item: not hidden, not done, not exempt, dated; due
- * from now onward, or overdue by at most `OVERDUE_GRACE_DAYS` when the portal says it can still be
- * handed in (a per-student state is needed for that: with no state, an overdue item is not listed —
- * most of them were handed in on time).
- */
-export function isListedOnChecklist(item: CourseDueItem, nowMs = Date.now()): boolean {
-  if (item.hidden || item.done || item.exempt) return false
-  const due = item.dueAt ? Date.parse(item.dueAt) : NaN
-  if (!Number.isFinite(due)) return false
-  if (due >= nowMs) return true
-  return due >= nowMs - OVERDUE_GRACE_MS && item.canSubmit === true && courseDueState(item) === 'open'
-}
+// The facts of a course-data item live beside the list (and the checklist's date form in upcoming.ts),
+// where Study reads them without this file's model call
+export { isListedOnChecklist, itemTypeForKind, localDueAt, OVERDUE_GRACE_DAYS, OVERDUE_GRACE_MS, UPCOMING_AFTER_MS }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Course-data item → checklist item (facts only)
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const pad2 = (n: number): string => String(n).padStart(2, '0')
-
-/** The checklist's due-date format: local `YYYY-MM-DDTHH:mm` (what `parsePortalDueTimestamp` reads). */
-export function localDueAt(iso: string | undefined): string | undefined {
-  if (!iso) return undefined
-  const t = Date.parse(iso)
-  if (!Number.isFinite(t)) return undefined
-  const d = new Date(t)
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-}
+/** Default importance by time left (same thresholds the page scout enforces on its items). */
+export const DUE_CRITICAL_WITHIN_HOURS = 24
+export const DUE_HIGH_WITHIN_HOURS = 72
 
 /** A human due label, e.g. "Due Mon, Dec 15, 11:59 PM", or "Overdue · was due Mon, Dec 1, 11:59 PM". */
 export function dueLabelFor(iso: string | undefined, nowMs = Date.now()): string {
@@ -112,17 +77,6 @@ function timeImportance(dueMs: number, nowMs: number, given: PortalItemImportanc
   if (hours <= DUE_CRITICAL_WITHIN_HOURS) return 'critical'
   if (hours <= DUE_HIGH_WITHIN_HOURS && given !== 'critical') return 'high'
   return given
-}
-
-const KIND_ITEM_TYPE: Partial<Record<CourseNodeKind, string>> = {
-  assignment: 'Assignment',
-  discussion: 'Discussion Post',
-  quiz: 'Quiz',
-  tool: 'Outside Tool'
-}
-
-export function itemTypeForKind(kind: CourseNodeKind): string {
-  return KIND_ITEM_TYPE[kind] ?? 'Assignment'
 }
 
 /** The lane and the selection the page scout gives its items, from the same deterministic rule. */

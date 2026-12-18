@@ -18,10 +18,19 @@ import { createHash } from 'crypto'
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { courseSnapshotKey, type CourseSnapshotStore } from '../course/course-snapshot-store'
+import { activityHandoutOf, RUBRIC_TITLE_RE, SYLLABUS_TITLE_RE } from '../course/course-select'
 import type { CourseNode } from '../course/course-source'
 import { writeJsonAtomic } from '../../storage/json-file'
+import { hasDefinitionWords, isLinkLine, isTitleCased, linkKeyOf, SENTENCE_END_RE, statementsOf, URL_RE } from './knowledge-statements'
+
+export { statementsOf }
 
 const KNOWLEDGE_DIR = 'course-knowledge'
+/**
+ * Part of every source's hash, so a source distilled by an older distiller is distilled again.
+ * 2: link lines are not knowledge; only teaching documents are read (2026-12-17).
+ */
+const DISTILLER_VERSION = 2
 
 export type KnowledgeItemKind =
   | 'concept'
@@ -95,6 +104,8 @@ export interface KnowledgeSourceInput {
   text: string
   unitId?: string
   unitTitle?: string
+  /** The text of each link in the document: a line that only points at one teaches nothing. */
+  linkTexts?: string[]
 }
 
 export interface KnowledgeQueryOptions {
@@ -204,7 +215,8 @@ interface TextPage {
   text: string
 }
 
-const PAGE_MARKER_RE = /(?:^|\n)\s*(?:---\s*Page\s+(\d+)\s*---|\[Page\s+(\d+)\]|Page\s+(\d+)\s+of\s+\d+|Slide\s+(\d+)\b[:\-]?)\s*(?:\n|$)/gi
+// The first is the app's own (portal/course/course-source.ts `pageMark`): every document it reads is paged so
+const PAGE_MARKER_RE = /(?:^|\n)\s*(?:\[\[page\s+(\d+)\]\]|---\s*Page\s+(\d+)\s*---|\[Page\s+(\d+)\]|Page\s+(\d+)\s+of\s+\d+|Slide\s+(\d+)\b[:\-]?)\s*(?:\n|$)/gi
 
 /** Splits document text on page/slide markers so every extracted entry keeps its page number. */
 export function splitIntoPages(text: string): TextPage[] {
@@ -220,7 +232,7 @@ export function splitIntoPages(text: string): TextPage[] {
   }
   for (let i = 0; i < matches.length; i++) {
     const m = matches[i]
-    const pageNum = Number(m[1] || m[2] || m[3] || m[4])
+    const pageNum = Number(m[1] || m[2] || m[3] || m[4] || m[5])
     const start = (m.index ?? 0) + m[0].length
     const end = i + 1 < matches.length ? (matches[i + 1].index ?? raw.length) : raw.length
     const body = raw.slice(start, end).trim()
@@ -234,9 +246,10 @@ const FORMULA_LINE_RE =
 const MATH_OP_RE = /[+\-*/^×÷∑√∫]|(?:\b(?:sin|cos|tan|log|ln|exp|sum|var|cov|std|avg|d\/dx|mc|mr|atc|avc|gdp|npv|irr|pv|fv)\b)/i
 const DEFINITION_COLON_RE = /^([A-Z][A-Za-z0-9\s\-/()]{2,56}):\s+(.{20,320})$/
 const DEFINITION_VERB_RE = /^([A-Z][A-Za-z0-9\s\-/()]{2,48})\s+(?:is defined as|refers to|means|denotes|is the)\s+(.{18,280})$/
-const EXAM_CUE_RE = /\b(exam|midterm|final|quiz|learning objective|key takeaway|must know|will be tested|core question)\b/i
+// A bare "final" is prose ("the final status of…"): a final exam is still "exam"
+const EXAM_CUE_RE = /\b(exam|midterm|quiz|learning objective|key takeaway|must know|will be tested|core question)\b/i
 const ARGUMENT_CUE_RE = /\b(argues? that|thesis|central claim|contends? that|critiques?|demonstrates? that|in contrast to)\b/i
-const EXAMPLE_CUE_RE = /^(?:worked\s+example|example\s*\d*|sample\s+problem|practice\s+problem)\s*[:\-–]?\s*(.*)$/i
+const EXAMPLE_CUE_RE = /^(?:worked\s+example|example\s*\d*|sample\s+problem|practice\s+problem)\b\s*[:\-–]?\s*(.*)$/i
 const HEADING_RE = /^(?:#{1,4}\s+(.{3,90})|(\d+(?:\.\d+)?)\s+([A-Z][^\n]{3,80}))$/
 
 function isFormulaCandidate(line: string): { title: string; expr: string } | null {
@@ -268,11 +281,14 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
     drafts.push(entry)
   }
 
+  const linkKeys = new Set((source.linkTexts || []).map(linkKeyOf).filter((k) => k.length >= 3))
   for (const p of pages) {
-    const lines = p.text
-      .split('\n')
-      .map((l) => l.replace(/^\s*[•▪▸\-*]\s*/, '').trim())
-      .filter(Boolean)
+    const lines = statementsOf(
+      p.text
+        .split('\n')
+        .map((l) => l.replace(/^\s*[•▪▸\-*]\s*/, '').trim())
+        .filter((l) => l && !isLinkLine(l, linkKeys))
+    )
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]
@@ -316,7 +332,9 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
       if (def && !EXAM_CUE_RE.test(def[1]) && !/^(note|figure|table|slide|page|step|source|http)/i.test(def[1])) {
         const term = def[1].trim()
         const body = def[2].trim()
-        if (term.split(/\s+/).length <= 7 && body.length >= 18) {
+        // A definition says something: a few words at least, not an address, not a title ("If
+        // You're So Smart: The Narrative of Economic Expertise." is a book in a reading's notes)
+        if (term.split(/\s+/).length <= 7 && body.length >= 18 && hasDefinitionWords(body) && !URL_RE.test(body) && !isTitleCased(body)) {
           pushDraft({
             kind: 'definition',
             title: cleanText(term, 72),
@@ -353,9 +371,10 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
         continue
       }
 
-      // 6. Headed concept sections
+      // 6. Headed concept sections. A heading is not a sentence: a numbered line that ends like one
+      // is a footnote ("5 One possible defense is …")
       const hMatch = line.match(HEADING_RE)
-      if (hMatch) {
+      if (hMatch && !SENTENCE_END_RE.test(line)) {
         const heading = (hMatch[1] || hMatch[3] || '').trim()
         const body = [lines[i + 1], lines[i + 2]].filter((x) => x && !HEADING_RE.test(x)).join(' ')
         if (heading.length >= 4 && body.length >= 30) {
@@ -372,8 +391,13 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
   }
 
   // Fallback: if the source has real prose but no headings/definitions matched, record a concise source-level concept
-  if (drafts.length === 0 && source.text.trim().length >= 120) {
-    const firstPage = pages[0]
+  const withoutLinkLines = (text: string): string =>
+    text
+      .split('\n')
+      .filter((l) => !isLinkLine(l.trim(), linkKeys))
+      .join('\n')
+  if (drafts.length === 0 && withoutLinkLines(source.text).trim().length >= 120) {
+    const firstPage = { page: pages[0].page, text: withoutLinkLines(pages[0].text) }
     const snippet = cleanText(firstPage.text, 280)
     pushDraft({
       kind: 'concept',
@@ -617,6 +641,22 @@ function validIndex(v: unknown): v is CourseKnowledgeIndex {
   )
 }
 
+/** Node kinds that carry the course's own text to learn from: its documents and outside readings. */
+const DOCUMENT_KINDS: ReadonlySet<string> = new Set(['file', 'link', 'other'])
+
+/**
+ * Whether a node of the course is something to study from: a document of the course (not a unit,
+ * not an activity) that is not the syllabus, a rubric, or the handout of one of the course's
+ * activities (portal/course/course-select.ts `activityHandoutOf`: "Final Project Instructions" is
+ * the Final Project's, instructions for work, not teaching). The same lines Automate draws.
+ */
+export function isTeachingDocument(node: CourseNode, nodes: readonly CourseNode[]): boolean {
+  if (node.hidden || !DOCUMENT_KINDS.has(node.kind)) return false
+  const names = [node.title, node.fileName || ''].filter(Boolean)
+  if (names.some((n) => SYLLABUS_TITLE_RE.test(n) || RUBRIC_TITLE_RE.test(n))) return false
+  return !names.some((n) => activityHandoutOf(n, nodes))
+}
+
 export class CourseKnowledgeStore {
   private readonly root: string
 
@@ -686,7 +726,7 @@ export class CourseKnowledgeStore {
       return { indexed: false, addedEntries: 0, index }
     }
 
-    const contentHash = sha1(normalizedText)
+    const contentHash = sha1(`${DISTILLER_VERSION}|${(source.linkTexts || []).join('\n')}|${normalizedText}`)
     const prev = index.sources[source.sourceId]
     if (!opts?.force && prev && prev.contentHash === contentHash) {
       return { indexed: false, addedEntries: 0, index }
@@ -769,7 +809,9 @@ export class CourseKnowledgeStore {
 
   /**
    * Hydrates the Course Brain directly from an already-cached `CourseSnapshotStore` tree & items
-   * (zero network calls, zero extra scraping).
+   * (zero network calls, zero extra scraping). Only the course's teaching documents are read
+   * (`isTeachingDocument`); descriptions are not: a unit's description is its welcome and its
+   * instructions, an activity's is its prompt.
    */
   async ingestFromCourseSnapshot(
     snapshotStore: CourseSnapshotStore,
@@ -797,27 +839,22 @@ export class CourseKnowledgeStore {
     let addedEntries = 0
     let latest: CourseKnowledgeIndex = this.loadOrCreate(tree.courseName || courseName)
 
+    const teaching = new Set<string>()
     for (const node of tree.nodes) {
-      if (node.hidden || node.kind === 'checklist') continue
-      const unit = node.kind === 'module' ? node : parentModuleOf(node)
+      if (!isTeachingDocument(node, tree.nodes)) continue
+      teaching.add(node.id)
       const saved = snapshotStore.loadItem(courseName, node.id)
-      const parts: string[] = []
-      if (node.description && node.description.trim().length >= 40) {
-        parts.push(node.description.trim())
-      }
-      if (saved && (saved.doc.quality === 'text' || saved.doc.quality === 'scanned') && saved.doc.text.trim().length >= 40) {
-        parts.push(saved.doc.text.trim())
-      }
-      if (parts.length === 0) continue
-
+      if (!saved || (saved.doc.quality !== 'text' && saved.doc.quality !== 'scanned') || saved.doc.text.trim().length < 40) continue
+      const unit = parentModuleOf(node)
       const res = await this.indexSource(
         tree.courseName || courseName,
         {
           sourceId: node.id,
           title: node.title,
-          text: parts.join('\n\n'),
+          text: saved.doc.text.trim(),
           unitId: unit?.id,
-          unitTitle: unit?.title
+          unitTitle: unit?.title,
+          ...(saved.doc.links?.length ? { linkTexts: saved.doc.links.map((l) => l.text) } : {})
         },
         opts
       )
@@ -826,6 +863,17 @@ export class CourseKnowledgeStore {
         sourcesIndexed++
         addedEntries += res.addedEntries
       }
+    }
+
+    // What is not one of the course's teaching documents (any more) leaves the index: what an older
+    // read counted as material (a discussion's prompt, a unit's welcome), or what the course dropped
+    const stale = Object.keys(latest.sources).filter((id) => !teaching.has(id))
+    if (stale.length > 0) {
+      for (const id of stale) {
+        this.removeSourceCitations(latest, id)
+        delete latest.sources[id]
+      }
+      this.save(latest)
     }
 
     return { sourcesIndexed, addedEntries, index: latest }
@@ -882,9 +930,19 @@ export class CourseKnowledgeStore {
     return queryCourseKnowledge(index, options)
   }
 
+  /**
+   * Takes a source's citations out, and the entries left with none. An entry the student starred is
+   * the student's and stays as it is, citations and all: a source read again or dropped from the
+   * index (a newer distiller, no longer a teaching document) never takes a star away. Read again, a
+   * source's same entry is found by its id and the star stays on it.
+   */
   private removeSourceCitations(index: CourseKnowledgeIndex, sourceId: string): void {
     const kept: KnowledgeEntry[] = []
     for (const e of index.entries) {
+      if (e.starred) {
+        kept.push(e)
+        continue
+      }
       e.citations = e.citations.filter((c) => c.sourceId !== sourceId)
       if (e.citations.length > 0) kept.push(e)
     }
