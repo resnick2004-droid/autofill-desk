@@ -202,14 +202,14 @@ export function CourseHome({ course, overview, onOverview, mission, setMission, 
         {fillable.length === 0 ? (
           <p className="af-muted bento-empty">No open tasks here that the app fills.</p>
         ) : (
-          <div className="mode-choices" role="radiogroup" aria-label={`How far the app goes on ${course.name}`}>
+          <div className="course-modes" role="radiogroup" aria-label={`How far the app goes on ${course.name}`}>
             {PORTAL_COMPLETION_MODES.map((m) => (
               <button
                 key={m.value}
                 type="button"
                 role="radio"
                 aria-checked={currentMode === m.value}
-                className={`mode-choice ${currentMode === m.value ? 'is-active' : ''}`}
+                className={`course-mode ${currentMode === m.value ? 'is-active' : ''}`}
                 disabled={busy}
                 title={m.description}
                 onClick={() => setMode(m.value)}

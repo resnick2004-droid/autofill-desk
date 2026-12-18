@@ -82,6 +82,8 @@ export interface TodayTabProps {
   openClasses: () => void
   /** Home's right-hand column (HomeTab.tsx): study plan, this week, courses, autopilot */
   side?: React.ReactNode
+  /** Tasks the schedule found to be an exam or a quiz, by id: the row's type chip names them the same way */
+  scheduleKinds?: ReadonlyMap<string, 'exam' | 'quiz'>
 }
 
 /** Ticks once a second while `on`, so elapsed times and "checked … ago" stay current */
@@ -119,7 +121,8 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     setView,
     openSettings,
     openClasses,
-    side
+    side,
+    scheduleKinds
   } = props
   const api = window.autofillApi!
 
@@ -758,7 +761,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     const isOpen = Boolean(expanded[item.id])
     const status = statusOf(item, mission?.status)
     const group = dueGroupOf(item, nowDate)
-    const chips = rowChipsOf(item, nowDate)
+    const chips = rowChipsOf(item, nowDate, scheduleKinds?.get(item.id))
     const isCurrent = mission?.currentItemId === item.id
     const lockRow = isMissionRunning && isCurrent
     const hasSummary = Boolean(item.summary && item.summary.toLowerCase() !== item.title.toLowerCase() && item.summary !== item.importanceReason)

@@ -52,6 +52,8 @@ export default function AutoFillApp(): React.JSX.Element {
   /** What Courses should open when another tab sends the student there */
   const [coursesFocus, setCoursesFocus] = useState<CoursesFocus | null>(null)
   const [todayView, setTodayView] = useState<TodayView>('list')
+  /** The day Calendar opens on when Home's week strip sent the student there (null: today) */
+  const [calendarDay, setCalendarDay] = useState<string | null>(null)
   /** Which Settings group to show when Settings is opened from elsewhere (n makes each request new) */
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; n: number } | null>(null)
   const [state, setState] = useState<AutoFillState | null>(null)
@@ -563,7 +565,6 @@ export default function AutoFillApp(): React.JSX.Element {
     <div
       className={`dash ${isMac ? 'dash--mac' : ''}`}
       data-theme={state.theme}
-      data-accent={state.accent}
     >
       {isMac && <div className="dash-drag-bar" aria-hidden="true" />}
       <AppSidebar
@@ -572,6 +573,7 @@ export default function AutoFillApp(): React.JSX.Element {
         tab={tab}
         onTab={(next) => {
           setSettingsFocus(null)
+          setCalendarDay(null)
           setTab(next)
         }}
         toDo={openTaskCount}
@@ -631,7 +633,10 @@ export default function AutoFillApp(): React.JSX.Element {
             onOverview={setStudyOverview}
             openStudy={openStudy}
             openCourse={(course) => openCourses(course ? { course } : {})}
-            openCalendar={() => setTab('calendar')}
+            openCalendar={(day) => {
+              setCalendarDay(day ?? null)
+              setTab('calendar')
+            }}
             openVoice={() => setTab('voice')}
           />
         )}
@@ -672,6 +677,7 @@ export default function AutoFillApp(): React.JSX.Element {
             busy={busy || portalScanning || mission?.status === 'running' || mission?.status === 'paused'}
             openStudy={openStudy}
             openCourse={(course) => openCourses({ course })}
+            initialDay={calendarDay}
           />
         )}
 

@@ -11,6 +11,9 @@
  *    task's row takes the exam's kind (exam / quiz) and the exam rides along, nothing is listed
  *    twice. Joined on the exam's `itemId`, titles only as a fallback; one sitting of several
  *    (`"Quiz 3 + Quiz 4"`) joins each of its tasks.
+ *  - A task Study did not join keeps the kind of work its own data gives (today-model.ts
+ *    `workKindOf`: a course-data quiz is a quiz, a proctored or in-person one an exam), so Home's
+ *    type chip and the Calendar / Courses pill name the same thing.
  *  - Exams from the course data, the syllabus or added by hand have no task: they are entries of their own.
  *  - Every planned study block of every exam is an entry on its day (no time of day).
  *  - Announcements (`bucket: 'note'`) have no deadline and stay out.
@@ -18,7 +21,7 @@
 import type { PortalMissionItem, StudyBlockView, StudyExamView, StudyOverview } from '@copilot/shared'
 import { parseDueTsClient } from './constants'
 import { courseAccentColor, toLocalDateKey } from './calendar-model'
-import { isItemDone } from './today-model'
+import { isItemDone, workKindOf } from './today-model'
 
 export type ScheduleKind = 'exam' | 'quiz' | 'assignment' | 'study'
 /** `past`: done, on an earlier day. */
@@ -126,6 +129,12 @@ export function schedulePill(e: ScheduleEntry): { label: string; tone: ScheduleP
   return null
 }
 
+/** A Calendar day cell's pill tone: the entry's own pill (schedulePill), Done once finished, else plain. */
+export function scheduleCellTone(e: ScheduleEntry): SchedulePillTone {
+  if (e.done) return 'done'
+  return schedulePill(e)?.tone ?? 'neutral'
+}
+
 function byTime(a: ScheduleEntry, b: ScheduleEntry): number {
   const fa = Number.isFinite(a.at)
   const fb = Number.isFinite(b.at)
@@ -184,10 +193,11 @@ export function buildUnifiedSchedule(
   for (const task of tasks) {
     const exam = examOfTask.get(task.id)
     const at = parseDueTsClient(task)
+    const own = workKindOf(task)
     entries.push(
       make({
         key: `task:${task.id}`,
-        kind: exam ? exam.kind : 'assignment',
+        kind: exam ? exam.kind : own === 'quiz' || own === 'exam' ? own : 'assignment',
         title: task.title,
         course: task.course,
         at,

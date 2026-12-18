@@ -226,7 +226,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
   )
 
   const renderSchool = (): React.JSX.Element => (
-    <section className="setup-card" aria-labelledby="setup-step-title">
+    <section className="bento-card setup-card" aria-labelledby="setup-step-title">
       <h2 id="setup-step-title">Your school</h2>
       <p className="setup-lead">Paste the address of your school portal: the page where you see your classes.</p>
       <form
@@ -277,7 +277,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
   )
 
   const renderSignIn = (): React.JSX.Element => (
-    <section className="setup-card" aria-labelledby="setup-step-title">
+    <section className="bento-card setup-card" aria-labelledby="setup-step-title">
       <div className="setup-card-head">
         <h2 id="setup-step-title">Sign in</h2>
         <Chip tone={signIn.state === 'signed-in' ? 'ok' : 'warn'}>
@@ -358,7 +358,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
     const phases = ['Find your classes', 'Choose this term’s classes', 'Read what is due in each']
     const chosen = (classCandidates ?? []).filter((c) => c.selected).length
     return (
-      <section className="setup-card" aria-labelledby="setup-step-title">
+      <section className="bento-card setup-card" aria-labelledby="setup-step-title">
         <h2 id="setup-step-title">Finding your classes and what is due</h2>
         <ol className="setup-phases">
           {phases.map((label, i) => (
@@ -444,7 +444,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
   }
 
   return (
-    <div className="dash-page setup-page">
+    <div className="dash-page v2-page setup-page">
       <header className="dash-page-head">
         <div>
           <h1>Set up AutoFill Desk</h1>
@@ -454,20 +454,26 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
         </div>
       </header>
 
-      {stepper}
+      {/* Two columns on a wide window: the steps on the left, the step being done on the right */}
+      <div className="setup-layout">
+        <aside className="bento-card setup-steps-card" aria-label="Setup progress">
+          {stepper}
+        </aside>
+        <div className="setup-main">
+          {noKey && (
+            <div className="notice notice--warn">
+              <span>Set up the app’s engine first: it reads your school portal and writes your answers.</span>
+              <button type="button" className="af-btn af-btn--sm" onClick={() => openSettings('advanced')}>
+                Set up engine
+              </button>
+            </div>
+          )}
 
-      {noKey && (
-        <div className="notice notice--warn">
-          <span>Set up the app’s engine first: it reads your school portal and writes your answers.</span>
-          <button type="button" className="af-btn af-btn--sm" onClick={() => openSettings('advanced')}>
-            Set up engine
-          </button>
+          {step === 'school' && renderSchool()}
+          {step === 'sign-in' && renderSignIn()}
+          {step === 'find-work' && renderFindWork()}
         </div>
-      )}
-
-      {step === 'school' && renderSchool()}
-      {step === 'sign-in' && renderSignIn()}
-      {step === 'find-work' && renderFindWork()}
+      </div>
     </div>
   )
 }

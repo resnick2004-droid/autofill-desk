@@ -166,9 +166,16 @@ export function SchoolSignInCard({
               autoComplete="off"
               spellCheck={false}
             />
-            <button type="button" className="af-btn af-btn--primary" onClick={() => void signInNow()}>
-              Sign in to your school
-            </button>
+            {/* Signed in: opening the sign-in window again is a quiet Reconnect, not the page's main action */}
+            {signIn.state === 'signed-in' ? (
+              <button type="button" className="af-btn" title="Open your school's sign-in page again" onClick={() => void signInNow()}>
+                Reconnect
+              </button>
+            ) : (
+              <button type="button" className="af-btn af-btn--primary" onClick={() => void signInNow()}>
+                Sign in to your school
+              </button>
+            )}
           </form>
           {error && <p className="af-error">{error}</p>}
           <p className="af-hint">
@@ -182,9 +189,9 @@ export function SchoolSignInCard({
         </>
       )}
 
-      <div className="row-list" style={{ marginTop: 14 }}>
-        <div className="af-row" style={{ alignItems: 'flex-start', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
+      <div className="row-list school-email">
+        <div className="row-block">
+          <div className="school-email-head">
             <div className="af-row-label">
               <span>School email (read-only)</span>
               <small>
@@ -195,16 +202,13 @@ export function SchoolSignInCard({
           </div>
 
           {emailSources.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+            <div className="school-email-list">
               {emailSources.map((src) => (
-                <div
-                  key={src.id}
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%' }}
-                >
-                  <span style={{ fontSize: 13, opacity: 0.9 }}>
-                    <strong>{src.name}</strong> · <span style={{ opacity: 0.7 }}>{src.url}</span>
+                <div key={src.id} className="school-email-source">
+                  <span className="school-email-name">
+                    <strong>{src.name}</strong> · <span className="af-muted">{src.url}</span>
                   </span>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div className="af-inline-compact">
                     {appBrowser && (
                       <button
                         type="button"
@@ -228,8 +232,8 @@ export function SchoolSignInCard({
               ))}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            <div className="school-email-list">
+              <div className="school-email-quick">
                 <button
                   type="button"
                   className="af-btn af-btn--sm"

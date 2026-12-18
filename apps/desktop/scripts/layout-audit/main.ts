@@ -1,7 +1,9 @@
 /**
- * Layout audit (UI v2): the app's Home, Courses (with Study's plan, session and guide inside it)
- * and Calendar tabs drawn in a hidden Chromium window at each width a student's window can have,
- * light and dark, screen by screen, and measured (page-checks.ts).
+ * Layout audit (UI v2): the app's six tabs (Home, Courses with Study's plan, session and guide
+ * inside it, Calendar, My Voice, Stealth, Settings) and the first-run setup, drawn in a hidden
+ * Chromium window at each width a student's window can have, in Light, Dark and System (with the
+ * computer set to dark, so System's own colours are measured), screen by screen, and measured
+ * (page-checks.ts).
  * Run by `npm run audit:layout` (scripts/layout-audit/run.mjs builds the page first).
  *
  *   node scripts/layout-audit/run.mjs [--shots <folder>]
@@ -10,26 +12,36 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, nativeTheme } from 'electron'
 import { pageChecks, type LayoutProblem } from './page-checks'
+import type { AuditVariant } from './fixture'
 
 const WIDTHS = [720, 780, 860, 980, 1200]
-const THEMES = ['dark', 'light']
+/** system: the app follows the computer, which the audit sets to dark (Light is the light side) */
+const THEMES = ['dark', 'light', 'system']
 const HEIGHT = 820
 
 /** click: a page button by its words · nav: a tab · press: the first element a selector finds · expect: words that must be on the page */
 type Step = { click: string } | { nav: string } | { press: string } | { expect: string }
 interface Screen {
   name: string
-  variant: 'full' | 'empty' | 'unread'
+  variant: AuditVariant
   steps: Step[]
 }
 
 const COURSES: Step = { nav: 'Courses' }
+/** The Calendar inspector's heading for the day `n` days from today, as MissionCalendar writes it */
+const dayHeading = (n: number): string => {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + n).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
+}
 const SESSION: Step[] = [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }, { click: 'Start session' }]
 const SCREENS: Screen[] = [
   { name: 'home', variant: 'full', steps: [{ expect: 'Today’s Study Plan' }, { expect: 'Problem Set 5' }] },
   { name: 'home-nothing-due', variant: 'empty', steps: [] },
+  // The list's other views (TodayTab's Alerts and Done)
+  { name: 'home-alerts', variant: 'full', steps: [{ click: 'Alerts' }] },
+  { name: 'home-done', variant: 'full', steps: [{ click: 'Done' }, { expect: 'Problem Set 4' }] },
   // Start on today's study block opens that exam's session in Courses
   { name: 'home-study-start', variant: 'full', steps: [{ press: '.home-side .study-start' }, { expect: '← Courses' }, { expect: 'Start session' }] },
   { name: 'courses', variant: 'full', steps: [COURSES, { expect: 'Modules & mastery' }, { expect: 'Upcoming work' }] },
@@ -38,6 +50,8 @@ const SCREENS: Screen[] = [
   { name: 'courses-classes', variant: 'full', steps: [COURSES, { click: 'Your classes' }, { expect: 'Find my classes again' }] },
   { name: 'courses-empty', variant: 'empty', steps: [COURSES] },
   { name: 'calendar', variant: 'full', steps: [{ nav: 'Calendar' }, { expect: 'Problem Set 5' }] },
+  // A day on Home's week strip opens the Calendar on that day
+  { name: 'home-week-day', variant: 'full', steps: [{ press: '.week-strip .week-day:nth-child(3)' }, { expect: dayHeading(2) }] },
   { name: 'calendar-week', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }] },
   // Start on a study block in the Selected Day Inspector opens its session too
   { name: 'calendar-study-start', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-inspector .study-start' }, { expect: '← Courses' }] },
@@ -50,7 +64,14 @@ const SCREENS: Screen[] = [
   { name: 'session-done', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }] },
   { name: 'guide', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Save one-page cheat sheet' }] },
   { name: 'guide-note-form', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Add a note' }] },
-  { name: 'course-not-read', variant: 'unread', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] }
+  { name: 'course-not-read', variant: 'unread', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] },
+  { name: 'voice', variant: 'full', steps: [{ nav: 'My Voice' }, { expect: 'Quick prompts' }, { expect: 'Notes for every class' }] },
+  { name: 'stealth', variant: 'full', steps: [{ nav: 'Stealth' }, { expect: 'Live Preview' }, { expect: 'Quick Controls' }] },
+  { name: 'settings', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'Automation defaults' }, { expect: 'Notifications & privacy' }] },
+  { name: 'settings-advanced', variant: 'full', steps: [{ nav: 'Settings' }, { press: '.advanced-toggle' }, { expect: 'Engine key' }, { expect: 'Ways around your portal' }] },
+  // AutoFill Desk's own browser, signed out: Sign in is the main action (Reconnect once signed in)
+  { name: 'settings-signed-out', variant: 'signed-out', steps: [{ nav: 'Settings' }, { expect: 'Sign in to your school' }] },
+  { name: 'first-run', variant: 'first-run', steps: [{ expect: 'Set up AutoFill Desk' }] }
 ]
 
 const navScript = (label: string): string => `(() => {
@@ -95,6 +116,7 @@ async function audit(): Promise<number> {
   const failures: Array<{ where: string; problems: LayoutProblem[] }> = []
   let drawn = 0
   for (const theme of THEMES) {
+    nativeTheme.themeSource = theme === 'system' ? 'dark' : 'system'
     for (const width of WIDTHS) {
       win.setContentSize(width, HEIGHT)
       await pause(60)
@@ -137,7 +159,7 @@ async function audit(): Promise<number> {
     }
   }
   win.destroy()
-  console.log(`Layout audit: ${drawn} screens drawn (${SCREENS.length} screens × ${WIDTHS.join('/')} px × ${THEMES.join('/')}).`)
+  console.log(`Layout audit: ${drawn} screens drawn (${SCREENS.length} screens × ${WIDTHS.join('/')} px × ${THEMES.join('/')}; System drawn with the computer dark).`)
   if (failures.length === 0) {
     console.log('No overflow, no clipped text, no control too small or overlapping, every text readable against its background.')
     return 0

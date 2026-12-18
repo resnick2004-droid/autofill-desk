@@ -1,18 +1,44 @@
-/* First-run setup (polish plan C3). Built from the tokens of autofill.css only: no sizes or colours
- * of its own. */
+/* First-run setup (polish plan C3), on the Bento cards of design/bento.css (UI v2). Built from the
+ * tokens only: no sizes or colours of its own. Scoped to `.dash` like every main-window rule.
+ * Two columns once the content column is wide: the steps in a side card, the step being done
+ * beside them; one column, steps across the top, below that. */
 
-.setup-page {
-  max-width: 720px;
+.dash .setup-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: start;
 }
 
-.setup-steps {
+.dash .setup-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bento-gap);
+  min-width: 0;
+}
+
+@container content (min-width: 760px) {
+  .dash .setup-layout {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .dash .setup-layout .setup-steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-3);
+  }
+}
+
+.dash .setup-steps-card {
+  padding: var(--sp-4);
+}
+
+.dash .setup-steps {
   list-style: none;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-2);
 }
 
-.setup-step {
+.dash .setup-step {
   display: flex;
   align-items: flex-start;
   gap: var(--sp-2);
@@ -22,20 +48,20 @@
   font-size: var(--fs-sm);
 }
 
-.setup-step.is-current {
-  border-top-color: var(--accent);
+.dash .setup-step.is-current {
+  border-top-color: var(--sync);
   color: var(--text-1);
 }
 
-.setup-step.is-done {
+.dash .setup-step.is-done {
   border-top-color: var(--success);
 }
 
-.setup-step.is-skipped {
+.dash .setup-step.is-skipped {
   border-top-style: dashed;
 }
 
-.setup-step-num {
+.dash .setup-step-num {
   flex: 0 0 auto;
   width: 20px;
   height: 20px;
@@ -49,75 +75,70 @@
   color: var(--text-2);
 }
 
-.setup-step.is-current .setup-step-num {
-  background: var(--accent);
-  color: var(--on-accent);
+.dash .setup-step.is-current .setup-step-num {
+  background: var(--sync);
+  color: var(--on-sync);
 }
 
-.setup-step.is-done .setup-step-num {
+.dash .setup-step.is-done .setup-step-num {
   color: var(--success);
 }
 
-.setup-step-text {
+.dash .setup-step-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.setup-step-title {
+.dash .setup-step-title {
   font-weight: var(--fw-medium);
 }
 
-.setup-step-note {
+.dash .setup-step-note {
   font-size: var(--fs-xs);
   color: var(--text-2);
 }
 
-.setup-card {
-  display: flex;
-  flex-direction: column;
+/* The surface, border and padding are the Bento card's (.bento-card) */
+.dash .setup-card {
   gap: var(--sp-3);
-  padding: var(--sp-5);
-  border-radius: var(--r-lg);
-  background: var(--surface-1);
-  border: 1px solid var(--line);
 }
 
-.setup-card h2 {
+.dash .setup-card h2 {
   font-size: var(--fs-lg);
   font-weight: var(--fw-bold);
 }
 
-.setup-card-head {
+.dash .setup-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
 }
 
-.setup-lead {
+.dash .setup-lead {
   color: var(--text-2);
   max-width: 560px;
 }
 
-.setup-lead strong {
+.dash .setup-lead strong {
   color: var(--text-1);
   font-weight: var(--fw-medium);
 }
 
-.setup-field {
+.dash .setup-field {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
 }
 
-.setup-field .af-input {
+.dash .setup-field .af-input {
   flex: 1 1 auto;
   max-width: 420px;
 }
 
-.setup-phases {
+.dash .setup-phases {
   list-style: none;
   display: flex;
   flex-wrap: wrap;
@@ -126,16 +147,16 @@
   color: var(--text-2);
 }
 
-.setup-phases .is-current {
+.dash .setup-phases .is-current {
   color: var(--text-1);
   font-weight: var(--fw-medium);
 }
 
-.setup-phases .is-done span {
+.dash .setup-phases .is-done span {
   color: var(--success);
 }
 
-.setup-foot {
+.dash .setup-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;

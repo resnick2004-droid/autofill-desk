@@ -1,9 +1,9 @@
 import type React from 'react'
 import { useEffect, useRef, useState } from 'react'
-import type { AutoFillStatus } from '@copilot/shared'
-import { STATUS_LABELS, type NavTab } from '../constants'
+import type { AutoFillStatus, SchoolSignInPayload } from '@copilot/shared'
+import type { NavTab } from '../constants'
 import type { SchedulePillTone } from '../schedule-model'
-import { relativeTime } from '../today-model'
+import { portalPillOf } from '../today-model'
 
 export function NavIcon({ name }: { name: NavTab }): React.JSX.Element {
   const common = {
@@ -249,7 +249,9 @@ export function MasteryBar({ level }: { level: 'unseen' | 'shaky' | 'solid' }): 
 /**
  * The portal status pill at the bottom left of every tab: whether the school portal is being read,
  * the app is working, something needs attention, or when it was last checked. Clicking it opens
- * the class list; Stop ends a check or a run.
+ * the class list; Stop ends a check or a run. `signIn` is the school sign-in of AutoFill Desk's own
+ * browser (absent with the student's browser): signed out, the app cannot read the portal, so the
+ * pill warns instead of reporting the last check.
  */
 export function PortalStatusPill({
   status,
@@ -258,6 +260,7 @@ export function PortalStatusPill({
   portalUrl,
   checkedAt,
   connected,
+  signIn,
   onOpen,
   onStop
 }: {
@@ -267,6 +270,7 @@ export function PortalStatusPill({
   portalUrl: string
   checkedAt: number | null
   connected: boolean
+  signIn?: SchoolSignInPayload['state']
   onOpen: () => void
   onStop: () => void
 }): React.JSX.Element {
@@ -282,17 +286,7 @@ export function PortalStatusPill({
       return ''
     }
   })()
-  const state: { tone: 'sync' | 'ok' | 'warn' | 'idle'; text: string } = checking
-    ? { tone: 'sync', text: 'Checking your portal…' }
-    : running || (status !== 'idle' && status !== 'listening' && status !== 'error')
-      ? { tone: 'sync', text: STATUS_LABELS[status] === 'Ready' ? 'Working…' : `${STATUS_LABELS[status]}…` }
-      : status === 'error'
-        ? { tone: 'warn', text: STATUS_LABELS.error }
-        : !connected
-          ? { tone: 'idle', text: 'Portal not connected' }
-          : checkedAt
-            ? { tone: 'ok', text: `Checked ${relativeTime(checkedAt, now)}` }
-            : { tone: 'idle', text: 'Not checked yet' }
+  const state = portalPillOf({ status, checking, running, connected, checkedAt, signIn }, now)
   return (
     <div className="portal-pill-row">
       <button type="button" className={`portal-pill portal-pill--${state.tone}`} role="status" title={host ? `School portal: ${host}` : 'Your classes'} onClick={onOpen}>

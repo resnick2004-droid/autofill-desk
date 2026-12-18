@@ -49,6 +49,18 @@ export function CoursesTab(props: CoursesTabProps): React.JSX.Element {
     props.classCandidates || courses.length === 0 ? CLASSES : (schedule.entries.find((e) => !e.done && e.kind !== 'study')?.courseKey ?? courses[0].key)
   )
   const [open, setOpen] = useState<{ course: string; examId?: string; view: CourseView; n: number } | null>(null)
+  // The student (or the sidebar's portal pill) chose Your classes: courses arriving later leave it open
+  const pickedClasses = useRef(false)
+  const pickClasses = (): void => {
+    pickedClasses.current = true
+    setSelected(CLASSES)
+  }
+
+  // The overview and the list load after the tab: once courses arrive, open the one with the soonest open work
+  const firstWithWork = courses.length === 0 ? null : (schedule.entries.find((e) => !e.done && e.kind !== 'study')?.courseKey ?? courses[0].key)
+  useEffect(() => {
+    if (selected === CLASSES && !pickedClasses.current && !props.classCandidates && firstWithWork) setSelected(firstWithWork)
+  }, [selected, firstWithWork, props.classCandidates])
 
   // A request from another tab (Start on a study block, a course on Home, classes to confirm)
   const handled = useRef(0)
@@ -56,7 +68,7 @@ export function CoursesTab(props: CoursesTabProps): React.JSX.Element {
     if (!focus || handled.current === focus.n) return
     handled.current = focus.n
     if (focus.classes) {
-      setSelected(CLASSES)
+      pickClasses()
       setOpen(null)
     } else if (focus.course) {
       const key = scheduleKeyOf(focus.course)
@@ -122,7 +134,7 @@ export function CoursesTab(props: CoursesTabProps): React.JSX.Element {
             {c.open > 0 && <span className={`course-chip-count ${c.overdue > 0 ? 'is-overdue' : ''}`}>{c.open}</span>}
           </button>
         ))}
-        <button type="button" className={`course-chip course-chip--classes ${showClasses ? 'is-active' : ''}`} aria-current={showClasses ? 'page' : undefined} onClick={() => setSelected(CLASSES)}>
+        <button type="button" className={`course-chip course-chip--classes ${showClasses ? 'is-active' : ''}`} aria-current={showClasses ? 'page' : undefined} onClick={pickClasses}>
           Your classes
           <span className="course-chip-count">{state.courseMap.length}</span>
         </button>

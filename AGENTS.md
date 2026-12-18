@@ -56,7 +56,7 @@ npm run build:page-scripts   # REQUIRED after editing apps/desktop/page-scripts/
 npm run eval                 # offline harness measure (flags after --: --synthetic, --messy, --case <id>)
 npm run package:check        # verify bundled app starts and runs OCR with no node_modules
 npm run sim:student          # simulated-student E2E on local mock portals (npm run mock:portals)
-npm run audit:layout         # Home, Courses (Study inside) & Calendar drawn headless at 720–1200 px, light & dark, measured
+npm run audit:layout         # all six tabs + first-run setup drawn headless at 720–1200 px, Light/Dark/System, measured
 npm run testbed:canvas       # verify Canvas connector on local Canvas testbed (GET only)
 npm run testbed:moodle       # verify Moodle connector on local Moodle testbed (GET only)
 ```

@@ -3,9 +3,12 @@
  * long names, a long formula and every kind of card, so each screen is drawn at its fullest.
  * Nothing here is real coursework.
  */
+import { DEFAULT_KEYBINDS } from '@copilot/shared'
 import type { AutoFillState, PortalMissionItem, PortalMissionPlan, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview } from '@copilot/shared'
 
-export type AuditVariant = 'full' | 'empty' | 'unread'
+/** full: every list at its fullest · empty: nothing due · unread: a course the app has not read ·
+ * signed-out: AutoFill Desk's own browser, signed out of the school · first-run: a new install */
+export type AuditVariant = 'full' | 'empty' | 'unread' | 'signed-out' | 'first-run'
 
 // Days count from the real today: Home and Calendar place work against the computer's clock
 const NOW = new Date()
@@ -167,8 +170,8 @@ function mission(variant: AuditVariant): PortalMissionPlan {
 
 /** What the main window's bridge hands the app at start: a made-up student, every list as full as it gets. */
 export function fakeState(variant: AuditVariant, theme: string): AutoFillState {
-  const keys = { fillPage: 'CommandOrControl+Shift+F' }
-  const classes = [COURSE, 'HIST 152', 'BIO 110'].map((name, i) => ({ id: `c${i}`, name, portalDomain: 'learn.example.edu', courseUrl: '', location: 'course-page', workUrl: 'https://learn.example.edu/d2l/home/1', workLabel: 'Class page', enabled: true, lastCheckedAt: NOW.getTime() - 3_600_000 }))
+  const keys = { ...DEFAULT_KEYBINDS }
+  const classes = variant === 'first-run' ? [] : [COURSE, 'HIST 152', 'BIO 110'].map((name, i) => ({ id: `c${i}`, name, portalDomain: 'learn.example.edu', courseUrl: '', location: 'course-page', workUrl: 'https://learn.example.edu/d2l/home/1', workLabel: 'Class page', enabled: true, lastCheckedAt: NOW.getTime() - 3_600_000 }))
   return {
     platform: 'darwin',
     apiKey: { source: 'config', hint: '' },
@@ -176,16 +179,44 @@ export function fakeState(variant: AuditVariant, theme: string): AutoFillState {
     profileName: 'A Student',
     theme,
     accent: 'blue',
+    model: 'gemini-3.5-flash',
+    answerStyle: 'match-page',
+    fillSpeed: 'smooth',
+    overlayVisible: true,
+    overlayPosition: 'bottom-center',
+    operatingMode: 'both',
+    showFieldGlow: true,
+    autoScrollToField: true,
+    autoScrollFullPage: true,
+    hideWindowWhileFilling: false,
+    deadlineRemindersEnabled: true,
+    engagementLogEnabled: false,
+    engagementLogCount: 0,
+    campusMemory: { routes: 2 },
+    backupApiKeys: [],
     keybinds: keys,
     defaultKeybinds: keys,
-    writingVoice: { strength: 'subtle', samples: [], metrics: {}, aiSummary: '', avoidWords: [], customNotes: '', analyzedAt: null },
-    stealthBookmarkLabel: '',
-    browserTransport: 'student-browser',
-    portalHomeUrl: 'https://learn.example.edu/d2l/home',
-    schoolSignIn: { state: 'signed-in', checking: false },
+    writingVoice: {
+      strength: 'subtle',
+      samples: [],
+      metrics: { totalWords: 0, readingTone: '', avgSentenceLength: 0, sentenceLengthVariance: 0, contractionRate: 0, usesEmDashes: false },
+      aiSummary: '',
+      avoidWords: ['utilize', 'delve'],
+      customNotes: '',
+      analyzedAt: null,
+      learning: { enabled: true, samples: [] }
+    },
+    // As long as the label field allows (36 characters): the preview cuts it short as Chrome does
+    stealthBookmarkLabel: 'Course Reader — Week 13 lecture note',
+    stealthBookmarkIcon: null,
+    stealthBookmarkTheme: 'chrome-black',
+    stealthBookmarkLocked: false,
+    browserTransport: variant === 'signed-out' ? 'app-browser' : 'student-browser',
+    portalHomeUrl: variant === 'first-run' ? '' : 'https://learn.example.edu/d2l/home',
+    schoolSignIn: { state: variant === 'signed-out' ? 'signed-out' : 'signed-in', checking: false },
     courseMap: classes,
     courseContextCounts: {},
-    mission: mission(variant),
+    mission: variant === 'first-run' ? null : mission(variant),
     defaultCompletionMode: 'fill-and-review',
     submitOff: true,
     lastDeliverable: null,

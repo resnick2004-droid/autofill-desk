@@ -1,5 +1,6 @@
 import { isTaskFinished, type PortalMissionItem, type PortalMissionPlan, type PortalWorkLane } from '@copilot/shared'
-import { parseDueTsClient } from './constants'
+import type { AutoFillStatus, SchoolSignInPayload } from '@copilot/shared'
+import { STATUS_LABELS, parseDueTsClient } from './constants'
 
 /** How the Today list reads each task, derived only from the task's own data. */
 
@@ -137,6 +138,34 @@ export function relativeTime(ts: number, now: number): string {
   if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`
   if (h < 48) return 'yesterday'
   return `on ${new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })}`
+}
+
+/** What the sidebar's portal pill says (UiPrimitives.tsx PortalStatusPill) */
+export interface PortalPillFacts {
+  status: AutoFillStatus
+  checking: boolean
+  running: boolean
+  connected: boolean
+  checkedAt: number | null
+  /** AutoFill Desk's own browser's school sign-in; absent with the student's own browser */
+  signIn?: SchoolSignInPayload['state']
+}
+
+/**
+ * The portal pill's tone and words. A check or a run first, then an error, then whether the portal
+ * can be read at all: signed out of AutoFill Desk's browser, the last check is old news, so the pill
+ * warns instead of reporting it.
+ */
+export function portalPillOf(f: PortalPillFacts, now: number): { tone: 'sync' | 'ok' | 'warn' | 'danger' | 'idle'; text: string } {
+  if (f.checking) return { tone: 'sync', text: 'Checking your portal…' }
+  if (f.running || (f.status !== 'idle' && f.status !== 'listening' && f.status !== 'error')) {
+    return { tone: 'sync', text: STATUS_LABELS[f.status] === 'Ready' ? 'Working…' : `${STATUS_LABELS[f.status]}…` }
+  }
+  if (f.status === 'error') return { tone: 'danger', text: STATUS_LABELS.error }
+  if (!f.connected) return { tone: 'idle', text: 'Portal not connected' }
+  if (f.signIn === 'signed-out') return { tone: 'warn', text: 'Signed out' }
+  if (f.checkedAt) return { tone: 'ok', text: `Checked ${relativeTime(f.checkedAt, now)}` }
+  return { tone: 'idle', text: 'Not checked yet' }
 }
 
 export const isItemDone = (i: PortalMissionItem): boolean => i.status === 'completed' || i.status === 'skipped'
@@ -478,12 +507,17 @@ export function importanceChipOf(
 /**
  * All inline chips rendered beside a task's title: at most two (kind + importance), strictly
  * deduplicated against the title, the formatted due date, and each other.
+ *
+ * `scheduleKind`: the schedule (schedule-model.ts) found this task to be an exam or a quiz (Study
+ * joined it), so the type chip says so, as the Calendar's and Courses' pill does; none when the
+ * title already says it.
  */
-export function rowChipsOf(item: PortalMissionItem, now: Date): RowChip[] {
+export function rowChipsOf(item: PortalMissionItem, now: Date, scheduleKind?: 'exam' | 'quiz'): RowChip[] {
   const due = plainDue(item, now)
   const dueRef = due === 'No date' ? '' : due
   const chips: RowChip[] = []
-  const kind = typeChipOf(item, dueRef)
+  const scheduleWords = scheduleKind ? WORK_KIND_WORDS[scheduleKind] : ''
+  const kind = scheduleKind ? (repeatsText(scheduleWords, item.title) ? null : scheduleWords) : typeChipOf(item, dueRef)
   if (kind) chips.push({ kind: 'type', label: kind, tone: 'neutral' })
   const imp = importanceChipOf(item, kind, dueRef)
   if (imp && (!kind || !repeatsText(imp.label, kind))) {

@@ -3,6 +3,7 @@
  * row (TodayTab.tsx, the list's engine); the right column holds four cards read from the one
  * schedule (useUnifiedSchedule): Today's Study Plan, This Week, Active Courses, Autopilot & Voice.
  */
+import { useMemo } from 'react'
 import type React from 'react'
 import { PORTAL_COMPLETION_MODES, type StudyOverview } from '@copilot/shared'
 import { buildDayStrip } from '../calendar-model'
@@ -17,11 +18,18 @@ export interface HomeTabProps extends Omit<TodayTabProps, 'side'> {
   onOverview: (overview: StudyOverview) => void
   openStudy: (entry: ScheduleEntry) => void
   openCourse: (course: string) => void
-  openCalendar: () => void
+  /** The Calendar, on `day` (local "YYYY-MM-DD") when one was clicked */
+  openCalendar: (day?: string) => void
   openVoice: () => void
 }
 
 export function HomeTab({ schedule, onOverview, openStudy, openCourse, openCalendar, openVoice, ...list }: HomeTabProps): React.JSX.Element {
+  // The schedule's exam / quiz tasks: the list's type chip names them as the Calendar does
+  const scheduleKinds = useMemo(() => {
+    const out = new Map<string, 'exam' | 'quiz'>()
+    for (const e of schedule.entries) if (e.task && (e.kind === 'exam' || e.kind === 'quiz')) out.set(e.task.id, e.kind)
+    return out
+  }, [schedule.entries])
   const side = (
     <>
       <StudyPlanCard schedule={schedule} onOverview={onOverview} openStudy={openStudy} openCourses={() => openCourse('')} />
@@ -30,7 +38,7 @@ export function HomeTab({ schedule, onOverview, openStudy, openCourse, openCalen
       <AutopilotCard state={list.state} openSettings={list.openSettings} openVoice={openVoice} />
     </>
   )
-  return <TodayTab {...list} side={side} />
+  return <TodayTab {...list} side={side} scheduleKinds={scheduleKinds} />
 }
 
 function StudyPlanCard({
@@ -95,20 +103,20 @@ function StudyPlanCard({
   )
 }
 
-function WeekStripCard({ schedule, openCalendar }: { schedule: UnifiedSchedule; openCalendar: () => void }): React.JSX.Element {
+function WeekStripCard({ schedule, openCalendar }: { schedule: UnifiedSchedule; openCalendar: (day?: string) => void }): React.JSX.Element {
   const days = buildDayStrip(schedule.byDay)
   return (
     <BentoCard
       title="This Week"
       action={
-        <button type="button" className="af-link-btn" onClick={openCalendar}>
+        <button type="button" className="af-link-btn" onClick={() => openCalendar()}>
           Calendar
         </button>
       }
     >
       <div className="week-strip">
         {days.map((d) => (
-          <button key={d.key} type="button" className={`week-day ${d.isToday ? 'is-today' : ''}`} onClick={openCalendar} title={d.date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}>
+          <button key={d.key} type="button" className={`week-day ${d.isToday ? 'is-today' : ''}`} onClick={() => openCalendar(d.key)} title={d.date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}>
             <span className="week-day-name">{d.isToday ? 'Today' : d.date.toLocaleDateString([], { weekday: 'short' })}</span>
             <span className="week-day-num">{d.dayOfMonth}</span>
             <span className="week-day-marks">
@@ -154,7 +162,9 @@ function ActiveCoursesCard({ schedule, openCourse }: { schedule: UnifiedSchedule
 function AutopilotCard({ state, openSettings, openVoice }: { state: TodayTabProps['state']; openSettings: TodayTabProps['openSettings']; openVoice: () => void }): React.JSX.Element {
   const mode = PORTAL_COMPLETION_MODES.find((m) => m.value === state.defaultCompletionMode)
   const voice = state.writingVoice
-  const voiceWords = voice.strength === 'off' ? 'Off' : `${voice.strength === 'match' ? 'Matches your writing' : 'A light touch'} · ${voice.samples.length} sample${voice.samples.length === 1 ? '' : 's'}`
+  // The samples typed or pasted on My Voice and the past posts learned from the portal, as Settings counts them
+  const samples = voice.samples.length + (voice.learning?.samples.length ?? 0)
+  const voiceWords = voice.strength === 'off' ? 'Off' : `${voice.strength === 'match' ? 'Matches your writing' : 'A light touch'} · ${samples} sample${samples === 1 ? '' : 's'}`
   return (
     <BentoCard title="Autopilot & Voice">
       <div className="bento-list">

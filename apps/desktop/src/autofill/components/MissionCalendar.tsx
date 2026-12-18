@@ -6,11 +6,11 @@
  * action per entry: Start a task (through the shared starter), or Start a study block (its
  * session in Courses).
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type React from 'react'
 import type { PortalMissionPlan } from '@copilot/shared'
 import { buildMonthGrid, buildWeekGrid, entryTime, toLocalDateKey, type CalendarRangeMode } from '../calendar-model'
-import { schedulePill, type ScheduleEntry, type UnifiedSchedule } from '../schedule-model'
+import { scheduleCellTone, schedulePill, type ScheduleEntry, type UnifiedSchedule } from '../schedule-model'
 import { statusOf, whatAppDoes } from '../today-model'
 import { BLOCK_WORDS } from '../study-words'
 import { Chip, Pill, Segmented } from './UiPrimitives'
@@ -28,13 +28,26 @@ export interface MissionCalendarProps {
   onStartStudy: (entry: ScheduleEntry) => void
   onOpenCourse: (course: string) => void
   onOpenFolder: (folderPath: string) => void
+  /** The day to open on and select (local "YYYY-MM-DD"), e.g. a day clicked on Home's week strip; today when absent */
+  initialDay?: string | null
 }
 
-export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, onStartStudy, onOpenCourse, onOpenFolder }: MissionCalendarProps): React.JSX.Element {
-  const now = useMemo(() => new Date(), [])
+/** "YYYY-MM-DD" as a local date at midnight; null when it is not one */
+function dayFromKey(key: string | null | undefined): Date | null {
+  const m = (key || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null
+}
+
+export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, onStartStudy, onOpenCourse, onOpenFolder, initialDay }: MissionCalendarProps): React.JSX.Element {
+  // Today rolls over at midnight with the window left open: the clock is read again each minute
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000)
+    return () => clearInterval(t)
+  }, [])
   const [rangeMode, setRangeMode] = useState<CalendarRangeMode>('month')
-  const [cursor, setCursor] = useState<Date>(() => new Date(now.getFullYear(), now.getMonth(), now.getDate()))
-  const [selectedKey, setSelectedKey] = useState<string>(() => toLocalDateKey(now))
+  const [cursor, setCursor] = useState<Date>(() => dayFromKey(initialDay) ?? new Date(now.getFullYear(), now.getMonth(), now.getDate()))
+  const [selectedKey, setSelectedKey] = useState<string>(() => (dayFromKey(initialDay) ? (initialDay as string) : toLocalDateKey(now)))
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
 
   const byDay = useMemo(() => {
@@ -143,7 +156,7 @@ export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, on
                 <span className="cal-daynum">{cell.dayOfMonth}</span>
                 <span className="cal-pills">
                   {shown.map((e) => {
-                    const tone = e.done ? 'done' : e.urgency === 'overdue' ? 'overdue' : e.kind === 'study' ? 'study' : e.kind === 'assignment' ? 'neutral' : 'due'
+                    const tone = scheduleCellTone(e)
                     return (
                       <span key={e.key} className={`cal-pill pill--${tone} ${e.done ? 'is-done' : ''}`} style={{ borderLeftColor: e.courseColor }} title={`${KIND_WORDS[e.kind]} · ${e.course} · ${e.title}`}>
                         <span className="cal-pill-text">{e.kind === 'study' ? `Study: ${e.title}` : e.title}</span>

@@ -3,6 +3,7 @@
  */
 import { useState } from 'react'
 import type { StudyExamInput, StudyExamView } from '@copilot/shared'
+import { Pill } from '../../components/UiPrimitives'
 import { EXAM_SOURCE_WORDS, countdownWords, examWhenWords, minutesWords, weightWords } from '../../study-words'
 
 export function ExamCard({ exam, onOpen, onDismiss }: { exam: StudyExamView; onOpen: () => void; onDismiss: () => void }): React.JSX.Element {
@@ -13,7 +14,11 @@ export function ExamCard({ exam, onOpen, onDismiss }: { exam: StudyExamView; onO
     <article className="af-card study-exam">
       <div className="study-exam-top">
         <span className={`study-countdown ${exam.daysLeft <= 3 ? 'is-near' : ''}`}>{countdownWords(exam.daysLeft)}</span>
-        <span className="chip">{exam.kind === 'quiz' ? 'Quiz' : 'Exam'}</span>
+        {/* The schedule's pill (schedule-model.ts schedulePill): amber, "today" on the day */}
+        <Pill tone="due">
+          {exam.kind === 'quiz' ? 'Quiz' : 'Exam'}
+          {exam.daysLeft === 0 ? ' today' : ''}
+        </Pill>
       </div>
       <div>
         <h3 className="study-exam-title">{exam.title}</h3>

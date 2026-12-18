@@ -4,7 +4,8 @@
  */
 import assert from 'node:assert/strict'
 import type { PortalMissionItem, StudyExamView, StudyOverview } from '@copilot/shared'
-import { buildUnifiedSchedule, schedulePill } from '../../src/autofill/schedule-model'
+import { buildUnifiedSchedule, scheduleCellTone, schedulePill } from '../../src/autofill/schedule-model'
+import { portalPillOf, rowChipsOf } from '../../src/autofill/today-model'
 import type { SuiteContext, TestSuite } from './suites'
 
 function task(over: Partial<PortalMissionItem>): PortalMissionItem {
@@ -129,5 +130,40 @@ export const suite: TestSuite = {
     const bare = buildUnifiedSchedule(items, null, now)
     assert.ok(bare.entries.every((e) => e.key.startsWith('task:')))
     assert.equal(bare.entries.find((e) => e.key === 'task:q3')!.kind, 'assignment')
+
+    ctx.step?.('a task Study did not join keeps its own kind: Home\'s chip and the Calendar pill agree')
+    const own = buildUnifiedSchedule(
+      [
+        task({ id: 'cdq', title: 'Chapter 7 check', courseDataId: 'quiz:7', dueAt: '2026-12-15T23:59' }),
+        task({ id: 'oral', title: 'Oral defense', workLane: 'student-only', dueAt: '2026-12-17T10:00' })
+      ],
+      null,
+      now
+    )
+    const cdq = own.entries.find((e) => e.key === 'task:cdq')!
+    assert.equal(cdq.kind, 'quiz', 'a course-data quiz is a quiz on the Calendar too')
+    assert.deepEqual(schedulePill(cdq), { label: 'Quiz today', tone: 'due' })
+    // Home hands each row the schedule's kind (HomeTab scheduleKinds), so its type chip says Quiz too
+    assert.equal(rowChipsOf(cdq.task!, now, cdq.kind === 'quiz' ? 'quiz' : undefined)[0]?.label, 'Quiz', 'Home\'s type chip says Quiz')
+    assert.equal(own.entries.find((e) => e.key === 'task:oral')!.kind, 'exam')
+    // Study joined a task its own data calls an assignment: Home's chip follows the schedule
+    const joined = s.entries.find((e) => e.key === 'task:q3')!
+    assert.equal(joined.kind, 'quiz')
+    assert.deepEqual(rowChipsOf(joined.task!, now, 'quiz'), [], 'the title already says Quiz')
+    assert.equal(rowChipsOf(task({ id: 'x', title: 'Unit 4 check' }), now, 'exam')[0]?.label, 'Exam')
+
+    ctx.step?.('the Calendar cell pill takes the schedule pill\'s tone')
+    const dueToday = s.entries.find((e) => e.key === 'task:hw')!
+    assert.equal(scheduleCellTone(dueToday), 'due', 'an assignment due today is amber in the grid, as its pill is')
+    assert.equal(scheduleCellTone(s.entries.find((e) => e.key === 'task:late')!), 'overdue')
+    assert.equal(scheduleCellTone(s.entries.find((e) => e.key === 'task:done')!), 'done')
+    assert.equal(scheduleCellTone(s.entries.find((e) => e.key === 'task:nodate')!), 'neutral')
+
+    ctx.step?.('the portal pill warns when AutoFill Desk\'s browser is signed out')
+    const base = { status: 'idle' as const, checking: false, running: false, connected: true, checkedAt: now.getTime() - 5 * 60_000 }
+    assert.equal(portalPillOf(base, now.getTime()).tone, 'ok')
+    assert.equal(portalPillOf({ ...base, signIn: 'signed-in' }, now.getTime()).text, 'Checked 5 minutes ago')
+    assert.deepEqual(portalPillOf({ ...base, signIn: 'signed-out' }, now.getTime()), { tone: 'warn', text: 'Signed out' })
+    assert.equal(portalPillOf({ ...base, signIn: 'signed-out', checking: true }, now.getTime()).tone, 'sync', 'a check under way still shows')
   }
 }

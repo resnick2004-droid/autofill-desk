@@ -80,6 +80,7 @@ export function AppSidebar({
           portalUrl={state.portalHomeUrl}
           checkedAt={mission?.scannedAt ?? null}
           connected={state.browserTransport !== 'app-browser' || Boolean(state.portalHomeUrl) || state.courseMap.length > 0}
+          signIn={state.browserTransport === 'app-browser' ? state.schoolSignIn.state : undefined}
           onOpen={onOpenClasses}
           onStop={onStop}
         />

@@ -40,7 +40,10 @@ export function pageChecks(): LayoutProblem[] {
   for (const el of all) {
     const cs = getComputedStyle(el)
     const hides = cs.overflowX === 'hidden' || cs.overflowX === 'clip'
-    if (hides && el.scrollWidth > el.clientWidth + 1 && !el.classList.contains('progress-track') && (el.textContent || '').trim()) problems.push({ check: 'clipped', what: name(el), detail: `${el.scrollWidth}px of text in ${el.clientWidth}px` })
+    // Cut short on purpose is fine when the whole text is a hover away (its title), e.g. a bookmark preview
+    const whole = (el.textContent || '').trim()
+    const onHover = whole !== '' && (el.getAttribute('title') || '').trim() === whole
+    if (hides && el.scrollWidth > el.clientWidth + 1 && !el.classList.contains('progress-track') && whole && !onHover) problems.push({ check: 'clipped', what: name(el), detail: `${el.scrollWidth}px of text in ${el.clientWidth}px` })
   }
 
   // 3. Things to click are big enough to hit and do not sit on each other. 24px is the smallest

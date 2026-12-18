@@ -150,7 +150,7 @@ export function StealthTab({
   ]
 
   return (
-    <div className="dash-page">
+    <div className="dash-page v2-page stealth-page">
       <header className="dash-page-head">
         <div>
           <h1>Stealth Bookmark</h1>
@@ -184,178 +184,174 @@ export function StealthTab({
         </div>
       </header>
 
-      <section className="af-card">
-        <div className="af-card-head">
-          <h2>Live Preview</h2>
-          <span className="af-tag">Click any theme to apply live</span>
-        </div>
+      <div className="stealth-grid">
+        <section className="bento-card stealth-card stealth-span">
+          <div className="af-card-head">
+            <h2>Live Preview</h2>
+            <span className="af-tag">Click any theme to apply live</span>
+          </div>
 
-        <div
-          className="bm-preview-grid"
-          style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}
-        >
-          {BOOKMARK_PREVIEW_THEMES.map((bar) => {
-            const isActive = activeTheme === bar.theme
-            return (
-              <button
-                key={bar.theme}
-                type="button"
-                className={`bm-preview-item theme-card ${isActive ? 'is-active' : ''}`}
-                aria-pressed={isActive}
-                onClick={() => void handleSelectTheme(bar.theme)}
-              >
-                <div className="tier-head">
-                  <span className="bm-preview-cap">{bar.name}</span>
-                  {isActive && <span className="af-tag af-tag--ok">Active</span>}
-                </div>
-                <div className="bm-preview-bar" style={bar.barStyle}>
-                  <span className="bm-preview-pill">
-                    {state.stealthBookmarkIcon ? (
-                      <img className="bm-preview-img" src={state.stealthBookmarkIcon} alt="" />
-                    ) : (
-                      <DefaultBookmarkSvg className="bm-preview-svg" />
-                    )}
-                    <span className="bm-preview-text">
-                      {stealthLabelDraft || state.stealthBookmarkLabel}
+          <div className="bm-preview-grid">
+            {BOOKMARK_PREVIEW_THEMES.map((bar) => {
+              const isActive = activeTheme === bar.theme
+              return (
+                <button
+                  key={bar.theme}
+                  type="button"
+                  className={`bm-preview-item theme-card ${isActive ? 'is-active' : ''}`}
+                  aria-pressed={isActive}
+                  onClick={() => void handleSelectTheme(bar.theme)}
+                >
+                  <div className="tier-head">
+                    <span className="bm-preview-cap">{bar.name}</span>
+                    {isActive && <span className="af-tag af-tag--ok">Active</span>}
+                  </div>
+                  <div className="bm-preview-bar" style={bar.barStyle}>
+                    <span className="bm-preview-pill">
+                      {state.stealthBookmarkIcon ? (
+                        <img className="bm-preview-img" src={state.stealthBookmarkIcon} alt="" />
+                      ) : (
+                        <DefaultBookmarkSvg className="bm-preview-svg" />
+                      )}
+                      <span className="bm-preview-text" title={stealthLabelDraft || state.stealthBookmarkLabel}>
+                        {stealthLabelDraft || state.stealthBookmarkLabel}
+                      </span>
                     </span>
-                  </span>
-                </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        <section className="bento-card stealth-card">
+          <div className="af-card-head">
+            <h2>Bookmark Title</h2>
+          </div>
+
+          <div className="af-row">
+            <div className="af-row-label">
+              <span>Label text</span>
+              <small>Shown next to your icon while resting on the bookmarks bar</small>
+            </div>
+            <div className="af-inline-compact">
+              <input
+                className="af-input af-input--narrow"
+                value={stealthLabelDraft}
+                maxLength={36}
+                placeholder={AUTOFILL_DEFAULT_STEALTH_LABEL}
+                onChange={(e) => setStealthLabelDraft(e.target.value)}
+                onBlur={() => void saveStealthLabel()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void saveStealthLabel()
+                }}
+              />
+              <button className="af-btn af-btn--primary" onClick={() => void saveStealthLabel()}>
+                Save
               </button>
-            )
-          })}
-        </div>
-      </section>
-
-      <section className="af-card">
-        <div className="af-card-head">
-          <h2>Bookmark Title</h2>
-        </div>
-
-        <div className="af-row">
-          <div className="af-row-label">
-            <span>Label text</span>
-            <small>Shown next to your icon while resting on the bookmarks bar</small>
+            </div>
           </div>
-          <div className="af-inline-compact">
-            <input
-              className="af-input af-input--narrow"
-              value={stealthLabelDraft}
-              maxLength={36}
-              placeholder={AUTOFILL_DEFAULT_STEALTH_LABEL}
-              onChange={(e) => setStealthLabelDraft(e.target.value)}
-              onBlur={() => void saveStealthLabel()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void saveStealthLabel()
-              }}
-            />
-            <button className="af-btn af-btn--primary" onClick={() => void saveStealthLabel()}>
-              Save
-            </button>
+
+          <div className="preset-row">
+            {STEALTH_LABEL_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                className={`preset-pill ${state.stealthBookmarkLabel === preset ? 'is-active' : ''}`}
+                onClick={() => void saveStealthLabel(preset)}
+              >
+                {preset}
+              </button>
+            ))}
           </div>
-        </div>
+        </section>
 
-        <div className="preset-row">
-          {STEALTH_LABEL_PRESETS.map((preset) => (
-            <button
-              key={preset}
-              className={`preset-pill ${state.stealthBookmarkLabel === preset ? 'is-active' : ''}`}
-              onClick={() => void saveStealthLabel(preset)}
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="af-card">
-        <div className="af-card-head">
-          <h2>Bookmark Icon</h2>
-          {state.stealthBookmarkIcon && (
-            <button
-              className="af-btn af-btn--ghost af-btn--xs"
-              onClick={() => {
-                setStealthIconError('')
-                void patchOptions({ stealthBookmarkIcon: null })
-              }}
-            >
-              Use Default Icon
-            </button>
-          )}
-        </div>
-
-        <div
-          className={`png-dropzone ${dragOverPng ? 'is-drag' : ''}`}
-          onDragOver={(e) => {
-            e.preventDefault()
-            setDragOverPng(true)
-          }}
-          onDragLeave={() => setDragOverPng(false)}
-          onDrop={(e) => {
-            e.preventDefault()
-            setDragOverPng(false)
-            void handlePngUpload(e.dataTransfer.files?.[0])
-          }}
-        >
-          <input
-            ref={pngInputRef}
-            type="file"
-            accept="image/png,.png"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              void handlePngUpload(e.target.files?.[0])
-              e.target.value = ''
-            }}
-          />
-          <div className="png-thumb">
-            {state.stealthBookmarkIcon ? (
-              <img src={state.stealthBookmarkIcon} alt="Custom bookmark icon" />
-            ) : (
-              <DefaultBookmarkSvg />
+        <section className="bento-card stealth-card">
+          <div className="af-card-head">
+            <h2>Bookmark Icon</h2>
+            {state.stealthBookmarkIcon && (
+              <button
+                className="af-btn af-btn--ghost af-btn--xs"
+                onClick={() => {
+                  setStealthIconError('')
+                  void patchOptions({ stealthBookmarkIcon: null })
+                }}
+              >
+                Use Default Icon
+              </button>
             )}
           </div>
-          <div className="png-drop-copy">
-            <strong>{state.stealthBookmarkIcon ? 'Custom PNG active' : 'Upload a PNG icon'}</strong>
-            <span>
-              Drop any <code>.png</code> logo or photo here — automatically fitted cleanly to
-              Chrome&apos;s bookmark icon slot with transparency preserved.
-            </span>
-          </div>
-          <button
-            type="button"
-            className="af-btn af-btn--primary"
-            onClick={() => pngInputRef.current?.click()}
+
+          <div
+            className={`png-dropzone ${dragOverPng ? 'is-drag' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDragOverPng(true)
+            }}
+            onDragLeave={() => setDragOverPng(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragOverPng(false)
+              void handlePngUpload(e.dataTransfer.files?.[0])
+            }}
           >
-            Choose PNG
-          </button>
-        </div>
-        {stealthIconError && <p className="af-error">{stealthIconError}</p>}
-      </section>
+            <input
+              ref={pngInputRef}
+              type="file"
+              accept="image/png,.png"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                void handlePngUpload(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
+            <div className="png-thumb">
+              {state.stealthBookmarkIcon ? (
+                <img src={state.stealthBookmarkIcon} alt="Custom bookmark icon" />
+              ) : (
+                <DefaultBookmarkSvg />
+              )}
+            </div>
+            <div className="png-drop-copy">
+              <strong>{state.stealthBookmarkIcon ? 'Custom PNG active' : 'Upload a PNG icon'}</strong>
+              <span>
+                Drop any <code>.png</code> logo or photo here — automatically fitted cleanly to
+                Chrome&apos;s bookmark icon slot with transparency preserved.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="af-btn af-btn--primary"
+              onClick={() => pngInputRef.current?.click()}
+            >
+              Choose PNG
+            </button>
+          </div>
+          {stealthIconError && <p className="af-error">{stealthIconError}</p>}
+        </section>
 
-      <section className="af-card">
-        <div className="af-card-head">
-          <h2>Quick Controls</h2>
-          <span className="af-tag">Live shortcuts</span>
-        </div>
+        <section className="bento-card stealth-card stealth-span">
+          <div className="af-card-head">
+            <h2>Quick Controls</h2>
+            <span className="af-tag">Live shortcuts</span>
+          </div>
 
-        <div
-          className="shortcut-mini"
-          style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}
-        >
-          {quickControls.map((item) => {
-            const parts = item.keys.length > 0 ? item.keys : ['Unset']
-            return (
-              <div key={item.label}>
-                <span>{item.label}</span>
-                <span className="af-inline" style={{ gap: 4 }}>
-                  {parts.map((part, idx) => (
-                    <kbd key={`${item.label}-${idx}`}>{part}</kbd>
-                  ))}
-                </span>
-              </div>
-            )
-          })}
-        </div>
-      </section>
+          <div className="shortcut-mini stealth-shortcuts">
+            {quickControls.map((item) => {
+              const parts = item.keys.length > 0 ? item.keys : ['Unset']
+              return (
+                <div key={item.label}>
+                  <span>{item.label}</span>
+                  <span className="af-inline" style={{ gap: 4 }}>
+                    {parts.map((part, idx) => (
+                      <kbd key={`${item.label}-${idx}`}>{part}</kbd>
+                    ))}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      </div>
     </div>
   )
 }

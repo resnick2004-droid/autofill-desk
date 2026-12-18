@@ -18,7 +18,6 @@ import {
   type PortalPacingMode
 } from '@copilot/shared'
 import {
-  ACCENT_OPTIONS,
   PACING_META,
   formatTime,
   type KeybindMeta,
@@ -71,7 +70,7 @@ export interface SettingsTabProps {
   actionError: string
 }
 
-/** The three ways the app can go, as the student chooses them (Step-by-Step stays a per-task choice on Today) */
+/** The three ways the app can go, as the student chooses them (Step-by-Step stays a per-task choice on Home) */
 const MODE_CHOICES: readonly DefaultCompletionMode[] = DEFAULT_COMPLETION_MODE_CHOICES
 
 const THEMES: Array<{ id: AutoFillTheme; label: string; desc: string; bg: string; card: string; side: string }> = [
@@ -135,7 +134,7 @@ export function SettingsTab({
     if (focus.section === 'advanced') setAdvancedOpen(true)
     // The school section is the top of the page: show the page from its heading
     const id =
-      focus.section === 'advanced' ? 'settings-engine' : focus.section === 'school' ? 'settings-top' : `settings-${focus.section}`
+      focus.section === 'advanced' ? 'settings-engine' : focus.section === 'school' ? 'settings-top' : focus.section === 'writing' ? 'settings-modes' : `settings-${focus.section}`
     const t = setTimeout(() => {
       const el = document.getElementById(id)
       // The top of the page scrolls the whole pane back, padding included
@@ -225,188 +224,278 @@ export function SettingsTab({
     !state.overlayVisible || state.overlayPosition === 'off' ? 'off' : state.overlayPosition
 
   return (
-    <div className="dash-page" id="settings-top">
+    <div className="dash-page v2-page settings-page" id="settings-top">
       <header className="dash-page-head">
         <div>
           <h1>Settings</h1>
-          <p>Your school, how far the app goes, and how it writes. Everything else is under Advanced.</p>
+          <p>Your school, how far the app goes, how it looks and what it tells you. Everything else is under Advanced.</p>
         </div>
       </header>
 
-      {/* 1 · School and sign-in ------------------------------------------------ */}
-      <section className="section" id="settings-school">
-        <div className="section-head">
-          <h2>School and sign-in</h2>
-        </div>
-        <SchoolSignInCard state={state} patchOptions={patchOptions} applyState={applyState} />
-        {permissions && (permissions.screen !== 'granted' || !permissions.accessibility) && (
-          <div className="row-list">
-            {permissions.screen !== 'granted' && (
-              <div className="af-row">
-                <div className="af-row-label">
-                  <span>Allow Screen Recording</span>
-                  <small>Lets the app read charts, pictures and pages that aren’t text</small>
-                </div>
-                <button type="button" className="af-btn af-btn--sm" onClick={() => void api.openPermissionSettings('screen')}>
-                  Open {isMac ? 'System Settings' : 'Settings'}
-                </button>
-              </div>
-            )}
-            {!permissions.accessibility && (
-              <div className="af-row">
-                <div className="af-row-label">
-                  <span>Allow Accessibility</span>
-                  <small>Lets the app type on pages that block it otherwise</small>
-                </div>
-                <button
-                  type="button"
-                  className="af-btn af-btn--sm"
-                  onClick={() => void api.openPermissionSettings('accessibility')}
-                >
-                  Open {isMac ? 'System Settings' : 'Settings'}
-                </button>
-              </div>
-            )}
+      <div className="settings-grid">
+        {/* School and sign-in ------------------------------------------------ */}
+        <section className="bento-card settings-card" id="settings-school" aria-labelledby="settings-school-title">
+          <div className="bento-card-head">
+            <div>
+              <h2 className="bento-card-title" id="settings-school-title">
+                School &amp; sign-in
+              </h2>
+              <p className="bento-card-sub">Where the app finds your work</p>
+            </div>
           </div>
-        )}
-      </section>
+          <SchoolSignInCard state={state} patchOptions={patchOptions} applyState={applyState} />
+          {permissions && (permissions.screen !== 'granted' || !permissions.accessibility) && (
+            <div className="row-list">
+              {permissions.screen !== 'granted' && (
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Allow Screen Recording</span>
+                    <small>Lets the app read charts, pictures and pages that aren’t text</small>
+                  </div>
+                  <button type="button" className="af-btn af-btn--sm" onClick={() => void api.openPermissionSettings('screen')}>
+                    Open {isMac ? 'System Settings' : 'Settings'}
+                  </button>
+                </div>
+              )}
+              {!permissions.accessibility && (
+                <div className="af-row">
+                  <div className="af-row-label">
+                    <span>Allow Accessibility</span>
+                    <small>Lets the app type on pages that block it otherwise</small>
+                  </div>
+                  <button type="button" className="af-btn af-btn--sm" onClick={() => void api.openPermissionSettings('accessibility')}>
+                    Open {isMac ? 'System Settings' : 'Settings'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
-      {/* 2 · How far the app goes ------------------------------------------------ */}
-      <section className="section" id="settings-modes">
-        <div className="section-head">
-          <div>
-            <h2>How far the app goes</h2>
-            <p>
-              For everything the app finds from now on
-              {fillTasks.length > 0 ? ` and the ${fillTasks.length} fill-in task${fillTasks.length === 1 ? '' : 's'} on your list` : ''}.
-              You can still change one task at a time on Today.
-            </p>
+        {/* Automation defaults ------------------------------------------------ */}
+        <section className="bento-card settings-card" id="settings-modes" aria-labelledby="settings-modes-title">
+          <div className="bento-card-head">
+            <div>
+              <h2 className="bento-card-title" id="settings-modes-title">
+                Automation defaults
+              </h2>
+              <p className="bento-card-sub">
+                For everything the app finds from now on
+                {fillTasks.length > 0 ? ` and the ${fillTasks.length} fill-in task${fillTasks.length === 1 ? '' : 's'} on your list` : ''}.
+                You can still change one task at a time on Home.
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="mode-choice" role="radiogroup" aria-label="How far the app goes">
-          {MODE_CHOICES.map((mode) => {
-            const meta = PORTAL_COMPLETION_MODES.find((m) => m.value === mode)!
-            const active = currentMode === mode
-            return (
+          <div className="mode-choice" role="radiogroup" aria-label="How far the app goes">
+            {MODE_CHOICES.map((mode) => {
+              const meta = PORTAL_COMPLETION_MODES.find((m) => m.value === mode)!
+              const active = currentMode === mode
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={runActive}
+                  className={`mode-option ${active ? 'is-active' : ''}`}
+                  onClick={() => void applyMode(mode)}
+                >
+                  <strong>
+                    {meta.label}
+                    {mode === 'fill-and-review' && <Chip>Recommended</Chip>}
+                  </strong>
+                  <span>{meta.description}</span>
+                </button>
+              )
+            })}
+          </div>
+          {currentMode === 'fill-and-submit' && (
+            <p className="af-hint">
+              {state.submitOff
+                ? 'This is a test build: nothing is ever sent. Fill and Submit tasks run as Review First.'
+                : 'When you press Start, the app asks once before it submits anything, and names the tasks.'}
+            </p>
+          )}
+          {differing > 0 && (
+            <p className="af-hint">
+              {differing} task{differing === 1 ? '' : 's'} on your list {differing === 1 ? 'uses' : 'use'} a different setting, chosen on Home.
+            </p>
+          )}
+
+          <div className="row-list">
+            <div className="af-row">
+              <div className="af-row-label">
+                <span>Answers</span>
+                <small>Turbo is fastest for everyday homework. Deep thinks longer on hard, multi-step problems.</small>
+              </div>
+              <Segmented<'turbo' | 'deep'>
+                label="Answers"
+                value={state.model.toLowerCase().includes('lite') ? 'turbo' : 'deep'}
+                onChange={(v) => void patchOptions({ model: v === 'turbo' ? 'gemini-3.5-flash-lite' : 'gemini-3.5-flash' })}
+                options={[
+                  { value: 'turbo', label: 'Turbo' },
+                  { value: 'deep', label: 'Deep' }
+                ]}
+              />
+            </div>
+            <div className="af-row">
+              <div className="af-row-label">
+                <span>Pace</span>
+                <small>
+                  {mission
+                    ? PACING_META[mission.pacingMode].hint
+                    : 'How quickly the app moves through your tasks. You can choose once it has found your work.'}
+                </small>
+              </div>
+              <Segmented<PortalPacingMode>
+                label="Pace"
+                value={mission?.pacingMode ?? 'balanced'}
+                disabled={!mission || runActive}
+                onChange={(v) => void api.setMissionPacing(v).then(setMission)}
+                options={(['human', 'balanced', 'express'] as PortalPacingMode[]).map((p) => ({
+                  value: p,
+                  label: PACING_META[p].label,
+                  title: PACING_META[p].hint
+                }))}
+              />
+            </div>
+            <div className="af-row" id="settings-writing">
+              <div className="af-row-label">
+                <span>Written answers</span>
+                <small>Length and tone for short answers and essays</small>
+              </div>
+              <select
+                className="af-select"
+                aria-label="Written answers"
+                value={state.answerStyle}
+                disabled={busy}
+                onChange={(e) => void patchOptions({ answerStyle: e.target.value as AutoFillAnswerStyle })}
+              >
+                <option value="concise">Short and direct</option>
+                <option value="match-page">Match what the question asks</option>
+                <option value="detailed">Detailed, with explanation</option>
+              </select>
+            </div>
+            <div className="af-row">
+              <div className="af-row-label">
+                <span>My voice</span>
+                <small>{voiceLine}</small>
+              </div>
+              <button type="button" className="af-btn af-btn--sm" onClick={openVoice}>
+                Set up my voice
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Appearance ------------------------------------------------------------- */}
+        <section className="bento-card settings-card" id="settings-appearance" aria-labelledby="settings-appearance-title">
+          <div className="bento-card-head">
+            <div>
+              <h2 className="bento-card-title" id="settings-appearance-title">
+                Appearance
+              </h2>
+              <p className="bento-card-sub">Light, Dark, or follow your computer</p>
+            </div>
+          </div>
+          <div className="theme-grid" role="radiogroup" aria-label="Theme">
+            {THEMES.map((t) => (
               <button
-                key={mode}
+                key={t.id}
                 type="button"
                 role="radio"
-                aria-checked={active}
-                disabled={runActive}
-                className={`mode-option ${active ? 'is-active' : ''}`}
-                onClick={() => void applyMode(mode)}
+                aria-checked={shownTheme(state.theme) === t.id}
+                className={`theme-card ${shownTheme(state.theme) === t.id ? 'is-active' : ''}`}
+                onClick={() => void patchOptions({ theme: t.id })}
               >
-                <strong>
-                  {meta.label}
-                  {mode === 'fill-and-review' && <Chip>Recommended</Chip>}
-                </strong>
-                <span>{meta.description}</span>
+                <div className="theme-mockup" style={{ background: t.bg }}>
+                  <div className="theme-mockup-side" style={{ background: t.side }} />
+                  <div className="theme-mockup-body">
+                    <span style={{ background: t.card }} />
+                    <span style={{ background: t.card }} />
+                  </div>
+                </div>
+                <div className="theme-card-meta">
+                  <strong>{t.label}</strong>
+                  <small>{t.desc}</small>
+                </div>
               </button>
-            )
-          })}
-        </div>
-        {currentMode === 'fill-and-submit' && (
-          <p className="af-hint">
-            {state.submitOff
-              ? 'This is a test build: nothing is ever sent. Fill and Submit tasks run as Review First.'
-              : 'When you press Start, the app asks once before it submits anything, and names the tasks.'}
-          </p>
-        )}
-        {differing > 0 && (
-          <p className="af-hint">
-            {differing} task{differing === 1 ? '' : 's'} on your list {differing === 1 ? 'uses' : 'use'} a different setting, chosen on Today.
-          </p>
-        )}
+            ))}
+          </div>
+          <div className="row-list">
+            <div className="af-row">
+              <div className="af-row-label">
+                <span>Your name</span>
+                <small>Shown at the top of the sidebar</small>
+              </div>
+              <input
+                className="af-input af-input--narrow"
+                aria-label="Your name"
+                value={profileNameDraft}
+                maxLength={40}
+                onChange={(e) => setProfileNameDraft(e.target.value)}
+                onBlur={() => void saveProfileName()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                }}
+              />
+            </div>
+          </div>
+        </section>
 
-        <div className="row-list">
-          <div className="af-row">
-            <div className="af-row-label">
-              <span>Answers</span>
-              <small>Turbo is fastest for everyday homework. Deep thinks longer on hard, multi-step problems.</small>
+        {/* Notifications and privacy ------------------------------------------- */}
+        <section className="bento-card settings-card" id="settings-privacy" aria-labelledby="settings-privacy-title">
+          <div className="bento-card-head">
+            <div>
+              <h2 className="bento-card-title" id="settings-privacy-title">
+                Notifications &amp; privacy
+              </h2>
+              <p className="bento-card-sub">What the app tells you, and what it keeps on this computer</p>
             </div>
-            <Segmented<'turbo' | 'deep'>
-              label="Answers"
-              value={state.model.toLowerCase().includes('lite') ? 'turbo' : 'deep'}
-              onChange={(v) => void patchOptions({ model: v === 'turbo' ? 'gemini-3.5-flash-lite' : 'gemini-3.5-flash' })}
-              options={[
-                { value: 'turbo', label: 'Turbo' },
-                { value: 'deep', label: 'Deep' }
-              ]}
-            />
           </div>
-          <div className="af-row">
-            <div className="af-row-label">
-              <span>Pace</span>
-              <small>
-                {mission
-                  ? PACING_META[mission.pacingMode].hint
-                  : 'How quickly the app moves through your tasks. You can choose once it has found your work.'}
-              </small>
+          <div className="row-list">
+            <div className="af-row">
+              <div className="af-row-label">
+                <span>Deadline reminders</span>
+                <small>Notify 24 hours and 3 hours before an unstarted task is due</small>
+              </div>
+              <ToggleSwitch
+                label="Deadline reminders"
+                checked={state.deadlineRemindersEnabled !== false}
+                onChange={(v) => void patchOptions({ deadlineRemindersEnabled: v })}
+              />
             </div>
-            <Segmented<PortalPacingMode>
-              label="Pace"
-              value={mission?.pacingMode ?? 'balanced'}
-              disabled={!mission || runActive}
-              onChange={(v) => void api.setMissionPacing(v).then(setMission)}
-              options={(['human', 'balanced', 'express'] as PortalPacingMode[]).map((p) => ({
-                value: p,
-                label: PACING_META[p].label,
-                title: PACING_META[p].hint
-              }))}
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* 3 · Writing & Voice ------------------------------------------------------------- */}
-      <section className="section" id="settings-writing">
-        <div className="section-head">
-          <h2>Writing & Voice</h2>
-        </div>
-        <div className="row-list">
-          <div className="af-row">
-            <div className="af-row-label">
-              <span>Written answers</span>
-              <small>Length and tone for short answers and essays</small>
+            <div className="af-row">
+              <div className="af-row-label">
+                <span>Local engagement log</span>
+                <small>
+                  Off by default. Saves anonymous task counts, revision tags, and timing locally on this computer
+                  (never coursework, prompts, names, or school URLs; nothing is sent online).
+                </small>
+              </div>
+              <div className="af-inline-compact">
+                {(state.engagementLogCount ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="af-btn af-btn--quiet af-btn--sm"
+                    onClick={() => void api.clearEngagementLog().then(applyState)}
+                  >
+                    Clear local log ({state.engagementLogCount})
+                  </button>
+                )}
+                <ToggleSwitch
+                  label="Local engagement log"
+                  checked={Boolean(state.engagementLogEnabled)}
+                  onChange={(v) => void patchOptions({ engagementLogEnabled: v })}
+                />
+              </div>
             </div>
-            <select
-              className="af-select"
-              aria-label="Written answers"
-              value={state.answerStyle}
-              disabled={busy}
-              onChange={(e) => void patchOptions({ answerStyle: e.target.value as AutoFillAnswerStyle })}
-            >
-              <option value="concise">Short and direct</option>
-              <option value="match-page">Match what the question asks</option>
-              <option value="detailed">Detailed, with explanation</option>
-            </select>
           </div>
-          <div className="af-row">
-            <div className="af-row-label">
-              <span>My voice</span>
-              <small>{voiceLine}</small>
-            </div>
-            <button type="button" className="af-btn af-btn--sm" onClick={openVoice}>
-              Set up my voice
-            </button>
-          </div>
-          <div className="af-row">
-            <div className="af-row-label">
-              <span>Deadline reminders</span>
-              <small>Notify 24 hours and 3 hours before an unstarted task is due</small>
-            </div>
-            <ToggleSwitch
-              label="Deadline reminders"
-              checked={state.deadlineRemindersEnabled !== false}
-              onChange={(v) => void patchOptions({ deadlineRemindersEnabled: v })}
-            />
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       {/* 4 · Advanced (closed by default) ------------------------------------- */}
-      <section className="section" id="settings-advanced">
+      <section className="bento-card settings-advanced" id="settings-advanced">
         <button
           type="button"
           className="advanced-toggle"
@@ -420,11 +509,11 @@ export function SettingsTab({
           Advanced
         </button>
         {!advancedOpen && (
-          <p className="section-intro">Engine key, shortcuts, appearance, on-screen behaviour, saved memory and history.</p>
+          <p className="section-intro">Engine keys, shortcuts, on-screen behaviour, saved memory and history.</p>
         )}
 
         {advancedOpen && (
-          <div id="settings-advanced-body" className="section" style={{ gap: 'var(--sp-5)' }}>
+          <div id="settings-advanced-body" className="section settings-advanced-body">
             {/* Engine */}
             <div className="section" id="settings-engine">
               <div className="section-head">
@@ -616,77 +705,6 @@ export function SettingsTab({
               </p>
             </div>
 
-            {/* Appearance */}
-            <div className="section" id="settings-appearance">
-              <div className="section-head">
-                <h3 className="section-sub">Appearance</h3>
-              </div>
-              <div className="theme-grid" role="radiogroup" aria-label="Theme">
-                {THEMES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={shownTheme(state.theme) === t.id}
-                    className={`theme-card ${shownTheme(state.theme) === t.id ? 'is-active' : ''}`}
-                    onClick={() => void patchOptions({ theme: t.id })}
-                  >
-                    <div className="theme-mockup" style={{ background: t.bg }}>
-                      <div className="theme-mockup-side" style={{ background: t.side }} />
-                      <div className="theme-mockup-body">
-                        <span style={{ background: t.card }} />
-                        <span style={{ background: t.card }} />
-                      </div>
-                    </div>
-                    <div className="theme-card-meta">
-                      <strong>{t.label}</strong>
-                      <small>{t.desc}</small>
-                    </div>
-                  </button>
-                ))}
-              </div>
-              <div className="row-list">
-                <div className="af-row">
-                  <div className="af-row-label">
-                    <span>Accent colour</span>
-                    <small>Used for the main button and for what is selected</small>
-                  </div>
-                  <div className="swatch-row" role="radiogroup" aria-label="Accent colour">
-                    {ACCENT_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={state.accent === opt.id}
-                        aria-label={opt.label}
-                        title={opt.label}
-                        className={`swatch ${state.accent === opt.id ? 'is-active' : ''}`}
-                        style={{ '--swatch': opt.swatch } as React.CSSProperties}
-                        onClick={() => void patchOptions({ accent: opt.id })}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="af-row">
-                  <div className="af-row-label">
-                    <span>Your name</span>
-                    <small>Shown at the top of the sidebar</small>
-                  </div>
-                  <input
-                    className="af-input af-input--narrow"
-                    aria-label="Your name"
-                    value={profileNameDraft}
-                    maxLength={40}
-                    onChange={(e) => setProfileNameDraft(e.target.value)}
-                    onBlur={() => void saveProfileName()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-
             {/* On-screen behaviour */}
             <div className="section" id="settings-screen">
               <div className="section-head">
@@ -823,31 +841,6 @@ export function SettingsTab({
                     </button>
                   </div>
                 )}
-                <div className="af-row">
-                  <div className="af-row-label">
-                    <span>Local engagement log</span>
-                    <small>
-                      Off by default. Saves anonymous task counts, revision tags, and timing locally on this computer
-                      (never coursework, prompts, names, or school URLs; nothing is sent online).
-                    </small>
-                  </div>
-                  <div className="af-inline-compact">
-                    {(state.engagementLogCount ?? 0) > 0 && (
-                      <button
-                        type="button"
-                        className="af-btn af-btn--quiet af-btn--sm"
-                        onClick={() => void api.clearEngagementLog().then(applyState)}
-                      >
-                        Clear local log ({state.engagementLogCount})
-                      </button>
-                    )}
-                    <ToggleSwitch
-                      label="Local engagement log"
-                      checked={Boolean(state.engagementLogEnabled)}
-                      onChange={(v) => void patchOptions({ engagementLogEnabled: v })}
-                    />
-                  </div>
-                </div>
               </div>
             </div>
 

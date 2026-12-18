@@ -21,6 +21,8 @@ function fakeAutofillApi(variant: AuditVariant, theme: string): AutoFillBridgeAp
     get: (_target, key) => {
       if (key === 'platform') return 'darwin'
       if (key === 'getState') return async () => state
+      // Settings checks the school sign-in once when AutoFill Desk's own browser is chosen
+      if (key === 'checkSchoolSignIn') return async () => state.schoolSignIn
       if (typeof key === 'string' && /^on[A-Z]/.test(key)) return () => () => undefined
       return async () => null
     }

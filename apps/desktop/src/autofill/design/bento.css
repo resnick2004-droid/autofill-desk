@@ -79,7 +79,14 @@
 }
 
 .dash .portal-pill--ok .portal-pill-dot { background: var(--go); }
-.dash .portal-pill--warn .portal-pill-dot { background: var(--pill-overdue-text); }
+/* Amber: something to do (signed out) · coral: something went wrong */
+.dash .portal-pill--warn {
+  border-color: transparent;
+  background: var(--pill-due-bg);
+  color: var(--pill-due-text);
+}
+.dash .portal-pill--warn .portal-pill-dot { background: var(--pill-due-text); }
+.dash .portal-pill--danger .portal-pill-dot { background: var(--pill-overdue-text); }
 .dash .portal-pill--sync .portal-pill-dot {
   background: var(--sync);
   animation: portal-pulse 1.2s ease-in-out infinite;
@@ -567,12 +574,14 @@
   gap: var(--sp-3);
 }
 
-.dash .mode-choices {
+/* A course's autopilot override (CourseHome). Its own names: Settings' `.mode-choice` grid
+ * (autofill.css) is a different control. */
+.dash .course-modes {
   display: grid;
   gap: var(--sp-2);
 }
 
-.dash .mode-choice {
+.dash .course-mode {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -586,18 +595,18 @@
   cursor: pointer;
 }
 
-.dash .mode-choice small {
+.dash .course-mode small {
   color: var(--ink-2);
   font-size: var(--fs-xs);
 }
 
-.dash .mode-choice.is-active {
+.dash .course-mode.is-active {
   border-color: var(--sync);
   background: var(--sync-soft);
   color: var(--sync-soft-text);
 }
 
-.dash .mode-choice.is-active small {
+.dash .course-mode.is-active small {
   color: var(--sync-soft-text);
 }
 
@@ -843,4 +852,150 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 0;
+}
+
+/* ---------------------------------------------------------------- older pieces inside a Bento card */
+
+/* A row list inside a card is the card's own rows: no second border or surface */
+.dash .bento-card .row-list {
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.dash .bento-card .row-list > .af-row,
+.dash .bento-card .row-list > .row-block {
+  padding: var(--sp-3) 0;
+}
+
+.dash .bento-card .row-list > :first-child {
+  padding-top: 0;
+}
+
+.dash .bento-card .row-list > :last-child {
+  padding-bottom: 0;
+}
+
+/* An exam card inside Courses' "Exams & quizzes" card is a tile, not a second card */
+.dash .course-exams .study-exam {
+  background: var(--card-muted);
+  border-color: transparent;
+  border-radius: var(--r-tile);
+}
+
+/* ---------------------------------------------------------------- Settings */
+
+.dash .settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: stretch;
+}
+
+@container content (min-width: 820px) {
+  .dash .settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Half a page wide: the three ways the app goes stack, each with its description */
+.dash .settings-card .mode-choice {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dash .settings-card .af-row {
+  flex-wrap: wrap;
+}
+
+.dash .settings-card .af-row-label {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.dash .settings-advanced-body {
+  gap: var(--sp-5);
+}
+
+/* School email under School & sign-in (SchoolSignInCard) */
+.dash .school-email {
+  margin-top: var(--sp-2);
+}
+
+.dash .school-email-head,
+.dash .school-email-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
+.dash .school-email-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
+.dash .school-email-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.dash .school-email-name {
+  min-width: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- My Voice */
+
+.dash .voice-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: stretch;
+}
+
+@container content (min-width: 820px) {
+  .dash .voice-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash .voice-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.dash .voice-test-actions {
+  margin-top: var(--sp-2);
+}
+
+/* ---------------------------------------------------------------- Stealth (layout only: the bookmark
+ * previews keep their own Chrome colours, set in StealthTab.tsx) */
+
+.dash .stealth-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: stretch;
+}
+
+@container content (min-width: 820px) {
+  .dash .stealth-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash .stealth-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.dash .stealth-page .bm-preview-grid {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.dash .stealth-shortcuts {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
 }

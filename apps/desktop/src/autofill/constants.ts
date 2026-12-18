@@ -1,5 +1,4 @@
 import type {
-  AutoFillAccent,
   AutoFillStatus,
   KeybindActionId,
   PortalMissionItem,
@@ -194,14 +193,6 @@ export const SUBJECT_PRESETS: Array<{ name: string; instructions: string }> = [
     instructions:
       'Writing preferences:\n- Write clear, natural, direct answers in 2–4 concise sentences.\n- Address every part of the prompt without filler.'
   }
-]
-
-export const ACCENT_OPTIONS: Array<{ id: AutoFillAccent; label: string; swatch: string }> = [
-  { id: 'blue', label: 'Ocean Blue', swatch: '#5b8cff' },
-  { id: 'emerald', label: 'Emerald', swatch: '#22c58b' },
-  { id: 'violet', label: 'Violet', swatch: '#9b7bff' },
-  { id: 'rose', label: 'Rose', swatch: '#f4637d' },
-  { id: 'amber', label: 'Amber', swatch: '#f09c24' }
 ]
 
 export interface KeybindMeta {
