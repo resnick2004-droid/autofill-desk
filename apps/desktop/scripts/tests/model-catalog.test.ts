@@ -10,7 +10,8 @@
  * Standalone script: run by scripts/tests/run-standalone.mjs.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { LLM_MODEL_CATALOG } from '../../electron/services/autofill/llm-model-catalog'
 import { resolveModelForProvider, type EngineTier, type LlmProvider, type LlmTaskRole } from '../../electron/services/autofill/llm-router'
@@ -32,15 +33,40 @@ function unknownModelLiterals(sourceText: string): string[] {
   return unknown
 }
 
+// The source tree is live while this check runs: `sed -i` and editors save through a temporary
+// file (BSD sed's is `.!<pid>!name.ts`) renamed over its target, so an entry can be listed and be
+// gone before it is opened. A gone entry is not product code, and its text is read under the
+// target's name, so it is skipped. Any other error, and a missing top-level folder, still fail.
+function unlessGone<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
 function productSources(dir: string): string[] {
   const found: string[] = []
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) {
-      if (name !== 'node_modules') found.push(...productSources(full))
-    } else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$|\.generated\.ts$|\.d\.ts$/.test(name)) {
+  // The entry's type comes from the listing itself, so no separate stat can find it gone.
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (entry.name !== 'node_modules') found.push(...(unlessGone(() => productSources(full)) ?? []))
+    } else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$|\.generated\.ts$|\.d\.ts$/.test(entry.name)) {
       found.push(full)
     }
+  }
+  return found
+}
+
+// Each quoted model name no provider accepts, in each listed file still there when it is read.
+function unknownModelNamesIn(files: string[]): Array<{ file: string; name: string }> {
+  const found: Array<{ file: string; name: string }> = []
+  for (const file of files) {
+    const text = unlessGone(() => readFileSync(file, 'utf8'))
+    if (text === undefined) continue
+    for (const name of unknownModelLiterals(text)) found.push({ file, name })
   }
   return found
 }
@@ -75,21 +101,32 @@ export function suite(): void {
   assert.deepEqual(unknownModelLiterals(`const m = 'claude-sonnet-5.5'`), ['claude-sonnet-5.5'])
   assert.deepEqual(unknownModelLiterals(`const m = 'claude-sonnet-5-5'`), [])
 
-  // 4. Every quoted model name in product code is a known name.
-  const root = join(process.cwd(), 'apps/desktop')
-  const problems: string[] = []
-  for (const dir of ['electron', 'src']) {
-    for (const file of productSources(join(root, dir))) {
-      for (const name of unknownModelLiterals(readFileSync(file, 'utf8'))) {
-        problems.push(`${relative(root, file)}: '${name}' is not a model any provider accepts`)
-      }
-    }
+  // 4. A file the scan lists and `sed -i` renames away before it is read does not stop the check, and
+  // the edit is still checked under its target's name. Intent: the bug this fixes, where one run in
+  // ten failed with ENOENT on sed's temporary file while an edit ran in the scanned tree.
+  const scratch = mkdtempSync(join(tmpdir(), 'model-catalog-'))
+  try {
+    const target = join(scratch, 'llm-router.ts')
+    const sedTemporary = join(scratch, '.!4242!llm-router.ts')
+    writeFileSync(target, "      return 'claude-sonnet-5-5'\n")
+    writeFileSync(sedTemporary, "      return 'claude-sonnet-5.5'\n")
+    const listed = productSources(scratch)
+    renameSync(sedTemporary, target)
+    assert.deepEqual(unknownModelNamesIn(listed), [{ file: target, name: 'claude-sonnet-5.5' }])
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
   }
+
+  // 5. Every quoted model name in product code is a known name.
+  const root = join(process.cwd(), 'apps/desktop')
+  const problems = ['electron', 'src']
+    .flatMap((dir) => unknownModelNamesIn(productSources(join(root, dir))))
+    .map(({ file, name }) => `${relative(root, file)}: '${name}' is not a model any provider accepts`)
   assert.deepEqual(problems, [], `Unknown model names in product code:\n${problems.join('\n')}`)
 
   console.log('model-catalog.test.ts')
   console.log(`  ok - ${ALL_KNOWN.size} catalog models across ${PROVIDERS.length} providers; every router default is listed`)
-  console.log('PASS (4 checks)')
+  console.log('PASS (5 checks)')
 }
 
 suite()
