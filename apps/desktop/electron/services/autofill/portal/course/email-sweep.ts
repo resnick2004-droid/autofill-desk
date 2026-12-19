@@ -507,9 +507,11 @@ export async function readMatchingEmailThreads(params: {
       )
 
       let opened = false
+      // Reading mail is a read-only walk: the same gate as the sweep's. A message whose address is refused
+      // (it signs out, deletes, pays) is skipped, not opened by clicking its row, which would follow that address.
+      if (cand.row.href && /^https?:\/\//i.test(cand.row.href) && !gateReadingWalkAddress(cand.row.href, { path: 'sweep', stage: 'email' }).allowed) continue
       // Prefer direct safe navigation when the row exposes a thread URL
-      // Reading mail is a read-only walk: the same gate as the sweep's, so a link that changes state is not opened
-      if (cand.row.href && /^https?:\/\//i.test(cand.row.href) && cand.row.href !== inboxUrl && gateReadingWalkAddress(cand.row.href, { path: 'sweep', stage: 'email' }).allowed) {
+      if (cand.row.href && /^https?:\/\//i.test(cand.row.href) && cand.row.href !== inboxUrl) {
         const nav = await navigateBrowserTabAndWait(mailTab, cand.row.href, params.signal, 12_000, 'skip')
         if (nav) {
           mailTab = nav
@@ -534,7 +536,7 @@ export async function readMatchingEmailThreads(params: {
           }
         }
         // A message row opens a message: placed by structure as a disclosure, never by its subject's words
-        const rowGate = gateReadingWalkControl({ label: '', role: 'row', evidence: 'disclosure' }, { path: 'sweep', stage: 'email' })
+        const rowGate = gateReadingWalkControl({ label: '', role: 'row', href: cand.row.href, evidence: 'disclosure' }, { path: 'sweep', stage: 'email' })
         const clicked = rowGate.allowed
           ? await evalJsonInTab<{ ok: boolean; reason?: string }>(
               mailTab,

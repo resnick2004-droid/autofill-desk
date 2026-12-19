@@ -11,7 +11,9 @@
  *     `role="timer"`) or a proctoring tool by its product name. No time-limit or attempt-count wording
  *     is read; the connectors give neither field today, so a quiz only the page's own sentences
  *     reveal is not caught here.
- * The label is advice for the student; it never blocks a run by itself.
+ * The label is advice for the student; it blocks nothing by itself. The one stop is the mission runner's:
+ * a page-labelled quiz the course data had not labelled stops a submit-mode run, unless the app's own
+ * launch click has already started the attempt.
  */
 import type { CourseHandIn, PortalAssessmentLabel, PortalAssessmentSignal } from '@copilot/shared'
 

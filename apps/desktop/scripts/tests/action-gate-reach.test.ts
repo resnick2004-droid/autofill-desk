@@ -28,7 +28,7 @@ const GUARDED = ['clickBrowserNavElement', 'clickAndFollowNewTab', 'clickBrowser
 /** Builders of scripts that click or type; only the ticketed helper modules may run them. */
 /** Builders of the course reading's clicking scripts; each is built inside `actWithTicket(`. */
 const READING_CLICK_SCRIPTS = ['buildNavigatorClickScript', 'buildClickInPageNavEntryScript', 'buildCourseOutlineOpenScript', 'buildEmailRowOpenScript']
-/** Page scripts that click for the course reading; each is called only inside a `build…` function, so the builders above are the one way to run them. */
+/** Page scripts that click for the course reading; each is called only inside the named builder above, so the builders are the one way to run them. */
 const READING_CLICK_PAGE_SCRIPTS = ['PAGE_NAVIGATOR_CLICK', 'PAGE_IN_PAGE_NAV_CLICK', 'PAGE_COURSE_OUTLINE_OPEN', 'PAGE_EMAIL_ROW_OPEN']
 const MUTATING_SCRIPTS = ['buildClickNavElementScript', 'buildStepNavigationScript', 'buildQuestionSubmitClickScript', 'buildFillerScript', 'buildSingleFieldAnimateStartScript', 'buildSingleFieldAsyncScript']
 /** The modules that define the guarded helpers (and the transports that run their scripts). */
@@ -84,7 +84,8 @@ export function scan(rel: string, src: string): string[] {
     for (const name of READING_CLICK_PAGE_SCRIPTS) {
       const re = new RegExp(`pageScriptCall\\(\\s*${name}\\b`, 'g')
       for (let m = re.exec(code); m; m = re.exec(code)) {
-        if (!/function\s+build\w+\([^)]*\)[^{]*\{\s*(return\s+)?$/.test(code.slice(Math.max(0, m.index - 200), m.index))) problems.push(`${rel}: runs ${name} outside a build… function`)
+        const builders = READING_CLICK_SCRIPTS.join('|')
+        if (!new RegExp(`function\\s+(${builders})\\([^)]*\\)[^{]*\\{\\s*(return\\s+)?$`).test(code.slice(Math.max(0, m.index - 200), m.index))) problems.push(`${rel}: runs ${name} outside its named builder`)
       }
     }
   }
@@ -118,7 +119,8 @@ test('the scanner fails on a new path that skips the gate', () => {
   assert.equal(scan('controller/new-path.ts', `const t = issueTicket('click', 'fill-and-submit')`).length, 1)
   assert.deepEqual(scan('portal/course/new-reader.ts', `await browser.act(tab, buildCourseOutlineOpenScript(args))`), ['portal/course/new-reader.ts: buildCourseOutlineOpenScript(…) is built outside actWithTicket(…)'])
   assert.deepEqual(scan('portal/course/new-reader.ts', `await actWithTicket(gate.ticket, () => browser.act(tab, buildCourseOutlineOpenScript(args)))`), [])
-  assert.deepEqual(scan('portal/course/new-reader.ts', `const r = await evalJsonInTab(tab, pageScriptCall(PAGE_EMAIL_ROW_OPEN, { index: 1 }))`), ['portal/course/new-reader.ts: runs PAGE_EMAIL_ROW_OPEN outside a build… function'])
+  assert.deepEqual(scan('portal/course/new-reader.ts', `const r = await evalJsonInTab(tab, pageScriptCall(PAGE_EMAIL_ROW_OPEN, { index: 1 }))`), ['portal/course/new-reader.ts: runs PAGE_EMAIL_ROW_OPEN outside its named builder'])
+  assert.deepEqual(scan('portal/course/new-reader.ts', `export function buildOtherRowScript(row: R): string {\n  return pageScriptCall(PAGE_EMAIL_ROW_OPEN, { index: row.index })\n}`), ['portal/course/new-reader.ts: runs PAGE_EMAIL_ROW_OPEN outside its named builder'])
   assert.deepEqual(scan('portal/course/new-reader.ts', `export function buildEmailRowOpenScript(row: R): string {\n  return pageScriptCall(PAGE_EMAIL_ROW_OPEN, { index: row.index })\n}`), [])
 })
 
