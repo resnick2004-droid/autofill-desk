@@ -335,7 +335,7 @@ function classifyByLabel(c: ControlDescription): ControlClassification {
     return { effect: 'navigate', opensEditor: false, reason: `"${label}" navigates` }
   }
   // A link (by tag or ARIA role) whose label names no state change is navigation.
-  if (isLink && /^https?:\/\//i.test(href)) {
+  if (isLink && (!href || /^https?:\/\//i.test(href))) {
     return { effect: 'navigate', opensEditor: false, plainLink: true, reason: 'link' }
   }
   if (type === 'submit') return { effect: 'persist', opensEditor: false, reason: 'form submit control' }
