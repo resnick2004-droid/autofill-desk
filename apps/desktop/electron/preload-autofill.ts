@@ -137,7 +137,10 @@ const studyApi: StudyBridgeApi = {
   exportSheet: (input) => ipcRenderer.invoke(STUDY_CHANNELS.EXPORT_SHEET, input),
   saveNote: (input) => ipcRenderer.invoke(STUDY_CHANNELS.SAVE_NOTE, input),
   deleteNote: (input) => ipcRenderer.invoke(STUDY_CHANNELS.DELETE_NOTE, input),
-  star: (input) => ipcRenderer.invoke(STUDY_CHANNELS.STAR, input)
+  star: (input) => ipcRenderer.invoke(STUDY_CHANNELS.STAR, input),
+  practice: (input) => ipcRenderer.invoke(STUDY_CHANNELS.PRACTICE, input),
+  practiceQuiz: (input) => ipcRenderer.invoke(STUDY_CHANNELS.PRACTICE_QUIZ, input),
+  practiceAnswer: (input) => ipcRenderer.invoke(STUDY_CHANNELS.PRACTICE_ANSWER, input)
 }
 
 contextBridge.exposeInMainWorld('autofillApi', autofillApi)

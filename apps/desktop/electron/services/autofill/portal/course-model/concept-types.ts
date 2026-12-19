@@ -116,6 +116,16 @@ export interface AssignmentLink {
   linkedAt: number
 }
 
+/** A grade the portal gave for one assignment, quiz or exam; `key` is its link's key. */
+export interface GradedResult {
+  key: string
+  title: string
+  earned: number
+  possible: number
+  /** ISO 8601; the portal's grading time, else when the app first read the grade. */
+  gradedAt: string
+}
+
 export interface CourseKnowledgeIndex {
   version: 1 | 2
   courseKey: string
@@ -130,6 +140,7 @@ export interface CourseKnowledgeIndex {
   objectives?: LearningObjective[]
   links?: AssignmentLink[]
   events?: CourseEvent[]
+  results?: GradedResult[]
   updatedAt: number
 }
 

@@ -128,7 +128,9 @@ export default defineConfig({
           'roughjs',
           'pptx-automizer',
           'compromise',
-          'text-readability'
+          'text-readability',
+          'ts-fsrs',
+          '@open-spaced-repetition/srs-kit'
         ]
       }),
       pdfjsInMain(),
