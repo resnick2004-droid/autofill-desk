@@ -139,6 +139,23 @@ export const suite: TestSuite = {
           const titles = mt.concepts.load(COURSE)!.entries.map((e) => e.title)
           assert.ok(!titles.includes('By model about older text'), 'an answer about older text is not written over the newer record')
           assert.ok(titles.some((t) => /momentum/i.test(t)), 'the newer text keeps its concepts')
+
+          // The text changed and no pass without the model saved it yet: the model's answer about the new text is kept
+          const dirU = mkdtempSync(join(tmpdir(), 'af-course-safety-'))
+          try {
+            const mu = new CourseModel(dirU)
+            seed(mu, ['f1'])
+            await mu.refresh(COURSE)
+            mu.tree.saveItem(COURSE, { nodeId: 'f1', doc: { text: newer, quality: 'text', kind: 'pdf', byteLength: newer.length } })
+            const asked: string[] = []
+            await mu.refresh(COURSE, { modelDistiller: scripted(asked) })
+            assert.deepEqual(asked, ['f1'], 'the changed document is asked once')
+            const kept = mu.concepts.load(COURSE)!.entries.map((e) => e.title)
+            assert.ok(kept.includes('By model f1'), 'its answer is kept')
+            assert.ok(!kept.some((t) => /kinetic energy 1/i.test(t)), 'and the older text no longer gives concepts')
+          } finally {
+            rmSync(dirU, { recursive: true, force: true })
+          }
         } finally {
           rmSync(dirT, { recursive: true, force: true })
         }

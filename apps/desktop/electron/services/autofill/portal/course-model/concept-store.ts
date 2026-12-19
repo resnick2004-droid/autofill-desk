@@ -167,10 +167,11 @@ export class ConceptStore {
 
     const index = this.loadOrCreate(courseName)
     if (opts?.modelDistiller) {
-      // A pass without the model runs at the same time as this one: when it saved a different text of this
-      // source meanwhile, this answer is about older text and is left out; the next pass asks again
-      const now = index.sources[source.sourceId]
-      if (now && now.contentHash !== contentHash) {
+      // A pass without the model runs at the same time as this one: when it saved another text of this
+      // source meanwhile (neither the one this pass read nor the one it was asked about), this answer is
+      // about older text and is left out; the next pass asks again
+      const saved = index.sources[source.sourceId]
+      if (saved && saved.contentHash !== prev?.contentHash && saved.contentHash !== contentHash) {
         return { indexed: false, addedEntries: 0, index }
       }
     }
