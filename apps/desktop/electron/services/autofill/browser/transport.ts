@@ -13,6 +13,7 @@
  *    go to the browser they name: the app browser for 'AutoFill Desk' / engine 'app'.
  */
 import type { BrowserTransport } from '@copilot/shared'
+import { requireTicket, type GateTicket } from '../portal/safety/action-gate'
 import { isEvalMode } from '../eval/eval-mode'
 import { isMockBrowserEnabled } from '../mock-browser'
 import type { PortalScoutSnapshot, UniversalActionMap } from '../portal/types'
@@ -176,11 +177,13 @@ export function findMatchingOpenBrowserTab(baseTarget: BrowserTabTarget, hints: 
   return forTarget(baseTarget).findMatchingOpenBrowserTab(baseTarget, hints)
 }
 
-export function clickAndFollowNewTab(
+export async function clickAndFollowNewTab(
   target: BrowserTabTarget,
   elementId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  ticket: GateTicket
 ): Promise<{ ok: boolean; target: BrowserTabTarget; openedNewTab: boolean; label?: string; navigated: boolean }> {
+  requireTicket(ticket, 'click', elementId)
   return forTarget(target).clickAndFollowNewTab(target, elementId, signal)
 }
 

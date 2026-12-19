@@ -11,6 +11,8 @@ import { applyBrowserDomAnswerAnimated, captureBrowserDomSnapshot, captureExtern
 import { autosaveHoldNote, savePreparedAnswers, type AutosaveVerdict, preparedAnswerText, runtimeHoldNote, type PreparedAnswer } from '../browser/autosave-guard'
 import { runtimeAutosaveVerdict, TypingSaveWatch } from '../browser/typing-save-watch'
 import { executionPolicy } from '../policy/execution-policy'
+import { gateAnswer, type GateTicket } from '../portal/safety/action-gate'
+import { gateScreenField } from '../portal/safety/persist-gate'
 import { AutoFillConfigStore } from '../config-store'
 import { solveDomSnapshot, type SolvedDomAnswer } from '../dom-solver'
 import { isInputAutomationSupported, runFillSteps, scrollPageDown, scrollPageUp, type FillStep, type ScreenRect } from '../input-driver'
@@ -260,7 +262,20 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           `${passPrefix}Found ${fields.length} field(s) in ${((Date.now() - started) / 1000).toFixed(1)}s.`
         )
 
-        const actionable = fields.filter((f) => f.action !== 'skip')
+        // The screen fill runs under Review First (as the fill-this-page hotkey does); a field whose label
+        // reads as a control that saves, submits or pays is never touched (portal/safety/persist-gate.ts)
+        let screenTicket: GateTicket | undefined
+        const actionable = fields.filter((f) => {
+          if (f.action === 'skip') return false
+          const g = gateScreenField(f.label, 'fill-and-review', { path: 'screenshot', stage: 'fill' })
+          if (g.allowed) screenTicket ??= g.ticket
+          else {
+            totalSkipped += 1
+            runItems.push({ label: f.label, value: '', outcome: 'skipped', reason: g.reason })
+            this.log('info', `${passPrefix}${g.reason}`)
+          }
+          return g.allowed
+        })
         for (const field of fields) {
           if (field.action === 'skip') {
             totalSkipped += 1
@@ -297,6 +312,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           this.log('info', `${passPrefix}Filling ${steps.length} answer(s)…`)
 
           const outcome = await runFillSteps({
+            ticket: screenTicket!,
             steps,
             screen: screenRect,
             signal: run.signal,
@@ -768,10 +784,18 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             )
 
             if (typingWatch) await typingWatch.beforeWrite(item, lbl)
+            // The fill-this-page hotkey types answers and never submits: Review First through the one gate
+            const answerGate = gateAnswer('fill-and-review', { label: lbl, ctx: { path: 'quick-fill', stage: 'fill', url: activeSnapshot.target.url } })
+            if (!answerGate.allowed) {
+              totalSkipped += 1
+              runItems.push({ label: lbl, value: item.value, outcome: 'skipped', reason: answerGate.reason })
+              continue
+            }
             const result = await applyBrowserDomAnswerAnimated(
               activeSnapshot.target,
               item,
               run.signal,
+              answerGate.ticket!,
               visual
             )
             if (run.signal.aborted) return

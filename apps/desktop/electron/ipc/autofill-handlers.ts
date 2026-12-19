@@ -21,6 +21,8 @@ import {
 import type { AutoFillController } from '../services/autofill/controller'
 import type { AssignmentOverlayManager } from '../services/autofill/overlay-window'
 import { createStudentPopupAnswerHandler } from './page-popup-ipc'
+import { parseActionLogQuery } from '../services/autofill/action-log'
+import { parseRunMissionRequest } from '../services/autofill/portal/mission/submit-approval'
 
 export function registerAutoFillIpcHandlers(
   controller: AutoFillController,
@@ -165,6 +167,7 @@ export function registerAutoFillIpcHandlers(
     controller.removePortalSource(typeof sourceId === 'string' ? sourceId : '')
   )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_CLEAR_MEMORY, () => controller.clearCampusMemory())
+  ipcMain.handle(AUTOFILL_CHANNELS.ACTION_LOG_LIST, (_event, query: unknown) => controller.getActionLog(parseActionLogQuery(query)))
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_DISCOVER_CLASSES, () => controller.discoverClasses())
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_MAP_CLASSES, (_event, candidates: unknown) =>
     controller.mapClasses(
@@ -210,9 +213,9 @@ export function registerAutoFillIpcHandlers(
     controller.clearCourseNotes(typeof courseName === 'string' ? courseName : '')
   )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION, (_event, opts: unknown) => {
-    const ids = opts && typeof opts === 'object' ? (opts as { itemIds?: unknown }).itemIds : undefined
-    const itemIds = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string' && x.length > 0) : undefined
-    void controller.runMission(itemIds && itemIds.length > 0 ? { itemIds } : undefined)
+    // The student's confirm travels with the request; the controller runs any task on a submit mode
+    // that this does not name as Review First (portal/mission/submit-approval.ts)
+    void controller.runMission(parseRunMissionRequest(opts))
   })
   ipcMain.handle(
     AUTOFILL_CHANNELS.PORTAL_UPDATE_ITEM,

@@ -54,7 +54,7 @@ import { useTaskStarter } from '../components/TaskStarter'
 import { TaskSteps } from '../components/TaskSteps'
 import { TaskResult, hasTaskResult } from '../components/TaskResult'
 import { ModeConfirm } from '../components/ModeConfirm'
-import { fileToolsApply, sendSentence } from '../task-view-model'
+import { fileToolsApply, sendSentence, sendsOnRun } from '../task-view-model'
 
 export interface TodayTabProps {
   state: AutoFillState
@@ -458,11 +458,11 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
 
   // What Start runs: checked tasks still to do; a finished one is redone only from its row (by name)
   const selectedRunnable = tasksToStart(activeTasks)
-  const willSubmit = selectedRunnable.filter((i) => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable')
+  const willSubmit = selectedRunnable.filter((i) => sendsOnRun(i.completionMode) && laneOf(i) === 'fillable')
   const stillToDo = toDoCounts.stillToStart
   const startButton = startButtonOf(selectedRunnable.length, stillToDo)
   // Filter-safe unchecked count is derived from visibleTasks inside renderList()
-  const setsToSubmit = (i: PortalMissionItem): boolean => i.completionMode === 'fill-and-submit' && laneOf(i) === 'fillable'
+  const setsToSubmit = (i: PortalMissionItem): boolean => sendsOnRun(i.completionMode) && laneOf(i) === 'fillable'
   // Start on one row: the shared starter (Fill and Submit asks first, as Start does)
   const starter = useTaskStarter(state.submitOff)
   const redoTask = (i: PortalMissionItem): void => {
@@ -1144,7 +1144,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
             onCancel={() => setConfirmSubmit(false)}
             onConfirm={() => {
               setConfirmSubmit(false)
-              void api.runMission()
+              void api.runMission({ confirmedSubmitIds: willSubmit.map((i) => i.id) })
             }}
           />
         )}
@@ -1530,7 +1530,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           onConfirm={() => {
             const id = redoConfirm.id
             setRedoConfirm(null)
-            void api.runMission({ itemIds: [id] })
+            void api.runMission({ itemIds: [id], confirmedSubmitIds: [id] })
           }}
         />
       )}

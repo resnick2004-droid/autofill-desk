@@ -40,6 +40,7 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_ADD_SOURCE: 'autofill:portal-add-source',
   PORTAL_REMOVE_SOURCE: 'autofill:portal-remove-source',
   PORTAL_CLEAR_MEMORY: 'autofill:portal-clear-memory',
+  ACTION_LOG_LIST: 'autofill:action-log-list',
   PORTAL_DISCOVER_CLASSES: 'autofill:portal-discover-classes',
   PORTAL_MAP_CLASSES: 'autofill:portal-map-classes',
   PORTAL_INSPECT_COURSE: 'autofill:portal-inspect-course',
@@ -700,6 +701,45 @@ export interface PortalMissionItem {
   deliverable?: PortalDeliverableSummary
   /** What the last run of this task did (absent until it has run to an end) */
   result?: PortalTaskResult
+  /**
+   * Set when the course data or the task's page shows a graded quiz or test, so the student sees it
+   * before choosing how far the app goes (portal/mission/graded-assessment.ts). Advice only.
+   */
+  assessment?: PortalAssessmentLabel
+  /** The course's own rule on AI tools, as written, shown beside the task; never blocks (portal/course/ai-use-rule.ts). */
+  aiUseRule?: string
+}
+
+export interface PortalAssessmentLabel {
+  kind: 'quiz' | 'test'
+  proctored: boolean
+  /** Why it was labelled */
+  signals: PortalAssessmentSignal[]
+}
+
+export type PortalAssessmentSignal = 'course-data-quiz' | 'exam-title' | 'timer' | 'one-attempt' | 'proctoring-tool'
+
+/** One decision of the portal action gate (action-log.ts), as the service layer returns it. */
+export interface AutoFillActionLogEntry {
+  ts: string
+  action: string
+  path: string
+  stage?: string
+  mode: string
+  outcome: 'allowed' | 'refused'
+  reason: string
+  label?: string
+  effect?: string
+  taskId?: string
+  taskTitle?: string
+  url?: string
+}
+
+export interface AutoFillActionLogQuery {
+  taskId?: string
+  outcome?: 'allowed' | 'refused'
+  /** Newest first; default 100, at most 500. */
+  limit?: number
 }
 
 export interface PortalMissionPlan {
@@ -721,6 +761,12 @@ export interface PortalMissionPlan {
 export interface PortalRunMissionOptions {
   /** Run exactly these tasks, finished or not (the row's "Do it again") */
   itemIds?: string[]
+  /**
+   * The tasks on a submit mode (Step-by-Step, Fill and Submit) the student confirmed at Start. The
+   * main process runs any other task on a submit mode as Review First, whoever asked
+   * (portal/mission/submit-approval.ts). Only the student's confirm puts an id here.
+   */
+  confirmedSubmitIds?: string[]
 }
 
 /**
@@ -1069,6 +1115,8 @@ export interface AutoFillBridgeApi {
   }) => Promise<{ ok: boolean; state: AutoFillState; error?: string }>
   removePortalSource: (sourceId: string) => Promise<AutoFillState>
   clearCampusMemory: () => Promise<AutoFillState>
+  /** What the app did or declined to do on a portal, newest first (every decision of the action gate). */
+  getActionLog: (query?: AutoFillActionLogQuery) => Promise<AutoFillActionLogEntry[]>
   discoverClasses: () => Promise<{
     ok: boolean
     portalTitle?: string

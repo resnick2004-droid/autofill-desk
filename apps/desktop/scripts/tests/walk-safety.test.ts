@@ -4,11 +4,8 @@
  *  2. `resolveReloadedNavElement` never reuses a stale `E#` after page reload.
  *  3. `gateReadingWalkClick` / `gateReadingWalkAddress` block item-commands, editor reveals,
  *     and state-changing URLs during read-only portal walks.
- *  4. Static audit: every click call site in `controller.ts` is preceded by a click gate.
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
 import {
   gateReadingWalkAddress,
   gateReadingWalkClick,
@@ -101,36 +98,6 @@ test('gateReadingWalkAddress allows benign course URLs and blocks sign-out', () 
   assert.equal(gateReadingWalkAddress('https://lms.edu/logout').allowed, false)
 })
 
-test('static audit: every clickBrowserNavElement / clickAndFollowNewTab call in controller modules sits behind a gate', () => {
-  const autofillDir = path.resolve(__dirname, '../../electron/services/autofill')
-  const controllerDir = path.join(autofillDir, 'controller')
-  const files = [
-    path.join(autofillDir, 'controller.ts'),
-    ...(fs.existsSync(controllerDir)
-      ? fs.readdirSync(controllerDir).filter((f) => f.endsWith('.ts')).map((f) => path.join(controllerDir, f))
-      : [])
-  ]
-  const callRe = /\b(clickBrowserNavElement|clickAndFollowNewTab)\s*\(/
-  const gateRe = /\b(gateReadingWalkClick|gateTaskActionClick|gateControlClick)\s*\(/
-
-  const ungated: string[] = []
-  for (const filePath of files) {
-    const label = path.relative(autofillDir, filePath)
-    const lines = fs.readFileSync(filePath, 'utf8').split('\n')
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]
-      if (!callRe.test(line)) continue
-      if (/^\s*import\b/.test(line) || /^\s*\/\//.test(line)) continue
-      // Check a window around the call site (capture helper defines clickNow above its gated caller)
-      const windowStart = Math.max(0, i - 25)
-      const windowEnd = Math.min(lines.length, i + 20)
-      const snippet = lines.slice(windowStart, windowEnd).join('\n')
-      if (!gateRe.test(snippet)) {
-        ungated.push(`${label}:${i + 1}: ${line.trim()}`)
-      }
-    }
-  }
-  assert.deepEqual(ungated, [], `Found ungated click calls:\n${ungated.join('\n')}`)
-})
+// The call-site audit that stood here is owned by action-gate-reach.test.ts, which asks for a gate ticket at each call
 
 console.log(`PASS (${passed} checks)`)

@@ -54,6 +54,9 @@ import { CampusMemoryStore } from '../campus-memory'
 import { CourseMapStore } from '../course-map-store'
 import { solveDomSnapshot } from '../dom-solver'
 import { FlightRecorder } from '../flight-recorder'
+import { configureActionLog, readActionLog, type ActionLogEntry, type ActionLogQuery } from '../action-log'
+import { assessmentFromCourseData } from '../portal/mission/graded-assessment'
+import { extractAiUseRule } from '../portal/course/ai-use-rule'
 import { isInputAutomationSupported } from '../input-driver'
 import type { AssignmentOverlayManager } from '../overlay-window'
 import { exportIcsCalendarInvite } from '../portal-autopilot'
@@ -177,6 +180,8 @@ export abstract class ControllerCore {
     protected readonly onRecordingChanged?: (recording: boolean) => void,
     protected readonly onStealthBookmarkChanged?: (payload: HudBookmarkPayload) => void
   ) {
+    // Every decision of the portal action gate is written here and read back through getActionLog
+    configureActionLog(join(app.getPath('userData'), 'action-log'))
     // A filled Review First page is never navigated away (browser/page-dialog.ts): say so in the log
     onUnsavedWorkProtected(({ tabTitle, writtenCount, action }) => {
       this.log(
@@ -913,6 +918,13 @@ export abstract class ControllerCore {
   ): Promise<ReactiveGroundingResult & { courseInstructions?: string }> {
     const cf = await this.courseFirstFor(args)
     if (cf) {
+      // The course's own rule on AI tools goes beside the task; it never changes what the run does
+      const aiRule = extractAiUseRule(cf.block)
+      const listed = this.mission?.items.find((i) => i.title === args.assignmentTitle)
+      if (listed && aiRule && listed.aiUseRule !== aiRule) {
+        listed.aiUseRule = aiRule
+        this.broadcastMission()
+      }
       // eval seam (docs/quality/process.md §0)
       this.evalOverrides?.onCourseFirst?.({
         placement: cf.placement.how,
@@ -1896,6 +1908,13 @@ export abstract class ControllerCore {
     // Work found after the student chose how far the app goes starts in that mode (Settings)
     if (this.mission) {
       applyDefaultCompletionMode(this.mission.items, this.modeKnownItemIds, () => this.store.getSettings().defaultCompletionMode)
+      // A graded quiz or test is labelled from the course data before the student picks a mode
+      for (const i of this.mission.items) {
+        if (!i.assessment && i.bucket === 'task') {
+          const label = assessmentFromCourseData(i)
+          if (label) i.assessment = label
+        }
+      }
     }
     this.persistMission()
     const payload = this.mission
@@ -2356,6 +2375,11 @@ export abstract class ControllerCore {
     const existing = this.store.getSettings().portalSources
     this.store.update({ portalSources: existing.filter((s) => s.id !== sourceId) })
     return this.getState()
+  }
+
+  /** What the app did or declined to do on a portal, newest first (service layer; no screen reads it yet). */
+  getActionLog(query: ActionLogQuery = {}): ActionLogEntry[] {
+    return readActionLog(query)
   }
 
   clearCampusMemory(): AutoFillState {

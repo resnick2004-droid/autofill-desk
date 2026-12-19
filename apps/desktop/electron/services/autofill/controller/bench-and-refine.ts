@@ -558,7 +558,15 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
           return d.found && d.label ? { label: d.label, ...(d.role ? { role: d.role } : {}), ...(d.tag ? { tag: d.tag } : {}) } : null
         }
         const clickNow = async (id: string, control: ItemActControl): Promise<{ ok: boolean }> => {
-          const c = await clickAndFollowNewTab(tabNow, id, signal)
+          // Every click passes the gate here, whichever way it was chosen (the word rules or the task chooser)
+          const el = lastMap?.elements.find((e) => e.id === id)
+          const desc = el ? navControlDescription(el) : { id, label: control.label, ...(control.role ? { role: control.role } : {}), ...(control.tag ? { tag: control.tag } : {}) }
+          const gate = gateControlClick(desc, 'fill-and-review', { path: 'bench', stage: 'reveal' })
+          if (!gate.allowed) {
+            gateStop = true
+            return { ok: false }
+          }
+          const c = await clickAndFollowNewTab(tabNow, id, signal, gate.ticket!)
           if (c.ok) {
             clicks += 1
             clicked = control

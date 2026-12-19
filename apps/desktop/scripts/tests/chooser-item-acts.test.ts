@@ -34,7 +34,7 @@ const box = (id: string, kind: DomFieldDescriptor['kind'] = 'contenteditable'): 
 const snap = (fields: DomFieldDescriptor[]): DomPageSnapshot => ({ target: { windowId: 1, tabId: 1 }, url: PAGE, title: 'Tarea 7', documentText: '', fields }) as unknown as DomPageSnapshot
 
 const TASK = detectOpenWritingTask({ title: 'Semana 7', itemType: 'Assignment', handIn: ['text'] })
-const MAP = map([el('E1', 'Inicio del curso', { role: 'link', href: 'https://lms.chooser-test.invalid/course/x' }), el('E2', 'Comenzar la tarea'), el('E3', 'Enviar', { postsAnswers: true }), el('E4', 'Pagar la matrícula', { paymentForm: true })])
+const MAP = map([el('E1', 'Inicio del curso', { role: 'link', href: 'https://lms.chooser-test.invalid/course/x' }), el('E2', 'Comenzar la tarea', { evidence: 'disclosure' }), el('E5', 'Comenzar la tarea'), el('E3', 'Enviar', { postsAnswers: true }), el('E4', 'Pagar la matrícula', { paymentForm: true })])
 
 /** Fake capture operations: the chooser answers `pick`; the page shows `after` once clicked. */
 function fakeOps(pick: { action: 'click' | 'done' | 'flag'; elementId?: string }, opts: { ai?: boolean; after?: DomFieldDescriptor[]; describe?: ItemActControl | null } = {}) {
@@ -122,6 +122,7 @@ export const suite: TestSuite = {
         assert.deepEqual(calls.clicks.map((c) => c.id), ['E2'])
       }
       for (const [why, pick] of [
+        ['a control no rule or page structure can place (Review First leaves it to the student)', 'E5'],
         ['a control that sends answers', 'E3'],
         ['a control in a payment form', 'E4'],
         ['an element the map does not hold', 'E9']
@@ -214,7 +215,7 @@ export const suite: TestSuite = {
       assert.deepEqual(await ask(true), { action: 'click', elementId: 'E2', reason: 'eval stand-in: the control the capture saw the task chooser pick' })
       assert.equal(asked.length, 1)
       assert.ok(isOpenWritingEditorStep(asked[0]), 'the request is the open-editor step')
-      assert.deepEqual(taskStepElementIds(asked[0].promptText).sort(), ['E1', 'E2', 'E3', 'E4'], 'every offered element')
+      assert.deepEqual(taskStepElementIds(asked[0].promptText).sort(), ['E1', 'E2', 'E3', 'E4', 'E5'], 'every offered element')
       assert.equal(tap.calls()[0].answeredBy, 'stand-in')
       // The chooser asked without that goal: never the saved pick, the neutral answer byte for byte
       asked.length = 0

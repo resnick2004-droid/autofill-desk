@@ -24,6 +24,7 @@ import type { PortalCompletionMode } from '@copilot/shared'
 import { DEFAULT_COMPLETION_MODE, executionPolicy, isPortalCompletionMode, isTestBuild } from '../../policy/execution-policy'
 import type { DomStepSubmitGroup } from '../../browser/types'
 import type { UniversalNavElement } from '../types'
+import { gateScreenInput, issueTicket, logGateDecision, type GateAction, type GateContext, type GateTicket, type InputGateDecision } from './action-gate'
 
 export type ControlEffect = 'persist' | 'reveal' | 'navigate' | 'unknown'
 
@@ -38,6 +39,8 @@ export type ControlEffect = 'persist' | 'reveal' | 'navigate' | 'unknown'
 export type ControlScope = 'question' | 'page'
 
 export interface ControlDescription {
+  /** The page read's id for the control (`E7`): a click ticket is bound to it. */
+  id?: string
   label: string
   /** ARIA role or the action map's role ('button' | 'link' | 'tab' | 'menuitem' | …) */
   role?: string
@@ -80,7 +83,7 @@ export interface ControlDescription {
  * structure and the question scope the page script found travel with the label (controller.ts).
  */
 export function navControlDescription(el: UniversalNavElement | null | undefined): ControlDescription {
-  return { label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope, ...(el?.postsAnswers ? { postsAnswers: true } : {}), ...(el?.sendsChange ? { sendsChange: true } : {}), ...(el?.evidence ? { evidence: el.evidence } : {}) }
+  return { ...(el?.id ? { id: el.id } : {}), label: el?.label || '', role: el?.role, href: el?.href, context: el?.context, paymentForm: el?.paymentForm, scope: el?.scope, ...(el?.postsAnswers ? { postsAnswers: true } : {}), ...(el?.sendsChange ? { sendsChange: true } : {}), ...(el?.evidence ? { evidence: el.evidence } : {}) }
 }
 
 /**
@@ -305,6 +308,8 @@ function classifyByLabel(c: ControlDescription): ControlClassification {
   }
   if (!label) {
     if (type === 'submit') return { effect: 'persist', opensEditor: false, reason: 'unlabelled submit control' }
+    // An unlabelled link (an icon, a card, an address on its own) whose target does not change state only goes there
+    if (isLink && (!href || /^https?:\/\//i.test(href))) return { effect: 'navigate', opensEditor: false, plainLink: true, reason: 'link' }
     return { effect: 'unknown', opensEditor: false, reason: 'no label' }
   }
   // A long link label is a title ("Complete the Week 3 reading"), not a command: it navigates.
@@ -346,6 +351,8 @@ export interface ClickGateDecision {
    * that clicks per-question controls only: the final submit is left to the student.
    */
   finalSubmitLeft?: boolean
+  /** Present when allowed: the page-touching helper needs it (action-gate.ts `requireTicket`). */
+  ticket?: GateTicket
 }
 
 /**
@@ -356,14 +363,41 @@ export interface ClickGateDecision {
  * structure shows it acts on one question block (`c.scope === 'question'`); Prepare Only never
  * opens an editor. Auto-Fill & Submit (`persistScope: 'any'`) keeps its existing behaviour.
  */
-export function gateControlClick(c: ControlDescription, mode: PortalCompletionMode): ClickGateDecision {
+export function gateControlClick(c: ControlDescription, mode: PortalCompletionMode, ctx?: Partial<GateContext>): ClickGateDecision {
+  return decideClick(c, mode, 'click', c.id, ctx)
+}
+
+/**
+ * The click of a question block's own submit control (the extractor's step-submit group): decided
+ * as any click, then bound to the block (`groupId`) so the ticket cannot submit another one.
+ */
+export function gateQuestionSubmit(
+  g: Pick<DomStepSubmitGroup, 'groupId' | 'label' | 'heading' | 'scope' | 'paymentForm'>,
+  mode: PortalCompletionMode,
+  ctx?: Partial<GateContext>
+): ClickGateDecision {
+  return decideClick(stepGroupControlDescription(g), mode, 'question-submit', g.groupId, ctx)
+}
+
+function decideClick(
+  c: ControlDescription,
+  mode: PortalCompletionMode,
+  action: Extract<GateAction, 'click' | 'question-submit'>,
+  target: string | undefined,
+  ctx?: Partial<GateContext>
+): ClickGateDecision {
   const policy = executionPolicy(mode)
   const cls = classifyControl(c)
   const name = String(c.label || '').trim().slice(0, 60)
+  const finish = (d: ClickGateDecision): ClickGateDecision => {
+    logGateDecision(action, mode, d.allowed, d.reason, { label: name, effect: d.effect, ctx })
+    if (d.allowed) return { ...d, ticket: issueTicket(action, mode, target) }
+    return d
+  }
   const block = (reason: string, finalSubmitLeft?: boolean): ClickGateDecision => {
     const blocked: ClickGateDecision = { allowed: false, effect: cls.effect, reason, ...(finalSubmitLeft ? { finalSubmitLeft } : {}) }
     if (cls.effect === 'persist') reportGateDecision(c, blocked)
-    return blocked
+    return finish(blocked)
   }
   if (cls.payment && !policy.makePayments) {
     return block(`Not clicking "${name}" — ${cls.reason}; the app never pays for anything, paying is left to you.`)
@@ -377,12 +411,31 @@ export function gateControlClick(c: ControlDescription, mode: PortalCompletionMo
       true
     )
   }
+  // A control the classifier cannot place may save or send; a mode that never persists leaves it alone
+  if (cls.effect === 'unknown' && policy.persistScope === 'none') {
+    return block(`${policy.label}: not clicking "${name || 'an unlabelled control'}" — ${cls.reason}, so it is left to you.`)
+  }
   if (cls.effect === 'reveal' && cls.opensEditor && !policy.clickEditorReveal) {
     return block(`${policy.label}: not clicking "${name}" — ${cls.reason}; nothing on the page is touched.`)
   }
   const decision: ClickGateDecision = { allowed: true, effect: cls.effect, reason: cls.reason }
   if (cls.effect === 'persist') reportGateDecision(c, decision)
-  return decision
+  return finish(decision)
+}
+
+/**
+ * A field a screenshot model located (vision.ts) is acted on through the screen, where the page's
+ * structure is not visible: only its label is. A field whose label reads as a control that saves,
+ * submits or pays is never typed into or clicked; the rest take the answer gate.
+ */
+export function gateScreenField(label: string, mode: PortalCompletionMode, ctx?: Partial<GateContext>): InputGateDecision {
+  const cls = classifyControl({ label })
+  if (cls.payment || cls.effect === 'persist') {
+    const reason = `Not touching "${String(label).trim().slice(0, 60)}" on the screen — ${cls.reason}.`
+    logGateDecision('screen-input', mode, false, reason, { label, effect: cls.effect, ctx })
+    return { allowed: false, reason }
+  }
+  return gateScreenInput(mode, { label, ctx })
 }
 
 /**
@@ -391,14 +444,14 @@ export function gateControlClick(c: ControlDescription, mode: PortalCompletionMo
  * posts, starts an attempt, pays or opens a place to write: it is held to the strictest mode. A
  * control the page read does not list is not clicked at all.
  */
-export function gateReadingWalkClick(el: UniversalNavElement | null | undefined): ClickGateDecision {
-  if (!el) return { allowed: false, effect: 'unknown', reason: 'Not clicking a control the page read does not list.' }
-  return gateControlClick(navControlDescription(el), 'prepare-only')
+export function gateReadingWalkClick(el: UniversalNavElement | null | undefined, ctx?: Partial<GateContext>): ClickGateDecision {
+  if (!el) return refuseUnlisted('prepare-only', ctx)
+  return gateControlClick(navControlDescription(el), 'prepare-only', ctx)
 }
 
 /** The same walk opening an address a page links: a link target that changes state (sign-out, a quiz start) is not opened. */
-export function gateReadingWalkAddress(url: string): ClickGateDecision {
-  return gateControlClick({ label: '', role: 'link', tag: 'a', href: url }, 'prepare-only')
+export function gateReadingWalkAddress(url: string, ctx?: Partial<GateContext>): ClickGateDecision {
+  return gateControlClick({ label: '', role: 'link', tag: 'a', href: url }, 'prepare-only', { ...ctx, url })
 }
 
 /**
@@ -408,10 +461,17 @@ export function gateReadingWalkAddress(url: string): ClickGateDecision {
  */
 export function gateTaskActionClick(
   el: UniversalNavElement | null | undefined,
-  mode: PortalCompletionMode
+  mode: PortalCompletionMode,
+  ctx?: Partial<GateContext>
 ): ClickGateDecision {
-  if (!el) return { allowed: false, effect: 'unknown', reason: 'Not clicking a control the page read does not list.' }
-  return gateControlClick(navControlDescription(el), mode)
+  if (!el) return refuseUnlisted(mode, ctx)
+  return gateControlClick(navControlDescription(el), mode, ctx)
+}
+
+function refuseUnlisted(mode: PortalCompletionMode, ctx?: Partial<GateContext>): ClickGateDecision {
+  const reason = 'Not clicking a control the page read does not list.'
+  logGateDecision('click', mode, false, reason, { effect: 'unknown', ctx })
+  return { allowed: false, effect: 'unknown', reason }
 }
 
 /**

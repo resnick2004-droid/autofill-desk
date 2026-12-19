@@ -12,6 +12,7 @@
  *  - The session fetch only ever sends one GET shape, refuses other schemes and other sites, keeps
  *    the size guard, the stop signal and the time-out, and returns the tab version's result shapes.
  */
+import { issueTicket } from '../../electron/services/autofill/portal/safety/action-gate'
 import assert from 'node:assert/strict'
 import {
   getActiveBrowserTransport,
@@ -87,7 +88,7 @@ async function callWith(op: (typeof TRANSPORT_OPERATIONS)[number], t: BrowserTab
       await routed.findMatchingOpenBrowserTab(t, { workLabel: 'x' })
       return
     case 'clickAndFollowNewTab':
-      await routed.clickAndFollowNewTab(t, 'E1', signal)
+      await routed.clickAndFollowNewTab(t, 'E1', signal, issueTicket('click', 'fill-and-review', 'E1'))
       return
     case 'bringBrowserTabToFront':
       await routed.bringBrowserTabToFront(t)
@@ -219,7 +220,7 @@ async function evalModeCases(): Promise<void> {
       assert.equal(await routed.navigateBrowserTabAndWait(APP_TAB, 'http://127.0.0.1:1/x', signal), null)
       assert.equal(await routed.openNewBrowserTab(APP_TAB, 'http://127.0.0.1:1/x', signal), null)
       assert.deepEqual(await routed.listBrowserWindowTabs('AutoFill Desk', 'app'), [])
-      assert.equal((await routed.clickAndFollowNewTab(APP_TAB, 'E1', signal)).ok, false)
+      assert.equal((await routed.clickAndFollowNewTab(APP_TAB, 'E1', signal, issueTicket('click', 'fill-and-review', 'E1'))).ok, false)
       assert.equal(await routed.bringBrowserTabToFront(APP_TAB), 'unknown')
       await routed.closeBrowserTab(APP_TAB)
       assert.equal(await routed.countUnsavedAppWork(APP_TAB), 0)

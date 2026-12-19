@@ -41,6 +41,7 @@ export function ModeConfirm({
             <li key={t.id}>
               {t.title}
               {t.course ? <span className="af-muted"> · {t.course}</span> : null}
+              {t.assessment ? <span className="af-muted"> · graded {t.assessment.kind === 'test' ? 'test' : 'quiz'}</span> : null}
             </li>
           ))}
         </ul>

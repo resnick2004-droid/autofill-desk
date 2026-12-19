@@ -64,6 +64,7 @@ const autofillApi: AutoFillBridgeApi = {
   removePortalSource: (sourceId) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REMOVE_SOURCE, sourceId),
   clearCampusMemory: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_CLEAR_MEMORY),
+  getActionLog: (query) => ipcRenderer.invoke(AUTOFILL_CHANNELS.ACTION_LOG_LIST, query),
   discoverClasses: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_DISCOVER_CLASSES),
   mapClasses: (selectedCandidates) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_MAP_CLASSES, selectedCandidates),

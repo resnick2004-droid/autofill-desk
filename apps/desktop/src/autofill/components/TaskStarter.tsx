@@ -2,10 +2,11 @@ import { useState } from 'react'
 import type React from 'react'
 import type { PortalMissionItem } from '@copilot/shared'
 import { laneOf } from '../today-model'
+import { sendsOnRun } from '../task-view-model'
 import { ModeConfirm } from './ModeConfirm'
 
 /** A task Start would submit: Fill and Submit on a page the app fills (the one that asks first). */
-export const startSubmits = (item: PortalMissionItem): boolean => item.completionMode === 'fill-and-submit' && laneOf(item) === 'fillable'
+export const startSubmits = (item: PortalMissionItem): boolean => sendsOnRun(item.completionMode) && laneOf(item) === 'fillable'
 
 /**
  * The one way a single task is started from Home, Courses or Calendar: `runMission` with exactly
@@ -19,8 +20,8 @@ export function useTaskStarter(submitOff: boolean): {
   asking: boolean
 } {
   const [asking, setAsking] = useState<PortalMissionItem | null>(null)
-  const run = (item: PortalMissionItem): void => {
-    void window.autofillApi?.runMission({ itemIds: [item.id] })
+  const run = (item: PortalMissionItem, confirmed = false): void => {
+    void window.autofillApi?.runMission({ itemIds: [item.id], ...(confirmed ? { confirmedSubmitIds: [item.id] } : {}) })
   }
   return {
     start: (item) => (startSubmits(item) ? setAsking(item) : run(item)),
@@ -33,7 +34,7 @@ export function useTaskStarter(submitOff: boolean): {
         onConfirm={() => {
           const item = asking
           setAsking(null)
-          run(item)
+          run(item, true)
         }}
       />
     ) : null

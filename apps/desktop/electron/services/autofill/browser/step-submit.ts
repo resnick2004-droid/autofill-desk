@@ -1,3 +1,4 @@
+import { requireTicket, type GateTicket } from '../portal/safety/action-gate'
 import { buildClickNavElementScript, buildStepNavigationScript } from '../portal/mission/page-scripts'
 import type { PortalStepActionOutcome } from '../portal/types'
 import {
@@ -164,8 +165,10 @@ export async function applyBrowserDomAnswerAnimated(
   target: BrowserTabTarget,
   answer: DomAnswerAction,
   signal: AbortSignal,
+  ticket: GateTicket,
   visual: DomVisualConfig = DEFAULT_VISUAL
 ): Promise<DomSingleFillResult> {
+  requireTicket(ticket, 'answer')
   if (signal.aborted) return { ok: false, id: answer.id, value: '', reason: 'Cancelled' }
   if (answer.action === 'skip') return { ok: false, id: answer.id, value: '', reason: 'Skipped' }
 
@@ -218,8 +221,10 @@ export async function applyBrowserDomAnswerAnimated(
 export async function clickBrowserNavElement(
   target: BrowserTabTarget,
   elementId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  ticket: GateTicket
 ): Promise<{ ok: boolean; label?: string; href?: string; navigated: boolean; url: string; reason?: string }> {
+  requireTicket(ticket, 'click', elementId)
   if (process.platform !== 'darwin' || signal.aborted) {
     return { ok: false, navigated: false, url: target.url, reason: 'Unavailable' }
   }
@@ -280,8 +285,10 @@ export async function clickBrowserNavElement(
 
 export async function runBrowserStepNavigation(
   target: BrowserTabTarget,
-  phase: 'launch' | 'advance' | 'final-submit'
+  phase: 'launch' | 'advance' | 'final-submit',
+  ticket: GateTicket
 ): Promise<PortalStepActionOutcome> {
+  requireTicket(ticket, phase === 'final-submit' ? 'final-submit' : 'click')
   if (process.platform !== 'darwin') return { kind: 'none' }
   try {
     const raw = await executeInLockedTab(target, buildStepNavigationScript(phase))
@@ -318,8 +325,10 @@ function buildQuestionSubmitProbeScript(groupId: string): string {
 export async function clickBrowserQuestionSubmit(
   target: BrowserTabTarget,
   groupId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  ticket: GateTicket
 ): Promise<{ ok: boolean; label?: string; updatedDom: boolean; target: BrowserTabTarget }> {
+  requireTicket(ticket, 'question-submit', groupId)
   if (process.platform !== 'darwin' || signal.aborted) {
     return { ok: false, updatedDom: false, target }
   }
@@ -444,8 +453,10 @@ export async function clickBrowserQuestionSubmit(
 
 export async function applyBrowserDomAnswers(
   target: BrowserTabTarget,
-  answers: DomAnswerAction[]
+  answers: DomAnswerAction[],
+  ticket: GateTicket
 ): Promise<DomFillReport> {
+  requireTicket(ticket, 'answer')
   if (answers.length === 0) return { filled: [], failed: [] }
 
   const rawJson = await executeInLockedTab(target, buildFillerScript(answers))

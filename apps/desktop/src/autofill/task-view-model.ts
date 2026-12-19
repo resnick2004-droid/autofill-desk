@@ -256,7 +256,7 @@ export function sourcesLine(item: PortalMissionItem): string {
  * really is (`submitOff`); the list still names them, so the sentence can say so.
  */
 export function tasksSetToSubmit(items: PortalMissionItem[], lane: (i: PortalMissionItem) => string): PortalMissionItem[] {
-  return items.filter((i) => i.selected && Boolean(i.url) && i.completionMode === 'fill-and-submit' && lane(i) === 'fillable')
+  return items.filter((i) => i.selected && Boolean(i.url) && sendsOnRun(i.completionMode) && lane(i) === 'fillable')
 }
 
 /** Today's footer: whether anything will be sent, in plain words */
@@ -267,13 +267,18 @@ export function sendSentence(setToSubmit: number, submitOff: boolean): string {
 }
 
 /** The one confirmation at Start, when a run would submit */
-export function submitConfirmWords(tasks: Array<Pick<PortalMissionItem, 'title'>>, submitOff: boolean): { title: string; body: string; confirm: string } {
+/** A mode that presses Submit (or a question's submit) on the student's behalf: asked about at Start, enforced again by the main process. */
+export const sendsOnRun = (mode: PortalMissionItem['completionMode']): boolean => mode === 'fill-and-submit' || mode === 'submit-steps'
+
+export function submitConfirmWords(tasks: Array<Pick<PortalMissionItem, 'title'> & { assessment?: PortalMissionItem['assessment'] }>, submitOff: boolean): { title: string; body: string; confirm: string } {
   const n = tasks.length
   return {
     title: n === 1 ? 'Submit this task for you?' : `Submit these ${n} tasks for you?`,
     body: submitOff
       ? 'The app fills them in and presses Submit, without asking again. This is a test build, so nothing is sent: they run as Review First.'
-      : 'The app fills them in and presses Submit, without asking again. Your other tasks wait for you.',
+      : `The app fills them in and presses Submit, without asking again. Your other tasks wait for you.${
+          tasks.some((t) => t.assessment) ? ' A graded quiz or test may use up its attempt.' : ''
+        }`,
     confirm: n === 1 ? 'Start and submit it' : `Start and submit ${n}`
   }
 }

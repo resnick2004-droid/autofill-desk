@@ -360,7 +360,7 @@ const CHOOSER_OPENS_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><titl
   <h1>الأسبوع 5</h1>
   <p>Write 300 to 400 words on the reading.</p>
   <input type="search" aria-label="بحث">
-  <button type="button" id="go" onclick="document.getElementById('f').hidden=false">ابدأ الواجب</button>
+  <button type="button" id="go" aria-expanded="false" aria-controls="f" onclick="document.getElementById('f').hidden=false">ابدأ الواجب</button>
   <button type="button" id="noop" onclick="window.__clicked='noop'">طباعة</button>
   <form id="f" hidden onsubmit="event.preventDefault();window.__persisted='submit'">
     <div><span id="lbl">نص الإجابة</span>
@@ -383,7 +383,10 @@ async function chooserOpensEditorFlow(win: BrowserWindow): Promise<void> {
   assert.equal(findRevealControl(map!.elements), null, 'no word rule knows this control')
   const go = map!.elements.find((e) => e.label === 'ابدأ الواجب')!
   const noop = map!.elements.find((e) => e.label === 'طباعة')!
-  for (const el of [go, noop]) assert.equal(gateControlClick(el, 'fill-and-review').allowed, true, `${el.label} passes the click gate`)
+  // The page marks the first as showing a part of itself (aria-expanded): structure places it. The second
+  // is a button no rule can place, which Review First leaves to the student (owner, 2026-12-19)
+  assert.equal(gateControlClick(go, 'fill-and-review').allowed, true, `${go.label} passes the click gate`)
+  assert.equal(gateControlClick(noop, 'fill-and-review').allowed, false, `${noop.label} cannot be placed: not clicked`)
   // A click that opens nothing: the draft path stays
   assert.ok(JSON.parse(await win.webContents.executeJavaScript(buildClickNavElementScript(noop.id))).ok)
   assert.equal(openedWritingBox(before.fields, (await snapshotOf(win)).fields), false)

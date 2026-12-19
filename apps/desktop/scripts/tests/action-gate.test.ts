@@ -1,0 +1,142 @@
+/**
+ * The portal action gate (owner, 2026-12-19: "every path that can click, type or submit passes one
+ * gate that also writes the action log"; "block controls the classifier cannot place in Prepare Only
+ * and Review First"). Each page-touching helper refuses to act without a ticket the gate issued, and
+ * every decision, allowed or refused, lands in the action log with no page text or session token.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { configureActionLog, parseActionLogQuery, readActionLog } from '../../electron/services/autofill/action-log'
+import {
+  GateRefusedError,
+  gateAnswer,
+  gateFinalSubmit,
+  issueTicket,
+  requireTicket,
+  setGateContext
+} from '../../electron/services/autofill/portal/safety/action-gate'
+import { gateControlClick, gateQuestionSubmit, gateScreenField, gateTaskActionClick } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { clickAndFollowNewTab } from '../../electron/services/autofill/browser/transport'
+import { applyBrowserDomAnswerAnimated, applyBrowserDomAnswers, clickBrowserNavElement, clickBrowserQuestionSubmit, runBrowserStepNavigation } from '../../electron/services/autofill/browser/step-submit'
+import { runFillSteps } from '../../electron/services/autofill/input-driver'
+import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
+
+const tab = { appName: 'AutoFill Desk', engine: 'app', url: 'https://lms.example.edu/course/12/quiz/3?token=SECRET' } as unknown as BrowserTabTarget
+const signal = new AbortController().signal
+const dir = mkdtempSync(join(tmpdir(), 'action-log-'))
+let passed = 0
+async function test(name: string, fn: () => void | Promise<void>): Promise<void> {
+  await fn()
+  passed += 1
+  console.log(`  ok - ${name}`)
+}
+
+async function main(): Promise<void> {
+  console.log('action-gate.test.ts')
+  configureActionLog(dir)
+
+  await test('a persisting control is refused in Prepare Only and Review First and ticketed where the policy allows it', () => {
+    const submit = { id: 'E9', label: 'Submit Assignment', role: 'button', type: 'submit' }
+    assert.equal(gateControlClick(submit, 'prepare-only').allowed, false)
+    assert.equal(gateControlClick(submit, 'fill-and-review').allowed, false)
+    assert.equal(gateControlClick(submit, 'fill-and-review').ticket, undefined, 'a refusal carries no ticket')
+    const ok = gateControlClick(submit, 'fill-and-submit')
+    assert.equal(ok.allowed, true)
+    assert.ok(ok.ticket)
+  })
+
+  await test('a control the classifier cannot place is blocked in Prepare Only and Review First, allowed where the mode may persist', () => {
+    const unplaced = { id: 'E4', label: 'Widget', role: 'button' }
+    assert.equal(gateControlClick(unplaced, 'prepare-only').allowed, false)
+    assert.equal(gateControlClick(unplaced, 'fill-and-review').allowed, false)
+    assert.equal(gateControlClick(unplaced, 'submit-steps').allowed, true)
+    assert.equal(gateControlClick(unplaced, 'fill-and-submit').allowed, true)
+    // a plain link is navigation, not unknown: Review First still follows it
+    assert.equal(gateControlClick({ id: 'E5', label: 'Week 3 reading', role: 'link', href: 'https://lms.example.edu/c/3' }, 'fill-and-review').allowed, true)
+  })
+
+  await test('an element the page read never listed is refused in every mode and still logged', () => {
+    for (const m of ['prepare-only', 'fill-and-review', 'submit-steps', 'fill-and-submit'] as const) {
+      assert.equal(gateTaskActionClick(undefined, m).allowed, false)
+    }
+  })
+
+  await test('Step-by-Step submits a question block that holds its own submit control, never the whole page', () => {
+    const block = { groupId: 'Q2', label: 'Submit Answer', heading: 'Question 2', scope: 'question' as const }
+    const whole = { groupId: 'Q9', label: 'Submit Answer', heading: 'Quiz', scope: 'page' as const }
+    assert.equal(gateQuestionSubmit(block, 'submit-steps').allowed, true)
+    assert.equal(gateQuestionSubmit(whole, 'submit-steps').allowed, false)
+    assert.equal(gateQuestionSubmit(block, 'fill-and-review').allowed, false)
+  })
+
+  await test('final submit and answers follow the mode table', () => {
+    assert.equal(gateFinalSubmit('fill-and-submit').allowed, true)
+    for (const m of ['prepare-only', 'fill-and-review', 'submit-steps'] as const) assert.equal(gateFinalSubmit(m).allowed, false, m)
+    assert.equal(gateAnswer('prepare-only').allowed, false)
+    assert.equal(gateAnswer('fill-and-review').allowed, true)
+    assert.equal(gateAnswer('fill-and-review', { autosavingPage: true }).allowed, false)
+  })
+
+  await test('a screen-located field that reads as a submit or payment control is never touched', () => {
+    assert.equal(gateScreenField('Submit', 'fill-and-review').allowed, false)
+    assert.equal(gateScreenField('Pay now', 'fill-and-review').allowed, false)
+    assert.equal(gateScreenField('Question 4: type your answer', 'fill-and-review').allowed, true)
+    assert.equal(gateScreenField('Question 4: type your answer', 'prepare-only').allowed, false)
+  })
+
+  await test('tickets: a forged object, another action or another control cannot pass', () => {
+    assert.throws(() => requireTicket({ action: 'click', mode: 'fill-and-submit' }, 'click'), GateRefusedError)
+    assert.throws(() => requireTicket(null, 'answer'), GateRefusedError)
+    const t = issueTicket('click', 'fill-and-review', 'E7')
+    requireTicket(t, 'click', 'E7')
+    assert.throws(() => requireTicket(t, 'final-submit'), GateRefusedError)
+    assert.throws(() => requireTicket(t, 'click', 'E8'), GateRefusedError)
+  })
+
+  await test('every page-touching helper refuses to act without a ticket', async () => {
+    const none = undefined as never
+    await assert.rejects(() => clickBrowserNavElement(tab, 'E1', signal, none), GateRefusedError)
+    await assert.rejects(() => clickAndFollowNewTab(tab, 'E1', signal, none), GateRefusedError)
+    await assert.rejects(() => clickBrowserQuestionSubmit(tab, 'Q1', signal, none), GateRefusedError)
+    await assert.rejects(() => runBrowserStepNavigation(tab, 'final-submit', none), GateRefusedError)
+    await assert.rejects(() => applyBrowserDomAnswers(tab, [{ id: 'f1', action: 'type', value: 'x', label: 'a' } as never], none), GateRefusedError)
+    await assert.rejects(() => applyBrowserDomAnswerAnimated(tab, { id: 'f1', action: 'type', value: 'x', label: 'a' } as never, signal, none), GateRefusedError)
+    await assert.rejects(() => runFillSteps({ ticket: none, steps: [], screen: { x: 0, y: 0, width: 1, height: 1 }, signal }), GateRefusedError)
+    // a ticket for another action is no better
+    const click = issueTicket('click', 'fill-and-submit')
+    await assert.rejects(() => runBrowserStepNavigation(tab, 'final-submit', click), GateRefusedError)
+    const answer = issueTicket('answer', 'fill-and-review')
+    await assert.rejects(() => clickBrowserNavElement(tab, 'E1', signal, answer), GateRefusedError)
+  })
+
+  await test('the action log records allowed and refused decisions, newest first, without page text or tokens', () => {
+    setGateContext({ path: 'mission', taskId: 'task-7', taskTitle: 'Quiz 3', url: 'https://lms.example.edu/course/12/quiz/3?token=SECRET#a' })
+    gateControlClick({ id: 'E9', label: `Submit Assignment ${'x'.repeat(80)}`, role: 'button', type: 'submit' }, 'fill-and-review', { stage: 'after-solve' })
+    gateFinalSubmit('fill-and-submit')
+    setGateContext(null)
+    const all = readActionLog({ taskId: 'task-7' })
+    assert.equal(all.length, 2)
+    assert.equal(all[0].action, 'final-submit', 'newest first')
+    assert.equal(all[0].outcome, 'allowed')
+    assert.equal(all[1].outcome, 'refused')
+    assert.equal(all[1].stage, 'after-solve')
+    assert.equal(all[1].mode, 'fill-and-review')
+    assert.ok((all[1].label ?? '').length <= 60, 'a label is cut to 60 characters')
+    assert.equal(all[1].url, 'https://lms.example.edu/course/12/quiz/3', 'no query or fragment')
+    assert.ok(!JSON.stringify(all).includes('SECRET'))
+    assert.equal(readActionLog({ taskId: 'task-7', outcome: 'refused' }).length, 1)
+    assert.equal(readActionLog({ taskId: 'task-7', limit: 1 }).length, 1)
+    assert.deepEqual(parseActionLogQuery({ taskId: 5, outcome: 'maybe', limit: 'x' }), {})
+    assert.deepEqual(parseActionLogQuery({ taskId: 't', outcome: 'refused', limit: 3 }), { taskId: 't', outcome: 'refused', limit: 3 })
+  })
+
+  rmSync(dir, { recursive: true, force: true })
+  console.log(`PASS (${passed} checks)`)
+}
+
+main().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})

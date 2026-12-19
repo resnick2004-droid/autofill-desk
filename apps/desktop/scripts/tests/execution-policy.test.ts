@@ -549,7 +549,8 @@ async function itemCommandCases(win: BrowserWindow): Promise<void> {
   const allowed = (part: string, m: PortalCompletionMode): boolean => gateControlClick(navControlDescription(of(part)), m).allowed
   assert.deepEqual(
     [allowed('Kaldır Hafta 1', 'fill-and-review'), allowed('Gemiler kaldır', 'prepare-only'), allowed('Kaldır Hafta 1', 'fill-and-submit'), allowed('Devam', 'fill-and-review')],
-    [false, false, true, true]
+    // "Devam" names no item and no rule places it: Review First leaves an unplaced control to the student (owner, 2026-12-19)
+    [false, false, true, false]
   )
   // a script-driven link named for the item (an icon with a title): "a link" by its tag alone
   const scripted = map.elements.find((e) => e.role === 'link' && e.label.includes('Kapat Yedinci'))

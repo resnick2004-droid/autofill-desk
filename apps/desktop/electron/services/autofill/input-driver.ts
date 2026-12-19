@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto'
 import { unlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { requireTicket, type GateTicket } from './portal/safety/action-gate'
 
 /**
  * OS-level mouse/keyboard automation (the pyautogui part of AutoFill Desk).
@@ -35,6 +36,8 @@ export interface ScreenRect {
 }
 
 export interface DriverRunOptions {
+  /** From the portal action gate (`gateScreenField` / `gateScreenInput`); without a live one nothing is typed. */
+  ticket: GateTicket
   steps: FillStep[]
   /** Primary screen rect in the same coordinate space as the steps (for the corner failsafe) */
   screen: ScreenRect
@@ -97,6 +100,7 @@ export function isInputAutomationSupported(): boolean {
 }
 
 export async function runFillSteps(options: DriverRunOptions): Promise<DriverOutcome> {
+  requireTicket(options.ticket, 'screen-input')
   if (!isInputAutomationSupported()) {
     throw new Error(`Typing automation is not supported on ${process.platform}`)
   }

@@ -241,13 +241,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         // Persist gate: this walk only reads, so it is held to the strictest mode whatever the
         // student chose for tasks. The model's pick is never the last word on what is clicked.
         const pickedEl = actionMap?.elements.find((e) => e.id === decision.elementId)
-        const gate = gateReadingWalkClick(pickedEl)
+        const gate = gateReadingWalkClick(pickedEl, { path: 'sweep', stage: 'external-launch' })
         if (!gate.allowed) {
           this.log('warn', `[External] ${params.courseName}: hop ${hop + 1} ${gate.reason}`)
           this.flightRecorder.record('click_blocked', { stage: 'external-launch', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
           break
         }
-        const clk = await clickAndFollowNewTab(activeExternalTab, decision.elementId, params.signal)
+        const clk = await clickAndFollowNewTab(activeExternalTab, decision.elementId, params.signal, gate.ticket!)
         if (!clk.ok) {
           this.log(
             'warn',
@@ -272,7 +272,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }
 
       if (decision.action === 'open-url' && decision.url) {
-        const gate = gateReadingWalkAddress(decision.url)
+        const gate = gateReadingWalkAddress(decision.url, { path: 'sweep' })
         if (!gate.allowed) {
           this.log('warn', `[External] ${params.courseName}: hop ${hop + 1} not opening ${redactUrlForTrace(decision.url)} — ${gate.reason}`)
           this.flightRecorder.record('click_blocked', { stage: 'external-launch', label: 'address', effect: gate.effect })
@@ -467,7 +467,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     let finalScout = firstCap.scout
     if (analysis.needsFollowUp && !params.signal.aborted) {
       if (analysis.workUrl && analysis.workUrl.split('#')[0] !== firstCap.scout.url.split('#')[0]) {
-        const addrGate = gateReadingWalkAddress(analysis.workUrl)
+        const addrGate = gateReadingWalkAddress(analysis.workUrl, { path: 'sweep' })
         if (!addrGate.allowed) {
           this.log('warn', `[CourseMap] ${params.courseName}: not opening ${redactUrlForTrace(analysis.workUrl)} — ${addrGate.reason}`)
           this.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: 'address', effect: addrGate.effect })
@@ -484,12 +484,12 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         }
       } else if (analysis.nextClickElementId) {
         const pickedEl = actionMap?.elements.find((e) => e.id === analysis.nextClickElementId)
-        const clkGate = gateReadingWalkClick(pickedEl)
+        const clkGate = gateReadingWalkClick(pickedEl, { path: 'sweep', stage: 'course-inspect' })
         if (!clkGate.allowed) {
           this.log('warn', `[CourseMap] ${params.courseName}: ${clkGate.reason}`)
           this.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: (pickedEl?.label || '').slice(0, 60), effect: clkGate.effect })
         } else {
-          const clk = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal)
+          const clk = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal, clkGate.ticket!)
           if (clk.ok) {
             activeTarget = { ...activeTarget, url: clk.url }
             await delay(900, params.signal)
@@ -1166,7 +1166,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               return normTarget && normLabel.includes(normTarget)
             }) ?? resolveReloadedNavElement(freshMap, { label: course.name, elementId: course.elementId }, true)
           if (matchedEl?.href) {
-            const addrGate = gateReadingWalkAddress(matchedEl.href)
+            const addrGate = gateReadingWalkAddress(matchedEl.href, { path: 'sweep' })
             if (addrGate.allowed) {
               resolvedCourseUrl = matchedEl.href
             } else {
@@ -1175,12 +1175,12 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             }
           } else {
             // Never fall back to a stale course.elementId after reload; require a fresh gated match.
-            const clkGate = gateReadingWalkClick(matchedEl)
+            const clkGate = gateReadingWalkClick(matchedEl, { path: 'sweep', stage: 'map-classes' })
             if (!clkGate.allowed) {
               this.log('warn', `[CourseMap] ${course.name}: ${clkGate.reason}`)
               this.flightRecorder.record('click_blocked', { stage: 'map-classes', label: (matchedEl?.label || course.name).slice(0, 60), effect: clkGate.effect })
             } else {
-              const clk = await clickBrowserNavElement(activeTab, matchedEl!.id, run.signal)
+              const clk = await clickBrowserNavElement(activeTab, matchedEl!.id, run.signal, clkGate.ticket!)
               if (clk.ok) {
                 activeTab = { ...activeTab, url: clk.url }
                 await delay(900, run.signal)
@@ -2294,7 +2294,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       let reachedUrl = ''
       if (t.url) {
-        const addrGate = gateReadingWalkAddress(t.url)
+        const addrGate = gateReadingWalkAddress(t.url, { path: 'sweep' })
         if (!addrGate.allowed) {
           this.log('warn', `[Discovery] Not opening ${redactUrlForTrace(t.url)} — ${addrGate.reason}`)
           this.flightRecorder.record('click_blocked', { stage: 'discovery', label: t.label.slice(0, 60), effect: addrGate.effect })
@@ -2314,13 +2314,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           reloaded = true
         }
         const pickedEl = resolveReloadedNavElement(latestPortalMap, { elementId: t.elementId, label: t.label }, reloaded)
-        const clkGate = gateReadingWalkClick(pickedEl)
+        const clkGate = gateReadingWalkClick(pickedEl, { path: 'sweep', stage: 'discovery' })
         if (!clkGate.allowed) {
           this.log('warn', `[Discovery] ${t.label}: ${clkGate.reason}`)
           this.flightRecorder.record('click_blocked', { stage: 'discovery', label: (pickedEl?.label || t.label).slice(0, 60), effect: clkGate.effect })
           continue
         }
-        const clicked = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal)
+        const clicked = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal, clkGate.ticket!)
         if (!clicked.ok || params.signal.aborted) continue
         reachedUrl = clicked.url
         activeTarget = { ...activeTarget, url: reachedUrl }

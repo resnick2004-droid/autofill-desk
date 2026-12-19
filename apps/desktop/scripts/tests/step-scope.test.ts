@@ -118,7 +118,7 @@ function gateCases(): void {
 
 function seamCases(): void {
   const el: UniversalNavElement = { id: 'E3', role: 'button', label: 'Complete purchase', href: '', context: 'Card', paymentForm: true }
-  assert.deepEqual(navControlDescription(el), { label: 'Complete purchase', role: 'button', href: '', context: 'Card', paymentForm: true, scope: undefined })
+  assert.deepEqual(navControlDescription(el), { id: 'E3', label: 'Complete purchase', role: 'button', href: '', context: 'Card', paymentForm: true, scope: undefined })
   assert.deepEqual(navControlDescription({ ...el, paymentForm: undefined, scope: 'question', label: 'Check Answer' }).scope, 'question')
   assert.deepEqual(navControlDescription(undefined), { label: '', role: undefined, href: undefined, context: undefined, paymentForm: undefined, scope: undefined })
   for (const m of MODES) assert.equal(gateControlClick(navControlDescription(el), m).allowed, false, `${m}: the payment flag reaches the gate`)
@@ -134,7 +134,8 @@ function seamCases(): void {
   ]
   const text = controllerFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
   const calls = [...text.matchAll(/gateControlClick\(\s*([^,]+?),/g)].map((x) => x[1].trim())
-  assert.ok(calls.length >= 5, `gate call sites: ${calls.length}`)
+  // Task-action clicks now go through gateTaskActionClick (persist-gate.ts), so fewer direct calls remain here
+  assert.ok(calls.length >= 1, `gate call sites: ${calls.length}`)
   for (const arg of calls) {
     assert.ok(/^(navControlDescription|stepGroupControlDescription)\(/.test(arg) || arg === 'desc', `controller passes a helper-built description: ${arg}`)
   }
