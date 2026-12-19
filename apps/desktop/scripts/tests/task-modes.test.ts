@@ -66,7 +66,7 @@ function defaultModeCases(): void {
   assert.equal(first[0].completionMode, 'fill-and-review')
   assert.equal(first[1].completionMode, 'fill-and-review', 'a new item takes the default whatever its finder set')
 
-  // The student picks Prepare Only and sets one task to Step-by-Step on its row
+  // The student picks Prepare only and sets one task to Step by step on its row
   first[1].completionMode = 'submit-steps'
   let asked = 0
   const later = [
@@ -90,7 +90,7 @@ function defaultModeCases(): void {
   // Nothing new: nothing changes and the setting is not read
   assert.equal(applyDefaultCompletionMode(later, known, () => { throw new Error('read') }), 0)
 
-  // Step-by-Step is a per-task option only, never a default
+  // Step by step is a per-task option only, never a default
   assert.equal(isDefaultCompletionMode('fill-and-submit'), true)
   assert.equal(isDefaultCompletionMode('prepare-only'), true)
   assert.equal(isDefaultCompletionMode('submit-steps'), false)
@@ -102,11 +102,11 @@ function configCases(): void {
   try {
     const file = join(dir, 'config.json')
     const store = new AutoFillConfigStore('', file)
-    assert.equal(store.getSettings().defaultCompletionMode, 'fill-and-review', 'Review First until the student chooses')
+    assert.equal(store.getSettings().defaultCompletionMode, 'fill-and-review', 'Review first until the student chooses')
     assert.equal(store.update({ defaultCompletionMode: 'prepare-only' }).defaultCompletionMode, 'prepare-only')
     assert.equal(new AutoFillConfigStore('', file).getSettings().defaultCompletionMode, 'prepare-only', 'the choice is saved')
     const bad = store.update({ defaultCompletionMode: 'submit-steps' as never })
-    assert.equal(bad.defaultCompletionMode, 'prepare-only', 'Step-by-Step is not accepted as a default')
+    assert.equal(bad.defaultCompletionMode, 'prepare-only', 'Step by step is not accepted as a default')
     // A new install works in the app's own browser (roadmap A4); a saved choice is kept; a value
     // that is no browser falls back to the default
     assert.equal(store.getSettings().browserTransport, 'app-browser', "a new install uses the app's own browser")
@@ -131,15 +131,15 @@ function footerCases(): void {
     item({ id: '7', completionMode: 'fill-and-submit', url: '' })
   ]
   const submits = tasksSetToSubmit(list, laneOf)
-  assert.deepEqual(submits.map((i) => i.id), ['1', '2'], 'only checked fill-in tasks set to Fill and Submit are sent')
+  assert.deepEqual(submits.map((i) => i.id), ['1', '2'], 'only checked fill-in tasks set to Submit for me are sent')
   assert.equal(sendSentence(submits.length, false), '2 tasks will be submitted for you')
   assert.equal(sendSentence(1, false), '1 task will be submitted for you')
   assert.equal(sendSentence(0, false), 'Nothing will be submitted')
   assert.equal(sendSentence(0, true), 'Nothing will be submitted')
   const testBuild = sendSentence(2, true)
   assert.ok(testBuild.startsWith('Nothing will be submitted'), testBuild)
-  assert.ok(/as Review First/.test(testBuild), testBuild)
-  // Review First and Prepare Only alone: nothing is sent
+  assert.ok(/as Review first/.test(testBuild), testBuild)
+  // Review first and Prepare only alone: nothing is sent
   assert.equal(sendSentence(tasksSetToSubmit(list.filter((i) => i.completionMode !== 'fill-and-submit'), laneOf).length, false), 'Nothing will be submitted')
 
   const words = submitConfirmWords(submits, false)
@@ -147,7 +147,7 @@ function footerCases(): void {
   assert.equal(words.confirm, 'Start and submit 2')
   assert.ok(/test build/.test(submitConfirmWords(submits, true).body), 'a test build says nothing is sent')
 
-  // The sentence agrees with the gate: a test build runs a submit mode as Review First
+  // The sentence agrees with the gate: a test build runs a submit mode as Review first
   const testEnv = { isPackaged: false, env: { DEV_HARNESS: '1' } }
   assert.equal(testBuildRunMode('fill-and-submit', testEnv).downgraded, true)
   assert.equal(testBuildRunMode('fill-and-submit', { isPackaged: true, env: {} }).downgraded, false)
@@ -199,13 +199,13 @@ function resultCases(): void {
   assert.equal(sourcesLine(review), 'Week 3 slides · Rubric')
   assert.equal(heldBackLine(review), null)
 
-  // Fill and Submit in a test build: ran as Review First, says so, nothing sent
+  // Submit for me in a test build: ran as Review first, says so, nothing sent
   const held = item({ id: 'h', status: 'ready-review', completionMode: 'fill-and-submit' })
   held.result = buildTaskResult(held, { ranAs: 'fill-and-review', heldBack: true, filled: 3, total: 3, prepared: 0, submitted: false, sources: [], draft: '' }, 1)
-  assert.ok(/You chose Fill and Submit/.test(heldBackLine(held) ?? ''), heldBackLine(held) ?? '')
-  assert.ok(/ran as Review First: nothing was sent/.test(heldBackLine(held) ?? ''))
+  assert.ok(/You chose Submit for me/.test(heldBackLine(held) ?? ''), heldBackLine(held) ?? '')
+  assert.ok(/ran as Review first: nothing was sent/.test(heldBackLine(held) ?? ''))
 
-  // Prepare Only: nothing typed, the answers are in a file
+  // Prepare only: nothing typed, the answers are in a file
   const prep = item({
     id: 'p',
     status: 'flagged',
@@ -228,7 +228,7 @@ function resultCases(): void {
   assert.equal(leftForYou(post), 'Paste your draft from the file into the page and post it yourself.')
   assert.equal(fileToolsApply(post), false)
 
-  // A post typed into the page's own editor (Review First): read it there and post it yourself
+  // A post typed into the page's own editor (Review first): read it there and post it yourself
   const typed = item({ id: 't', status: 'ready-review', itemType: 'Discussion' })
   typed.result = buildTaskResult(typed, { ranAs: 'fill-and-review', heldBack: false, filled: 1, total: 1, prepared: 0, submitted: false, sources: [], draft: 'Building on this thread, the archive shows…' }, 1)
   assert.equal(whatWasDone(typed), 'Wrote your post into the page’s editor')
@@ -258,7 +258,7 @@ function resultCases(): void {
   assert.equal(whatWasDone(video), 'Made 2 files: Slide Deck (.pptx), Teleprompter Script (.md)')
   assert.equal(fileToolsApply(video), true, 'a made deck keeps its teleprompter and change box')
 
-  // Submitted for real (a packaged build in Fill and Submit)
+  // Submitted for real (a packaged build in Submit for me)
   const sent = item({ id: 's', status: 'completed', completionMode: 'fill-and-submit' })
   sent.result = buildTaskResult(sent, { ranAs: 'fill-and-submit', heldBack: false, filled: 2, total: 2, prepared: 0, submitted: true, sources: [], draft: '' }, 1)
   assert.equal(leftForYou(sent), 'Nothing: it was submitted for you.')

@@ -19,6 +19,7 @@ await build({
   platform: 'browser',
   jsx: 'automatic',
   define: { 'process.env.NODE_ENV': '"production"' },
+  loader: { '.woff2': 'dataurl' },
   outfile: join(out, 'study.js'),
   logLevel: 'warning'
 })

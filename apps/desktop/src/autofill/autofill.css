@@ -1336,12 +1336,6 @@ textarea {
   padding-left: var(--sp-2);
 }
 
-.task-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
 /*
  * A list too narrow for title, status, due date and controls on one line: the controls move under
  * the title and meta, so the title keeps the row's width instead of being squeezed beside them.
@@ -1383,9 +1377,6 @@ textarea {
   .task-mode-fixed {
     width: auto;
     padding-left: 0;
-  }
-  .task-side .task-actions {
-    margin-left: auto;
   }
 }
 
@@ -1800,18 +1791,7 @@ textarea {
   align-self: flex-start;
 }
 
-/* The one confirmation of Fill and Submit (components/ModeConfirm.tsx) */
-.mode-confirm {
-  align-items: flex-start;
-}
-
-.mode-confirm-copy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  min-width: 0;
-}
-
+/* The one confirmation of Submit for me (components/ModeConfirm.tsx, drawn in a Modal) */
 .mode-confirm-list {
   padding-left: var(--sp-4);
 }
@@ -1878,7 +1858,7 @@ textarea {
   gap: var(--sp-2);
 }
 
-.mode-option {
+.choice-card {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
@@ -1890,16 +1870,16 @@ textarea {
   cursor: pointer;
 }
 
-.mode-option:hover {
+.choice-card:hover {
   background: var(--surface-2);
 }
 
-.mode-option.is-active {
+.choice-card.is-active {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-.mode-option strong {
+.choice-card strong {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1907,7 +1887,7 @@ textarea {
   font-weight: var(--fw-bold);
 }
 
-.mode-option span {
+.choice-card span {
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
@@ -2710,4 +2690,32 @@ kbd {
   .seg-btn {
     padding: 0 var(--sp-2);
   }
+}
+
+/* More ways: the choices a row keeps out of its line (open the row to see them) */
+.task-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.task-more-label {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-3);
+}
+
+.task-more-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.task-more-mode select {
+  width: 160px;
 }

@@ -10,13 +10,13 @@ for university students with two products in one app:
 - **Automate:** one click scans the student's portal(s), builds a dated checklist, grounds each task
   in that course's own materials, and completes homework, quizzes, tests and deliverables or prepares
   them (`.docx`/`.pptx`/`.pdf`/script). The student picks the completion mode per task
-  (**Prepare Only · Review First · Step-by-Step · Auto-Fill & Submit**).
+  (**Review first · Submit for me · Prepare only · Step by step**).
 - **Study:** self-study built from the course's own material. Practice is written in the format of the
   student's own quizzes and tests, every answer is checked against its source, and outside resources
   are open sources labelled as outside.
 
 The bar for both is the 30-minute copy-paste into a chatbot: faster, less manual work, and better,
-more personal output. New tasks start on Review First unless the student sets their own default; the
+more personal output. New tasks start on Review first unless the student sets their own default; the
 app never picks auto-submit itself.
 
 Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`), `apps/api`,
@@ -25,9 +25,9 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 ## Hard Limits (Non-Negotiable)
 
 1. **Submit only on the student's own choice, per task.** No submission, post, quiz start, or
-   save-on-click control runs unless the student picked Auto-Fill & Submit for that task and confirmed
+   save-on-click control runs unless the student picked Submit for me for that task and confirmed
    it; graded quizzes and tests follow the same rule. Agent and developer runs on the owner's real
-   account use Review First / Prepare Only (`AUTOFILL_DEV_ALLOW_SUBMIT=1` is owner-only). Never call
+   account use Review first / Prepare only (`AUTOFILL_DEV_ALLOW_SUBMIT=1` is owner-only). Never call
    `/student/reset`. Proctored exams are refused, never run.
 2. **Never spend money.** No paid API keys, credits, plans, certificates, or paid services.
 3. **Never leak secrets or private coursework.** Never commit/log `.env`, keys, or URL session tokens
@@ -41,7 +41,7 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 - **Structure first, never per-site hacks:** Use ARIA roles, accessibility trees, course data connectors (D2L/Canvas/Moodle), and generic outline/browser fallback. Never hardcode site selectors or new English-only regexes.
 - **Course-first reactive grounding:** Read a course once as a tree when worked on, cache it, send selected sources whole inside budget. Never pre-crawl every class.
 - **Harness is the work, not cheap-model prose:** Measure **Context** (bucket A) and **Delivery** (bucket D) on the frozen offline eval set (`npm run eval`). Fix failures by shared root cause, never single-assignment patch loops. Never accept a failing eval case.
-- **Zero setup & UX Simplicity Gate:** Fits 6 flat tabs (`Home · Courses · Calendar · My Voice · Stealth · Settings`) + always-on-top Status Bar. Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
+- **Zero setup & UX Simplicity Gate:** Fits the left side menu (`Today · Homework · Study · Courses · Calendar`, then Tools: `My Voice · Stealth · Settings`) + always-on-top Status Bar, and the screen rules in [docs/product/ux-rules.md](docs/product/ux-rules.md) (one main button per screen; the layout audit enforces them). Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
 - **Mode-aware safety floor:** Submit, save-on-click, autosave, and payment rules live in `policy/execution-policy.ts`. Payments are never clicked in any mode; page pop-ups are never auto-answered. Target (`authority-gate` in [PLAN.md](PLAN.md)): one gate on every click, type and submit path, with the student's mode enforced in the main process and on retries.
 - **Humanization is the student's own voice and course specifics:** drafts are shaped by the student's own past writing and the course's material. Detector evasion is excluded by limit 4.
 - **Study is tied to the course (target, `study-v2`):** every study item traces to a source in the course's own material. The app learns how a student studies from their results, not from a questionnaire.
@@ -69,7 +69,7 @@ npm run build:page-scripts   # REQUIRED after editing apps/desktop/page-scripts/
 npm run eval                 # offline harness measure (flags after --: --synthetic, --messy, --case <id>)
 npm run package:check        # verify bundled app starts and runs OCR with no node_modules
 npm run sim:student          # simulated-student E2E on local mock portals (npm run mock:portals)
-npm run audit:layout         # all six tabs + first-run setup drawn headless at 720–1200 px, Light/Dark/System, measured
+npm run audit:layout         # every page + first-run setup drawn headless; fails 2+ main buttons, rows with 4+ controls, low contrast at 720–1200 px, Light/Dark/System, measured
 npm run testbed:canvas       # verify Canvas connector on local Canvas testbed (GET only)
 npm run testbed:moodle       # verify Moodle connector on local Moodle testbed (GET only)
 ```

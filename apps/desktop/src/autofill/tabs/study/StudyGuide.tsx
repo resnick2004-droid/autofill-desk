@@ -276,7 +276,7 @@ function NoteForm({
           <button type="button" className="af-btn af-btn--quiet" onClick={onCancel}>
             Cancel
           </button>
-          <button type="submit" className="af-btn af-btn--primary" disabled={!body.trim() || busy}>
+          <button type="submit" className="af-btn" disabled={!body.trim() || busy}>
             {busy ? 'Saving…' : 'Save note'}
           </button>
         </span>

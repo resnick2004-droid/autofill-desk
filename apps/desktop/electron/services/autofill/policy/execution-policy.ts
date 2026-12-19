@@ -2,7 +2,7 @@
  * Execution policy — what the app may do on a portal page in each completion mode.
  *
  * AGENTS.md principle 7 (amended 2026-12-11): the student picks how far the app goes —
- * Auto-Fill & Submit, Review First, Prepare Only (and Step-by-Step). The deterministic rules that
+ * Auto-Fill & Submit, Review first, Prepare only (and Step by step). The deterministic rules that
  * detect submit buttons, controls that save on click, pages that save while you type and payment
  * controls stay as the safety floor, but each is a gate that reads this table instead of a mode
  * string or a hardcoded constant. Every mode decision in the app reads `executionPolicy(mode)`.
@@ -27,14 +27,14 @@
  * gate reads (portal/safety/persist-gate.ts `gateControlClick`). `question`: a persisting control is clicked
  * only when the page's structure shows it acts on one question block (`ControlDescription.scope`,
  * browser/dom-extractor.ts); a control on the whole page, or of unknown scope, is left to the student,
- * so Step-by-Step can check each question but never make the final submission. `any`: every
+ * so Step by step can check each question but never make the final submission. `any`: every
  * persisting control but a payment. `none`: no persisting control.
  *
- * * The A6 contract table says "yes" for the submit modes. Fill and Submit types into such a page
+ * * The A6 contract table says "yes" for the submit modes. Submit for me types into such a page
  *   (owner, 2026-12-18, D-2: it may already click every save and submit control, so a page keeping a
  *   draft is less than it is allowed; held, no submit mode could hand in a typed-text assignment on a
- *   Moodle or Canvas editor). Step-by-Step, which never makes the final submission, still holds.
- *   An agent's run in a test build is Review First (persist-gate.ts test-build floor) and never types
+ *   Moodle or Canvas editor). Step by step, which never makes the final submission, still holds.
+ *   An agent's run in a test build is Review first (persist-gate.ts test-build floor) and never types
  *   there.
  */
 import type { PortalCompletionMode } from '@copilot/shared'
@@ -95,7 +95,7 @@ function persistScopeOf(row: ModeRow): PersistScope {
 
 const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
   'prepare-only': {
-    label: 'Prepare Only',
+    label: 'Prepare only',
     typeAnswers: false,
     typeIntoAutosavingPage: false,
     clickEditorReveal: false,
@@ -104,7 +104,7 @@ const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
     finalSubmit: false
   },
   'fill-and-review': {
-    label: 'Review First',
+    label: 'Review first',
     typeAnswers: true,
     typeIntoAutosavingPage: false,
     clickEditorReveal: true,
@@ -113,9 +113,9 @@ const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
     finalSubmit: false
   },
   'submit-steps': {
-    label: 'Step-by-Step',
+    label: 'Step by step',
     typeAnswers: true,
-    // Table says yes; held: Step-by-Step never makes the final submission, and a saving page would
+    // Table says yes; held: Step by step never makes the final submission, and a saving page would
     // keep the whole draft on the portal
     typeIntoAutosavingPage: false,
     clickEditorReveal: true,
@@ -124,7 +124,7 @@ const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
     finalSubmit: false
   },
   'fill-and-submit': {
-    label: 'Fill and Submit',
+    label: 'Submit for me',
     typeAnswers: true,
     typeIntoAutosavingPage: true, // it may click every save and submit control already (D-2)
 
@@ -166,7 +166,7 @@ export function isPortalCompletionMode(v: unknown): v is PortalCompletionMode {
   return typeof v === 'string' && (COMPLETION_MODES as readonly string[]).includes(v)
 }
 
-/** The frozen policy for a mode. An unknown value gets the default mode's policy (Review First). */
+/** The frozen policy for a mode. An unknown value gets the default mode's policy (Review first). */
 export function executionPolicy(mode: PortalCompletionMode | string | null | undefined): ExecutionPolicy {
   return isPortalCompletionMode(mode) ? POLICIES[mode] : POLICIES[DEFAULT_COMPLETION_MODE]
 }

@@ -2,17 +2,17 @@
  * Controls that send a changing request to the portal's own site (persist gate, structure only;
  * decisions.md 2026-12-12 "A request that is not a read"). Evidence: on a real course site served in
  * Arabic the universal agent clicked a link labelled in Arabic for "Take the Quiz" and started a
- * one-attempt quiz in Review First; the English label rule had refused the same link in English. The
+ * one-attempt quiz in Review first; the English label rule had refused the same link in English. The
  * link declared `data-method="post"` to its own site.
  *
  *  - The gate: a control the action map marks `sendsChange` is persist whatever its label says, in
- *    any language and under an English reveal / navigate label; Review First and Prepare Only never
- *    click it; a payment label keeps its payment mark; Step-by-Step leaves it to the student.
+ *    any language and under an English reveal / navigate label; Review first and Prepare only never
+ *    click it; a payment label keeps its payment mark; Step by step leaves it to the student.
  *  - The page's registrable site rule (page-scripts/src/shared/site.ts) matches the app's own
  *    (browser/app-browser-start.ts `registrableSite`) on a table of hosts.
  *  - Invented pages served from 127.0.0.1 (another site: localhost) through the run's own action
  *    map, every control walked through the gate as the run hands it over: a non-Latin link with
- *    `data-method="post"` → persist, never clicked in Review First; `data-method="get"` → unchanged;
+ *    `data-method="post"` → persist, never clicked in Review first; `data-method="get"` → unchanged;
  *    a hidden-fields-only POST form's button to the same site → persist; the same form to another
  *    site → not by this rule; a GET button form → navigation; a whole-page POST form with visible
  *    fields and a `type="button"` reveal → unchanged; a POST form with answer fields → still
@@ -44,9 +44,9 @@ function gateCases(): void {
   for (const m of MODES) {
     const d = gateControlClick(marked, m)
     assert.equal(d.allowed, m === 'fill-and-submit', `${m}: a control that sends a changing request`)
-    if (m === 'submit-steps') assert.equal(d.finalSubmitLeft, true, 'Step-by-Step leaves it to the student')
+    if (m === 'submit-steps') assert.equal(d.finalSubmitLeft, true, 'Step by step leaves it to the student')
   }
-  assert.equal(gateControlClick(marked, 'fill-and-review').reason, `Review First: not clicking "ابدأ الاختبار" — ${REASON}.`)
+  assert.equal(gateControlClick(marked, 'fill-and-review').reason, `Review first: not clicking "ابدأ الاختبار" — ${REASON}.`)
 
   // An English reveal / navigate label, or a disclosure state, cannot take the structural fact back
   for (const label of ['Show more', 'View', 'Open', 'Next', 'Expand all', 'Reply']) {
@@ -207,7 +207,7 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       assert.equal(by('Güncel ödevler (1)').sendsChange, undefined, `${shape}: a view switch inside the page's wrapper form`)
       assert.equal(by('Geçmiş ödevler (14)').sendsChange, undefined, `${shape}: the other one`)
       assert.equal(by('Dersten ayrıl').sendsChange, true, `${shape}: a button form beside it, with its own "cancel" link`)
-      assert.equal(gateControlClick(navControlDescription(by('Dersten ayrıl')), 'fill-and-review').allowed, false, `${shape}: Review First does not click it`)
+      assert.equal(gateControlClick(navControlDescription(by('Dersten ayrıl')), 'fill-and-review').allowed, false, `${shape}: Review first does not click it`)
     }
   } finally {
     srv.close()

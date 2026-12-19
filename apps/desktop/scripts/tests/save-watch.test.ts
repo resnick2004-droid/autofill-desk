@@ -2,11 +2,11 @@
  * The save watch (browser/save-watch.ts, browser/typing-save-watch.ts, browser/field-restore.ts;
  * decisions.md 2026-12-12 "A page that sends an answer by itself"): a quiz page on a real course
  * site saved each answer a moment after it changed, with nothing on the page that said so before the
- * first save, so the static check let the app type there in Review First.
+ * first save, so the static check let the app type there in Review first.
  *
  * Pure parts: the tokens (text prefix, choice value, minimum length), every reading of a request
  * (as written, URL-encoded with %20 and +, JSON-escaped, HTML-escaped, a query), the decision (only
- * changing methods, heartbeats pass), where the watch is used (Review First in the app's own browser,
+ * changing methods, heartbeats pass), where the watch is used (Review first in the app's own browser,
  * never in a submit mode, the student's browser or an eval run), the wording of the signal and note.
  * The fill-side sequence with fakes: tokens reach the watch, a watch stopped by navigation is
  * restarted with every token, settle stops a quiet watch, restore runs newest first WHILE the watch
@@ -103,10 +103,10 @@ function readingCases(): void {
 
 function policyCases(): void {
   const app = { engine: 'app' }
-  assert.equal(saveWatchApplies(executionPolicy('fill-and-review'), app, false), true, 'Review First in the app browser')
+  assert.equal(saveWatchApplies(executionPolicy('fill-and-review'), app, false), true, 'Review first in the app browser')
   assert.equal(saveWatchApplies(executionPolicy('fill-and-review'), { engine: 'chromium' }, false), false, "the student's browser cannot see requests")
   assert.equal(saveWatchApplies(executionPolicy('fill-and-review'), app, true), false, 'never in an eval run')
-  assert.equal(saveWatchApplies(executionPolicy('prepare-only'), app, false), false, 'Prepare Only types nothing')
+  assert.equal(saveWatchApplies(executionPolicy('prepare-only'), app, false), false, 'Prepare only types nothing')
   assert.equal(saveWatchApplies(executionPolicy('submit-steps'), app, false), false, 'a mode that clicks persisting controls: its own sends are never held')
   assert.equal(saveWatchApplies(executionPolicy('fill-and-submit'), app, false), false)
   assert.equal(saveWatchApplies({ typeAnswers: true, typeIntoAutosavingPage: true, clickPersist: false }, app, false), false, 'a mode allowed to type into saving pages')

@@ -41,7 +41,7 @@ export function HomeTab({ schedule, onOverview, openStudy, openCourse, openCalen
   return <TodayTab {...list} side={side} scheduleKinds={scheduleKinds} />
 }
 
-function StudyPlanCard({
+export function StudyPlanCard({
   schedule,
   onOverview,
   openStudy,
@@ -132,7 +132,7 @@ function WeekStripCard({ schedule, openCalendar }: { schedule: UnifiedSchedule; 
   )
 }
 
-function ActiveCoursesCard({ schedule, openCourse }: { schedule: UnifiedSchedule; openCourse: (course: string) => void }): React.JSX.Element {
+export function ActiveCoursesCard({ schedule, openCourse }: { schedule: UnifiedSchedule; openCourse: (course: string) => void }): React.JSX.Element {
   const active = schedule.courses.filter((c) => c.open > 0 || c.nextExam)
   return (
     <BentoCard title="Active Courses">
@@ -170,7 +170,7 @@ function AutopilotCard({ state, openSettings, openVoice }: { state: TodayTabProp
       <div className="bento-list">
         <div className="bento-row">
           <span className="bento-row-text">
-            <strong>New tasks: {mode?.label ?? 'Review First'}</strong>
+            <strong>New tasks: {mode?.label ?? 'Review first'}</strong>
             <small>{state.submitOff ? 'Submitting is turned off: nothing is sent' : (mode?.description ?? '')}</small>
           </span>
           <button type="button" className="af-btn af-btn--sm" onClick={() => openSettings('modes')}>

@@ -41,7 +41,7 @@ export function ExamCard({ exam, onOpen, onDismiss }: { exam: StudyExamView; onO
         <small className="af-muted">No plan yet: the app has not read this course's material.</small>
       )}
       <div className="study-exam-foot">
-        <button type="button" className="af-btn af-btn--primary af-btn--sm" onClick={onOpen}>
+        <button type="button" className="af-btn af-btn--go af-btn--sm" onClick={onOpen}>
           {plan ? 'Open plan' : 'Open'}
         </button>
         <button type="button" className="af-link-btn af-link--muted study-link" onClick={onDismiss} title={EXAM_SOURCE_WORDS[exam.source]}>

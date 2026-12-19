@@ -4,12 +4,12 @@ import type { PortalMissionItem } from '@copilot/shared'
 import { laneOf } from '../today-model'
 import { ModeConfirm } from './ModeConfirm'
 
-/** A task Start would submit: Fill and Submit on a page the app fills (the one that asks first). */
+/** A task Start would submit: Submit for me on a page the app fills (the one that asks first). */
 export const startSubmits = (item: PortalMissionItem): boolean => item.completionMode === 'fill-and-submit' && laneOf(item) === 'fillable'
 
 /**
  * The one way a single task is started from Home, Courses or Calendar: `runMission` with exactly
- * that task, as the list's "Do it again" does. A task set to Fill and Submit asks first, with the
+ * that task, as the list's "Do it again" does. A task set to Submit for me asks first, with the
  * same confirmation as the list's Start (ModeConfirm); nothing else changes the task.
  */
 export function useTaskStarter(submitOff: boolean): {

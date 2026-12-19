@@ -485,7 +485,7 @@ export const suite: TestSuite = {
     assert.equal(safe.selfTracking?.untouchedCount, 1)
     assert.ok(safe.nonAnswerControls?.some((c) => c.label === 'Sort by'))
 
-    // ── Autosave hold and Prepare Only: nothing typed or clicked, answers to a file ─────────
+    // ── Autosave hold and Prepare only: nothing typed or clicked, answers to a file ─────────
     step?.('autosave and prepare only')
     await load(win, AUTOSAVE_PAGE)
     const as = await extract(win)

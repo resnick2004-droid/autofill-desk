@@ -25,12 +25,12 @@ import { executionPolicy } from '../../electron/services/autofill/policy/executi
 import type { TestSuite } from './suites'
 
 function pureCases(): void {
-  // The autosave rule is a gate of the execution policy (no hardcoded constant). Prepare Only, Review
-  // First and Step-by-Step never type into a page that saves as you type; Fill and Submit does (D-2).
+  // The autosave rule is a gate of the execution policy (no hardcoded constant). Prepare only, Review
+  // First and Step by step never type into a page that saves as you type; Submit for me does (D-2).
   for (const m of ['prepare-only', 'fill-and-review', 'submit-steps'] as const) {
     assert.equal(executionPolicy(m).typeIntoAutosavingPage, false, `${m}: autosaving pages are not typed into`)
   }
-  assert.equal(executionPolicy('fill-and-submit').typeIntoAutosavingPage, true, 'Fill and Submit types into an autosaving page')
+  assert.equal(executionPolicy('fill-and-submit').typeIntoAutosavingPage, true, 'Submit for me types into an autosaving page')
 
   const positives: Array<[string, Parameters<typeof classifyAutosaveSignals>[0]]> = [
     ['homework platform autosave manager', { scripts: ['if (window.HW) { var m = new HW.Assignment.AutosaveManager(assignment, { delay: 10000 }); }'], text: '' }],
@@ -66,8 +66,8 @@ function pureCases(): void {
   assert.match(autosaveHoldNote(5, false), /saves answers as soon as they're typed.*didn't enter anything.*5 answers/)
   assert.match(autosaveHoldNote(1, false), /1 answer in a file/)
   assert.match(autosaveHoldNote(2, true), /the draft/)
-  // Prepare Only takes the same path on every fillable page, with its own plain note
-  assert.match(prepareOnlyNote(3, false), /^Prepare Only: nothing was entered on the page\. The app prepared 3 answers in a file/)
+  // Prepare only takes the same path on every fillable page, with its own plain note
+  assert.match(prepareOnlyNote(3, false), /^Prepare only: nothing was entered on the page\. The app prepared 3 answers in a file/)
   assert.match(prepareOnlyNote(0, true), /prepared the draft in a file/)
   assert.equal(preparedHoldNote('autosave', 4, false), autosaveHoldNote(4, false))
   assert.equal(preparedHoldNote('prepare-only', 4, false), prepareOnlyNote(4, false))

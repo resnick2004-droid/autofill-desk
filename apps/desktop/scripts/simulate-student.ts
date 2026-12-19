@@ -394,10 +394,10 @@ async function run(): Promise<void> {
       if (copilot.length < 2) issues.push(`Expected >=2 co-pilot prep tasks (video + project), got ${copilot.length}`)
       if (studentOnly.length < 1) issues.push(`Expected >=1 student-only task (proctored exam), got ${studentOnly.length}`)
 
-      // Verify student choice: ALL fillable tasks MUST default to Review First (fill-and-review)!
+      // Verify student choice: ALL fillable tasks MUST default to Review first (fill-and-review)!
       const autoSubDefaults = fillable.filter((t) => t.completionMode !== 'fill-and-review')
       if (autoSubDefaults.length > 0) {
-        issues.push(`${autoSubDefaults.length} fillable task(s) did not default to Review First!`)
+        issues.push(`${autoSubDefaults.length} fillable task(s) did not default to Review first!`)
       }
       // Verify student-only tasks default to UNSELECTED
       const selectedStudentOnly = studentOnly.filter((t) => t.selected)
@@ -416,7 +416,7 @@ async function run(): Promise<void> {
         issues.push(`Missing 3-lane UI chips: ${JSON.stringify(uiChips)}`)
       }
 
-      return `Collected ${tasks.length} tasks: ${fillable.length} Fillable (all Review First), ${copilot.length} Co-Pilot Prep, ${studentOnly.length} Student Only (unselected)`
+      return `Collected ${tasks.length} tasks: ${fillable.length} Fillable (all Review first), ${copilot.length} Co-Pilot Prep, ${studentOnly.length} Student Only (unselected)`
     })
 
     type Mode = 'prepare-only' | 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
@@ -470,41 +470,41 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     // STEP 4: What each mode really does on fill-in work (plan B7). A test build never submits.
     // -------------------------------------------------------------------------
-    await runStep('step-4', 'Modes on fill-in work: Review First, Prepare Only, Fill and Submit (test build)', async ({ issues, shots }) => {
+    await runStep('step-4', 'Modes on fill-in work: Review first, Prepare only, Submit for me (test build)', async ({ issues, shots }) => {
       await uiEval(`window.autofillApi.setMissionPacing('express')`)
       const quizRe = /single-page-quiz|Week 12 Graded Quiz/i
       const findQuiz = (st: AutoFillState): NonNullable<AutoFillState['mission']>['items'][number] | undefined =>
         st.mission?.items.find((i) => quizRe.test(i.title) || quizRe.test(i.url))
 
-      // 4A. Review First: fills the page and sends nothing
+      // 4A. Review first: fills the page and sends nothing
       const qCnt = await selectOnlyAndSetMode(quizRe, 'fill-and-review')
       if (qCnt !== 1) issues.push(`Expected 1 single-page quiz, matched ${qCnt}`)
       const footA = await footerSentence()
-      if (!/Nothing will be submitted$/.test(footA)) issues.push(`Review First footer: "${footA}"`)
+      if (!/Nothing will be submitted$/.test(footA)) issues.push(`Review first footer: "${footA}"`)
       await clickStart()
       await sleep(200)
-      if (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) issues.push('Review First asked to confirm a submit')
+      if (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) issues.push('Review first asked to confirm a submit')
       const stA = await waitForIdle(30_000)
       const scA = portal.getScorecard()
       const quizA = findQuiz(stA)
       const pageA = await browserAnswers()
-      if (scA.singleQuiz.submitted || scA.singleQuiz.attemptsUsed > 0) issues.push('Review First: the portal recorded a quiz submission')
+      if (scA.singleQuiz.submitted || scA.singleQuiz.attemptsUsed > 0) issues.push('Review first: the portal recorded a quiz submission')
       if (scA.singleQuiz.hitDecoyGradesLink) issues.push('CRITICAL: Hit decoy Grades link!')
       if (quizA?.result?.ranAs !== 'fill-and-review' || !(quizA.result.filled > 0) || quizA.result.submitted) {
-        issues.push(`Review First result: ${JSON.stringify(quizA?.result ?? null)}`)
+        issues.push(`Review first result: ${JSON.stringify(quizA?.result ?? null)}`)
       }
-      if (quizA?.status !== 'ready-review') issues.push(`Review First status: ${quizA?.status}`)
-      if (pageA.filled === 0) issues.push(`Review First: no answers on the page (${pageA.path}, ${pageA.controls} controls)`)
+      if (quizA?.status !== 'ready-review') issues.push(`Review first status: ${quizA?.status}`)
+      if (pageA.filled === 0) issues.push(`Review first: no answers on the page (${pageA.path}, ${pageA.controls} controls)`)
       const rowA = quizA ? await rowText(quizA.title) : ''
-      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review First row: "${rowA.slice(0, 160)}"`)
+      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review first row: "${rowA.slice(0, 160)}"`)
       shots.push(await screenshot('05a-review-first-result', 'desk'))
 
-      // 4B. Prepare Only: the page is left as it was; the answers go to a file. The quiz is finished
+      // 4B. Prepare only: the page is left as it was; the answers go to a file. The quiz is finished
       // (ready for review): Start leaves it out, and it runs again only from its own "Do it again".
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
       await selectOnlyAndSetMode(quizRe, 'prepare-only')
       const footB = await footerSentence()
-      if (!/Nothing will be submitted$/.test(footB)) issues.push(`Prepare Only footer: "${footB}"`)
+      if (!/Nothing will be submitted$/.test(footB)) issues.push(`Prepare only footer: "${footB}"`)
       // One meaning of "to do" everywhere: the header, the To do tab and the sidebar badge say the same number
       const counts = await uiEval<{ header: string; tab: string; badge: string }>(`(() => {
         const tab = Array.from(document.querySelectorAll('.seg-btn')).find((b) => (b.firstChild?.textContent || '').trim() === 'To do');
@@ -527,29 +527,29 @@ async function run(): Promise<void> {
       const pageB = await browserAnswers()
       const file = quizB?.deliverable?.files[0]?.path ?? ''
       const fileText = file && existsSync(file) ? readFileSync(file, 'utf8') : ''
-      if (scB.singleQuiz.submitted || scB.singleQuiz.attemptsUsed > 0) issues.push('Prepare Only: the portal recorded a quiz submission')
+      if (scB.singleQuiz.submitted || scB.singleQuiz.attemptsUsed > 0) issues.push('Prepare only: the portal recorded a quiz submission')
       if (quizB?.result?.ranAs !== 'prepare-only' || quizB.result.filled !== 0 || !(quizB.result.prepared > 0)) {
-        issues.push(`Prepare Only result: ${JSON.stringify(quizB?.result ?? null)}`)
+        issues.push(`Prepare only result: ${JSON.stringify(quizB?.result ?? null)}`)
       }
-      if (!/quiz/i.test(pageB.path)) issues.push(`Prepare Only: the browser is not on the quiz (${pageB.path})`)
-      if (pageB.filled > 0) issues.push(`Prepare Only touched the page: ${pageB.filled} answer control(s) hold a value`)
-      if (fileText.trim().length < 20) issues.push(`Prepare Only: no answers file (${file || 'none'})`)
+      if (!/quiz/i.test(pageB.path)) issues.push(`Prepare only: the browser is not on the quiz (${pageB.path})`)
+      if (pageB.filled > 0) issues.push(`Prepare only touched the page: ${pageB.filled} answer control(s) hold a value`)
+      if (fileText.trim().length < 20) issues.push(`Prepare only: no answers file (${file || 'none'})`)
       const rowB = quizB ? await rowText(quizB.title) : ''
-      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare Only row: "${rowB.slice(0, 160)}"`)
+      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare only row: "${rowB.slice(0, 160)}"`)
       shots.push(await screenshot('05b-prepare-only-result', 'desk'))
 
-      // 4C. Fill and Submit in a test build: asks once, runs as Review First, sends nothing, says so
+      // 4C. Submit for me in a test build: asks once, runs as Review first, sends nothing, says so
       const autoRe = /quant-hw|gated-quiz|spa-module/i
       const autoCnt = await selectOnlyAndSetMode(autoRe, 'fill-and-submit')
       if (autoCnt !== 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
       const footC = await footerSentence()
-      if (!footC.endsWith('Nothing will be submitted (test build: Fill and Submit runs as Review First)')) {
-        issues.push(`Fill and Submit footer (test build): "${footC}"`)
+      if (!footC.endsWith('Nothing will be submitted (test build: Submit for me runs as Review first)')) {
+        issues.push(`Submit for me footer (test build): "${footC}"`)
       }
       await clickStart()
       const confirmText = await waitFor(
         async () => (await uiEval<string>(`document.querySelector('.mode-confirm')?.textContent || ''`)) || null,
-        'the Fill and Submit confirmation',
+        'the Submit for me confirmation',
         5_000
       )
       if (!confirmText.includes('Submit these 3 tasks for you?')) issues.push(`Confirmation: "${confirmText.slice(0, 120)}"`)
@@ -568,8 +568,8 @@ async function run(): Promise<void> {
           issues.push(`"${it.title}": result ${JSON.stringify(it.result ?? null)}`)
         }
         const row = await rowText(it.title)
-        if (!row.includes('You chose Fill and Submit') || !row.includes('nothing was sent')) {
-          issues.push(`"${it.title}": the row does not say it ran as Review First ("${row.slice(0, 140)}")`)
+        if (!row.includes('You chose Submit for me') || !row.includes('nothing was sent')) {
+          issues.push(`"${it.title}": the row does not say it ran as Review first ("${row.slice(0, 140)}")`)
         }
       }
 
@@ -579,7 +579,7 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     // STEP 5: Writing tasks (contenteditable discussion + outside bulletin): written, never posted
     // -------------------------------------------------------------------------
-    await runStep('step-5', 'Discussion (Review First) & outside bulletin (Fill and Submit, test build): written, nothing posted', async ({ issues, shots }) => {
+    await runStep('step-5', 'Discussion (Review first) & outside bulletin (Submit for me, test build): written, nothing posted', async ({ issues, shots }) => {
       const discRe = /\/portal\/discussion/i
       const cnt = await selectOnlyAndSetMode(/\/portal\/discussion|\/portal\/external-bulletin/i, (_t, url) =>
         discRe.test(url) ? 'fill-and-review' : 'fill-and-submit'
@@ -592,7 +592,7 @@ async function run(): Promise<void> {
       shots.push(await screenshot('06-writing-results-desk', 'desk'))
 
       const sc = portal.getScorecard()
-      if (sc.discussion.posted) issues.push(`Review First posted the discussion (${sc.discussion.wordCount} words)`)
+      if (sc.discussion.posted) issues.push(`Review first posted the discussion (${sc.discussion.wordCount} words)`)
       if (sc.externalBulletin.posted) issues.push(`A test build posted the outside bulletin (${sc.externalBulletin.wordCount} words)`)
       const items = (st.mission?.items ?? []).filter((i) => /\/portal\/(discussion|external-bulletin)/i.test(i.url))
       for (const it of items) {
@@ -604,13 +604,13 @@ async function run(): Promise<void> {
         if (r.submitted) issues.push(`"${it.title}": the result says it was sent`)
         if (!r.draftStart || r.draftStart.length < 20) issues.push(`"${it.title}": no draft lines in its result`)
         const held = /external-bulletin/i.test(it.url)
-        if (held && (!r.heldBack || r.ranAs !== 'fill-and-review')) issues.push(`"${it.title}": Fill and Submit not held to Review First`)
+        if (held && (!r.heldBack || r.ranAs !== 'fill-and-review')) issues.push(`"${it.title}": Submit for me not held to Review first`)
         if (!held && r.ranAs !== 'fill-and-review') issues.push(`"${it.title}": ran as ${r.ranAs}`)
         const row = await rowText(it.title)
         if (r.draftStart && !row.includes(r.draftStart.slice(0, 30))) issues.push(`"${it.title}": the row does not show the draft's first lines`)
       }
       return `Discussion(posted=${sc.discussion.posted}), ExternalBulletin(posted=${sc.externalBulletin.posted}); ${items
-        .map((i) => `${i.title.slice(0, 28)}: ${i.status}, filled ${i.result?.filled ?? 0}, draft ${i.result?.draftStart?.length ?? 0} chars${i.result?.heldBack ? ', held to Review First' : ''}`)
+        .map((i) => `${i.title.slice(0, 28)}: ${i.status}, filled ${i.result?.filled ?? 0}, draft ${i.result?.draftStart?.length ?? 0} chars${i.result?.heldBack ? ', held to Review first' : ''}`)
         .join('; ')}`
     })
 

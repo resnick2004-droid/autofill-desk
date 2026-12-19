@@ -1,67 +1,84 @@
-/* AutoFill Desk UI v2 — Bento design tokens.
+/* AutoFill Desk look (UI v3) — calm study-tool design tokens.
  *
- * Light canvas by default, white cards with soft elevation, one fixed indigo accent for workspace,
- * selection and sync (there is no accent picker: emerald stays Start's alone), emerald for Start / Launch, amber pills for Due today and Quiz, coral pills for Overdue.
- * Dark and System themes read the same names: every colour is `light-dark(light, dark)` and the
- * theme only sets `color-scheme` (light · dark · light dark for System).
+ * Source of the choices: the approved redesign plan (docs/product/ux-rules.md lists the evidence).
+ * Brand teal #0C7F73 is the logo and large-mark colour; buttons and text use the darker --brand-fill
+ * and --brand-text so white-on-teal and teal-on-white both pass WCAG 2.2 AA (4.5:1).
+ * Inter is the calm face; Nunito is the playful face, used only on Study practice.
+ * Dark and System read the same names: every colour is `light-dark(light, dark)` and the theme
+ * only sets `color-scheme` (light · dark · light dark for System).
  *
- * Scoped to `.dash` (the main window), so the status bar and the Stealth overlay never read them.
+ * Scoped to `.dash` (the main window), so the status bar and the Stealth overlay take the colours
+ * and type from the status bar's own block at the end of this file, not the layout.
  * The older names (--surface-*, --text-* …) are bridged to these at the end of this file.
  *
- * Every text colour here meets 4.5:1 on the surface it sits on, light and dark.
+ * Every text colour here meets 4.5:1 on the surface it sits on, light and dark; the layout audit
+ * measures it on every drawn screen.
  */
+
+@import './fonts.css';
 
 .dash {
   color-scheme: light;
 
-  /* Surfaces */
-  --canvas: light-dark(#f6f7f9, #0f1115);
-  --card: light-dark(#ffffff, #181b22);
-  --card-muted: light-dark(#f1f3f6, #1f232c);
-  --card-line: light-dark(rgba(17, 24, 39, 0.07), rgba(255, 255, 255, 0.07));
-  --card-line-strong: light-dark(rgba(17, 24, 39, 0.14), rgba(255, 255, 255, 0.13));
+  font-family: var(--font-calm);
+  --font-calm: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-play: 'Nunito', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
 
-  /* Soft elevation: a tight contact shadow and a wide soft one (light-dark() takes colours only) */
-  --elev-1: 0 1px 2px light-dark(rgba(17, 24, 39, 0.04), rgba(0, 0, 0, 0.3)),
-    0 2px 8px light-dark(rgba(17, 24, 39, 0.04), rgba(0, 0, 0, 0.2));
-  --elev-2: 0 1px 3px light-dark(rgba(17, 24, 39, 0.06), rgba(0, 0, 0, 0.35)),
-    0 8px 24px light-dark(rgba(17, 24, 39, 0.08), rgba(0, 0, 0, 0.3));
+  /* Surfaces */
+  --canvas: light-dark(#f4f7f6, #0e1413);
+  --card: light-dark(#ffffff, #151d1c);
+  --card-muted: light-dark(#eef2f1, #1c2625);
+  --card-line: light-dark(rgba(20, 33, 31, 0.09), rgba(255, 255, 255, 0.08));
+  --card-line-strong: light-dark(rgba(20, 33, 31, 0.2), rgba(255, 255, 255, 0.2));
+
+  /* Soft elevation (light-dark() takes colours only) */
+  --elev-1: 0 1px 2px light-dark(rgba(20, 33, 31, 0.05), rgba(0, 0, 0, 0.3)),
+    0 2px 8px light-dark(rgba(20, 33, 31, 0.04), rgba(0, 0, 0, 0.2));
+  --elev-2: 0 1px 3px light-dark(rgba(20, 33, 31, 0.07), rgba(0, 0, 0, 0.35)),
+    0 8px 24px light-dark(rgba(20, 33, 31, 0.1), rgba(0, 0, 0, 0.35));
 
   /* Text */
-  --ink-1: light-dark(#111827, #eceef2);
-  --ink-2: light-dark(#4b5563, #aab1bf);
-  --ink-3: light-dark(#5f6775, #8b93a3);
+  --ink-1: light-dark(#14211f, #e8efee);
+  --ink-2: light-dark(#44524f, #a9b8b5);
+  --ink-3: light-dark(#566360, #8fa09d);
 
-  /* Indigo: workspace, navigation, sync */
-  --sync: light-dark(#4f46e5, #5b54e8);
-  --sync-hover: light-dark(#4338ca, #6d67ee);
-  --on-sync: #ffffff;
-  --sync-text: light-dark(#4338ca, #a5b4fc);
-  --sync-soft: light-dark(#e0e7ff, #232554);
-  --sync-soft-text: light-dark(#3730a3, #c7d2fe);
+  /* Brand teal: the one main-button colour, navigation selection and links */
+  --brand: #0c7f73;
+  --brand-fill: light-dark(#0a7468, #2bb5a4);
+  --brand-fill-hover: light-dark(#086259, #4cc9b9);
+  --on-brand: light-dark(#ffffff, #06201c);
+  --brand-text: light-dark(#0a6b61, #5fd1c3);
+  --brand-soft: light-dark(#dff3ef, #18403b);
+  --brand-soft-text: light-dark(#0b5f56, #cfeee9);
 
-  /* Emerald: Start, Launch, Run */
-  --go: #047857;
-  --go-hover: light-dark(#065f46, #059669);
-  --on-go: #ffffff;
-  --go-soft: light-dark(#d1fae5, #0f3328);
-  --go-soft-text: light-dark(#065f46, #6ee7b7);
+  /* Older names for the same roles: sync = selection, go = the main action */
+  --sync: var(--brand-fill);
+  --sync-hover: var(--brand-fill-hover);
+  --on-sync: var(--on-brand);
+  --sync-text: var(--brand-text);
+  --sync-soft: var(--brand-soft);
+  --sync-soft-text: var(--brand-soft-text);
+  --go: var(--brand-fill);
+  --go-hover: var(--brand-fill-hover);
+  --on-go: var(--on-brand);
+  --go-soft: light-dark(#e0f5e8, #10321f);
+  --go-soft-text: light-dark(#14733a, #7be3a1);
 
   /* Pills */
-  --pill-due-bg: light-dark(#fef3c7, #3a2c0c); /* Due today · Quiz · Exam */
-  --pill-due-text: light-dark(#92400e, #fcd34d);
-  --pill-overdue-bg: light-dark(#fee4e2, #3d1a1a);
-  --pill-overdue-text: light-dark(#b42318, #fca5a5);
-  --pill-study-bg: var(--sync-soft); /* scheduled study block */
-  --pill-study-text: var(--sync-soft-text);
+  --pill-due-bg: light-dark(#fff1d6, #3a2c0c); /* Due today · Quiz · Exam */
+  --pill-due-text: light-dark(#8a4b00, #f3c969);
+  --pill-overdue-bg: light-dark(#fde8e6, #3d1a1a);
+  --pill-overdue-text: light-dark(#b3261e, #ffb4ab);
+  --pill-study-bg: var(--brand-soft); /* scheduled study block */
+  --pill-study-text: var(--brand-soft-text);
   --pill-done-bg: var(--go-soft);
   --pill-done-text: var(--go-soft-text);
   --pill-neutral-bg: var(--card-muted);
   --pill-neutral-text: var(--ink-2);
 
-  --focus-ring: 0 0 0 3px light-dark(rgba(79, 70, 229, 0.28), rgba(165, 180, 252, 0.35));
+  --focus-ring: 0 0 0 3px light-dark(rgba(10, 116, 104, 0.35), rgba(95, 209, 195, 0.45));
 
-  /* Bento geometry */
+  /* Geometry: rounder than v2, as the friendly study tools are */
   --r-card: 16px;
   --r-tile: 12px;
   --bento-gap: 16px;
@@ -79,9 +96,9 @@
 
 /* Midnight keeps its deeper surfaces */
 .dash[data-theme='midnight'] {
-  --canvas: #07080c;
-  --card: #0e1016;
-  --card-muted: #161922;
+  --canvas: #080c0b;
+  --card: #0f1514;
+  --card-muted: #172120;
 }
 
 /* System follows the computer */
@@ -99,15 +116,15 @@
   --surface-0: var(--canvas);
   --surface-1: var(--card);
   --surface-2: var(--card-muted);
-  --surface-3: light-dark(#e5e8ed, #2a2f3a);
+  --surface-3: light-dark(#e1e8e6, #2a3634);
   --line: var(--card-line);
   --line-strong: var(--card-line-strong);
   --text-1: var(--ink-1);
   --text-2: var(--ink-2);
   --text-3: var(--ink-3);
-  --success: light-dark(#13703a, #5fd39a);
-  --warn: light-dark(#975606, #f2b04a);
-  --danger: light-dark(#bb2a2a, #f58a8a);
+  --success: light-dark(#14733a, #7be3a1);
+  --warn: light-dark(#8a4b00, #f3c969);
+  --danger: light-dark(#b3261e, #ffb4ab);
   --shadow: var(--elev-1);
   --accent-hover: var(--sync-hover);
 }
