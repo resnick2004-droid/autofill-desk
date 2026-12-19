@@ -16,6 +16,12 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
+// A named-suite run (AUTOFILL_TEST_SUITES, see tests/select-suites.ts) runs only those suites.
+if (process.env.AUTOFILL_TEST_SUITES?.trim()) {
+  console.log('Standalone tests skipped: AUTOFILL_TEST_SUITES names suites only.')
+  process.exit(0)
+}
+
 const testsDir = dirname(fileURLToPath(import.meta.url))
 const desktopDir = resolve(testsDir, '../..')
 const repoRoot = resolve(desktopDir, '../..')
