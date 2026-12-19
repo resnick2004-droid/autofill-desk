@@ -11,9 +11,6 @@ import { generateStructuredJson, type LlmJsonRequest } from '../../llm-router'
 import { withRateLimitPause } from '../../rate-limit'
 import { MODEL_READ_CHARS, type DistilledDraftEntry, type KnowledgeItemKind, type KnowledgeSourceInput, type ModelDistillerFn } from './concept-types'
 
-/** How much of one source one call reads. A longer document is distilled from its first part; its later pages stay rule-distilled. */
-export const MODEL_DISTILL_MAX_CHARS = MODEL_READ_CHARS
-
 const KINDS: readonly KnowledgeItemKind[] = ['concept', 'formula', 'definition', 'argument', 'exam-topic', 'worked-example']
 
 const SCHEMA: Schema = {
@@ -50,31 +47,34 @@ export interface ModelDistillerDeps {
   backupApiKey?: string
   signal: AbortSignal
   onRateLimitWait?: (remainingSec: number) => void
+  /**
+   * False: one call, no waiting out a rate limit or an overload; a refusal throws and the source is asked
+   * again later. For background learning, which must neither hold the student's key past a run's start
+   * (a pause can last until a free daily limit resets) nor keep a pass waiting for hours.
+   */
+  pauseOnRateLimit?: boolean
   /** Local fake model endpoint (tests only). */
   endpointOverride?: LlmJsonRequest['endpointOverride']
 }
 
 export function createModelDistiller(deps: ModelDistillerDeps): ModelDistillerFn {
   return async (source: KnowledgeSourceInput): Promise<DistilledDraftEntry[] | null> => {
-    const res = await withRateLimitPause(
-      () =>
-        generateStructuredJson({
-          apiKey: deps.apiKey,
-          backupApiKey: deps.backupApiKey,
-          tier: 'turbo',
-          taskRole: 'scan',
-          systemInstruction: SYSTEM,
-          cacheableContext: `<document title="${source.title.replace(/"/g, "'")}">\n${source.text.slice(0, MODEL_DISTILL_MAX_CHARS)}\n</document>`,
-          promptText: 'Write the study entries for the document above.',
-          geminiSchema: SCHEMA,
-          thinkingLevel: 'LOW',
-          maxOutputTokens: 6144,
-          signal: deps.signal,
-          endpointOverride: deps.endpointOverride
-        }),
-      deps.signal,
-      { onWait: (sec) => deps.onRateLimitWait?.(sec) }
-    )
+    const call = (): ReturnType<typeof generateStructuredJson> =>
+      generateStructuredJson({
+        apiKey: deps.apiKey,
+        backupApiKey: deps.backupApiKey,
+        tier: 'turbo',
+        taskRole: 'scan',
+        systemInstruction: SYSTEM,
+        cacheableContext: `<document title="${source.title.replace(/"/g, "'")}">\n${source.text.slice(0, MODEL_READ_CHARS)}\n</document>`,
+        promptText: 'Write the study entries for the document above.',
+        geminiSchema: SCHEMA,
+        thinkingLevel: 'LOW',
+        maxOutputTokens: 6144,
+        signal: deps.signal,
+        endpointOverride: deps.endpointOverride
+      })
+    const res = deps.pauseOnRateLimit === false ? await call() : await withRateLimitPause(call, deps.signal, { onWait: (sec) => deps.onRateLimitWait?.(sec) })
     const { parsed } = parseSolverJsonWithRepair(res.text)
     const list = (parsed as { entries?: unknown } | null)?.entries
     if (!Array.isArray(list)) return null

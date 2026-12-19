@@ -5,7 +5,7 @@
  * distilled text beside its sources).
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
@@ -127,6 +127,24 @@ export const suite: TestSuite = {
       assert.ok(!existsSync(join(dir, 'course-model', courseKeyOf(COURSE), 'tree.json')))
       assert.ok(existsSync(modelFile))
       assert.ok(existsSync(join(dir, 'course-model', courseKeyOf(COURSE), 'sources.json')))
+
+      // The cap removes the older read and keeps the newer one
+      const capDir = mkdtempSync(join(tmpdir(), 'af-course-cap-'))
+      try {
+        const now = Date.now() / 1000
+        for (const [key, ageDays] of [['older', 10], ['newer', 1]] as const) {
+          mkdirSync(join(capDir, 'course-model', key), { recursive: true })
+          const tree = join(capDir, 'course-model', key, 'tree.json')
+          writeFileSync(tree, 'x'.repeat(100), 'utf8')
+          utimesSync(tree, now - ageDays * 86_400, now - ageDays * 86_400)
+        }
+        const removed = pruneCourseReads({ userDataDir: capDir, maxBytes: 150 })
+        assert.deepEqual(removed.map((r) => r.path.split(/[\\/]/).slice(-2, -1)[0]), ['older'])
+        assert.ok(!existsSync(join(capDir, 'course-model', 'older', 'tree.json')))
+        assert.ok(existsSync(join(capDir, 'course-model', 'newer', 'tree.json')))
+      } finally {
+        rmSync(capDir, { recursive: true, force: true })
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

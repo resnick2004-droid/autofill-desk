@@ -84,6 +84,34 @@ export const suite: TestSuite = {
         await Promise.all([m2.refresh(COURSE, { modelDistiller: distill }), m2.refresh('phys 101', { modelDistiller: distill })])
         assert.deepEqual([...both].sort(), ['f1', 'f2'], 'each source is sent once however many ask')
 
+        // A pass waiting on the model never holds up a pass without it (Study's opening, Automate's after-read pass)
+        const dirW = mkdtempSync(join(tmpdir(), 'af-course-safety-'))
+        try {
+          const mw = new CourseModel(dirW)
+          seed(mw, ['f1'])
+          let release: () => void = () => undefined
+          const parked = new Promise<void>((r) => (release = r))
+          let reached: () => void = () => undefined
+          const inModel = new Promise<void>((r) => (reached = r))
+          const slow: ModelDistillerFn = async () => {
+            reached()
+            await parked
+            return []
+          }
+          const withModel = mw.refresh(COURSE, { modelDistiller: slow })
+          await inModel
+          // a document saved while the model is parked is learned by the next rules-only asker
+          mw.tree.saveTree(tree(2, ['f1', 'f2']))
+          mw.tree.saveItem(COURSE, { nodeId: 'f2', doc: { text: UNIT_TEXT(2), quality: 'text', kind: 'pdf', byteLength: 80 } })
+          const rules = await Promise.race([mw.refresh(COURSE), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 3000))])
+          assert.notEqual(rules, 'waited', 'a pass without the model does not wait for the model')
+          assert.ok(mw.concepts.load(COURSE)!.entries.some((e) => e.citations.some((c) => c.sourceId === 'f2')), 'the document saved meanwhile is learned')
+          release()
+          await withModel
+        } finally {
+          rmSync(dirW, { recursive: true, force: true })
+        }
+
         // A failed call is not an answer: the source is asked again, and one failure stops the rest of the pass
         const failing: string[] = []
         const m3dir = mkdtempSync(join(tmpdir(), 'af-course-safety-'))

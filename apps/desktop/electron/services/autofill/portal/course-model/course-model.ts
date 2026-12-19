@@ -87,7 +87,7 @@ export class CourseModel {
   /** What opening the model found and brought over from the four older stores, when it did. */
   readonly migration: LegacyMigrationReport | null
   /** The pass of each course that is being made now. */
-  private readonly running = new Map<string, { done: Promise<RefreshResult>; withModel: boolean }>()
+  private readonly flights = new Map<string, { running: Promise<RefreshResult>; queued?: Promise<RefreshResult> }>()
 
   /** `null` keeps everything in memory (benchmark replays never touch the student's saved material). */
   constructor(baseDir: string | null) {
@@ -128,24 +128,27 @@ export class CourseModel {
    */
   async refresh(courseName: string, opts: { modelDistiller?: ModelDistillerFn; force?: boolean } = {}): Promise<RefreshResult> {
     const name = this.tree.loadTree(courseName)?.courseName || courseName
-    const key = courseKeyOf(name)
-    const running = this.running.get(key)
-    // One pass per course at a time, whoever asks (Automate after a read, Study on opening): a second asker
-    // takes the running pass, unless it brings a model the running one lacks, which then goes after it
-    if (running && (running.withModel || !opts.modelDistiller)) return running.done
-    const done = (async () => {
-      if (running) await running.done.catch(() => undefined)
-      return this.refreshNow(name, opts)
-    })()
-    const entry = { done, withModel: Boolean(opts.modelDistiller) }
-    this.running.set(key, entry)
-    void done.then(
-      () => undefined,
-      () => undefined
-    ).then(() => {
-      if (this.running.get(key) === entry) this.running.delete(key)
-    })
-    return done
+    // A pass with the model and a pass without it never wait for each other: the rules-only pass is what
+    // Study and Automate wait on, and the model's pass can wait on the network. Both save only after a fresh read
+    const lane = `${courseKeyOf(name)}|${opts.modelDistiller ? 'model' : 'rules'}`
+    const flight = this.flights.get(lane)
+    if (!flight) return this.fly(lane, this.refreshNow(name, opts)).running
+    // One pass at a time per lane, and one more queued behind it: what an asker saved before asking may have
+    // come after the running pass looked, so the asker takes the next pass, not the running one
+    flight.queued ??= flight.running.catch(() => undefined).then(() => this.refreshNow(name, opts))
+    return flight.queued
+  }
+
+  private fly(lane: string, running: Promise<RefreshResult>): { running: Promise<RefreshResult>; queued?: Promise<RefreshResult> } {
+    const flight: { running: Promise<RefreshResult>; queued?: Promise<RefreshResult> } = { running }
+    this.flights.set(lane, flight)
+    const landed = (): void => {
+      if (this.flights.get(lane) !== flight) return
+      if (flight.queued) this.fly(lane, flight.queued)
+      else this.flights.delete(lane)
+    }
+    running.then(landed, landed)
+    return flight
   }
 
   private async refreshNow(name: string, opts: { modelDistiller?: ModelDistillerFn; force?: boolean }): Promise<RefreshResult> {
@@ -235,7 +238,7 @@ export class CourseModel {
 
   /**
    * Links a task the saved tree does not list (an item of the checklist, an exam from the syllabus) to
-   * the concepts it covers, and keeps the link. Study's exams and Automate's checklist use this.
+   * the concepts it covers, and keeps the link. Study's exams use this.
    */
   linkTask(courseName: string, task: Omit<TaskToLink, 'key'> & { key?: string }): AssignmentLink {
     const index = this.concepts.loadOrCreate(courseName)

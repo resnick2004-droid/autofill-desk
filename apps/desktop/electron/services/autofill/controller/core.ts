@@ -129,14 +129,14 @@ export abstract class ControllerCore {
 
   /**
    * The model that writes a course's concepts, from the student's own key; none without one or in a
-   * test build with the mock solver. Its calls go through the router with pause and resume, are stopped
-   * when the app closes, and are not made while a run is going: the student's key and its limits belong
+   * test build with the mock solver. Its calls go through the router, one attempt each (no waiting out a
+   * rate limit: a refused source is asked again later), are stopped when the app closes, and are not made while a run is going: the student's key and its limits belong
    * to the work in front of them (a call refused here leaves its source to be asked again later).
    */
   courseDistiller(): ModelDistillerFn | undefined {
     const apiKey = this.store.getApiKey().key
     if (!apiKey || isMockSolverEnabled()) return undefined
-    const ask = createModelDistiller({ apiKey, backupApiKey: this.getBackupKey(), signal: this.shutdown.signal })
+    const ask = createModelDistiller({ apiKey, backupApiKey: this.getBackupKey(), signal: this.shutdown.signal, pauseOnRateLimit: false })
     return (source) => {
       if (this.run !== null) return Promise.reject(new Error('A run is going: the model waits for it to end'))
       return ask(source)

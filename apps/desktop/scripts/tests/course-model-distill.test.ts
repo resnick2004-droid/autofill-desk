@@ -139,6 +139,35 @@ export const suite: TestSuite = {
         await model.refresh(COURSE, { modelDistiller: distill })
         assert.ok(waits.length > 0, 'the wait was reported to the caller')
         assert.equal(model.concepts.load(COURSE)!.sources['file:u1'].distilledBy, 'model', 'and the call resumed and finished')
+
+        // Background learning does not wait out a limit: one attempt, no wait, the source stays to be asked again
+        rmSync(join(dir, 'course-model'), { recursive: true, force: true })
+        resetRateLimitPacerForTests()
+        waits.length = 0
+        const refused = await serve((_, res) => {
+          res.writeHead(429, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: { code: 429, message: 'Quota exceeded. Please retry in 1s.', status: 'RESOURCE_EXHAUSTED' } }))
+        })
+        try {
+          const m2 = new CourseModel(dir)
+          seed(m2)
+          const t0 = Date.now()
+          await m2.refresh(COURSE, {
+            modelDistiller: createModelDistiller({
+              apiKey: 'AIzaScriptedKeyForTests',
+              signal: ctl.signal,
+              pauseOnRateLimit: false,
+              onRateLimitWait: (s) => waits.push(s),
+              endpointOverride: { gemini: `http://127.0.0.1:${refused.port}` }
+            })
+          })
+          assert.ok(Date.now() - t0 < 4000, 'it did not pause')
+          assert.equal(waits.length, 0, 'no wait was started')
+          const src = m2.concepts.load(COURSE)!.sources['file:u1']
+          assert.ok(!src.modelAsked && src.distilledBy === 'rules', 'the source is left for a later ask, read by rules for now')
+        } finally {
+          await refused.close()
+        }
       } finally {
         await limited.close()
       }

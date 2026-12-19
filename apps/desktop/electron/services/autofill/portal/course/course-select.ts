@@ -1213,8 +1213,8 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
 
   // ── what the Course Model says the task covers: the documents that hold its concepts, wherever they sit
   // Only where the course's own structure placed the task nowhere (no unit, no named material): a word
-  // shared with a far-off module is a weaker sign than where the instructor put the task. At most a few,
-  // best first: the documents the task is about, not the course
+  // shared with a far-off module is a weaker sign than where the instructor put the task. At most
+  // COVERED_PICKS_MAX, best first
   const placedByStructure = byRole.get('named')!.length + byRole.get('unit-material')!.length + namedLinkNodes.length > 0
   let coveredPicked = 0
   for (const id of placedByStructure ? [] : a.coveredNodeIds ?? []) {
