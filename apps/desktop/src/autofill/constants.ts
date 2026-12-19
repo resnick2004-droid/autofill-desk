@@ -6,8 +6,8 @@ import type {
   WritingVoiceRegister
 } from '@copilot/shared'
 
-/** The six flat tabs (UI v2, docs/decisions.md 2026-12-18) */
-export type NavTab = 'home' | 'courses' | 'calendar' | 'voice' | 'stealth' | 'settings'
+/** The pages in the side menu (docs/decisions.md 2026-12-19): 'home' is Today */
+export type NavTab = 'home' | 'homework' | 'study' | 'courses' | 'calendar' | 'voice' | 'stealth' | 'settings'
 /** The four groups of Settings (polish plan C8) */
 export type SettingsSection = 'school' | 'modes' | 'writing' | 'advanced'
 /** The views of Home's task list (Calendar and Classes are tabs of their own) */

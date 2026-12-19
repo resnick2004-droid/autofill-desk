@@ -25,6 +25,7 @@ import type {
   StudyNoteInput,
   StudyAnswerInput,
   StudyAnswerResult,
+  CoursePageView,
   StudyOverview,
   StudyPracticeCourseView,
   StudyPracticeQuizView,
@@ -38,7 +39,7 @@ import { type CourseKnowledgeIndex, type KnowledgeCitation, type ModelDistillerF
 import type { ConceptStore } from '../course-model/concept-store'
 import { adaptCourse, courseProfileOf, courseTypeOf, masterySummary, recordAnswer, studyQueue, MAX_SESSION_MINUTES, MIN_SESSION_MINUTES } from './learner-profile'
 import { LearnerProfileStore } from './learner-profile-store'
-import { buildCheatSheet, buildStudySession, entriesOfTopic, noteTopicId, sourceTagOf, topicsOfCourse, WHOLE_COURSE_TOPIC, type CheatSheet } from './study-engine'
+import { buildCheatSheet, buildStudySession, entriesOfTopic, noteTopicId, sourceTagOf, topicIdOf, topicsOfCourse, WHOLE_COURSE_TOPIC, type CheatSheet } from './study-engine'
 import { exportCheatSheet } from './study-export'
 import {
   agendaFor,
@@ -55,6 +56,7 @@ import {
   type StudyTimeline,
   type StudyTopic
 } from './study-planner'
+import { buildCoursePage } from '../course-model/course-page'
 import { PracticeService, WARM_WITHIN_DAYS } from './practice/practice-service'
 import type { PracticeWriterFn, WrittenGraderFn } from './practice/question-writer'
 import { courseActivityTitles, courseDataItems, studyCourseNames } from './study-courses'
@@ -446,6 +448,45 @@ export class StudyService {
 
   practiceAnswer(input: StudyAnswerInput): Promise<StudyAnswerResult> {
     return this.practiceSvc.answer(input)
+  }
+
+  // ── the course page ─────────────────────────────────────────────────────────────────────────
+
+  /** The course as Courses shows it: units by week, the next test, the AI rule and the grades. Read from what is saved. */
+  async coursePage(course: string): Promise<CoursePageView> {
+    const index = await this.brain(course)
+    const name = index?.courseName || this.deps.model.tree.loadTree(course)?.courseName || course
+    const now = this.now()
+    const exam = this.timeline.load(now).exams.filter((e) => sameCourse(e.course, name)).sort((a, b) => a.at.localeCompare(b.at))[0]
+    const topics = index ? topicsOfCourse(index) : []
+    const titleOf = new Map(topics.map((t) => [t.id, t.title]))
+    const standing = this.practiceSvc.standing(name)
+    const tree = this.deps.model.tree.loadTree(name)
+    return buildCoursePage({
+      course: name,
+      tree,
+      readNodeIds: tree ? this.deps.model.tree.savedItemIds(name, tree.nodes) : new Set(),
+      index,
+      levelOf: standing.levelOf,
+      fedResultKeys: standing.fedResultKeys,
+      topicOf: topicIdOf,
+      nextTest: exam && index ? { examId: exam.id, title: exam.title, at: exam.at, daysLeft: Math.max(0, daysBetween(dayOf(now), exam.at.slice(0, 10)).length - 1), topicIds: this.examTopics(index, exam.id, false) } : null,
+      ruleSources: this.ruleSources(name),
+      topicTitle: (id) => titleOf.get(id) || ''
+    })
+  }
+
+  /** The texts that may state the course's AI rule: the syllabus first, then the other saved pages. */
+  private ruleSources(course: string): Array<{ title: string; text: string }> {
+    const tree = this.deps.model.tree.loadTree(course)
+    const syllabi = (tree?.nodes ?? [])
+      .filter((n) => !n.hidden && (SYLLABUS_TITLE_RE.test(n.title) || SYLLABUS_TITLE_RE.test(n.fileName || '')))
+      .flatMap((n) => {
+        const text = this.deps.model.tree.loadItem(course, n.id)?.doc.text
+        return text ? [{ title: n.title, text }] : []
+      })
+    const saved = this.deps.model.sources.listForCourse(course).map((s) => ({ title: s.title, text: s.excerpt, syllabus: s.sourceKind === 'syllabus' }))
+    return [...syllabi, ...saved.filter((s) => s.syllabus), ...saved.filter((s) => !s.syllabus)].map(({ title, text }) => ({ title, text }))
   }
 
   // ── the student's notes ─────────────────────────────────────────────────────────────────────

@@ -124,6 +124,8 @@ export interface GradedResult {
   possible: number
   /** ISO 8601; the portal's grading time, else when the app first read the grade. */
   gradedAt: string
+  /** The instructor's comment on it, as the portal gave it (read only). */
+  feedback?: string
 }
 
 export interface CourseKnowledgeIndex {

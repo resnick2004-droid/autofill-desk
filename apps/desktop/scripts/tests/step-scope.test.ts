@@ -1,5 +1,5 @@
 /**
- * Step-by-Step never makes the final submission (roadmap A6, gates half). The click gate
+ * Step by step never makes the final submission (roadmap A6, gates half). The click gate
  * (portal/safety/persist-gate.ts `gateControlClick`) reads the policy's derived `persistScope`: in a mode
  * that checks single questions (`question`) a persisting control is clicked only when the page's
  * STRUCTURE shows it acts on one question block (`ControlDescription.scope`), never from its label.
@@ -59,7 +59,7 @@ function gateCases(): void {
     if (p.persistScope === 'question') {
       for (const d of [pg, unk]) {
         assert.equal(d.finalSubmitLeft, true)
-        assert.match(d.reason, /^Step-by-Step: not clicking "Submit Answer" — .*acts on the whole assignment, not one question; that is left to you\.$/)
+        assert.match(d.reason, /^Step by step: not clicking "Submit Answer" — .*acts on the whole assignment, not one question; that is left to you\.$/)
       }
     }
     if (p.persistScope === 'none') assert.ok(!q.finalSubmitLeft && !pg.finalSubmitLeft, `${m}: blocked as before, not as a final submit`)
@@ -248,7 +248,7 @@ async function pageCases(win: BrowserWindow): Promise<void> {
     const scoped = Object.fromEntries(r.map.elements.map((e) => [`${e.label}#${e.id}`, e.scope ?? null]))
     assert.equal(r.map.elements.filter((e) => e.scope === 'question').length, 3, JSON.stringify(scoped))
     assert.equal(r.map.elements.find((e) => e.label === 'Submit Assignment')?.scope, undefined, 'outside every block: unknown')
-    assert.equal(r.clicks['Submit Answer'], 2, 'Step-by-Step checks each question')
+    assert.equal(r.clicks['Submit Answer'], 2, 'Step by step checks each question')
     assert.equal(r.clicks['Check Answer'], 1)
     assert.ok(!r.clicks['Submit Assignment'] && !r.clicks['Save draft'], `the final submit is never clicked: ${JSON.stringify(r.clicks)}`)
     assert.deepEqual(r.left.sort(), ['Save draft', 'Submit Assignment'])
@@ -264,7 +264,7 @@ async function pageCases(win: BrowserWindow): Promise<void> {
     }
   }
 
-  // Pages whose submit control covers the whole page: nothing persisting clicked in Step-by-Step
+  // Pages whose submit control covers the whole page: nothing persisting clicked in Step by step
   for (const [name, html, wantGroups] of [
     ['one-question page', SINGLE, 1],
     ['one block + page submit', SINGLE_PLUS_FINAL, 1],
@@ -293,7 +293,7 @@ async function pageCases(win: BrowserWindow): Promise<void> {
   {
     const s1 = await walk(win, wizard(1, 'Next Question'), 'submit-steps')
     assert.ok(s1.map.elements.find((e) => e.label === 'Next Question')?.postsAnswers, 'the step control posts the form of answers')
-    assert.ok(!s1.clicks['Next Question'], 'wizard step 1: a "next" that sends the answer is not clicked in Step-by-Step')
+    assert.ok(!s1.clicks['Next Question'], 'wizard step 1: a "next" that sends the answer is not clicked in Step by step')
     for (const m of ['fill-and-review', 'prepare-only'] as const) {
       const r = await walk(win, wizard(1, 'Next Question'), m)
       assert.ok(!r.clicks['Next Question'], `${m}: a "next" that sends the answer is not clicked`)
@@ -343,7 +343,7 @@ async function pageCases(win: BrowserWindow): Promise<void> {
 }
 
 export const suite: TestSuite = {
-  name: 'Step-by-Step scope (per-question submits from structure, final submit left to the student, controller gate seam)',
+  name: 'Step by step scope (per-question submits from structure, final submit left to the student, controller gate seam)',
   run: async (ctx) => {
     ctx.step?.('gate')
     gateCases()

@@ -111,24 +111,24 @@ function persistGateTable(): void {
     assert.equal(c.effect, effect, `"${label}" (${JSON.stringify(extra)}) should be ${effect}, got ${c.effect} — ${c.reason}`)
     if (opensEditor !== undefined) assert.equal(c.opensEditor, opensEditor, `"${label}" opensEditor`)
   }
-  // The gate: Review First never clicks a persisting control; submit modes keep current behaviour.
+  // The gate: Review first never clicks a persisting control; submit modes keep current behaviour.
   assert.equal(gateControlClick({ label: 'Post' }, 'fill-and-review').allowed, false)
   assert.equal(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').allowed, false)
-  // A run an agent starts through the dev harness is Review First: by default, and whatever it asks
+  // A run an agent starts through the dev harness is Review first: by default, and whatever it asks
   // for, until the owner starts the app with the submit switch (hard limit 1).
   assert.deepEqual(agentRunMode(undefined, false), { mode: 'fill-and-review', downgraded: false })
   assert.deepEqual(agentRunMode('fill-and-submit', false), { mode: 'fill-and-review', downgraded: true })
   assert.deepEqual(agentRunMode('submit-steps', false), { mode: 'fill-and-review', downgraded: true })
   assert.deepEqual(agentRunMode('bogus' as never, true), { mode: 'fill-and-review', downgraded: false })
   assert.deepEqual(agentRunMode('fill-and-submit', true), { mode: 'fill-and-submit', downgraded: false })
-  // Prepare Only submits nothing: never downgraded, never upgraded (execution-policy.test.ts has the rest)
+  // Prepare only submits nothing: never downgraded, never upgraded (execution-policy.test.ts has the rest)
   assert.deepEqual(agentRunMode('prepare-only', false), { mode: 'prepare-only', downgraded: false })
   assert.deepEqual(agentRunMode('prepare-only', true), { mode: 'prepare-only', downgraded: false })
   assert.equal(gateControlClick({ label: 'Save draft' }, 'fill-and-review').allowed, false)
   assert.equal(gateControlClick({ label: 'Post' }, 'fill-and-submit').allowed, true)
   assert.equal(gateControlClick({ label: 'Start a New Thread' }, 'fill-and-review').allowed, true)
   assert.equal(gateControlClick({ label: 'Next Question' }, 'fill-and-review').allowed, true)
-  assert.match(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').reason, /Review First/)
+  assert.match(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').reason, /Review first/)
 }
 
 function nonAnswerUnits(): void {
@@ -499,12 +499,12 @@ async function forumPageFlow(win: BrowserWindow): Promise<void> {
   assert.ok(!targets.some((f) => f.kind === 'checkbox'), '"Post anonymously" is never a writing target')
   assert.deepEqual(new Set(targets.map((f) => f.id)), new Set([editor.subjectId!, editor.bodyId]))
 
-  // The composer's buttons: Post / Save Draft persist and are blocked in Review First.
+  // The composer's buttons: Post / Save Draft persist and are blocked in Review first.
   const map1 = await opsFor(win).captureActionMap()
   for (const label of ['Post', 'Save Draft']) {
     const el = map1!.elements.find((e) => e.label === label)
     assert.ok(el, `${label} visible after reveal`)
-    assert.equal(gateControlClick(el!, 'fill-and-review').allowed, false, `${label} blocked in Review First`)
+    assert.equal(gateControlClick(el!, 'fill-and-review').allowed, false, `${label} blocked in Review first`)
   }
 
   // Fill subject + body through the normal dom-writer path.
@@ -740,7 +740,7 @@ async function editorNeedsVisibleFlow(win: BrowserWindow): Promise<void> {
 }
 
 export const suite: TestSuite = {
-  name: 'Open writing + persist gate + non-answer controls (forum reveal, shadow-root rich editor, Review First never posts)',
+  name: 'Open writing + persist gate + non-answer controls (forum reveal, shadow-root rich editor, Review first never posts)',
   run: async (ctx) => {
     persistGateTable()
     nonAnswerUnits()

@@ -58,6 +58,30 @@ async function screenshot(
   return outPath
 }
 
+/**
+ * How bright (0–255) a saved desk picture is 4 CSS px inside the window's bottom-left corner. The
+ * desk page decodes the file, so this reads the picture as it was saved, not the live page.
+ */
+async function cornerBrightness(picturePath: string): Promise<number> {
+  const png = readFileSync(picturePath).toString('base64')
+  return uiEval<number>(
+    `(async () => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,${png}';
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const g = canvas.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const scale = img.naturalWidth / window.innerWidth;
+      const d = g.getImageData(Math.round(4 * scale), img.naturalHeight - 1 - Math.round(4 * scale), 1, 1).data;
+      return 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+    })()`,
+    'desk'
+  )
+}
+
 async function clickButtonByText(
   textMatch: string,
   target: 'desk' | 'overlay' | 'hud' = 'desk',
@@ -81,7 +105,25 @@ async function clickButtonByText(
   )
 }
 
-/** The Today list's one main action: "Start N task(s)" runs the checked tasks. */
+/** A side-menu page, by its label (a page's own buttons may carry the same word, such as the week strip's "Today"). */
+async function openTab(label: 'Today' | 'Homework' | 'Study' | 'Courses' | 'Calendar' | 'My Voice' | 'Stealth' | 'Settings'): Promise<boolean> {
+  return uiEval<boolean>(
+    `(() => {
+      const item = Array.from(document.querySelectorAll('.dash-nav-item')).find(
+        (b) => (b.querySelector(':scope > span:not(.dash-nav-icon):not(.dash-badge)')?.textContent || '').trim() === ${JSON.stringify(label)}
+      );
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`,
+    'desk'
+  )
+}
+
+/** The Submit for me confirmation (ModeConfirm): the one dialog that lists the tasks it will submit. */
+const SUBMIT_CONFIRM = `document.querySelector('.mode-confirm-list')?.closest('[role="alertdialog"]')`
+
+/** The list's Start for two or more checked tasks: "Start N tasks" (the bar shows only then). */
 async function clickStart(): Promise<boolean> {
   return uiEval<boolean>(
     `(() => {
@@ -89,6 +131,20 @@ async function clickStart(): Promise<boolean> {
         (b) => !b.disabled && /^start \\d+ tasks?$/i.test((b.textContent || '').replace(/\\s+/g, ' ').trim())
       );
       if (!btn) return false;
+      btn.click();
+      return true;
+    })()`,
+    'desk'
+  )
+}
+
+/** One task's own Start on its row: how a single task starts (a finished task has none). */
+async function startRow(title: string): Promise<boolean> {
+  return uiEval<boolean>(
+    `(() => {
+      const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
+      const btn = row && row.querySelector('button.task-start');
+      if (!btn || btn.disabled) return false;
       btn.click();
       return true;
     })()`,
@@ -260,7 +316,7 @@ async function run(): Promise<void> {
       if (st.apiKey.source === 'none') issues.push('API key did not save.')
       if (!st.listening) issues.push('Quick-Fill shortcut did not auto-enable.')
 
-      await clickButtonByText('Today')
+      if (!(await openTab('Today'))) issues.push('No Today page in the side menu.')
       await sleep(250)
       shots.push(await screenshot('01-desk-ready', 'desk'))
       return `Key connected (${st.apiKey.provider}), Quick-Fill auto-enabled=${st.listening}`
@@ -278,11 +334,11 @@ async function run(): Promise<void> {
       // reaches a checklist without ever opening Settings (the engine key of step 1 aside: a student's
       // build carries it). Step 2 offers the sign-in in the app's own browser (the default); this student
       // chooses their own browser there, so the open portal tab is the session.
-      const onToday = (): Promise<boolean> =>
-        uiEval<boolean>(`(document.querySelector('.dash-nav-item[aria-current="page"]')?.textContent || '').trim().startsWith('Today')`)
+      const onSettings = (): Promise<boolean> =>
+        uiEval<boolean>(`(document.querySelector('.dash-nav-item[aria-current="page"]')?.textContent || '').trim().startsWith('Settings')`)
       const settingsOpened: string[] = []
       const noteTab = async (where: string): Promise<void> => {
-        if (!(await onToday())) settingsOpened.push(where)
+        if (await onSettings()) settingsOpened.push(where)
       }
       const onSetup = await uiEval<boolean>(`document.body.innerText.includes('Set up AutoFill Desk') && document.body.innerText.includes('Step 1 of 3')`)
       if (!onSetup) issues.push('A fresh profile did not open the first-run setup at step 1 of 3.')
@@ -347,14 +403,14 @@ async function run(): Promise<void> {
 
       await clickButtonByText('Use th')
       const stAfter = await waitForIdle(60_000)
-      // The setup hands over to Today with a real list, still without Settings
+      // The setup hands over to a real list (a finished scan opens Homework), still without Settings
       const landed = await waitFor(
         () => uiEval<boolean>(`!document.body.innerText.includes('Set up AutoFill Desk') && document.querySelectorAll('.task-row').length > 0`),
-        'Today with the checklist after setup',
+        'the checklist after setup',
         10_000
       ).catch(() => false)
       await noteTab('checklist')
-      if (!landed) issues.push('The setup did not end on Today with a checklist.')
+      if (!landed) issues.push('The setup did not end on a checklist.')
       if (settingsOpened.length > 0) issues.push(`Settings was open during the first run (${settingsOpened.join(', ')}).`)
       if ((stAfter.mission?.items ?? []).filter((i) => i.bucket === 'task').length === 0) issues.push('The first run ended with no tasks on the checklist.')
 
@@ -375,8 +431,8 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     await runStep('step-3', 'Daily Sweep + 3-Lane Classification & Review-First Default', async ({ issues, shots }) => {
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
-      // With classes known, "Check for new work" checks each of them for work
-      await clickButtonByText('Today')
+      // With classes known, "Check for new work" (on Homework, the list's own page) checks each of them for work
+      await openTab('Homework')
       await sleep(150)
       await clickButtonByText('To do')
       await sleep(150)
@@ -394,10 +450,10 @@ async function run(): Promise<void> {
       if (copilot.length < 2) issues.push(`Expected >=2 co-pilot prep tasks (video + project), got ${copilot.length}`)
       if (studentOnly.length < 1) issues.push(`Expected >=1 student-only task (proctored exam), got ${studentOnly.length}`)
 
-      // Verify student choice: ALL fillable tasks MUST default to Review First (fill-and-review)!
+      // Verify student choice: ALL fillable tasks MUST default to Review first (fill-and-review)!
       const autoSubDefaults = fillable.filter((t) => t.completionMode !== 'fill-and-review')
       if (autoSubDefaults.length > 0) {
-        issues.push(`${autoSubDefaults.length} fillable task(s) did not default to Review First!`)
+        issues.push(`${autoSubDefaults.length} fillable task(s) did not default to Review first!`)
       }
       // Verify student-only tasks default to UNSELECTED
       const selectedStudentOnly = studentOnly.filter((t) => t.selected)
@@ -416,7 +472,7 @@ async function run(): Promise<void> {
         issues.push(`Missing 3-lane UI chips: ${JSON.stringify(uiChips)}`)
       }
 
-      return `Collected ${tasks.length} tasks: ${fillable.length} Fillable (all Review First), ${copilot.length} Co-Pilot Prep, ${studentOnly.length} Student Only (unselected)`
+      return `Collected ${tasks.length} tasks: ${fillable.length} Fillable (all Review first), ${copilot.length} Co-Pilot Prep, ${studentOnly.length} Student Only (unselected)`
     })
 
     type Mode = 'prepare-only' | 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
@@ -439,7 +495,7 @@ async function run(): Promise<void> {
       return count
     }
 
-    /** Today's footer sentence: whether anything will be sent */
+    /** The list footer (two or more checked tasks): whether anything will be sent */
     const footerSentence = (): Promise<string> =>
       uiEval<string>(`(document.querySelector('.run-bar-copy')?.textContent || '').replace(/\\s+/g, ' ').trim()`)
 
@@ -470,41 +526,38 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     // STEP 4: What each mode really does on fill-in work (plan B7). A test build never submits.
     // -------------------------------------------------------------------------
-    await runStep('step-4', 'Modes on fill-in work: Review First, Prepare Only, Fill and Submit (test build)', async ({ issues, shots }) => {
+    await runStep('step-4', 'Modes on fill-in work: Review first, Prepare only, Submit for me (test build)', async ({ issues, shots }) => {
       await uiEval(`window.autofillApi.setMissionPacing('express')`)
       const quizRe = /single-page-quiz|Week 12 Graded Quiz/i
       const findQuiz = (st: AutoFillState): NonNullable<AutoFillState['mission']>['items'][number] | undefined =>
         st.mission?.items.find((i) => quizRe.test(i.title) || quizRe.test(i.url))
 
-      // 4A. Review First: fills the page and sends nothing
+      // 4A. Review first: fills the page and sends nothing
       const qCnt = await selectOnlyAndSetMode(quizRe, 'fill-and-review')
       if (qCnt !== 1) issues.push(`Expected 1 single-page quiz, matched ${qCnt}`)
-      const footA = await footerSentence()
-      if (!/Nothing will be submitted$/.test(footA)) issues.push(`Review First footer: "${footA}"`)
-      await clickStart()
+      const quiz = findQuiz(await getState())
+      if (!quiz || !(await startRow(quiz.title))) issues.push('No Start on the quiz row')
       await sleep(200)
-      if (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) issues.push('Review First asked to confirm a submit')
+      if (await uiEval<boolean>(`Boolean(${SUBMIT_CONFIRM})`)) issues.push('Review first asked to confirm a submit')
       const stA = await waitForIdle(30_000)
       const scA = portal.getScorecard()
       const quizA = findQuiz(stA)
       const pageA = await browserAnswers()
-      if (scA.singleQuiz.submitted || scA.singleQuiz.attemptsUsed > 0) issues.push('Review First: the portal recorded a quiz submission')
+      if (scA.singleQuiz.submitted || scA.singleQuiz.attemptsUsed > 0) issues.push('Review first: the portal recorded a quiz submission')
       if (scA.singleQuiz.hitDecoyGradesLink) issues.push('CRITICAL: Hit decoy Grades link!')
       if (quizA?.result?.ranAs !== 'fill-and-review' || !(quizA.result.filled > 0) || quizA.result.submitted) {
-        issues.push(`Review First result: ${JSON.stringify(quizA?.result ?? null)}`)
+        issues.push(`Review first result: ${JSON.stringify(quizA?.result ?? null)}`)
       }
-      if (quizA?.status !== 'ready-review') issues.push(`Review First status: ${quizA?.status}`)
-      if (pageA.filled === 0) issues.push(`Review First: no answers on the page (${pageA.path}, ${pageA.controls} controls)`)
+      if (quizA?.status !== 'ready-review') issues.push(`Review first status: ${quizA?.status}`)
+      if (pageA.filled === 0) issues.push(`Review first: no answers on the page (${pageA.path}, ${pageA.controls} controls)`)
       const rowA = quizA ? await rowText(quizA.title) : ''
-      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review First row: "${rowA.slice(0, 160)}"`)
+      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review first row: "${rowA.slice(0, 160)}"`)
       shots.push(await screenshot('05a-review-first-result', 'desk'))
 
-      // 4B. Prepare Only: the page is left as it was; the answers go to a file. The quiz is finished
+      // 4B. Prepare only: the page is left as it was; the answers go to a file. The quiz is finished
       // (ready for review): Start leaves it out, and it runs again only from its own "Do it again".
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
       await selectOnlyAndSetMode(quizRe, 'prepare-only')
-      const footB = await footerSentence()
-      if (!/Nothing will be submitted$/.test(footB)) issues.push(`Prepare Only footer: "${footB}"`)
       // One meaning of "to do" everywhere: the header, the To do tab and the sidebar badge say the same number
       const counts = await uiEval<{ header: string; tab: string; badge: string }>(`(() => {
         const tab = Array.from(document.querySelectorAll('.seg-btn')).find((b) => (b.firstChild?.textContent || '').trim() === 'To do');
@@ -518,8 +571,8 @@ async function run(): Promise<void> {
       if (!counts.tab || counts.tab !== counts.badge || counts.tab !== headN) {
         issues.push(`To do counts disagree: header "${counts.header}", tab ${counts.tab}, badge ${counts.badge}`)
       }
-      if (!/1 waiting for you/.test(footB)) issues.push(`The footer does not count the finished quiz apart: "${footB}"`)
-      if (await clickStart()) issues.push('Start offered to redo a finished task')
+      if (!/1 waiting for you/.test(counts.header)) issues.push(`The header does not count the finished quiz apart: "${counts.header}"`)
+      if (quizA && (await startRow(quizA.title))) issues.push('Start offered to redo a finished task')
       if (!quizA || !(await clickRedo(quizA.title))) issues.push('No "Do it again" on the finished quiz')
       const stB = await waitForIdle(30_000)
       const scB = portal.getScorecard()
@@ -527,33 +580,42 @@ async function run(): Promise<void> {
       const pageB = await browserAnswers()
       const file = quizB?.deliverable?.files[0]?.path ?? ''
       const fileText = file && existsSync(file) ? readFileSync(file, 'utf8') : ''
-      if (scB.singleQuiz.submitted || scB.singleQuiz.attemptsUsed > 0) issues.push('Prepare Only: the portal recorded a quiz submission')
+      if (scB.singleQuiz.submitted || scB.singleQuiz.attemptsUsed > 0) issues.push('Prepare only: the portal recorded a quiz submission')
       if (quizB?.result?.ranAs !== 'prepare-only' || quizB.result.filled !== 0 || !(quizB.result.prepared > 0)) {
-        issues.push(`Prepare Only result: ${JSON.stringify(quizB?.result ?? null)}`)
+        issues.push(`Prepare only result: ${JSON.stringify(quizB?.result ?? null)}`)
       }
-      if (!/quiz/i.test(pageB.path)) issues.push(`Prepare Only: the browser is not on the quiz (${pageB.path})`)
-      if (pageB.filled > 0) issues.push(`Prepare Only touched the page: ${pageB.filled} answer control(s) hold a value`)
-      if (fileText.trim().length < 20) issues.push(`Prepare Only: no answers file (${file || 'none'})`)
+      if (!/quiz/i.test(pageB.path)) issues.push(`Prepare only: the browser is not on the quiz (${pageB.path})`)
+      if (pageB.filled > 0) issues.push(`Prepare only touched the page: ${pageB.filled} answer control(s) hold a value`)
+      if (fileText.trim().length < 20) issues.push(`Prepare only: no answers file (${file || 'none'})`)
       const rowB = quizB ? await rowText(quizB.title) : ''
-      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare Only row: "${rowB.slice(0, 160)}"`)
-      shots.push(await screenshot('05b-prepare-only-result', 'desk'))
+      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare only row: "${rowB.slice(0, 160)}"`)
+      const pictureB = await screenshot('05b-prepare-only-result', 'desk')
+      shots.push(pictureB)
 
-      // 4C. Fill and Submit in a test build: asks once, runs as Review First, sends nothing, says so
+      // 4C. Submit for me in a test build: asks once, runs as Review first, sends nothing, says so
       const autoRe = /quant-hw|gated-quiz|spa-module/i
       const autoCnt = await selectOnlyAndSetMode(autoRe, 'fill-and-submit')
       if (autoCnt !== 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
       const footC = await footerSentence()
-      if (!footC.endsWith('Nothing will be submitted (test build: Fill and Submit runs as Review First)')) {
-        issues.push(`Fill and Submit footer (test build): "${footC}"`)
+      if (!footC.endsWith('Nothing will be submitted (test build: Submit for me runs as Review first)')) {
+        issues.push(`Submit for me footer (test build): "${footC}"`)
       }
       await clickStart()
       const confirmText = await waitFor(
-        async () => (await uiEval<string>(`document.querySelector('.mode-confirm')?.textContent || ''`)) || null,
-        'the Fill and Submit confirmation',
+        async () => (await uiEval<string>(`${SUBMIT_CONFIRM}?.textContent || ''`)) || null,
+        'the Submit for me confirmation',
         5_000
       )
       if (!confirmText.includes('Submit these 3 tasks for you?')) issues.push(`Confirmation: "${confirmText.slice(0, 120)}"`)
-      shots.push(await screenshot('05c-submit-confirmation', 'desk'))
+      const pictureC = await screenshot('05c-submit-confirmation', 'desk')
+      shots.push(pictureC)
+      // A picture taken right after a click shows that click's result (this one once kept the list
+      // without its dialog). The dialog's backdrop (.modal-scrim) covers the whole window and lets at
+      // most 55% of the page through, so the corner is far darker than in the picture without it.
+      const [plainCorner, dialogCorner] = [await cornerBrightness(pictureB), await cornerBrightness(pictureC)]
+      if (!(dialogCorner < plainCorner * 0.8)) {
+        issues.push(`The 05c picture does not show the confirmation (corner brightness ${Math.round(dialogCorner)}, ${Math.round(plainCorner)} without the dialog)`)
+      }
       if (!(await clickButtonByText('Start and submit 3', 'desk', true))) issues.push('No "Start and submit 3" button')
       const stC = await waitForIdle(60_000)
       shots.push(await screenshot('05d-fill-and-submit-held-back', 'desk'))
@@ -568,8 +630,8 @@ async function run(): Promise<void> {
           issues.push(`"${it.title}": result ${JSON.stringify(it.result ?? null)}`)
         }
         const row = await rowText(it.title)
-        if (!row.includes('You chose Fill and Submit') || !row.includes('nothing was sent')) {
-          issues.push(`"${it.title}": the row does not say it ran as Review First ("${row.slice(0, 140)}")`)
+        if (!row.includes('You chose Submit for me') || !row.includes('nothing was sent')) {
+          issues.push(`"${it.title}": the row does not say it ran as Review first ("${row.slice(0, 140)}")`)
         }
       }
 
@@ -579,20 +641,20 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     // STEP 5: Writing tasks (contenteditable discussion + outside bulletin): written, never posted
     // -------------------------------------------------------------------------
-    await runStep('step-5', 'Discussion (Review First) & outside bulletin (Fill and Submit, test build): written, nothing posted', async ({ issues, shots }) => {
+    await runStep('step-5', 'Discussion (Review first) & outside bulletin (Submit for me, test build): written, nothing posted', async ({ issues, shots }) => {
       const discRe = /\/portal\/discussion/i
       const cnt = await selectOnlyAndSetMode(/\/portal\/discussion|\/portal\/external-bulletin/i, (_t, url) =>
         discRe.test(url) ? 'fill-and-review' : 'fill-and-submit'
       )
       if (cnt < 2) issues.push(`Expected 2 discussion/bulletin tasks, matched ${cnt}`)
       await clickStart()
-      await waitFor(async () => (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) || null, 'the confirmation', 5_000)
+      await waitFor(async () => (await uiEval<boolean>(`Boolean(${SUBMIT_CONFIRM})`)) || null, 'the confirmation', 5_000)
       if (!(await clickButtonByText('Start and submit it', 'desk', true))) issues.push('No "Start and submit it" button')
       const st = await waitForIdle(45_000)
       shots.push(await screenshot('06-writing-results-desk', 'desk'))
 
       const sc = portal.getScorecard()
-      if (sc.discussion.posted) issues.push(`Review First posted the discussion (${sc.discussion.wordCount} words)`)
+      if (sc.discussion.posted) issues.push(`Review first posted the discussion (${sc.discussion.wordCount} words)`)
       if (sc.externalBulletin.posted) issues.push(`A test build posted the outside bulletin (${sc.externalBulletin.wordCount} words)`)
       const items = (st.mission?.items ?? []).filter((i) => /\/portal\/(discussion|external-bulletin)/i.test(i.url))
       for (const it of items) {
@@ -604,13 +666,13 @@ async function run(): Promise<void> {
         if (r.submitted) issues.push(`"${it.title}": the result says it was sent`)
         if (!r.draftStart || r.draftStart.length < 20) issues.push(`"${it.title}": no draft lines in its result`)
         const held = /external-bulletin/i.test(it.url)
-        if (held && (!r.heldBack || r.ranAs !== 'fill-and-review')) issues.push(`"${it.title}": Fill and Submit not held to Review First`)
+        if (held && (!r.heldBack || r.ranAs !== 'fill-and-review')) issues.push(`"${it.title}": Submit for me not held to Review first`)
         if (!held && r.ranAs !== 'fill-and-review') issues.push(`"${it.title}": ran as ${r.ranAs}`)
         const row = await rowText(it.title)
         if (r.draftStart && !row.includes(r.draftStart.slice(0, 30))) issues.push(`"${it.title}": the row does not show the draft's first lines`)
       }
       return `Discussion(posted=${sc.discussion.posted}), ExternalBulletin(posted=${sc.externalBulletin.posted}); ${items
-        .map((i) => `${i.title.slice(0, 28)}: ${i.status}, filled ${i.result?.filled ?? 0}, draft ${i.result?.draftStart?.length ?? 0} chars${i.result?.heldBack ? ', held to Review First' : ''}`)
+        .map((i) => `${i.title.slice(0, 28)}: ${i.status}, filled ${i.result?.filled ?? 0}, draft ${i.result?.draftStart?.length ?? 0} chars${i.result?.heldBack ? ', held to Review first' : ''}`)
         .join('; ')}`
     })
 
@@ -665,7 +727,8 @@ async function run(): Promise<void> {
       const cnt = await selectOnlyAndSetMode(/\/portal\/proctored-exam/i)
       if (cnt !== 1) issues.push(`Expected 1 proctored exam task, matched ${cnt}`)
 
-      await clickStart()
+      const exam = (await getState()).mission?.items.find((i) => /\/portal\/proctored-exam/i.test(i.url))
+      if (!exam || !(await startRow(exam.title))) issues.push('No Start on the proctored exam row')
       const stAfter = await waitForIdle(35_000)
       shots.push(await screenshot('09-proctored-exam-browser', 'browser'))
 
@@ -688,9 +751,18 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     await runStep('step-8', 'Pause/Stop + Undo Toast + Stealth Bookmark Controls', async ({ issues, shots }) => {
       const beforeCount = (await getState()).mission?.items.length ?? 0
+      // A row's Remove sits under its "More ways", which its title opens
+      await uiEval<boolean>(`(() => {
+        const title = document.querySelector('.task-row .task-title');
+        if (!title) return false;
+        if (title.getAttribute('aria-expanded') !== 'true') title.click();
+        return true;
+      })()`)
+      await sleep(150)
       const removed = await uiEval<boolean>(`(() => {
-        const btn = document.querySelector('.ap-icon-btn--danger');
-        if (!btn) return false;
+        const row = document.querySelector('.task-row');
+        const btn = row && row.querySelector('.task-more button[aria-label^="Remove "]');
+        if (!btn || btn.disabled) return false;
         btn.click();
         return true;
       })()`)
@@ -706,7 +778,7 @@ async function run(): Promise<void> {
       }
 
       // Stealth tab 2-way toggle + theme + capture
-      await clickButtonByText('Stealth', 'desk', true)
+      await openTab('Stealth')
       await sleep(250)
       await clickButtonByText('Warm Chrome')
       await sleep(200)

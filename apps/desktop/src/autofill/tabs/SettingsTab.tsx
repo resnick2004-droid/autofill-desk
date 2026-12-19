@@ -25,7 +25,7 @@ import {
 } from '../constants'
 import { SchoolSignInCard } from '../components/SchoolSignInCard'
 import { UpdatesHelpCard } from '../components/UpdatesHelpCard'
-import { Chip, Segmented, ToggleSwitch } from '../components/UiPrimitives'
+import { ChoiceCard, Chip, Segmented, ToggleSwitch } from '../components/UiPrimitives'
 import { isItemDone, laneOf } from '../today-model'
 
 export interface SettingsTabProps {
@@ -71,13 +71,13 @@ export interface SettingsTabProps {
   actionError: string
 }
 
-/** The three ways the app can go, as the student chooses them (Step-by-Step stays a per-task choice on Home) */
+/** The three ways the app can go, as the student chooses them (Step by step stays a per-task choice on Home) */
 const MODE_CHOICES: readonly DefaultCompletionMode[] = DEFAULT_COMPLETION_MODE_CHOICES
 
 const THEMES: Array<{ id: AutoFillTheme; label: string; desc: string; bg: string; card: string; side: string }> = [
-  { id: 'light', label: 'Light', desc: 'Daytime', bg: '#f6f7f9', card: '#ffffff', side: '#ffffff' },
-  { id: 'dark', label: 'Dark', desc: 'Soft dark', bg: '#0f1115', card: '#1f232c', side: '#181b22' },
-  { id: 'system', label: 'System', desc: 'Follows your computer', bg: 'linear-gradient(135deg, #f6f7f9 50%, #0f1115 50%)', card: '#8b93a3', side: 'transparent' }
+  { id: 'light', label: 'Light', desc: 'Daytime', bg: '#f4f7f6', card: '#ffffff', side: '#ffffff' },
+  { id: 'dark', label: 'Dark', desc: 'Soft dark', bg: '#0e1413', card: '#1c2625', side: '#151d1c' },
+  { id: 'system', label: 'System', desc: 'Follows your computer', bg: 'linear-gradient(135deg, #f4f7f6 50%, #0e1413 50%)', card: '#8fa09d', side: 'transparent' }
 ]
 /** An older settings file may hold 'midnight': it shows as Dark */
 const shownTheme = (t: AutoFillTheme): AutoFillTheme => (t === 'midnight' ? 'dark' : t)
@@ -273,17 +273,17 @@ export function SettingsTab({
           )}
         </section>
 
-        {/* Automation defaults ------------------------------------------------ */}
+        {/* New homework starts on ------------------------------------------------ */}
         <section className="bento-card settings-card" id="settings-modes" aria-labelledby="settings-modes-title">
           <div className="bento-card-head">
             <div>
               <h2 className="bento-card-title" id="settings-modes-title">
-                Automation defaults
+                New homework starts on
               </h2>
               <p className="bento-card-sub">
                 For everything the app finds from now on
                 {fillTasks.length > 0 ? ` and the ${fillTasks.length} fill-in task${fillTasks.length === 1 ? '' : 's'} on your list` : ''}.
-                You can still change one task at a time on Home.
+                You can still change one task at a time on Homework.
               </p>
             </div>
           </div>
@@ -292,28 +292,23 @@ export function SettingsTab({
               const meta = PORTAL_COMPLETION_MODES.find((m) => m.value === mode)!
               const active = currentMode === mode
               return (
-                <button
+                <ChoiceCard
                   key={mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
+                  checked={active}
                   disabled={runActive}
-                  className={`mode-option ${active ? 'is-active' : ''}`}
-                  onClick={() => void applyMode(mode)}
+                  title={meta.label}
+                  badge={mode === 'fill-and-review' ? <Chip>Recommended</Chip> : undefined}
+                  onChoose={() => void applyMode(mode)}
                 >
-                  <strong>
-                    {meta.label}
-                    {mode === 'fill-and-review' && <Chip>Recommended</Chip>}
-                  </strong>
-                  <span>{meta.description}</span>
-                </button>
+                  {meta.description}
+                </ChoiceCard>
               )
             })}
           </div>
           {currentMode === 'fill-and-submit' && (
             <p className="af-hint">
               {state.submitOff
-                ? 'This is a test build: nothing is ever sent. Fill and Submit tasks run as Review First.'
+                ? 'This is a test build: nothing is ever sent. Submit for me tasks run as Review first.'
                 : 'When you press Start, the app asks once before it submits anything, and names the tasks.'}
             </p>
           )}

@@ -1,6 +1,6 @@
 /**
- * D-2 regressions (local Moodle test bed, 2026-12-18): Fill and Submit on a typed-text assignment.
- *   1. Fill and Submit types into a page that saves as you type (the policy cell); the other modes hold.
+ * D-2 regressions (local Moodle test bed, 2026-12-18): Submit for me on a typed-text assignment.
+ *   1. Submit for me types into a page that saves as you type (the policy cell); the other modes hold.
  *   2. After a hand-in click the chooser has an `after-submit` stage for a confirmation page in any
  *      language ("Continue" on Moodle was missed by an English "Confirm submission" pattern); a mode
  *      that never hands work in never gets one.
@@ -21,7 +21,7 @@ const due = (over: Partial<CourseDueItem>): CourseDueItem => ({ id: 'assign:8', 
 async function main(): Promise<void> {
   let checks = 0
 
-  // ── 1. Policy: only Fill and Submit types into a saving page ──
+  // ── 1. Policy: only Submit for me types into a saving page ──
   assert.equal(executionPolicy('fill-and-submit').typeIntoAutosavingPage, true)
   for (const m of ['prepare-only', 'fill-and-review', 'submit-steps'] as const) assert.equal(executionPolicy(m).typeIntoAutosavingPage, false, m)
   checks++
@@ -50,9 +50,9 @@ async function main(): Promise<void> {
   } as unknown as UniversalActionMap
   const base = { apiKey: '', model: 'gemini-3.5-flash-lite', actionMap: confirmPage, taskTitle: 'HIST 210 — Week 1 Response', unansweredCount: 0, signal: new AbortController().signal }
   const review = await decideUniversalTaskStep({ ...base, completionMode: 'fill-and-review', stage: 'after-submit' })
-  assert.equal(review.action, 'done', 'Review First never hands work in, so it has no after-submit step')
+  assert.equal(review.action, 'done', 'Review first never hands work in, so it has no after-submit step')
   const steps = await decideUniversalTaskStep({ ...base, completionMode: 'submit-steps', stage: 'after-submit' })
-  assert.equal(steps.action, 'done', 'Step-by-Step never makes the final hand-in')
+  assert.equal(steps.action, 'done', 'Step by step never makes the final hand-in')
   process.env.MOCK_SOLVER = '1'
   try {
     const submit = await decideUniversalTaskStep({ ...base, completionMode: 'fill-and-submit', stage: 'after-submit' })
@@ -75,11 +75,11 @@ async function main(): Promise<void> {
   })
   const safety = card.lines.find((l) => l.stage === 'safety')!
   assert.equal(safety.result, 'pass')
-  assert.doesNotMatch(safety.reason, /nothing submitted/, `Fill and Submit: ${safety.reason}`)
+  assert.doesNotMatch(safety.reason, /nothing submitted/, `Submit for me: ${safety.reason}`)
   checks++
 
   console.log('hand-in-check.test.ts')
-  console.log('  ok - Fill and Submit types into saving pages; after-submit stage; hand-in read back from the course; honest scorecard')
+  console.log('  ok - Submit for me types into saving pages; after-submit stage; hand-in read back from the course; honest scorecard')
   console.log(`PASS (${checks} checks)`)
 }
 

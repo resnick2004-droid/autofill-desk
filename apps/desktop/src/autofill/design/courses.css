@@ -1,0 +1,333 @@
+/* Courses (UI v3): a course's header, its two tabs, the units by week, the next test, the AI rule and the
+ * graded items. Uses the tokens and the Bento card from tokens.css and bento.css; text colours are the
+ * ones the layout audit already measures. */
+
+.dash .course-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.dash .course-head {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.dash .course-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dash .course-head-text h2 {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .course-code {
+  align-self: flex-start;
+  padding: 1px var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+}
+
+/* Tabs: a line under the row, the open one underlined in the brand colour */
+.dash .course-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  border-bottom: 1px solid var(--card-line);
+}
+
+.dash .course-tab {
+  min-height: 40px;
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--ink-2);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.dash .course-tab:hover {
+  color: var(--ink-1);
+}
+
+.dash .course-tab.is-active {
+  color: var(--brand-text);
+  border-bottom-color: var(--brand-fill);
+  font-weight: var(--fw-bold);
+}
+
+.dash .course-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'test'
+    'units'
+    'rule'
+    'more';
+  gap: var(--bento-gap);
+  align-items: start;
+}
+
+.dash .course-area-test { grid-area: test; }
+.dash .course-area-units { grid-area: units; }
+.dash .course-area-rule { grid-area: rule; }
+.dash .course-more { grid-area: more; }
+
+/* Wide: the units on the left, the test, the rule and the extras stacked at the right */
+@container content (min-width: 820px) {
+  .dash .course-overview {
+    grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr);
+    grid-template-areas:
+      'units test'
+      'units rule'
+      'units more';
+    grid-template-rows: auto auto 1fr;
+  }
+}
+
+/* A unit: a week or module with its bar; the files and work open under it */
+.dash .unit-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.dash .unit {
+  border-top: 1px solid var(--card-line);
+}
+
+.dash .unit:first-child {
+  border-top: 0;
+}
+
+.dash .unit-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px 96px;
+  grid-template-areas:
+    'title bar percent'
+    'meta bar percent';
+  align-items: center;
+  column-gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  cursor: pointer;
+}
+
+.dash .unit-title {
+  grid-area: title;
+  font-weight: var(--fw-medium);
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .unit-meta {
+  grid-area: meta;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.dash .unit-head .mastery-bar {
+  grid-area: bar;
+  height: 8px;
+}
+
+.dash .unit-percent {
+  grid-area: percent;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  text-align: right;
+}
+
+@container content (max-width: 560px) {
+  .dash .unit-head {
+    grid-template-columns: minmax(0, 1fr) 72px;
+    grid-template-areas:
+      'title title'
+      'meta meta'
+      'bar percent';
+    row-gap: var(--sp-1);
+  }
+}
+
+.dash .unit-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 0 0 var(--sp-3) var(--sp-3);
+  border-left: 2px solid var(--brand-soft);
+}
+
+.dash .unit-files,
+.dash .unit-work,
+.dash .grade-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash .unit-files li,
+.dash .unit-work li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-1);
+}
+
+.dash .unit-file-name,
+.dash .unit-work-name {
+  overflow-wrap: anywhere;
+}
+
+.dash .unit-work-name {
+  font-weight: var(--fw-medium);
+}
+
+/* Next test */
+.dash .next-test-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.dash .next-test-title {
+  font-size: var(--fs-md, 1rem);
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .ready {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+}
+
+.dash .ready-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-1);
+}
+
+.dash .ready .mastery-bar {
+  height: 10px;
+}
+
+.dash .next-test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.dash .ai-rule {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--brand-fill);
+  background: var(--card-muted);
+  border-radius: 0 var(--r-tile) var(--r-tile) 0;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .ai-rule-from {
+  font-size: var(--fs-xs);
+}
+
+/* Grades and feedback */
+.dash .grade-list {
+  gap: 0;
+}
+
+.dash .grade-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-1) var(--sp-3);
+  align-items: center;
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--card-line);
+}
+
+.dash .grade-row:first-child {
+  border-top: 0;
+}
+
+.dash .grade-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dash .grade-title {
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .grade-meta {
+  font-size: var(--fs-xs);
+}
+
+.dash .grade-score {
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+  text-align: right;
+}
+
+.dash .grade-row > .pill {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.dash .grade-feedback {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--card-line-strong);
+  background: var(--card-muted);
+  border-radius: 0 var(--r-tile) var(--r-tile) 0;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .grade-feedback--none {
+  background: none;
+  border-left-style: dashed;
+}
+
+/* Folded extras */
+.dash .more-ways {
+  border-top: 1px solid var(--card-line);
+}
+
+.dash .more-ways:first-child {
+  border-top: 0;
+}
+
+.dash .more-ways > summary {
+  padding: var(--sp-2) 0;
+  font-weight: var(--fw-medium);
+  color: var(--ink-1);
+  cursor: pointer;
+}
+
+.dash .more-ways-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-3);
+}

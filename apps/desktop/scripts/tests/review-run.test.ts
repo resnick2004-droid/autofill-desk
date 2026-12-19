@@ -1,5 +1,5 @@
 /**
- * Defects from a live Review First run (a discussion post; an upload-folder project built as a deck
+ * Defects from a live Review first run (a discussion post; an upload-folder project built as a deck
  * and a script; a paper built as a .docx), each fixed generally:
  *  - the live scorecard of a task that ended on the file path reports it as the deliverable it was;
  *  - the task's result record carries the files it made, never claims page fields for a file-only
@@ -429,7 +429,7 @@ function noteCases(): void {
 }
 
 export const suite: TestSuite = {
-  name: 'Review First run fixes (scorecard type, result record, folders, Start, chips, deliverables root)',
+  name: 'Review first run fixes (scorecard type, result record, folders, Start, chips, deliverables root)',
   run: async () => {
     scorecardCases()
     taskEventCases()

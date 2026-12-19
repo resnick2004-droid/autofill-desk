@@ -1,7 +1,7 @@
 /**
- * Courses (UI v2): a strip of the student's courses across the top, one course below it
- * (CourseHome: progress, modules & mastery, upcoming work, exams, autopilot override), and the
- * class list (ClassesPanel) at the strip's end. A study session, an exam's plan or the guide opens
+ * Courses (UI v3): a strip of the student's courses across the top, one course below it
+ * (CourseHome: header, Overview and Grades and feedback tabs), and Your classes (ClassesPanel:
+ * add, pause, find again) at the strip's end. A study session, an exam's plan or the guide opens
  * on StudyCourse, two levels deep at most. Study's overview is AutoFillApp's, passed down.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -173,7 +173,6 @@ export function CoursesTab(props: CoursesTabProps): React.JSX.Element {
           onOverview={onOverview}
           mission={props.mission}
           setMission={props.setMission}
-          submitOff={state.submitOff}
           busy={props.busy}
           onOpen={(view, examId) => setOpen({ course: course.name, examId, view, n: Date.now() })}
         />

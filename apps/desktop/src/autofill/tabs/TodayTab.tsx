@@ -82,6 +82,8 @@ export interface TodayTabProps {
   openClasses: () => void
   /** Home's right-hand column (HomeTab.tsx): study plan, this week, courses, autopilot */
   side?: React.ReactNode
+  /** The page's title: Today on the first page, Homework on the task list's own page */
+  heading?: string
   /** Tasks the schedule found to be an exam or a quiz, by id: the row's type chip names them the same way */
   scheduleKinds?: ReadonlyMap<string, 'exam' | 'quiz'>
 }
@@ -122,6 +124,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     openSettings,
     openClasses,
     side,
+    heading = 'Today',
     scheduleKinds
   } = props
   const api = window.autofillApi!
@@ -144,7 +147,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const [dismissedPerms, setDismissedPerms] = useState(false)
   const [undoToast, setUndoToast] = useState<{ message: string; snapshot: PortalMissionPlan } | null>(null)
   const [confirmSubmit, setConfirmSubmit] = useState(false)
-  // "Do it again" on a task set to Fill and Submit asks first, like Start
+  // "Do it again" on a task set to Submit for me asks first, like Start
   const [redoConfirm, setRedoConfirm] = useState<PortalMissionItem | null>(null)
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -769,6 +772,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     // A task that ran to an end opens to its result block (TaskResult); the note sits inside it
     const showResult = hasTaskResult(item) && item.status !== 'pending' && item.status !== 'running'
     const extraOpen =
+      isOpen ||
       (isOpen && (hasSummary || showTopic || item.appPartHint || item.studentPartHint)) ||
       Boolean(item.note) ||
       Boolean(item.questionNeeded) ||
@@ -834,24 +838,9 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           >
             {plainDue(item, nowDate)}
           </span>
-          {lane === 'fillable' && canRun ? (
-            <select
-              className="af-select af-select--sm task-mode"
-              value={item.completionMode}
-              disabled={isMissionRunning}
-              aria-label={`How far the app goes on ${item.title}`}
-              title={modeMeta?.description}
-              onChange={(e) => patchItem(item.id, { completionMode: e.target.value as PortalCompletionMode })}
-            >
-              {PORTAL_COMPLETION_MODES.map((m) => (
-                <option key={m.value} value={m.value} title={m.description}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="task-mode-fixed">{lane === 'student-only' ? 'You do this' : canRun ? 'Prepares files' : 'Manual'}</span>
-          )}
+          <span className="task-mode-fixed" title={lane === 'fillable' && canRun ? modeMeta?.description : undefined}>
+            {lane === 'fillable' && canRun ? (modeMeta?.label ?? '') : lane === 'student-only' ? 'You do this' : canRun ? 'Prepares files' : 'Manual'}
+          </span>
           {canRun && !isTaskFinished(item) && item.status !== 'running' && (
             <button
               type="button"
@@ -863,42 +852,61 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
               Start
             </button>
           )}
-          <div className="task-actions">
-            <button
-              type="button"
-              className="icon-btn"
-              title="Mark as done"
-              aria-label={`Mark ${item.title} as done`}
-              disabled={lockRow}
-              onClick={() => patchItem(item.id, { status: 'completed', selected: false })}
-            >
-              ✓
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="Open on your portal"
-              aria-label={`Open ${item.title} on your portal`}
-              disabled={!item.url}
-              onClick={() => void api.openPortalUrl(item.url)}
-            >
-              ↗
-            </button>
-            <button
-              type="button"
-              className="icon-btn ap-icon-btn--danger"
-              title="Remove from the list"
-              aria-label={`Remove ${item.title} from the list`}
-              disabled={lockRow}
-              onClick={() => void removeItems([item.id], `Removed “${item.title}”`)}
-            >
-              ×
-            </button>
-          </div>
         </div>
 
         {extraOpen && (
           <div className="task-extra">
+            {isOpen && (
+              <div className="task-more" role="group" aria-label={`More ways for ${item.title}`}>
+                <span className="task-more-label">More ways</span>
+                {lane === 'fillable' && canRun && (
+                  <label className="task-more-mode">
+                    <span>How far the app goes</span>
+                    <select
+                      className="af-select af-select--sm task-mode"
+                      value={item.completionMode}
+                      disabled={isMissionRunning}
+                      aria-label={`How far the app goes on ${item.title}`}
+                      title={modeMeta?.description}
+                      onChange={(e) => patchItem(item.id, { completionMode: e.target.value as PortalCompletionMode })}
+                    >
+                      {PORTAL_COMPLETION_MODES.map((m) => (
+                        <option key={m.value} value={m.value} title={m.description}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <button
+                  type="button"
+                  className="af-btn af-btn--quiet af-btn--sm"
+                  aria-label={`Mark ${item.title} as done`}
+                  disabled={lockRow}
+                  onClick={() => patchItem(item.id, { status: 'completed', selected: false })}
+                >
+                  Mark as done
+                </button>
+                <button
+                  type="button"
+                  className="af-btn af-btn--quiet af-btn--sm"
+                  aria-label={`Open ${item.title} on your portal`}
+                  disabled={!item.url}
+                  onClick={() => void api.openPortalUrl(item.url)}
+                >
+                  Open on portal
+                </button>
+                <button
+                  type="button"
+                  className="af-btn af-btn--quiet af-btn--sm af-btn--danger"
+                  aria-label={`Remove ${item.title} from the list`}
+                  disabled={lockRow}
+                  onClick={() => void removeItems([item.id], `Removed “${item.title}”`)}
+                >
+                  Remove
+                </button>
+              </div>
+            )}
             {isOpen && hasSummary && <p className="task-details">{item.summary}</p>}
             {isOpen && (item.appPartHint || item.studentPartHint) && (
               <div className="task-status-line task-split">
@@ -1496,7 +1504,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
     <div className="dash-page v2-page home-page">
       <header className="dash-page-head">
         <div>
-          <h1>Home</h1>
+          <h1>{heading}</h1>
           <p className="today-summary">{summary}</p>
         </div>
         <div className="page-actions">

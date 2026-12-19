@@ -127,6 +127,12 @@ export class TreeStore {
     return validItem(v, nodeId) ? v : null
   }
 
+  /** The nodes of the course whose content is saved (read), from the folder alone: nothing is opened. */
+  savedItemIds(courseName: string, nodes: readonly { id: string }[]): Set<string> {
+    const saved = new Set(this.files.list(this.itemsDir(courseName)))
+    return new Set(nodes.filter((n) => saved.has(`${sha1(n.id)}.json`)).map((n) => n.id))
+  }
+
   /** Saves one node's content (whatever its quality). Never throws; false on failure. */
   saveItem(courseName: string, item: CourseItemContent): boolean {
     try {

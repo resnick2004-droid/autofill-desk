@@ -39,8 +39,9 @@ import { CalendarTab } from './tabs/CalendarTab'
 import { toDoCountsOf } from './today-model'
 import { useUnifiedSchedule } from './useUnifiedSchedule'
 import type { ScheduleEntry } from './schedule-model'
+import { StudyHomeTab } from './tabs/StudyHomeTab'
+import { TodayTab, type TodayTabProps } from './tabs/TodayTab'
 import { FirstRunSetup, useFirstRunGate } from './setup/FirstRunSetup'
-
 
 export default function AutoFillApp(): React.JSX.Element {
   const api = window.autofillApi
@@ -177,7 +178,7 @@ export default function AutoFillApp(): React.JSX.Element {
       }
       // Only jump back to Automate → To do when a scan just finished, never on routine item edits
       if (prevStatus === 'scanning' && nextMission?.status === 'awaiting-approval') {
-        setTab('home')
+        setTab('homework')
         setTodayView('list')
       }
     })
@@ -561,6 +562,32 @@ export default function AutoFillApp(): React.JSX.Element {
     )
   }
 
+  /** What Today's and Homework's task lists both read */
+  const listProps: Omit<TodayTabProps, 'side' | 'heading' | 'scheduleKinds'> = {
+    state,
+    mission,
+    setMission,
+    applyState,
+    progress,
+    running,
+    busy,
+    noKey,
+    isMac,
+    permissions,
+    fillShortcutText,
+    portalScanning,
+    setPortalScanning,
+    portalErr,
+    setPortalErr,
+    actionError,
+    classCandidates,
+    setClassCandidates,
+    view: todayView,
+    setView: setTodayView,
+    openSettings,
+    openClasses: () => openCourses({ classes: true })
+  }
+
   return (
     <div
       className={`dash ${isMac ? 'dash--mac' : ''}`}
@@ -607,28 +634,7 @@ export default function AutoFillApp(): React.JSX.Element {
 
         {tab === 'home' && !showSetup && (
           <HomeTab
-            state={state}
-            mission={mission}
-            setMission={setMission}
-            applyState={applyState}
-            progress={progress}
-            running={running}
-            busy={busy}
-            noKey={noKey}
-            isMac={isMac}
-            permissions={permissions}
-            fillShortcutText={fillShortcutText}
-            portalScanning={portalScanning}
-            setPortalScanning={setPortalScanning}
-            portalErr={portalErr}
-            setPortalErr={setPortalErr}
-            actionError={actionError}
-            classCandidates={classCandidates}
-            setClassCandidates={setClassCandidates}
-            view={todayView}
-            setView={setTodayView}
-            openSettings={openSettings}
-            openClasses={() => openCourses({ classes: true })}
+            {...listProps}
             schedule={schedule}
             onOverview={setStudyOverview}
             openStudy={openStudy}
@@ -639,6 +645,12 @@ export default function AutoFillApp(): React.JSX.Element {
             }}
             openVoice={() => setTab('voice')}
           />
+        )}
+
+        {tab === 'homework' && <TodayTab {...listProps} heading="Homework" />}
+
+        {tab === 'study' && (
+          <StudyHomeTab schedule={schedule} onOverview={setStudyOverview} openStudy={openStudy} openCourse={(course) => openCourses(course ? { course } : {})} />
         )}
 
         {tab === 'courses' && (
@@ -664,7 +676,7 @@ export default function AutoFillApp(): React.JSX.Element {
             setClassCandidates={setClassCandidates}
             openHome={() => {
               setTodayView('list')
-              setTab('home')
+              setTab('homework')
             }}
           />
         )}
@@ -676,6 +688,7 @@ export default function AutoFillApp(): React.JSX.Element {
             submitOff={state.submitOff}
             busy={busy || portalScanning || mission?.status === 'running' || mission?.status === 'paused'}
             openStudy={openStudy}
+            openTask={() => { setTodayView('list'); setTab('homework') }}
             openCourse={(course) => openCourses({ course })}
             initialDay={calendarDay}
           />

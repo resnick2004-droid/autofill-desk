@@ -13,7 +13,7 @@ body,
   height: 100%;
   overflow: hidden;
   background: transparent;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Text', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
@@ -32,9 +32,9 @@ body,
   --border: rgba(255, 255, 255, 0.12);
   --text: #eef1f7;
   --muted: #98a2b8;
-  --accent: #3563e9;
-  --on-accent: #fff;
-  --accent-text: #8db0ff;
+  --accent: #2bb5a4;
+  --on-accent: #06201c;
+  --accent-text: #5fd1c3;
   --track: rgba(255, 255, 255, 0.1);
   --ok: #3ecf8e;
   --warn: #f5a524;
@@ -59,6 +59,9 @@ body,
 }
 
 .ov-theme--light {
+  --accent: #0a7468;
+  --on-accent: #fff;
+  --accent-text: #0a6b61;
   --bg: rgba(255, 255, 255, 0.96);
   --border: rgba(15, 23, 42, 0.12);
   --text: #111827;
@@ -68,12 +71,12 @@ body,
 }
 
 /* Same accent tokens as the desk (autofill.css): a fill with readable text on it, and a text tone */
-.ov-accent--blue { --accent: #3563e9; --on-accent: #fff; --accent-text: #8db0ff; }
+.ov-accent--blue { --accent: #2bb5a4; --on-accent: #06201c; --accent-text: #5fd1c3; }
 .ov-accent--emerald { --accent: #0b7a50; --on-accent: #fff; --accent-text: #4fd6a0; }
 .ov-accent--violet { --accent: #6d4ee0; --on-accent: #fff; --accent-text: #b9a5ff; }
 .ov-accent--rose { --accent: #c22f52; --on-accent: #fff; --accent-text: #ff8ea3; }
 .ov-accent--amber { --accent: #f0a43a; --on-accent: #1b1306; --accent-text: #f6bd63; }
-.ov-theme--light.ov-accent--blue { --accent-text: #2452c8; }
+.ov-theme--light.ov-accent--blue { --accent: #0a7468; --on-accent: #fff; --accent-text: #0a6b61; }
 .ov-theme--light.ov-accent--emerald { --accent-text: #08704a; }
 .ov-theme--light.ov-accent--violet { --accent-text: #5b3bc6; }
 .ov-theme--light.ov-accent--rose { --accent-text: #b4284a; }

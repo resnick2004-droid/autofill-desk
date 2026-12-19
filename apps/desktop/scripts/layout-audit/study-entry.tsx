@@ -10,6 +10,7 @@ import '../../src/autofill/autofill.css'
 import '../../src/autofill/study.css'
 import '../../src/autofill/design/tokens.css'
 import '../../src/autofill/design/bento.css'
+import '../../src/autofill/design/courses.css'
 import AutoFillApp from '../../src/autofill/AutoFillApp'
 import { fakeState, makeFakeStudyApi, type AuditVariant } from './fixture'
 

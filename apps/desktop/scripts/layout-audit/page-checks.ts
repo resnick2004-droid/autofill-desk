@@ -3,7 +3,7 @@
  * to the page as text). It returns plain problems; it changes nothing on the page.
  */
 export interface LayoutProblem {
-  check: 'overflow' | 'clipped' | 'too-small' | 'overlap' | 'contrast'
+  check: 'overflow' | 'clipped' | 'too-small' | 'overlap' | 'contrast' | 'main-button' | 'row-controls'
   what: string
   detail: string
 }
@@ -25,7 +25,15 @@ export function pageChecks(): LayoutProblem[] {
   if (content.scrollWidth > content.clientWidth + 1) problems.push({ check: 'overflow', what: 'content column', detail: `${content.scrollWidth}px in ${content.clientWidth}px` })
   const bounds = content.getBoundingClientRect()
   const pad = parseFloat(getComputedStyle(content).paddingRight) || 0
+  // Inside a closed <details> only its summary is on screen: the rest keeps stale boxes the student cannot see
+  const foldedAway = (el: Element): boolean => {
+    for (let d = el.closest('details'); d; d = d.parentElement?.closest('details') ?? null) {
+      if (!d.open && el.closest('summary')?.parentElement !== d) return true
+    }
+    return false
+  }
   const visible = (el: Element): boolean => {
+    if (foldedAway(el)) return false
     const r = el.getBoundingClientRect()
     const cs = getComputedStyle(el)
     return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'
@@ -81,6 +89,18 @@ export function pageChecks(): LayoutProblem[] {
       const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
       if (w > 2 && h > 2) problems.push({ check: 'overlap', what: name(controls[i]), detail: `overlaps ${name(controls[j])} by ${Math.round(w)}×${Math.round(h)}px` })
     }
+  }
+
+  // 5. One main button per screen (docs/product/ux-rules.md): a second filled button competes with
+  // the first. A page with a dialog open counts the dialog alone: it stops the page behind it.
+  const scope: ParentNode = document.querySelector('.modal-box') ?? page
+  const mains = [...scope.querySelectorAll('.af-btn--primary')].filter(visible)
+  if (mains.length > 1) problems.push({ check: 'main-button', what: name(mains[1]), detail: `${mains.length} main buttons on one screen: ${mains.map((b) => `"${(b.textContent || '').trim().slice(0, 24)}"`).join(', ')}` })
+
+  // 6. A list row holds at most 3 controls; the rest belongs in the side panel or under More ways
+  for (const row of [...page.querySelectorAll('.task-row, .bento-row, .alert-row, .af-row')].filter(visible)) {
+    const inside = [...row.querySelectorAll('button, input, select, textarea, a[href]')].filter(visible)
+    if (inside.length > 3) problems.push({ check: 'row-controls', what: name(row), detail: `${inside.length} controls in one row` })
   }
 
   // 4. Every line of text can be read against what is behind it (4.5:1; 3:1 for large or bold text)

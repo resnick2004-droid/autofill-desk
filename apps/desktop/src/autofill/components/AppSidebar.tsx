@@ -3,17 +3,21 @@ import type { AutoFillState, AutoFillStatus, PortalMissionPlan } from '@copilot/
 import { initialsFor, type NavTab } from '../constants'
 import { NavIcon, PortalStatusPill } from './UiPrimitives'
 
-/** Six flat tabs (docs/decisions.md 2026-12-18) */
+/** The side menu (docs/decisions.md 2026-12-19): five pages, then a Tools group */
 export const NAV: ReadonlyArray<{ id: NavTab; label: string }> = [
-  { id: 'home', label: 'Home' },
+  { id: 'home', label: 'Today' },
+  { id: 'homework', label: 'Homework' },
+  { id: 'study', label: 'Study' },
   { id: 'courses', label: 'Courses' },
-  { id: 'calendar', label: 'Calendar' },
+  { id: 'calendar', label: 'Calendar' }
+]
+export const TOOLS_NAV: ReadonlyArray<{ id: NavTab; label: string }> = [
   { id: 'voice', label: 'My Voice' },
   { id: 'stealth', label: 'Stealth' },
   { id: 'settings', label: 'Settings' }
 ]
 
-/** The main window's sidebar: who is signed in, the six tabs, and the portal status pill at the bottom. */
+/** The main window's sidebar: who is signed in, the pages, and the portal status pill at the bottom. */
 export function AppSidebar({
   state,
   mission,
@@ -30,7 +34,7 @@ export function AppSidebar({
   mission: PortalMissionPlan | null
   tab: NavTab
   onTab: (tab: NavTab) => void
-  /** The to-do count on Home's tab */
+  /** The to-do count on Homework's item */
   toDo: number
   status: AutoFillStatus
   running: boolean
@@ -51,25 +55,31 @@ export function AppSidebar({
       </div>
 
       <nav className="dash-nav" aria-label="Main">
-        {NAV.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-current={tab === item.id ? 'page' : undefined}
-            className={`dash-nav-item ${tab === item.id ? 'is-active' : ''}`}
-            onClick={() => onTab(item.id)}
-          >
-            <span className="dash-nav-icon">
-              <NavIcon name={item.id} />
+        {[...NAV, null, ...TOOLS_NAV].map((item) =>
+          item === null ? (
+            <span key="tools" className="dash-nav-group" role="presentation">
+              Tools
             </span>
-            <span>{item.label}</span>
-            {item.id === 'home' && toDo > 0 && (
-              <span className="dash-badge" aria-label={`${toDo} to do`}>
-                {toDo}
+          ) : (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={tab === item.id ? 'page' : undefined}
+              className={`dash-nav-item ${tab === item.id ? 'is-active' : ''}`}
+              onClick={() => onTab(item.id)}
+            >
+              <span className="dash-nav-icon">
+                <NavIcon name={item.id} />
               </span>
-            )}
-          </button>
-        ))}
+              <span>{item.label}</span>
+              {item.id === 'homework' && toDo > 0 && (
+                <span className="dash-badge" aria-label={`${toDo} to do`}>
+                  {toDo}
+                </span>
+              )}
+            </button>
+          )
+        )}
       </nav>
 
       <div className="dash-sidebar-foot">

@@ -95,6 +95,8 @@ export function studyRequestHandlers(study: StudyService): Record<string, StudyR
       return study.practiceAnswer({ course: text(f.course, 200), itemId: text(f.itemId, 200), response: text(f.response, 2000), ...(selfRating ? { selfRating } : {}) })
     },
 
+    [STUDY_CHANNELS.COURSE_PAGE]: (course: unknown) => study.coursePage(text(course, 200)),
+
     [STUDY_CHANNELS.STAR]: (raw: unknown) => {
       const f = fields(raw)
       return study.star({ course: text(f.course, 200), entryId: text(f.entryId, 200), starred: f.starred === true })

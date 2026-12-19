@@ -21,13 +21,49 @@
   border-right: 1px solid var(--card-line);
 }
 
+.dash .dash-nav-item {
+  height: 40px;
+  border-radius: var(--r-tile);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
 .dash .dash-nav-item.is-active {
-  background: var(--sync-soft);
-  color: var(--sync-soft-text);
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
 }
 
 .dash .dash-nav-item.is-active .dash-nav-icon {
-  color: var(--sync-text);
+  color: var(--brand-text);
+}
+
+.dash .dash-nav-group {
+  margin: var(--sp-4) var(--sp-2) var(--sp-1);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.dash .dash-badge {
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+  border-radius: var(--r-pill);
+  font-weight: 700;
+}
+
+.dash .dash-avatar {
+  background: var(--brand);
+  color: #ffffff;
+  border-radius: 10px;
+  font-family: var(--font-play);
+  font-weight: 800;
+}
+
+.dash .dash-brand-text strong {
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
 .dash .dash-sidebar-foot {
@@ -126,37 +162,197 @@
 
 /* ---------------------------------------------------------------- buttons, pills, dots */
 
-.dash .af-btn--go {
-  background: var(--go);
-  border-color: var(--go);
-  color: var(--on-go);
-  font-weight: var(--fw-bold);
+/* Three weights (docs/product/ux-rules.md): main is the one filled teal button of a screen;
+ * secondary is outlined; quiet is text. A row's Start is a tonal secondary, never a second main. */
+.dash .af-btn {
+  height: 40px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-tile);
+  font-weight: 600;
+  font-size: var(--fs-md);
+  border: 1.5px solid var(--card-line-strong);
+  background: var(--card);
+  color: var(--ink-1);
 }
 
-.dash .af-btn--go:hover:not(:disabled) {
-  background: var(--go-hover);
-  border-color: var(--go-hover);
+.dash .af-btn:hover:not(:disabled) {
+  background: var(--card-muted);
+}
+
+.dash .af-btn--sm,
+.dash .af-btn--xs {
+  height: 32px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-sm);
 }
 
 .dash .af-btn--primary {
-  background: var(--sync);
-  border-color: var(--sync);
-  color: var(--on-sync);
+  background: var(--brand-fill);
+  border-color: var(--brand-fill);
+  color: var(--on-brand);
+  font-weight: 700;
+  box-shadow: 0 2px 0 light-dark(rgba(8, 98, 89, 0.55), rgba(0, 0, 0, 0.4));
 }
 
 .dash .af-btn--primary:hover:not(:disabled) {
-  background: var(--sync-hover);
-  border-color: var(--sync-hover);
+  background: var(--brand-fill-hover);
+  border-color: var(--brand-fill-hover);
+}
+
+.dash .af-btn--go {
+  background: var(--brand-soft);
+  border-color: transparent;
+  color: var(--brand-soft-text);
+  font-weight: 700;
+}
+
+.dash .af-btn--go:hover:not(:disabled) {
+  background: var(--card-muted);
+  color: var(--brand-text);
+}
+
+.dash .af-btn--quiet,
+.dash .af-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-2);
+}
+
+.dash .af-btn--quiet:hover:not(:disabled) {
+  background: var(--card-muted);
+  color: var(--ink-1);
+}
+
+.dash .af-btn--danger,
+.dash .af-btn--stop {
+  color: var(--danger);
+}
+
+.dash .af-btn:focus-visible,
+.dash .choice-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Choice card: a bigger radio, with a name and one plain line */
+.dash .choice-card {
+  border: 1.5px solid var(--card-line-strong);
+  border-radius: var(--r-card);
+  background: var(--card);
+  padding: var(--sp-4);
+}
+
+.dash .choice-card:hover:not(:disabled) {
+  background: var(--card-muted);
+}
+
+.dash .choice-card.is-active {
+  border-color: var(--brand-fill);
+  box-shadow: 0 0 0 1px var(--brand-fill);
+  background: var(--brand-soft);
+}
+
+.dash .choice-card.is-active span {
+  color: var(--brand-soft-text);
+}
+
+.dash .choice-card span {
+  color: var(--ink-2);
+}
+
+/* Side panel: one item's details at the right, so its row keeps to two controls */
+.dash .side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--bento-pad);
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-card);
+  box-shadow: var(--elev-2);
+  min-width: 0;
+}
+
+.dash .side-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.dash .side-panel-head h2 {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+}
+
+/* Modal: stops the page for one question */
+.dash .modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-5);
+  background: light-dark(rgba(20, 33, 31, 0.45), rgba(0, 0, 0, 0.6));
+}
+
+.dash .modal-box {
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-5);
+  background: var(--card);
+  color: var(--ink-1);
+  border: 1px solid var(--card-line);
+  border-radius: 20px;
+  box-shadow: var(--elev-2);
+}
+
+.dash .modal-title {
+  font-size: var(--fs-xl, 20px);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.dash .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  color: var(--ink-2);
+}
+
+.dash .modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  justify-content: flex-end;
+}
+
+/* Playful parts: Study practice reads in Nunito, with rounder cards (the rest stays Inter) */
+.dash .study-session,
+.dash .study-card,
+.dash .study-card-front,
+.dash .study-card-back,
+.dash .study-card-body,
+.dash .study-card-top,
+.dash .study-prompt,
+.dash .study-done,
+.dash .study-answer-row,
+.dash .study-home-page h1 {
+  font-family: var(--font-play);
 }
 
 .dash .pill {
   display: inline-flex;
   align-items: center;
-  height: 20px;
+  height: 22px;
   padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
+  font-weight: 700;
   white-space: nowrap;
 }
 
@@ -197,7 +393,8 @@
 
 .dash .bento-card-title {
   font-size: var(--fs-lg);
-  font-weight: var(--fw-bold);
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--ink-1);
 }
 
@@ -525,50 +722,6 @@
   color: var(--sync);
 }
 
-.dash .course-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--bento-gap);
-  align-items: start;
-}
-
-@container content (min-width: 760px) {
-  .dash .course-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .dash .course-span {
-    grid-column: 1 / -1;
-  }
-}
-
-.dash .course-hero {
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--sp-4);
-}
-
-.dash .course-hero-text {
-  flex: 1;
-  min-width: 200px;
-}
-
-.dash .course-hero-text h2 {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-bold);
-  color: var(--ink-1);
-  overflow-wrap: anywhere;
-}
-
-.dash .course-hero-actions {
-  display: flex;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-}
-
 .dash .course-exams {
   display: grid;
   gap: var(--sp-3);
@@ -704,8 +857,17 @@
   min-width: 0;
 }
 
+/* Week: one row per day, so each entry has room for its kind, title and time */
+.dash .cal-grid--week {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .dash .cal-grid--week .cal-cell {
-  min-height: 240px;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-3);
+  min-height: 56px;
 }
 
 .dash .cal-cell.is-outside {
@@ -723,10 +885,22 @@
   box-shadow: var(--focus-ring);
 }
 
+.dash .cal-daylabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.dash .cal-dayname {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  font-weight: var(--fw-medium);
+}
+
 .dash .cal-daynum {
   align-self: flex-start;
-  min-width: 22px;
-  height: 22px;
+  min-width: 24px;
+  height: 24px;
   padding: 0 4px;
   border-radius: var(--r-pill);
   display: inline-grid;
@@ -747,12 +921,26 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  width: 100%;
   min-width: 0;
-  padding: 1px 5px;
+  min-height: 24px;
+  padding: 2px 5px;
   border-radius: 6px;
+  border: 0;
   border-left: 3px solid transparent;
   font-size: 11px;
   line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash .cal-pill:hover {
+  filter: brightness(0.96);
+}
+
+.dash .cal-pill-kind {
+  flex: none;
+  font-weight: var(--fw-bold);
 }
 
 .dash .cal-pill.is-done {
@@ -847,11 +1035,16 @@
   display: none;
 }
 
-/* Week cells are narrow: the time goes under the title, never beside it */
+/* Week rows are wide: the kind, title and time sit on one line and wrap only when they must */
 .dash .cal-grid--week .cal-pill {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
+  font-size: var(--fs-sm);
+  justify-content: flex-start;
+  gap: var(--sp-2);
+}
+
+.dash .cal-grid--week .cal-pill-text {
+  flex: 1;
+  -webkit-line-clamp: 3;
 }
 
 /* ---------------------------------------------------------------- older pieces inside a Bento card */
@@ -1013,4 +1206,14 @@
   border-top: 0;
   padding-top: 0;
   margin-top: 0;
+}
+
+.dash .study-home-page .home-main {
+  display: flex;
+  flex-direction: column;
+}
+
+.dash .dash-page-head h1 {
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }

@@ -21,7 +21,8 @@ export const STUDY_CHANNELS = {
   STAR: 'study:star',
   PRACTICE: 'study:practice',
   PRACTICE_QUIZ: 'study:practice-quiz',
-  PRACTICE_ANSWER: 'study:practice-answer'
+  PRACTICE_ANSWER: 'study:practice-answer',
+  COURSE_PAGE: 'study:course-page'
 } as const
 
 export type StudyMasteryLevel = 'unseen' | 'shaky' | 'solid'
@@ -297,4 +298,84 @@ export interface StudyBridgeApi {
   /** A practice quiz for an upcoming test (its concepts, in its format), or for the course when no test is named. */
   practiceQuiz: (input: { course: string; examId?: string; size?: number }) => Promise<StudyPracticeQuizView>
   practiceAnswer: (input: StudyAnswerInput) => Promise<StudyAnswerResult>
+  /** A course's page in Courses, read from what the app already saved (read only: nothing reaches the portal). */
+  coursePage: (course: string) => Promise<CoursePageView>
+}
+
+// ── the course page (Courses: Overview and Grades and feedback) ─────────────────────────────────
+
+/** A file of a unit, as the portal lists it. `read` is true once the app has read its text. */
+export interface CoursePageFile {
+  id: string
+  title: string
+  url?: string
+  read: boolean
+}
+
+/** Work in a unit: an assignment, quiz or discussion, with its grade once graded. */
+export interface CoursePageWork {
+  key: string
+  title: string
+  kind: 'assignment' | 'quiz' | 'discussion'
+  dueAt?: string
+  /** `earned / possible`, once the portal graded it. */
+  score?: { earned: number; possible: number }
+}
+
+export interface CoursePageUnit {
+  id: string
+  title: string
+  files: CoursePageFile[]
+  work: CoursePageWork[]
+  /** How many things the course says in this unit that Study can practise. */
+  concepts: number
+  mastery: Record<StudyMasteryLevel, number>
+  /** 0 to 1, from mastery: a solid concept counts one, a shaky one half, an unseen one nothing. */
+  progress: number
+}
+
+export interface CoursePageNextTest {
+  examId: string
+  title: string
+  at: string
+  daysLeft: number
+  /** 0 to 1, the same measure as a unit's progress over the test's units; null when nothing to practise is known. */
+  readiness: number | null
+  /** Names of the units the test covers. */
+  units: string[]
+}
+
+/** What the course says about using AI, and where the app found it. */
+export interface CoursePageRule {
+  text: string
+  foundIn: string
+  page?: number
+}
+
+/** One graded item. `feedback` is the instructor's comment as the portal gave it; `fedPractice` is true once the grade moved mastery. */
+export interface CoursePageGrade {
+  key: string
+  title: string
+  earned: number
+  possible: number
+  gradedAt: string
+  feedback?: string
+  fedPractice: boolean
+}
+
+export interface CoursePageView {
+  course: string
+  /** "ECON 210" when the course's name starts with a code, else empty. */
+  code: string
+  name: string
+  /** The school site the course was read from (host name), when known. */
+  portal: string
+  /** Files and pages of the course the app has read. */
+  filesRead: number
+  /** False until the course's material has been read. */
+  ready: boolean
+  units: CoursePageUnit[]
+  nextTest: CoursePageNextTest | null
+  rule: CoursePageRule | null
+  grades: CoursePageGrade[]
 }

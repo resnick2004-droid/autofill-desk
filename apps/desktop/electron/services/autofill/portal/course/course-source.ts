@@ -371,7 +371,7 @@ export interface CourseDueItem {
   /** Connector that supplied the per-student state; absent for the generic list (no states). */
   stateFrom?: string
   /** The grade the instructor gave, when the portal's data holds one (Study reads it back). */
-  result?: { earned: number; possible: number; gradedAt?: string }
+  result?: { earned: number; possible: number; gradedAt?: string; feedback?: string }
 }
 
 /**

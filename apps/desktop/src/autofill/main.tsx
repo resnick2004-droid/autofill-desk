@@ -7,6 +7,7 @@ import './study.css'
 // UI v2: the tokens (and the bridge from the older names), then the Bento layout
 import './design/tokens.css'
 import './design/bento.css'
+import './design/courses.css'
 
 const rootElement = document.getElementById('root')
 if (rootElement) {
