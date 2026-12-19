@@ -58,7 +58,7 @@ test('gateTaskActionClick blocks item-command Dismiss controls in review & prepa
   }
 })
 
-test('gateTaskActionClick enforces editor-reveal policy (Prepare Only blocks, Review First allows)', () => {
+test('gateTaskActionClick enforces editor-reveal policy (Prepare only blocks, Review first allows)', () => {
   const replyBtn = el({ id: 'E4', label: 'Reply to Thread' })
   assert.equal(gateTaskActionClick(replyBtn, 'prepare-only').allowed, false)
   assert.equal(gateTaskActionClick(replyBtn, 'fill-and-review').allowed, true)

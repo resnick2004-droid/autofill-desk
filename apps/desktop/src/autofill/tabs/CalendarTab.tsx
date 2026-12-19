@@ -1,7 +1,7 @@
 /**
  * Calendar (UI v2): every assignment, quiz, exam and study block on its day, from the one schedule
  * Home and Courses read (useUnifiedSchedule). Start on a task runs it through the shared starter
- * (Fill and Submit asks first); Start on a study block opens its session in Courses.
+ * (Submit for me asks first); Start on a study block opens its session in Courses.
  */
 import type React from 'react'
 import type { PortalMissionPlan } from '@copilot/shared'

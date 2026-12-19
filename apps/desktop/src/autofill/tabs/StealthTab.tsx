@@ -320,7 +320,7 @@ export function StealthTab({
             </div>
             <button
               type="button"
-              className="af-btn af-btn--primary"
+              className="af-btn af-btn--secondary"
               onClick={() => pngInputRef.current?.click()}
             >
               Choose PNG

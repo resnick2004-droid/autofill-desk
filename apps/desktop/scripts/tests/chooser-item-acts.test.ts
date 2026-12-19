@@ -2,7 +2,7 @@
  * A writing editor the task chooser opens, captured and replayed (docs/quality/process.md §0):
  * the capture request carries the hand-in (bench/course-capture.ts `capturedHandIn`, eval
  * `handInOfCapture`); the capture asks the chooser as the product does and keeps the click only when
- * the Review First gate allows it and a place to write appeared (bench/item-act-chooser.ts), marking
+ * the Review first gate allows it and a place to write appeared (bench/item-act-chooser.ts), marking
  * the saved act `by: 'task-chooser'`; the eval's stand-in for the chooser clicks that saved control,
  * and only then (eval/llm-tap.ts `savedChooserClick`, eval/case-pages.ts `chooserPickFromCapture`).
  * Fakes only; zero network: a fetch spy fails the suite if anything reaches `globalThis.fetch`.

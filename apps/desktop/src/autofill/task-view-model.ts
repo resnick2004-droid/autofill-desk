@@ -252,7 +252,7 @@ export function sourcesLine(item: PortalMissionItem): string {
 // ---------------------------------------------------------------- the mode control
 
 /**
- * The tasks a Start would submit: checked, fill-in, set to Fill and Submit. In a test build none
+ * The tasks a Start would submit: checked, fill-in, set to Submit for me. In a test build none
  * really is (`submitOff`); the list still names them, so the sentence can say so.
  */
 export function tasksSetToSubmit(items: PortalMissionItem[], lane: (i: PortalMissionItem) => string): PortalMissionItem[] {
@@ -262,7 +262,7 @@ export function tasksSetToSubmit(items: PortalMissionItem[], lane: (i: PortalMis
 /** Today's footer: whether anything will be sent, in plain words */
 export function sendSentence(setToSubmit: number, submitOff: boolean): string {
   if (setToSubmit === 0) return 'Nothing will be submitted'
-  if (submitOff) return `Nothing will be submitted (test build: Fill and Submit runs as Review First)`
+  if (submitOff) return `Nothing will be submitted (test build: Submit for me runs as Review first)`
   return `${plural(setToSubmit, 'task')} will be submitted for you`
 }
 
@@ -272,7 +272,7 @@ export function submitConfirmWords(tasks: Array<Pick<PortalMissionItem, 'title'>
   return {
     title: n === 1 ? 'Submit this task for you?' : `Submit these ${n} tasks for you?`,
     body: submitOff
-      ? 'The app fills them in and presses Submit, without asking again. This is a test build, so nothing is sent: they run as Review First.'
+      ? 'The app fills them in and presses Submit, without asking again. This is a test build, so nothing is sent: they run as Review first.'
       : 'The app fills them in and presses Submit, without asking again. Your other tasks wait for you.',
     confirm: n === 1 ? 'Start and submit it' : `Start and submit ${n}`
   }

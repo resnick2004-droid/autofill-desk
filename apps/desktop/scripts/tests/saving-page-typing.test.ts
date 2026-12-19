@@ -57,10 +57,10 @@ const INSTANT = { speed: 'instant' as const, showGlow: false, scrollToField: fal
 
 /** The product policy table, every mode, as it stands (the option must never move a cell). */
 const POLICY_TABLE =
-  '[{"mode":"prepare-only","label":"Prepare Only","typeAnswers":false,"typeIntoAutosavingPage":false,"clickEditorReveal":false,"clickPersist":false,"submitSteps":false,"finalSubmit":false,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"none","keepTabOpen":true,"maxSteps":3},' +
-  '{"mode":"fill-and-review","label":"Review First","typeAnswers":true,"typeIntoAutosavingPage":false,"clickEditorReveal":true,"clickPersist":false,"submitSteps":false,"finalSubmit":false,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"none","keepTabOpen":true,"maxSteps":3},' +
-  '{"mode":"submit-steps","label":"Step-by-Step","typeAnswers":true,"typeIntoAutosavingPage":false,"clickEditorReveal":true,"clickPersist":true,"submitSteps":true,"finalSubmit":false,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"question","keepTabOpen":true,"maxSteps":70},' +
-  '{"mode":"fill-and-submit","label":"Fill and Submit","typeAnswers":true,"typeIntoAutosavingPage":true,"clickEditorReveal":true,"clickPersist":true,"submitSteps":true,"finalSubmit":true,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"any","keepTabOpen":false,"maxSteps":70}]'
+  '[{"mode":"prepare-only","label":"Prepare only","typeAnswers":false,"typeIntoAutosavingPage":false,"clickEditorReveal":false,"clickPersist":false,"submitSteps":false,"finalSubmit":false,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"none","keepTabOpen":true,"maxSteps":3},' +
+  '{"mode":"fill-and-review","label":"Review first","typeAnswers":true,"typeIntoAutosavingPage":false,"clickEditorReveal":true,"clickPersist":false,"submitSteps":false,"finalSubmit":false,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"none","keepTabOpen":true,"maxSteps":3},' +
+  '{"mode":"submit-steps","label":"Step by step","typeAnswers":true,"typeIntoAutosavingPage":false,"clickEditorReveal":true,"clickPersist":true,"submitSteps":true,"finalSubmit":false,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"question","keepTabOpen":true,"maxSteps":70},' +
+  '{"mode":"fill-and-submit","label":"Submit for me","typeAnswers":true,"typeIntoAutosavingPage":true,"clickEditorReveal":true,"clickPersist":true,"submitSteps":true,"finalSubmit":true,"fillSelfTracking":false,"answerPagePopups":false,"makePayments":false,"navigateAndRead":true,"persistScope":"any","keepTabOpen":false,"maxSteps":70}]'
 
 const policyTable = (): string => JSON.stringify(COMPLETION_MODES.map((m) => executionPolicy(m)))
 
@@ -140,7 +140,7 @@ export const suite: TestSuite = {
     step?.('policy unchanged')
     assert.equal(policyTable(), POLICY_TABLE, 'the execution policy table is exactly as before')
     for (const m of COMPLETION_MODES) {
-      assert.equal(executionPolicy(m).typeIntoAutosavingPage, m === 'fill-and-submit', `${m}: types into a saving page only in Fill and Submit`)
+      assert.equal(executionPolicy(m).typeIntoAutosavingPage, m === 'fill-and-submit', `${m}: types into a saving page only in Submit for me`)
     }
 
     // ── The seam refuses unless every condition holds ────────────────────────────────────────

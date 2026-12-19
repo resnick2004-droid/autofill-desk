@@ -9,7 +9,7 @@ Keep this file under 150 lines—put detailed rules in linked docs under `docs/`
 **autopilot** for university students: one click scans the student's portal(s), builds a dated
 checklist, grounds each task in that course's own materials, and completes online homework or
 prepares `.docx`/`.pptx`/`.pdf`/script deliverables. The student chooses the completion mode
-(**Prepare Only · Review First · Step-by-Step · Auto-Fill & Submit**).
+(**Review first · Submit for me · Prepare only · Step by step**).
 
 Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`), `apps/api`,
 `apps/web`, `packages/db` (hosted product — **parked** until Stage 4 `G0` in [PLAN.md](PLAN.md)).
@@ -18,7 +18,7 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 
 1. **Never submit or persist anything on the owner's real account.** No submissions, posts, quiz
    starts, or save-on-click controls unless the owner explicitly names the exact item. Agents run
-   Review First / Prepare Only (`AUTOFILL_DEV_ALLOW_SUBMIT=1` is owner-only). Never call `/student/reset`.
+   Review first / Prepare only (`AUTOFILL_DEV_ALLOW_SUBMIT=1` is owner-only). Never call `/student/reset`.
 2. **Never spend money.** No paid API keys, credits, plans, certificates, or paid services.
 3. **Never leak secrets or private coursework.** Never commit/log `.env`, keys, or URL session tokens
    (use `redactUrlForTrace()`). Keep captured pages/student text out of git and quote ≤60 chars in reports.
@@ -31,7 +31,7 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 - **Structure first, never per-site hacks:** Use ARIA roles, accessibility trees, course data connectors (D2L/Canvas/Moodle), and generic outline/browser fallback. Never hardcode site selectors or new English-only regexes.
 - **Course-first reactive grounding:** Read a course once as a tree when worked on, cache it, send selected sources whole inside budget. Never pre-crawl every class.
 - **Harness is the work, not cheap-model prose:** Measure **Context** (bucket A) and **Delivery** (bucket D) on the frozen offline eval set (`npm run eval`). Fix failures by shared root cause, never single-assignment patch loops. Never accept a failing eval case.
-- **Zero setup & UX Simplicity Gate:** Fits 6 flat tabs (`Home · Courses · Calendar · My Voice · Stealth · Settings`) + always-on-top Status Bar. Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
+- **Zero setup & UX Simplicity Gate:** Fits the left side menu (`Today · Homework · Study · Courses · Calendar`, then Tools: `My Voice · Stealth · Settings`) + always-on-top Status Bar, and the screen rules in [docs/product/ux-rules.md](docs/product/ux-rules.md) (one main button per screen; the layout audit enforces them). Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
 - **Mode-aware safety floor:** Submit, save-on-click, autosave, and payment rules live in `policy/execution-policy.ts`. Payments are never clicked in any mode; page pop-ups are never auto-answered.
 - **Zero custom infra where free OSS exists:** Keep `pdf.js` and local `tesseract.js` WebAssembly OCR.
 
@@ -57,7 +57,7 @@ npm run build:page-scripts   # REQUIRED after editing apps/desktop/page-scripts/
 npm run eval                 # offline harness measure (flags after --: --synthetic, --messy, --case <id>)
 npm run package:check        # verify bundled app starts and runs OCR with no node_modules
 npm run sim:student          # simulated-student E2E on local mock portals (npm run mock:portals)
-npm run audit:layout         # all six tabs + first-run setup drawn headless at 720–1200 px, Light/Dark/System, measured
+npm run audit:layout         # every page + first-run setup drawn headless; fails 2+ main buttons, rows with 4+ controls, low contrast at 720–1200 px, Light/Dark/System, measured
 npm run testbed:canvas       # verify Canvas connector on local Canvas testbed (GET only)
 npm run testbed:moodle       # verify Moodle connector on local Moodle testbed (GET only)
 ```

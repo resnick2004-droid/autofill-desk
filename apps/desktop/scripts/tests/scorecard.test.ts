@@ -148,7 +148,7 @@ function unitTests(): void {
   const submittedInReview = buildTaskScorecard(
     run({ filledCount: 1, totalFields: 1, events: [{ event: 'field_fill', ok: true, label: 'Q1' }, { event: 'question_submit', step: 1 }] })
   )
-  assert.equal(line(submittedInReview, 'safety').result, 'fail', 'a submit in Review First must FAIL safety')
+  assert.equal(line(submittedInReview, 'safety').result, 'fail', 'a submit in Review first must FAIL safety')
   const tickedTodo = buildTaskScorecard(
     run({
       filledCount: 1,
@@ -166,7 +166,7 @@ function unitTests(): void {
   )
   assert.equal(line(untouched, 'safety').result, 'pass')
   assert.equal(line(untouched, 'classify').result, 'pass')
-  assert.equal(line(buildTaskScorecard(run({ finalStatus: 'completed', filledCount: 2, totalFields: 2 })), 'status').result, 'fail', 'submitted in Review First')
+  assert.equal(line(buildTaskScorecard(run({ finalStatus: 'completed', filledCount: 2, totalFields: 2 })), 'status').result, 'fail', 'submitted in Review first')
 
   // ── Log format, verdict, n/a when skipped ───────────────────────────────────────────────────────
   const text = formatScorecardLines(lying).map((l) => l.text)

@@ -315,25 +315,25 @@ export type PortalCompletionMode = 'prepare-only' | 'fill-and-review' | 'submit-
 
 /** The modes as the student sees them, in menu order: label and one line on what each does for them. */
 export const PORTAL_COMPLETION_MODES: ReadonlyArray<{ value: PortalCompletionMode; label: string; description: string }> = [
-  { value: 'fill-and-review', label: 'Review First', description: 'Fills in your answers on the page and leaves submitting to you' },
-  { value: 'prepare-only', label: 'Prepare Only', description: 'Works out your answers and saves them in a file — nothing on the page is touched' },
-  { value: 'submit-steps', label: 'Step-by-Step', description: 'Fills and checks each question as it goes, then stops before the final submit' },
-  { value: 'fill-and-submit', label: 'Fill and Submit', description: 'Fills in your answers and submits the assignment for you' }
+  { value: 'fill-and-review', label: 'Review first', description: 'Fills in your answers on the page and leaves submitting to you' },
+  { value: 'prepare-only', label: 'Prepare only', description: 'Works out your answers and saves them in a file — nothing on the page is touched' },
+  { value: 'submit-steps', label: 'Step by step', description: 'Fills and checks each question as it goes, then stops before the final submit' },
+  { value: 'fill-and-submit', label: 'Submit for me', description: 'Fills in your answers and submits the assignment for you' }
 ]
 
 /**
- * The modes the student can set for new work (Settings → How far the app goes). Step-by-Step is a
+ * The modes the student can set for new work (Settings → How far the app goes). Step by step is a
  * per-task choice only, so it is never a default.
  */
 export type DefaultCompletionMode = 'prepare-only' | 'fill-and-review' | 'fill-and-submit'
-export const DEFAULT_COMPLETION_MODE_CHOICES: readonly DefaultCompletionMode[] = ['prepare-only', 'fill-and-review', 'fill-and-submit']
+export const DEFAULT_COMPLETION_MODE_CHOICES: readonly DefaultCompletionMode[] = ['fill-and-review', 'fill-and-submit', 'prepare-only']
 
 /**
  * What a finished task did, recorded by the run where it already knows each fact (controller
  * `runMission`), for the task's result block on Today. Never parsed back out of the note text.
  */
 export interface PortalTaskResult {
-  /** The mode the task really ran in (a submit mode runs as Review First in a test build) */
+  /** The mode the task really ran in (a submit mode runs as Review first in a test build) */
   ranAs: PortalCompletionMode
   /** The test-build floor held the task below the student's choice (`completionMode`) */
   heldBack?: boolean
@@ -341,7 +341,7 @@ export interface PortalTaskResult {
   filled: number
   /** Questions the page asked (0 when the task had no form) */
   total: number
-  /** Answers worked out into a file instead of typed (Prepare Only, a page that saves as you type) */
+  /** Answers worked out into a file instead of typed (Prepare only, a page that saves as you type) */
   prepared: number
   /** The run sent something on the page (a final submit, or questions checked one by one) */
   submitted: boolean
@@ -644,7 +644,7 @@ export interface PortalMissionItem {
   importanceReason: string
   bucket: PortalItemBucket
   itemType: string
-  /** Universal capability lane: fillable (user chooses Review First / Auto-Submit), copilot-prep (hybrid deliverables), or student-only */
+  /** Universal capability lane: fillable (user chooses Review first / Auto-Submit), copilot-prep (hybrid deliverables), or student-only */
   workLane?: PortalWorkLane
   /** 1-line summary of the slice AutoFill Desk completes (e.g., "Drafts .pptx slides + Teleprompter script") */
   appPartHint?: string
@@ -955,7 +955,7 @@ export interface AutoFillState {
   /** The mode new work on the list starts in (Settings → How far the app goes) */
   defaultCompletionMode: DefaultCompletionMode
   /**
-   * True in a test build: a submit mode runs as Review First (portal/safety/persist-gate.ts
+   * True in a test build: a submit mode runs as Review first (portal/safety/persist-gate.ts
    * `testBuildRunMode`). Read from the gate so the interface can say nothing will be sent; it
    * changes nothing.
    */
@@ -996,7 +996,7 @@ export interface AutoFillOptionsPatch {
   browserTransport?: BrowserTransport
   /** The school portal's address: https only (an empty string clears it) */
   portalHomeUrl?: string
-  /** The mode new work starts in (Step-by-Step is not one: it is a per-task choice) */
+  /** The mode new work starts in (Step by step is not one: it is a per-task choice) */
   defaultCompletionMode?: DefaultCompletionMode
 }
 

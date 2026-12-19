@@ -24,6 +24,20 @@ export function NavIcon({ name }: { name: NavTab }): React.JSX.Element {
           <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
         </svg>
       )
+    case 'homework':
+      return (
+        <svg {...common}>
+          <rect x="5" y="3.5" width="14" height="17.5" rx="2" />
+          <path d="M9 3.5V6h6V3.5M9 12l2 2 4-4" />
+        </svg>
+      )
+    case 'study':
+      return (
+        <svg {...common}>
+          <path d="M3 9 12 4l9 5-9 5Z" />
+          <path d="M7 11.5V16c0 1.2 2.2 2.5 5 2.5s5-1.3 5-2.5v-4.5" />
+        </svg>
+      )
     case 'courses':
       return (
         <svg {...common}>
@@ -168,7 +182,118 @@ export function useHeadingFocus(when: number | boolean = true): React.RefObject<
 
 // ---------------------------------------------------------------- UI v2 (Bento) pieces, design/bento.css
 
-/** A Bento card: a white surface with a title row and, optionally, one action at its right */
+// ---------------------------------------------------------------- UI v3 shared pieces (docs/product/ux-rules.md)
+
+/**
+ * The three button weights. `main` is the one filled button of a screen (the layout audit fails a
+ * screen with two); `secondary` is outlined; `quiet` is text only, for repeated row actions.
+ */
+export function Button({
+  variant = 'secondary',
+  small,
+  className = '',
+  type = 'button',
+  ...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'main' | 'secondary' | 'quiet'; small?: boolean }): React.JSX.Element {
+  const cls = `af-btn ${variant === 'main' ? 'af-btn--primary' : variant === 'quiet' ? 'af-btn--quiet' : 'af-btn--secondary'} ${small ? 'af-btn--sm' : ''} ${className}`
+  return <button type={type} className={cls.trim()} {...rest} />
+}
+
+/** The top of a page: its title, one plain sentence, and the page's actions at the right */
+export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: React.ReactNode; actions?: React.ReactNode }): React.JSX.Element {
+  return (
+    <header className="dash-page-head">
+      <div>
+        <h1>{title}</h1>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      {actions && <div className="page-actions">{actions}</div>}
+    </header>
+  )
+}
+
+/** One option of a choice that is bigger than a switch: a name, a plain line, and a tick when picked */
+export function ChoiceCard({
+  checked,
+  disabled,
+  title,
+  badge,
+  children,
+  onChoose
+}: {
+  checked: boolean
+  disabled?: boolean
+  title: React.ReactNode
+  badge?: React.ReactNode
+  children?: React.ReactNode
+  onChoose: () => void
+}): React.JSX.Element {
+  return (
+    <button type="button" role="radio" aria-checked={checked} disabled={disabled} className={`choice-card ${checked ? 'is-active' : ''}`} onClick={onChoose}>
+      <strong>
+        {title}
+        {badge}
+      </strong>
+      {children && <span>{children}</span>}
+    </button>
+  )
+}
+
+/** A panel at the right of a page for one item's details, so its row can keep to two controls */
+export function SidePanel({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <aside className="side-panel" aria-label={title}>
+      <div className="side-panel-head">
+        <h2>{title}</h2>
+        <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={onClose} aria-label={`Close ${title}`}>
+          Close
+        </button>
+      </div>
+      <div className="side-panel-body">{children}</div>
+    </aside>
+  )
+}
+
+/**
+ * A question that stops the page until it is answered. Focus starts on `initialFocus` (the safe
+ * choice) and Escape calls `onClose`; the page behind stays as it was.
+ */
+export function Modal({
+  title,
+  onClose,
+  children,
+  actions
+}: {
+  title: string
+  onClose: () => void
+  children: React.ReactNode
+  actions: React.ReactNode
+}): React.JSX.Element {
+  const box = useRef<HTMLDivElement | null>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+  useEffect(() => {
+    // The last quiet button is Cancel: focus it, so Enter never confirms by accident
+    const quiet = box.current?.querySelectorAll<HTMLButtonElement>('.af-btn--quiet')
+    quiet?.[quiet.length - 1]?.focus()
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') close.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <div className="modal-scrim">
+      <div ref={box} className="modal-box" role="alertdialog" aria-modal="true" aria-label={title}>
+        <h2 className="modal-title">{title}</h2>
+        <div className="modal-body">{children}</div>
+        <div className="modal-actions">{actions}</div>
+      </div>
+    </div>
+  )
+}
+
+/** A card: a raised surface with a title row and, optionally, one action at its right */
 export function BentoCard({
   title,
   subtitle,
@@ -201,7 +326,7 @@ export function BentoCard({
   )
 }
 
-/** The one schedule pill: amber Due today / Quiz / Exam, coral Overdue, indigo Study (schedule-model.ts schedulePill) */
+/** The one schedule pill: amber Due today / Quiz / Exam, coral Overdue, teal Study (schedule-model.ts schedulePill) */
 export function Pill({ tone, children, title }: { tone: SchedulePillTone; children: React.ReactNode; title?: string }): React.JSX.Element {
   return (
     <span className={`pill pill--${tone}`} title={title}>

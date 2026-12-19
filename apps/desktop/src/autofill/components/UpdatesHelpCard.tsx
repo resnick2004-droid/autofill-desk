@@ -119,7 +119,7 @@ export function UpdatesHelpCard(): React.JSX.Element {
           </div>
           <div className="af-inline-compact">
             {update?.status === 'newer' && (
-              <button type="button" className="af-btn af-btn--primary af-btn--sm" onClick={() => void download()}>
+              <button type="button" className="af-btn af-btn--secondary af-btn--sm" onClick={() => void download()}>
                 Download
               </button>
             )}
@@ -147,7 +147,7 @@ export function UpdatesHelpCard(): React.JSX.Element {
               {report.text}
             </pre>
             <div className="af-inline-compact">
-              <button type="button" className="af-btn af-btn--primary af-btn--sm" onClick={() => void save()}>
+              <button type="button" className="af-btn af-btn--secondary af-btn--sm" onClick={() => void save()}>
                 Save as file
               </button>
               <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={() => void copy()}>

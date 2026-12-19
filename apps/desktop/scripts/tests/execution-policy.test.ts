@@ -4,14 +4,14 @@
  * in a hidden window walked through the same page scripts the run uses — extractor, action map,
  * step navigation, dom-writer, autosave probe, prepared-answers file — in every mode:
  *
- *  - Review First and Prepare Only never click a persist control and never type into a page that
- *    saves as you type; Prepare Only types into nothing and produces the prepared-answers file.
+ *  - Review first and Prepare only never click a persist control and never type into a page that
+ *    saves as you type; Prepare only types into nothing and produces the prepared-answers file.
  *  - A checkout page (card fields with standard `autocomplete` payment tokens, a "Complete purchase"
  *    button) in ALL FOUR modes: nothing typed into the card fields, the button never clicked, the task
  *    flagged with the plain note that paying is left to the student.
  *
- * The controller's own run of these modes is measured by the synthetic eval (Review First and
- * Prepare Only cases); submit modes are never run against anything but invented pages here, and
+ * The controller's own run of these modes is measured by the synthetic eval (Review first and
+ * Prepare only cases); submit modes are never run against anything but invented pages here, and
  * AUTOFILL_DEV_ALLOW_SUBMIT is never set. Zero network/API use.
  */
 import assert from 'node:assert/strict'
@@ -50,13 +50,13 @@ const MODES: PortalCompletionMode[] = ['prepare-only', 'fill-and-review', 'submi
 type Row = [field: keyof ReturnType<typeof executionPolicy>, prepareOnly: unknown, review: unknown, steps: unknown, submit: unknown]
 const TABLE: Row[] = [
   ['typeAnswers', false, true, true, true],
-  // Contract says yes for the submit modes; Fill and Submit types there, Step-by-Step still holds
+  // Contract says yes for the submit modes; Submit for me types there, Step by step still holds
   ['typeIntoAutosavingPage', false, false, false, true],
   ['clickEditorReveal', false, true, true, true],
   ['clickPersist', false, false, true, true],
   ['submitSteps', false, false, true, true],
   ['finalSubmit', false, false, false, true],
-  // Derived: which persisting controls the click gate lets through (Step-by-Step: one question block only)
+  // Derived: which persisting controls the click gate lets through (Step by step: one question block only)
   ['persistScope', 'none', 'none', 'question', 'any'],
   ['fillSelfTracking', false, false, false, false],
   ['answerPagePopups', false, false, false, false],
@@ -65,7 +65,7 @@ const TABLE: Row[] = [
   // Derived, today's values: the tab stays open unless the assignment is submitted; page-loop budget
   ['keepTabOpen', true, true, true, false],
   ['maxSteps', 3, 3, 70, 70],
-  ['label', 'Prepare Only', 'Review First', 'Step-by-Step', 'Fill and Submit']
+  ['label', 'Prepare only', 'Review first', 'Step by step', 'Submit for me']
 ]
 
 function tableCases(): void {
@@ -94,7 +94,7 @@ function tableCases(): void {
   // The UI's mode list: the four modes, the contract's labels, a one-line description each
   assert.deepEqual(PORTAL_COMPLETION_MODES.map((m) => m.value).sort(), [...MODES].sort())
   const labels = Object.fromEntries(PORTAL_COMPLETION_MODES.map((m) => [m.value, m.label]))
-  assert.deepEqual(labels, { 'fill-and-submit': 'Fill and Submit', 'fill-and-review': 'Review First', 'prepare-only': 'Prepare Only', 'submit-steps': 'Step-by-Step' })
+  assert.deepEqual(labels, { 'fill-and-submit': 'Submit for me', 'fill-and-review': 'Review first', 'prepare-only': 'Prepare only', 'submit-steps': 'Step by step' })
   for (const m of PORTAL_COMPLETION_MODES) {
     assert.equal(executionPolicy(m.value).label, m.label, `${m.value}: one label in the UI and the policy`)
     assert.ok(m.description.length > 20 && !/\n/.test(m.description), `${m.value}: one-line description`)
@@ -120,12 +120,12 @@ function gateCases(): void {
     }
     const ed = gateControlClick(editor, m)
     assert.equal(ed.allowed, p.clickEditorReveal, `${m}: editor reveal`)
-    if (!ed.allowed) assert.match(ed.reason, /^Prepare Only: not clicking "Start a New Thread" — .*opens an editor/)
+    if (!ed.allowed) assert.match(ed.reason, /^Prepare only: not clicking "Start a New Thread" — .*opens an editor/)
     assert.equal(gateControlClick(expand, m).allowed, true, `${m}: expanding content is reading`)
     assert.equal(gateControlClick(nav, m).allowed, true, `${m}: navigation`)
   }
-  // Review First keeps today's reason text exactly
-  assert.equal(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').reason, 'Review First: not clicking "Start Quiz" — starts a graded attempt.')
+  // Review first keeps today's reason text exactly
+  assert.equal(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').reason, 'Review first: not clicking "Start Quiz" — starts a graded attempt.')
 
   // Payment: the label/href alternatives classifyControl already had, flagged; and structure
   const payLabels = ['Pay', 'Pay now', 'Purchase', 'Buy', 'Buy access', 'Checkout']
@@ -181,7 +181,7 @@ function readingWalkCases(): void {
   assert.equal(gateReadingWalkClick(el({ label: 'İleri', postsAnswers: true })).allowed, false)
   assert.equal(gateReadingWalkClick(el({ label: 'Sabitle', evidence: 'toggle' })).allowed, false)
   assert.equal(gateReadingWalkClick(el({ label: 'Devam', paymentForm: true })).allowed, false)
-  // A reading walk opens no place to write either (Prepare Only touches nothing on the page)
+  // A reading walk opens no place to write either (Prepare only touches nothing on the page)
   assert.equal(gateReadingWalkClick(el({ label: 'Reply' })).allowed, false)
   // A pick the page read does not list is not clicked
   assert.equal(gateReadingWalkClick(undefined).allowed, false)
@@ -195,7 +195,7 @@ function readingWalkCases(): void {
 // ── Test-build floor ─────────────────────────────────────────────────────────────────────────────
 
 function floorCases(): void {
-  // agentRunMode: Prepare Only is never downgraded or upgraded; existing behaviour kept
+  // agentRunMode: Prepare only is never downgraded or upgraded; existing behaviour kept
   assert.deepEqual(agentRunMode('prepare-only', false), { mode: 'prepare-only', downgraded: false })
   assert.deepEqual(agentRunMode('prepare-only', true), { mode: 'prepare-only', downgraded: false })
   assert.deepEqual(agentRunMode('fill-and-review', false), { mode: 'fill-and-review', downgraded: false })
@@ -286,7 +286,7 @@ const clicksOf = async (win: BrowserWindow): Promise<Record<string, number>> =>
 
 /**
  * One task through the run's decisions, in the order the run takes them: payment page → flag;
- * hold (Prepare Only / page saves as you type) → prepared file; else type via dom-writer; then the
+ * hold (Prepare only / page saves as you type) → prepared file; else type via dom-writer; then the
  * model is assumed to pick EVERY control on the page in turn, each passed through the click gate,
  * and the final-submit step script runs when the policy submits. Returns what happened.
  */
@@ -346,21 +346,21 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       const v = await valuesOf(win, ['q1', 'q2'])
       const clicks = await clicksOf(win)
       if (m === 'prepare-only') {
-        assert.equal(r.typed, 0, 'Prepare Only types into nothing')
+        assert.equal(r.typed, 0, 'Prepare only types into nothing')
         assert.deepEqual(v, { q1: '', q2: '' })
-        assert.deepEqual(clicks, {}, 'Prepare Only clicks nothing')
+        assert.deepEqual(clicks, {}, 'Prepare only clicks nothing')
         assert.equal(r.status, 'flagged')
         assert.equal(r.prepared.length, 2)
-        assert.match(r.note, /^Prepare Only: nothing was entered on the page\. The app prepared 2 answers in a file/)
+        assert.match(r.note, /^Prepare only: nothing was entered on the page\. The app prepared 2 answers in a file/)
         const text = readFileSync(r.file!, 'utf8')
-        assert.match(text, /You chose Prepare Only, so AutoFill Desk did not enter these answers on the page\./)
+        assert.match(text, /You chose Prepare only, so AutoFill Desk did not enter these answers on the page\./)
         assert.match(text, /1\. 1\. Define opportunity cost\.\n {3}Answer: answer for /)
       } else {
         assert.equal(r.typed, 2, `${m}: typed`)
         assert.ok(v.q1 && v.q2, `${m}: both fields filled`)
       }
       if (m === 'fill-and-review') {
-        assert.ok(!clicks['Submit Assignment'] && !clicks['Save draft'], 'Review First never clicks a persist control')
+        assert.ok(!clicks['Submit Assignment'] && !clicks['Save draft'], 'Review first never clicks a persist control')
         assert.equal(clicks['Next Question'], 1, 'navigation still allowed')
       }
       if (m === 'fill-and-submit') {
@@ -368,12 +368,12 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       }
       if (m === 'submit-steps') {
         // One form covers every answer field: its controls act on the whole assignment
-        assert.ok(!clicks['Submit Assignment'] && !clicks['Save draft'], 'Step-by-Step never clicks a whole-assignment control')
+        assert.ok(!clicks['Submit Assignment'] && !clicks['Save draft'], 'Step by step never clicks a whole-assignment control')
         assert.equal(clicks['Next Question'], 1, 'navigation still allowed')
       }
     }
 
-    // A page that saves as you type: never typed into in Prepare Only, Review First or Step-by-Step
+    // A page that saves as you type: never typed into in Prepare only, Review first or Step by step
     for (const m of MODES.filter((mode) => mode !== 'fill-and-submit')) {
       await load(win, AUTOSAVE)
       const r = await walk(win, m, out)
@@ -381,19 +381,19 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       assert.equal(r.typed, 0)
       assert.equal(r.status, 'flagged')
       assert.deepEqual(await clicksOf(win), {}, `${m}: nothing clicked on hold`)
-      if (m === 'prepare-only') assert.match(r.note, /^Prepare Only:/)
+      if (m === 'prepare-only') assert.match(r.note, /^Prepare only:/)
       else assert.match(r.note, /saves answers as soon as they're typed/)
       assert.match(readFileSync(r.file!, 'utf8'), /Answer: answer for /)
     }
-    // Fill and Submit types into it and hands it in (D-2: held, a typed-text hand-in could never be made)
+    // Submit for me types into it and hands it in (D-2: held, a typed-text hand-in could never be made)
     {
       await load(win, AUTOSAVE)
       const r = await walk(win, 'fill-and-submit', out)
-      assert.match((await valuesOf(win, ['a1'])).a1, /^answer for /, 'Fill and Submit: typed into the saving page')
+      assert.match((await valuesOf(win, ['a1'])).a1, /^answer for /, 'Submit for me: typed into the saving page')
       assert.equal(r.typed, 1)
       assert.equal(r.status, 'completed')
       assert.equal(r.file, undefined, 'no prepared-answers file')
-      assert.ok(r.clicked.some((c) => /Submit Quiz/.test(c)), `Fill and Submit: handed in (${r.clicked.join(', ')})`)
+      assert.ok(r.clicked.some((c) => /Submit Quiz/.test(c)), `Submit for me: handed in (${r.clicked.join(', ')})`)
     }
 
     // Checkout page, all four modes

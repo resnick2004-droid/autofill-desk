@@ -1,5 +1,5 @@
 /**
- * Two deterministic checks on what reached the writer (a Review First deck once passed "ground"
+ * Two deterministic checks on what reached the writer (a Review first deck once passed "ground"
  * and "write" with only the instructions and the syllabus packed, and an invented reference that a
  * syllabus reading-list line made look verified):
  *  1. ground: a course item the instructions name must be in the package (fail when missing, warn
