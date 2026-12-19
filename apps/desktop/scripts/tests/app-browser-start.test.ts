@@ -11,6 +11,7 @@
  *  - A page pop-up is shown, never answered by the app: the page's dialog handler is not called
  *    unless the status bar's IPC handler ran with the student's click; the work on that tab waits.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -40,7 +41,6 @@ import type { BrowserTabTarget } from '../../electron/services/autofill/browser/
 import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
 import { gatherCourseFirst, portalFetchForTab, setPortalFetchFactoriesForTest } from '../../electron/services/autofill/portal/course/course-context'
 import type { PortalFetch } from '../../electron/services/autofill/portal/course/course-source'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import type { GroundingBrowser } from '../../electron/services/autofill/portal/fallback/grounding-browser'
 import type { PagePopupPrompt } from '@copilot/shared'
 import type { TestSuite } from './suites'
@@ -398,7 +398,7 @@ async function portalFetchChoiceCases(): Promise<void> {
       pageUrl: 'https://learn.campus-one.invalid/d2l/le/content/12345/viewContent/9/View',
       signal: live()
     })
-    const store = new CourseSnapshotStore(dir)
+    const store = new CourseModel(dir).tree
     made.length = 0
     await gatherCourseFirst(req(appTab('7', courseUrl)), { store, browser, allowLiveFetch: true })
     assert.deepEqual(made, ['session https://learn.campus-one.invalid'], 'an app-browser tab: the session read, its own site')

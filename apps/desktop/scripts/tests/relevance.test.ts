@@ -22,7 +22,7 @@ import {
   type RelevanceRanker,
   type RelevanceRequest
 } from '../../electron/services/autofill/portal/fallback/relevance-ranker'
-import type { CourseContextSnippet } from '../../electron/services/autofill/portal/course/course-context-store'
+import type { CourseContextSnippet } from '../../electron/services/autofill/portal/course-model/source-store'
 import { isAdministrativeSource } from '../../electron/services/autofill/portal/course/course-span'
 import {
   applyReferenceCheck,

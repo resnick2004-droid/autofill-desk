@@ -27,7 +27,6 @@
   "electron/services/autofill/portal/documents/document-extractor.ts": 1097,
   "electron/services/autofill/portal/documents/text-recognition.ts": 1173,
   "electron/services/autofill/portal/fallback/reactive-grounding.ts": 2424,
-  "electron/services/autofill/portal/study/course-knowledge-store.ts": 910,
   "src/autofill/tabs/SettingsTab.tsx": 994,
   "src/autofill/tabs/TodayTab.tsx": 2042
 }

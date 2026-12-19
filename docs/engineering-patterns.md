@@ -298,5 +298,5 @@ readable, relevant text?) and escalate or report honestly instead of passing jun
   with the course and read again once, the next time the course is read (`readAgainReason`,
   `readAgain` on the saved item); stopped at the page limit is kept. Read the log's own seconds per
   document, not the time a document waited for its turn in the reading order.
-- Saved course material lives in `~/Library/Application Support/@copilot/desktop/course-context.json`;
+- Saved course material lives in `~/Library/Application Support/@copilot/desktop/course-model/` (one folder per course);
   generated deliverables in `~/Documents/AutoFill Deliverables/`.

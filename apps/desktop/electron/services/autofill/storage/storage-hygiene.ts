@@ -3,9 +3,9 @@
  *
  * Inspects and prunes AutoFill Desk's managed cache/log subdirectories under `userData`:
  * - `inspectStorageFootprint(userDataDir)` reports byte sizes, file counts, and timestamps across
- *   all managed subfolders (`flight-logs`, `course-snapshots`, `crash-logs`, `ocr-results`).
+ *   all managed subfolders (`flight-logs`, `crash-logs`, `ocr-results`).
  * - `pruneManagedStorage(opts)` evicts oldest entries first (age limit, then LRU by mtime under
- *   byte cap) strictly inside the prunable allowlist (`flight-logs`, `course-snapshots`,
+ *   byte cap) strictly inside the prunable allowlist (`flight-logs`,
  *   `crash-logs`). Supports `dryRun: true` for previewing reclaimable bytes.
  *
  * Safety invariants:
@@ -20,7 +20,6 @@ import { join, relative, resolve, sep } from 'node:path'
 
 export const MANAGED_STORAGE_BUCKETS = [
   'flight-logs',
-  'course-snapshots',
   'crash-logs',
   'ocr-results'
 ] as const
@@ -29,7 +28,6 @@ export type ManagedStorageBucket = (typeof MANAGED_STORAGE_BUCKETS)[number]
 
 export const PRUNABLE_STORAGE_BUCKETS = [
   'flight-logs',
-  'course-snapshots',
   'crash-logs'
 ] as const
 
@@ -43,6 +41,8 @@ export const PROTECTED_USER_DATA_ENTRIES = [
   'campus-memory.json',
   'portal-mission.json',
   'course-context.json',
+  'course-model',
+  'course-model-legacy',
   'hud-state.json',
   'session.enc',
   'Documents'
@@ -54,8 +54,6 @@ const MB = 1024 * 1024
 export const DEFAULT_STORAGE_LIMITS: Required<StoragePruneLimits> = {
   flightLogsMaxBytes: 50 * MB,
   flightLogsMaxAgeDays: 30,
-  snapshotsMaxBytes: 250 * MB,
-  snapshotsMaxAgeDays: 120,
   crashLogsMaxBytes: 10 * MB,
   crashLogsMaxAgeDays: 30
 }
@@ -81,8 +79,6 @@ export interface StorageFootprintReport {
 export interface StoragePruneLimits {
   flightLogsMaxBytes?: number
   flightLogsMaxAgeDays?: number
-  snapshotsMaxBytes?: number
-  snapshotsMaxAgeDays?: number
   crashLogsMaxBytes?: number
   crashLogsMaxAgeDays?: number
 }
@@ -302,7 +298,7 @@ function scanManagedBucket(bucketDir: string): {
 
 /**
  * Inspects byte sizes, file counts, and mtime bounds across AutoFill Desk's managed subfolders
- * inside `userDataDir` (`flight-logs`, `course-snapshots`, `crash-logs`, `ocr-results`).
+ * inside `userDataDir` (`flight-logs`, `crash-logs`, `ocr-results`).
  * Read-only; never touches user configuration files or `Documents/AutoFill Deliverables`.
  */
 export function inspectStorageFootprint(userDataDir: string): StorageFootprintReport {
@@ -346,11 +342,6 @@ function resolveBucketPolicy(
         maxBytes: limits?.flightLogsMaxBytes ?? DEFAULT_STORAGE_LIMITS.flightLogsMaxBytes,
         maxAgeDays: limits?.flightLogsMaxAgeDays ?? DEFAULT_STORAGE_LIMITS.flightLogsMaxAgeDays
       }
-    case 'course-snapshots':
-      return {
-        maxBytes: limits?.snapshotsMaxBytes ?? DEFAULT_STORAGE_LIMITS.snapshotsMaxBytes,
-        maxAgeDays: limits?.snapshotsMaxAgeDays ?? DEFAULT_STORAGE_LIMITS.snapshotsMaxAgeDays
-      }
     case 'crash-logs':
       return {
         maxBytes: limits?.crashLogsMaxBytes ?? DEFAULT_STORAGE_LIMITS.crashLogsMaxBytes,
@@ -361,7 +352,7 @@ function resolveBucketPolicy(
 
 /**
  * Evicts oldest entries first (LRU by mtime) strictly inside the prunable managed subdirectories
- * (`flight-logs`, `course-snapshots`, `crash-logs`) whenever an entry exceeds its age limit or the
+ * (`flight-logs`, `crash-logs`) whenever an entry exceeds its age limit or the
  * directory exceeds its byte cap.
  *
  * Pass `dryRun: true` to compute reclaimable bytes and entries without deleting anything.

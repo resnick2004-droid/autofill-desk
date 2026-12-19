@@ -112,10 +112,10 @@ in `~/Documents/AutoFill Deliverables/<course> - <title>/` (`.pptx`, `.docx`, sc
 
 ## 4. Check what grounding actually saved
 
-`~/Library/Application Support/@copilot/desktop/course-context.json` holds cached course material per
-course. Inspect excerpts, not just lengths: viewer toolbars, glyph noise and repeated footers have all
+`~/Library/Application Support/@copilot/desktop/course-model/<course>/sources.json` holds saved readings per
+course (the saved pages are `tree.json` and `items/` beside it, the concepts `model.json`). Inspect excerpts, not just lengths: viewer toolbars, glyph noise and repeated footers have all
 masqueraded as "readings" before. Back the file up before editing it, and only edit with the app
-stopped (it rewrites the file from memory).
+stopped (it keeps each course's sources in memory and rewrites the file).
 
 ## 5. Read-only browser probes
 

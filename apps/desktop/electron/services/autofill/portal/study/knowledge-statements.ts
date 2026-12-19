@@ -1,5 +1,5 @@
 /**
- * How the Course Brain's rule distiller (course-knowledge-store.ts) reads a document's text: as
+ * How the Course Brain's rule distiller (course-model/concept-distill.ts) reads a document's text: as
  * statements, not as the lines a PDF happens to break it into, leaving out lines that only point
  * at a link, and telling a statement from a title. Punctuation and letter case only: no words of
  * any language (found on a real course's readings, 2026-12-17).

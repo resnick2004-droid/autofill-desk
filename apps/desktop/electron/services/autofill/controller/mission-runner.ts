@@ -1,5 +1,5 @@
 import { app, shell } from 'electron'
-import { normalizeCourseKey } from '../portal/course/course-context-store'
+import { normalizeCourseKey } from '../portal/course-model/source-store'
 import { coverageNotePhrase, prepareSpecPlan } from '../portal/deliver/spec-coverage'
 import { findReusableAssignmentTab } from '../portal/fallback/tab-matching'
 import { followEmbeddedToolFromSnapshot } from '../portal/fallback/embedded-tool-follow'
@@ -262,7 +262,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           let effectiveUrl = item.url
           const itemHost = this.getHostname(item.url)
           const isExternalUrl = Boolean(itemHost && portalHost && itemHost !== portalHost)
-          const mappedCourse = this.courseMap
+          const mappedCourse = this.courseModel.routes
             .list()
             .find((c) => this.courseNameMatchesItem(c.name, item.course))
           const isExternalCourse = mappedCourse?.location === 'external'
@@ -771,7 +771,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             const res = await typingWatch.restoreAndStop()
             const verdict = runtimeAutosaveVerdict(res)
             const notRestored = res.notRestored.map((n) => n.label)
-            const rememberedPattern = this.campusMemory.recordAutosaveRoute(pageUrl || item.url || '')
+            const rememberedPattern = this.courseModel.portals.recordAutosaveRoute(pageUrl || item.url || '')
             if (rememberedPattern) {
               this.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
             }
@@ -967,7 +967,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   pageUrl: snapshot.url,
                   pageLinks: pageScoutForLinks?.scout.links,
                   isDeliverable: true,
-                  store: this.courseContextStore,
+                  store: this.courseModel.sources,
                   signal: taskSignal,
                   onLog: (lvl, msg) => this.log(lvl, msg),
                   readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
@@ -1381,7 +1381,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   (f) => f.kind === 'textarea' || f.kind === 'contenteditable'
                 )
                 if (hasProseField && step === 1) {
-                  const matchedCourseEntry = this.courseMap
+                  const matchedCourseEntry = this.courseModel.routes
                     .list()
                     .find((c) => {
                       const a = normalizeCourseKey(c.name)
@@ -1399,7 +1399,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     pageUrl: snapshot.url,
                     pageLinks: pageScoutForLinks?.scout.links,
                     isDeliverable: false,
-                    store: this.courseContextStore,
+                    store: this.courseModel.sources,
                     signal: taskSignal,
                     onLog: (lvl, msg) => this.log(lvl, msg),
                     readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
@@ -2263,9 +2263,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
   }
 
   /** The class-map entry for a task's course name (same name, or one name inside the other). */
-  protected courseEntryFor(course: string): ReturnType<ControllerMissionRunner['courseMap']['list']>[number] | undefined {
+  protected courseEntryFor(course: string): ReturnType<ControllerMissionRunner['courseModel']['routes']['list']>[number] | undefined {
     const b = normalizeCourseKey(course)
-    return this.courseMap.list().find((c) => {
+    return this.courseModel.routes.list().find((c) => {
       const a = normalizeCourseKey(c.name)
       return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
     })

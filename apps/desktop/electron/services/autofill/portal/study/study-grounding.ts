@@ -15,7 +15,7 @@
  * Pure: no `electron` import, no file system.
  */
 import { sourceHeadLine, STUDENT_NOTES_SOURCE_KIND } from '../course/course-source'
-import type { CourseKnowledgeIndex } from './course-knowledge-store'
+import type { CourseKnowledgeIndex } from '../course-model/concept-types'
 
 export const STUDY_NOTES_SOURCE_TITLE = "The student's own study notes for this course"
 /** The most the notes may add to a package. */

@@ -8,12 +8,12 @@ import assert from 'assert'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import { WritingVoiceStore } from '../../electron/services/autofill/voice-store'
 import { formatStylePreferencesLines } from '../../electron/services/autofill/portal/writing/baseline-voice'
 import {
-  CampusMemoryStore,
   generalizeAutosaveRoutePattern
-} from '../../electron/services/autofill/campus-memory'
+} from '../../electron/services/autofill/portal/course-model/portal-memory'
 import {
   classifyLmsFamilyFromUrl,
   ENGAGEMENT_CONSENT_VERSION,
@@ -116,8 +116,7 @@ try {
   assert.strictEqual(generalizeAutosaveRoutePattern('https://portal.school.edu/12345/67890'), null)
   assert.strictEqual(generalizeAutosaveRoutePattern('javascript:void(0)'), null)
 
-  const memFile = join(tempDir, 'campus-memory.json')
-  const mem = new CampusMemoryStore(memFile)
+  const mem = new CourseModel(tempDir).portals
   assert.strictEqual(
     mem.isKnownAutosaveRoute('https://portal.school.edu/courses/101/quizzes/55/take'),
     false
@@ -136,7 +135,7 @@ try {
   )
 
   // Reload from disk verifies persistence and summary count
-  const memReloaded = new CampusMemoryStore(memFile)
+  const memReloaded = new CourseModel(tempDir).portals
   assert.strictEqual(
     memReloaded.isKnownAutosaveRoute('https://portal.school.edu/courses/777/quizzes/44/take'),
     true

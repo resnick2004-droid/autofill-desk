@@ -383,19 +383,6 @@ function testStorageFootprintAndHygiene(): void {
     // Add symlink inside flight-logs pointing outside userDataDir — must be skipped!
     symlinkSync(externalFile, join(flightDir, 'link-outside.jsonl'))
 
-    // course-snapshots: 3 nested course folders (150d aged, 20d LRU, 2d fresh)
-    const snapDir = join(root, 'course-snapshots')
-    for (const [course, ageDays, bytes] of [
-      ['hist-101-old', 150, 2000],
-      ['econ-201-lru', 20, 2000],
-      ['cs-301-fresh', 2, 2000]
-    ] as const) {
-      const itemsDir = join(snapDir, course, 'items')
-      mkdirSync(itemsDir, { recursive: true })
-      writeSizedFile(join(snapDir, course, 'tree.json'), 500, nowMs - ageDays * DAY)
-      writeSizedFile(join(itemsDir, 'doc.json'), bytes - 500, nowMs - ageDays * DAY)
-    }
-
     // crash-logs: 2 files (40d aged=600B, 1d fresh=600B)
     const crashDir = join(root, 'crash-logs')
     mkdirSync(crashDir, { recursive: true })
@@ -406,20 +393,15 @@ function testStorageFootprintAndHygiene(): void {
     const footprint = inspectStorageFootprint(root)
     assert.equal(footprint.buckets['flight-logs'].bytes, 4000)
     assert.equal(footprint.buckets['flight-logs'].fileCount, 4, 'Symlinks must not be counted as regular files')
-    assert.equal(footprint.buckets['course-snapshots'].bytes, 6000)
-    assert.equal(footprint.buckets['course-snapshots'].fileCount, 6)
-    assert.equal(footprint.buckets['course-snapshots'].entryCount, 3)
     assert.equal(footprint.buckets['crash-logs'].bytes, 1200)
     assert.equal(footprint.buckets['crash-logs'].fileCount, 2)
     assert.equal(footprint.buckets['ocr-results'].bytes, 4096)
-    assert.equal(footprint.totalManagedBytes, 4000 + 6000 + 1200 + 4096)
-    assert.equal(footprint.totalManagedFiles, 4 + 6 + 2 + 1)
+    assert.equal(footprint.totalManagedBytes, 4000 + 1200 + 4096)
+    assert.equal(footprint.totalManagedFiles, 4 + 2 + 1)
 
     const limits = {
       flightLogsMaxAgeDays: 30,
       flightLogsMaxBytes: 2200, // after removing 1000B aged -> 3000B left -> evict oldest 1000B -> 2000B left
-      snapshotsMaxAgeDays: 120,
-      snapshotsMaxBytes: 2500, // after removing 2000B aged -> 4000B left -> evict econ-201-lru (2000B) -> 2000B left
       crashLogsMaxAgeDays: 30,
       crashLogsMaxBytes: 10_000
     }
@@ -429,24 +411,20 @@ function testStorageFootprintAndHygiene(): void {
     assert.equal(dry.dryRun, true)
     assert.equal(dry.errors.length, 0)
     assert.equal(dry.buckets['flight-logs'].reclaimedBytes, 2000)
-    assert.equal(dry.buckets['course-snapshots'].reclaimedBytes, 4000)
     assert.equal(dry.buckets['crash-logs'].reclaimedBytes, 600)
-    assert.equal(dry.totalReclaimedBytes, 6600)
+    assert.equal(dry.totalReclaimedBytes, 2600)
 
     // Confirm NOTHING was deleted during dryRun
     assert.ok(existsSync(join(flightDir, 'run-aged.jsonl')), 'dryRun must not delete aged flight log')
     assert.ok(existsSync(join(flightDir, 'run-old-lru.jsonl')), 'dryRun must not delete LRU flight log')
-    assert.ok(existsSync(join(snapDir, 'hist-101-old')), 'dryRun must not delete aged snapshot')
-    assert.ok(existsSync(join(snapDir, 'econ-201-lru')), 'dryRun must not delete LRU snapshot')
     assert.ok(existsSync(join(crashDir, 'crash-old.log')), 'dryRun must not delete aged crash log')
 
     // 3. Live prune must evict exact aged + oldest-LRU entries
     const live = pruneManagedStorage({ userDataDir: root, limits, dryRun: false, nowMs })
     assert.equal(live.dryRun, false)
     assert.equal(live.errors.length, 0)
-    assert.equal(live.totalReclaimedBytes, 6600)
+    assert.equal(live.totalReclaimedBytes, 2600)
     assert.deepEqual(live.buckets['flight-logs'].entries.map((e) => e.reason), ['age', 'size'])
-    assert.deepEqual(live.buckets['course-snapshots'].entries.map((e) => e.reason), ['age', 'size'])
     assert.deepEqual(live.buckets['crash-logs'].entries.map((e) => e.reason), ['age'])
 
     // Verify evicted vs preserved entries
@@ -454,10 +432,6 @@ function testStorageFootprintAndHygiene(): void {
     assert.ok(!existsSync(join(flightDir, 'run-old-lru.jsonl')), 'oldest LRU flight log must be deleted')
     assert.ok(existsSync(join(flightDir, 'run-mid.jsonl')), 'mid flight log must be preserved')
     assert.ok(existsSync(join(flightDir, 'run-new.jsonl')), 'newest flight log must be preserved')
-
-    assert.ok(!existsSync(join(snapDir, 'hist-101-old')), 'aged course snapshot must be deleted')
-    assert.ok(!existsSync(join(snapDir, 'econ-201-lru')), 'oldest LRU course snapshot must be deleted')
-    assert.ok(existsSync(join(snapDir, 'cs-301-fresh', 'items', 'doc.json')), 'newest course snapshot must remain intact')
 
     assert.ok(!existsSync(join(crashDir, 'crash-old.log')), 'aged crash log must be deleted')
     assert.ok(existsSync(join(crashDir, 'crash-new.log')), 'fresh crash log must be preserved')
@@ -487,7 +461,9 @@ function testStorageFootprintAndHygiene(): void {
       'writing-voice.json',
       'campus-memory.json',
       'portal-mission.json',
-      'course-context.json'
+      'course-context.json',
+      'course-model',
+      'course-model-legacy'
     ]) {
       assert.ok(
         (PROTECTED_USER_DATA_ENTRIES as readonly string[]).includes(req),
@@ -498,7 +474,6 @@ function testStorageFootprintAndHygiene(): void {
     // Re-inspect footprint after pruning
     const after = inspectStorageFootprint(root)
     assert.equal(after.buckets['flight-logs'].bytes, 2000)
-    assert.equal(after.buckets['course-snapshots'].bytes, 2000)
     assert.equal(after.buckets['crash-logs'].bytes, 600)
     assert.equal(after.buckets['ocr-results'].bytes, 4096)
   } finally {

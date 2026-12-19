@@ -1,6 +1,6 @@
 /**
  * Synthetic verification suite for:
- *  1. External tool sweep URL self-healing (`CourseMapStore` + `isUsableCourseWorkUrl` / `sanitizeCourseWorkUrl`):
+ *  1. External tool sweep URL self-healing (`RouteStore` + `isUsableCourseWorkUrl` / `sanitizeCourseWorkUrl`):
  *     rejects `chrome-error://chromewebdata/`, `about:blank`, and OAuth callback URLs on load/upsert/update,
  *     automatically restoring the course's LMS LTI launch URL.
  *  2. Syllabus instructor-email scraper (`instructor-contacts.ts`):
@@ -13,7 +13,7 @@
  *  4. Deterministic syllabus-first inbox ranker (`rankInboxCandidates`) and mission merger
  *     (`applyEmailSweepToMission`): matches vague-subject professor emails via scraped syllabus address,
  *     rejects newsletters/promos/receipts, adds unposted emailed tasks, merges deadline extensions into
- *     existing LMS items with zero duplicates, and saves emailed instructions into CourseContextStore.
+ *     existing LMS items with zero duplicates, and saves emailed instructions into SourceStore.
  *
  * Zero network, zero API spend.
  */
@@ -21,12 +21,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import type { PortalMissionPlan } from '@copilot/shared'
 import {
-  CourseMapStore,
   isUsableCourseWorkUrl,
   sanitizeCourseWorkUrl
-} from '../../electron/services/autofill/course-map-store'
+} from '../../electron/services/autofill/portal/course-model/route-store'
 import { externalToolNodesOf } from '../../electron/services/autofill/portal/mission/course-due'
 import {
   PAGE_EMAIL_INBOX_READ,
@@ -34,7 +34,7 @@ import {
   PAGE_EMAIL_THREAD_READ
 } from '../../electron/services/autofill/browser/page-bundle.generated'
 import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
-import { courseSnapshotKey } from '../../electron/services/autofill/portal/course/course-snapshot-store'
+import { courseKeyOf } from '../../electron/services/autofill/portal/course-model/tree-store'
 import {
   extractCourseCodeTokens,
   extractInstructorContactsFromText,
@@ -73,7 +73,8 @@ export const suite: TestSuite = {
         'https://portal.school.edu/d2l/home/199932'
       )
 
-      const poisonedFile = join(tmpDir, 'course-map.json')
+      mkdirSync(join(tmpDir, 'course-model'), { recursive: true })
+      const poisonedFile = join(tmpDir, 'course-model', 'routes.json')
       writeFileSync(
         poisonedFile,
         JSON.stringify(
@@ -99,7 +100,7 @@ export const suite: TestSuite = {
           2
         )
       )
-      const mapStore = new CourseMapStore(poisonedFile)
+      const mapStore = new CourseModel(tmpDir).routes
       const healed = mapStore.findById('course_ext_1')
       assert.ok(healed, 'Expected poisoned external course entry to load')
       assert.equal(
@@ -190,8 +191,8 @@ export const suite: TestSuite = {
       assert.ok(!emails.includes('disability@university.edu'), 'Must filter accessibility boilerplate')
       assert.ok(!emails.includes('support@cengage.com'), 'Must filter publisher support boilerplate')
 
-      // End-to-end harvest from cached course-snapshots directory (exact CourseSnapshotStore format)
-      const snapDir = join(tmpDir, 'course-snapshots', courseSnapshotKey('ECON-321-351'))
+      // End-to-end harvest from cached course-snapshots directory (exact TreeStore format)
+      const snapDir = join(tmpDir, 'course-model', courseKeyOf('ECON-321-351'))
       mkdirSync(join(snapDir, 'items'), { recursive: true })
       writeFileSync(
         join(snapDir, 'tree.json'),
@@ -401,7 +402,7 @@ export const suite: TestSuite = {
         upsertSnippet: (input: { courseName: string; title: string; excerpt: string }) => {
           savedSnippets.push(input)
           return null as unknown as ReturnType<
-            import('../../electron/services/autofill/portal/course/course-context-store').CourseContextStore['upsertSnippet']
+            import('../../electron/services/autofill/portal/course-model/source-store').SourceStore['upsertSnippet']
           >
         }
       }

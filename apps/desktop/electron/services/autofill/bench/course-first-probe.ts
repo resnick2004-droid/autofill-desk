@@ -18,7 +18,7 @@ import { buildExtractorScript } from '../browser/dom-extractor'
 import type { BrowserTabTarget } from '../browser/types'
 import { gatherCourseFirst } from '../portal/course/course-context'
 import { loginWallReason } from '../portal/course/course-discovery'
-import type { CourseSnapshotStore } from '../portal/course/course-snapshot-store'
+import type { TreeStore } from '../portal/course-model/tree-store'
 import type { CourseNode, CourseTree } from '../portal/course/course-source'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 import { buildPortalScoutScript } from '../portal/mission/page-scripts'
@@ -79,7 +79,7 @@ export async function runCourseFirstProbeCase(p: {
   assignment: CapturedAssignment
   course: string
   courseUrl: string
-  store: CourseSnapshotStore
+  store: TreeStore
   signal: AbortSignal
   /** 'outline': the portal's connector is left out and the generic outline reader reads the course. */
   reader?: 'outline'

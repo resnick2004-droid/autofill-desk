@@ -1,12 +1,12 @@
 import { readFileSync, rmSync } from 'fs'
-import { basename, dirname, join, resolve } from 'path'
+import { basename, join, resolve } from 'path'
 import { app, dialog, globalShortcut, shell, systemPreferences } from 'electron'
 import { MissionStore } from '../storage/mission-store'
 import { DeadlineNotifier } from '../deadline-notifier'
 import { courseReadSummary, ProgressPosition, ProgressThrottle, stepOfCourseRead, type StepDetail } from '../progress-position'
 import type { CourseReadProgress } from '../portal/course/course-source'
 import { detectProviderFromKey, providerDisplayName, setLlmAttemptObserver, setLlmUsageObserver, type LlmAttemptEvent } from '../llm-router'
-import { CourseContextStore, isLowSubstanceSnippet, normalizeCourseKey } from '../portal/course/course-context-store'
+import { isLowSubstanceSnippet, normalizeCourseKey } from '../portal/course-model/source-store'
 import { applySpecCoverage, prepareSpecPlan } from '../portal/deliver/spec-coverage'
 import { summarizeIntegrityReport } from '../portal/deliver/output-integrity'
 import { readDeliverableIntegrityReport, loadStoredBlueprint, refineDeliverableFromFeedback } from '../portal/deliver/deliverable-engine'
@@ -14,8 +14,9 @@ import { findEmptySections, repairCoverageGaps, snapshotDeliverableFolder } from
 import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources } from '../portal/writing/outside-research'
 import { isMockSolverEnabled } from '../mock-solver'
 import { gatherReactiveCourseContext, type ReactiveGroundingResult } from '../portal/fallback/reactive-grounding'
-import { CourseSnapshotStore } from '../portal/course/course-snapshot-store'
-import { CourseKnowledgeStore } from '../portal/study/course-knowledge-store'
+import { CourseModel } from '../portal/course-model/course-model'
+import type { ModelDistillerFn } from '../portal/course-model/concept-types'
+import { createModelDistiller } from '../portal/course-model/model-distiller'
 import { studyNotesFor, withStudyNotes } from '../portal/study/study-grounding'
 import { gatherCourseFirst } from '../portal/course/course-context'
 import type { CourseFirstResult } from '../portal/course/course-source'
@@ -50,8 +51,6 @@ import { pageScriptCall } from '../browser/page-script-call'
 import { buildAutosaveProbeScript, parseAutosaveVerdict, preparedHoldNote, type AutosaveVerdict } from '../browser/autosave-guard'
 import { isPortalCompletionMode, type ExecutionPolicy } from '../policy/execution-policy'
 import { AutoFillConfigStore, maskApiKey } from '../config-store'
-import { CampusMemoryStore } from '../campus-memory'
-import { CourseMapStore } from '../course-map-store'
 import { solveDomSnapshot } from '../dom-solver'
 import { FlightRecorder } from '../flight-recorder'
 import { configureActionLog, readActionLog, type ActionLogEntry, type ActionLogQuery } from '../action-log'
@@ -104,13 +103,49 @@ export abstract class ControllerCore {
   protected resending = false
   protected lastDeliverable: QuickDeliverableRecord | null = null
   protected readonly voiceStore = new WritingVoiceStore()
-  protected readonly campusMemory = new CampusMemoryStore()
-  protected readonly courseMap = new CourseMapStore()
-  protected readonly courseContextStore = new CourseContextStore()
-  /** Courses read once as data (portal/course/course-source.ts) and saved on this computer. */
-  protected readonly courseSnapshotStore = new CourseSnapshotStore(app.getPath('userData'))
-  /** What each course's material says, distilled, with the student's own notes (portal/study, the Course Brain). */
-  protected readonly courseKnowledgeStore = new CourseKnowledgeStore(app.getPath('userData'))
+  /**
+   * Everything the app knows about the student's courses, in one place (portal/course-model): the courses
+   * read once as data and saved on this computer, the sources read outside them, what each says
+   * (concepts, objectives, links to assignments and exams, the student's notes), where each class's work
+   * lives, and what is learned per school site. Automate and Study read the same one.
+   */
+  protected readonly courseModel = new CourseModel(app.getPath('userData'))
+  /** Aborted when the app closes: model calls that outlive a window (the course model's background distilling) stop with it. */
+  private readonly shutdown = new AbortController()
+  /**
+   * Reads what is saved of the course into the model (rules only, local) after the task that read it has
+   * its sources, so the next task of this course and Study find its concepts. The model writing the concepts
+   * is Study's, between runs (`courseDistiller`).
+   */
+  protected learnCourse(courseName: string): void {
+    setTimeout(() => {
+      this.courseModel.refresh(courseName).catch((e: unknown) => {
+        this.log('warn', `[Course] what was read of the course could not be learned (${e instanceof Error ? e.message.slice(0, 120) : String(e).slice(0, 120)})`)
+      })
+    }, 0).unref()
+  }
+
+  /** The Course Model Study reads (the same one Automate reads). */
+  getCourseModel(): CourseModel {
+    return this.courseModel
+  }
+
+  /**
+   * The model that writes a course's concepts, from the student's own key; none without one or in a
+   * test build with the mock solver. Its calls go through the router, one attempt each (no waiting out a
+   * rate limit: a refused source is asked again later), are stopped when the app closes, and are not made while a run is going: the student's key and its limits belong
+   * to the work in front of them (a call refused here leaves its source to be asked again later).
+   */
+  courseDistiller(): ModelDistillerFn | undefined {
+    const apiKey = this.store.getApiKey().key
+    if (!apiKey || isMockSolverEnabled()) return undefined
+    const ask = createModelDistiller({ apiKey, backupApiKey: this.getBackupKey(), signal: this.shutdown.signal, pauseOnRateLimit: false })
+    return (source) => {
+      if (this.run !== null) return Promise.reject(new Error('A run is going: the model waits for it to end'))
+      return ask(source)
+    }
+  }
+
   /** One course-first lookup per assignment page and run (classification and grounding share it). */
   protected readonly courseFirstRuns = new Map<string, Promise<CourseFirstResult | null>>()
   /**
@@ -572,6 +607,7 @@ export abstract class ControllerCore {
   }
 
   dispose(): void {
+    this.shutdown.abort()
     this.deadlineNotifier.stop()
     this.clearHudTimer()
     this.run?.abort()
@@ -637,10 +673,10 @@ export abstract class ControllerCore {
       lastDeliverable: this.lastDeliverable,
       writingVoice: this.voiceStore.getProfile(),
       portalSources: settings.portalSources,
-      campusMemory: this.campusMemory.getSummary(),
-      courseMap: this.courseMap.list(),
+      campusMemory: this.courseModel.portals.getSummary(),
+      courseMap: this.courseModel.routes.list(),
       courseContextCounts: Object.fromEntries(
-        this.courseMap.list().map((c) => [c.id, this.courseContextStore.listForCourse(c.name).length])
+        this.courseModel.routes.list().map((c) => [c.id, this.courseModel.sources.listForCourse(c.name).length])
       ),
       mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
       defaultCompletionMode: settings.defaultCompletionMode,
@@ -854,7 +890,9 @@ export abstract class ControllerCore {
         signal: args.signal
       },
       {
-        store: this.courseSnapshotStore,
+        store: this.courseModel.tree,
+        model: this.courseModel,
+        learnFirst: !live,
         browser: this.evalOverrides?.groundingBrowser ?? liveGroundingBrowser, // eval seam (docs/quality/process.md §0)
         portalFetch: this.evalOverrides?.portalFetch, // eval seam: the case's saved course answers every request
         allowLiveFetch: live,
@@ -895,7 +933,15 @@ export abstract class ControllerCore {
         onLog: (lvl, msg) => this.log(lvl, msg),
         onProgress: (where) => this.onCourseRead(where)
       }
-    ).catch((err: unknown) => {
+    )
+      .then(async (result) => {
+        // What the read saved is learned from once the task has its sources, so the next task of this course
+        // (and Study) find its concepts. Never in the eval: each case there learns the course it reads first
+        // (`learnFirst`), not what an earlier case learned.
+        if (result && live) this.learnCourse(args.courseName)
+        return result
+      })
+      .catch((err: unknown) => {
       this.log('warn', `[Course] course-first lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)})`)
       return null
     })
@@ -969,7 +1015,7 @@ export abstract class ControllerCore {
    */
   private withStudyNotes<T extends { block: string }>(result: T, args: { courseName?: string; assignmentTitle: string }, instructions: string): T {
     if (!result.block || !args.courseName) return result
-    const notes = studyNotesFor(this.courseKnowledgeStore.load(args.courseName), { title: args.assignmentTitle, instructions })
+    const notes = studyNotesFor(this.courseModel.concepts.load(args.courseName), { title: args.assignmentTitle, instructions })
     const block = withStudyNotes(result.block, notes)
     if (!notes || block === result.block) return result
     this.log('info', `[Course] The student's own study notes for this course go with the material (${notes.notes} note(s), ${notes.starred} starred).`)
@@ -995,7 +1041,7 @@ export abstract class ControllerCore {
    * portal has no connector or nothing was found.
    */
   protected async courseInstructionsFor(item: PortalMissionPlan['items'][number], snap: DomPageSnapshot, tab: BrowserTabTarget, signal: AbortSignal): Promise<string> {
-    const entry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, item.course))
+    const entry = this.courseModel.routes.list().find((c) => this.courseNameMatchesItem(c.name, item.course))
     if (!entry?.courseUrl) return ''
     const cf = await this.courseFirstFor({
       tabTarget: tab,
@@ -1006,7 +1052,7 @@ export abstract class ControllerCore {
       pageText: snap.documentText,
       pageUrl: snap.url,
       isDeliverable: true,
-      store: this.courseContextStore,
+      store: this.courseModel.sources,
       signal
     })
     return cf?.instructionsText || ''
@@ -1014,7 +1060,7 @@ export abstract class ControllerCore {
 
   /** Course material grounding has saved for a course, as spec-source candidates. */
   protected specSnippets(courseName: string) {
-    return this.courseContextStore.listForCourse(courseName).filter((sn) => !isLowSubstanceSnippet(sn))
+    return this.courseModel.sources.listForCourse(courseName).filter((sn) => !isLowSubstanceSnippet(sn))
   }
 
   /**
@@ -1034,7 +1080,7 @@ export abstract class ControllerCore {
 
   protected async detectAutosaveHold(tab: BrowserTabTarget, title: string, policy: ExecutionPolicy): Promise<AutosaveVerdict | null> {
     if (policy.typeIntoAutosavingPage) return null
-    if (tab.url && this.campusMemory.isKnownAutosaveRoute(tab.url)) {
+    if (tab.url && this.courseModel.portals.isKnownAutosaveRoute(tab.url)) {
       const rememberedVerdict: AutosaveVerdict = {
         autosave: true,
         signals: ['remembered autosave route from earlier run']
@@ -1115,7 +1161,7 @@ export abstract class ControllerCore {
     let grounding = ''
     let courseInstr: unknown = null
     let groundedTitles: string[] = []
-    const course = this.courseMap
+    const course = this.courseModel.routes
       .list()
       .find((c) => this.courseNameMatchesItem(c.name, item.course))
     try {
@@ -1128,7 +1174,7 @@ export abstract class ControllerCore {
         pageText: snapshot.documentText,
         pageUrl: snapshot.url,
         isDeliverable: false,
-        store: this.courseContextStore,
+        store: this.courseModel.sources,
         signal,
         onLog: (lvl, msg) => this.log(lvl, msg),
         readScannedDocument: createScannedDocumentReader(p.apiKey, this.getBackupKey()),
@@ -1288,7 +1334,7 @@ export abstract class ControllerCore {
       if (due.due && !isMockBrowserEnabled() && !p.signal.aborted && /^https?:\/\//i.test(p.pageUrl)) {
         this.log('info', `[Voice] Learning how you write from your own past posts in ${course} (${due.reason}) — reading only, nothing is clicked or posted.`)
         this.emitHud('Learning your writing voice…', 'working')
-        const courseEntry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, course))
+        const courseEntry = this.courseModel.routes.list().find((c) => this.courseNameMatchesItem(c.name, course))
         const res = await learnVoiceFromPortal({
           currentUrl: p.pageUrl,
           courseUrl: courseEntry?.courseUrl,
@@ -1973,7 +2019,7 @@ export abstract class ControllerCore {
       }
       let added = 0
       for (const filePath of result.filePaths) {
-        const snippet = this.courseContextStore.ingestLocalFile(cleanCourse, filePath)
+        const snippet = this.courseModel.addStudentFile(cleanCourse, filePath)
         if (snippet) added += 1
       }
       if (added > 0) {
@@ -1993,9 +2039,9 @@ export abstract class ControllerCore {
   }
 
   clearCourseNotes(courseName: string): AutoFillState {
-    const existing = this.courseContextStore.listForCourse(courseName)
+    const existing = this.courseModel.sources.listForCourse(courseName)
     for (const s of existing) {
-      this.courseContextStore.removeSnippet(s.id)
+      this.courseModel.sources.removeSnippet(s.id)
     }
     if (existing.length > 0) {
       this.log('info', `[Course Notes] Cleared ${existing.length} cached note(s) for ${courseName}.`)
@@ -2220,8 +2266,8 @@ export abstract class ControllerCore {
     this.mission = null
     this.lastDeliverable = null
     this.missionTabTarget = null
-    this.courseMap.clear()
-    this.campusMemory.clear()
+    this.courseModel.routes.clear()
+    this.courseModel.portals.clear()
     this.clearHistory()
     this.store.update({
       portalHomeUrl: '',
@@ -2261,15 +2307,15 @@ export abstract class ControllerCore {
         this.mission = null
         this.missionTabTarget = null
         this.lastDeliverable = null
-        this.courseMap.clear()
-        this.courseContextStore.clear()
+        this.courseModel.routes.clear()
+        this.courseModel.sources.clear()
         this.courseFirstRuns.clear()
-        this.campusMemory.clear()
+        this.courseModel.portals.clear()
         this.clearHistory()
         try {
           rmSync(join(app.getPath('userData'), 'spec-requirements-cache.json'), { force: true })
           // A case's study notes never reach the next case
-          rmSync(dirname(this.courseKnowledgeStore.filePath('x')), { recursive: true, force: true })
+          this.courseModel.concepts.clearAll()
         } catch {
           // nothing cached
         }
@@ -2287,10 +2333,10 @@ export abstract class ControllerCore {
         this.syncOverlayConfig()
       },
       seedCourse: ({ name, courseUrl }) => {
-        this.courseMap.upsert({ name, portalDomain: this.getHostname(courseUrl), courseUrl, location: 'course-page' })
+        this.courseModel.routes.upsert({ name, portalDomain: this.getHostname(courseUrl), courseUrl, location: 'course-page' })
       },
       seedStudyNotes: (course, notes) => {
-        for (const n of notes) this.courseKnowledgeStore.upsertStudentNote(course, n)
+        for (const n of notes) this.courseModel.concepts.upsertStudentNote(course, n)
       },
       setMission: (plan, tab) => {
         this.mission = plan
@@ -2308,7 +2354,7 @@ export abstract class ControllerCore {
       getMission: () => this.mission,
       stop: () => this.stopActiveRun(),
       recentEvents: (limit) => this.flightRecorder.getRecentEvents(limit),
-      courseSnippets: (course) => this.courseContextStore.listForCourse(course)
+      courseSnippets: (course) => this.courseModel.sources.listForCourse(course)
     }
   }
 
@@ -2384,7 +2430,7 @@ export abstract class ControllerCore {
   }
 
   clearCampusMemory(): AutoFillState {
-    this.campusMemory.clear()
+    this.courseModel.portals.clear()
     this.log('info', 'Cleared learned Campus Memory routes.')
     return this.getState()
   }
@@ -2429,7 +2475,7 @@ export abstract class ControllerCore {
     for (const c of discoveredCourses) {
       const hasItems = items.some((i) => this.courseNameMatchesItem(c.name, i.course))
       if (hasItems) continue
-      const mapped = this.courseMap.find(c.name, c.courseUrl)
+      const mapped = this.courseModel.routes.find(c.name, c.courseUrl)
       // If already explicitly mapped (external / course-page / in-person / disabled), don't nag
       if (mapped && (mapped.location !== 'unknown' || !mapped.enabled)) continue
       silent.push({ name: c.name, courseUrl: c.courseUrl, portalDomain })
@@ -2474,7 +2520,7 @@ export abstract class ControllerCore {
     if (workUrl && !/^https?:\/\//i.test(workUrl)) workUrl = `https://${workUrl}`
     if (!portalDomain && workUrl) portalDomain = this.getHostname(workUrl)
 
-    this.courseMap.upsert({
+    this.courseModel.routes.upsert({
       name,
       portalDomain,
       courseUrl: input.courseUrl || '',
@@ -2496,7 +2542,7 @@ export abstract class ControllerCore {
   }
 
   async updateCourseMapEntry(courseId: string, patch: CourseMapPatch): Promise<AutoFillState> {
-    const existing = this.courseMap.findById(courseId)
+    const existing = this.courseModel.routes.findById(courseId)
     if (!existing) return this.getState()
 
     const nextPatch: CourseMapPatch = { ...patch }
@@ -2519,7 +2565,7 @@ export abstract class ControllerCore {
       nextPatch.workUrl = `https://${nextPatch.workUrl}`
     }
 
-    const updated = this.courseMap.update(courseId, nextPatch)
+    const updated = this.courseModel.routes.update(courseId, nextPatch)
     if (updated && this.mission) {
       let missionChanged = false
       if (updated.enabled === false) {
@@ -2546,8 +2592,8 @@ export abstract class ControllerCore {
   }
 
   removeCourseMapEntry(courseId: string): AutoFillState {
-    const existing = this.courseMap.findById(courseId)
-    this.courseMap.remove(courseId)
+    const existing = this.courseModel.routes.findById(courseId)
+    this.courseModel.routes.remove(courseId)
     // Also immediately remove any stale items belonging to the removed class from the active Workload queue
     if (existing && this.mission) {
       const before = this.mission.items.length
@@ -2570,7 +2616,7 @@ export abstract class ControllerCore {
   }
 
   clearCourseMap(): AutoFillState {
-    this.courseMap.clear()
+    this.courseModel.routes.clear()
     this.log('info', 'Cleared saved Course Map.')
     return this.getState()
   }

@@ -85,6 +85,17 @@ test('.env files and private coursework folders are blocked by name, at any dept
   assert.equal(hookExitFor({ 'data/course-context.json': '{}\n' }), 1)
 })
 
+test("the Course Model's saved data is blocked in every file it keeps, its code is not", () => {
+  for (const f of ['model.json', 'sources.json', 'tree.json', 'items/ab12.json']) {
+    assert.equal(hookExitFor({ [`userdata/course-model/econ-210/${f}`]: '{}\n' }), 1, f)
+  }
+  assert.equal(hookExitFor({ 'userdata/course-model/routes.json': '{}\n' }), 1)
+  assert.equal(hookExitFor({ 'userdata/course-model/portals.json': '{}\n' }), 1)
+  assert.equal(hookExitFor({ 'userdata/course-model/.migrated.json': '{}\n' }), 1)
+  assert.equal(hookExitFor({ 'userdata/course-model-legacy/course-context.json': '{}\n' }), 1)
+  assert.equal(hookExitFor({ 'apps/desktop/electron/services/autofill/portal/course-model/NOTES.txt': 'code folder\n', 'apps/desktop/scripts/tests/course-model.test.txt': 'a test named for it\n' }), 0)
+})
+
 test('.env.example and ordinary files pass', () => {
   assert.equal(hookExitFor({ '.env.example': 'A=\n', 'README.txt': 'hello\n' }), 0)
 })

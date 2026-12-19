@@ -6,7 +6,7 @@
  */
 import { Type, type Schema } from '@google/genai'
 import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
-import type { CourseContextSnippet } from '../course/course-context-store'
+import type { CourseContextSnippet } from '../course-model/source-store'
 import { isAdministrativeSource, isThinLectureShell, unitNumberOf } from '../course/course-span'
 
 /**

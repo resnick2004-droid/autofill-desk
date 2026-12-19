@@ -7,6 +7,7 @@
  * the last update of a step. Also: reading several documents at once gives the same package as
  * reading one at a time. Temp folders only; zero network, zero model calls.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,7 +22,6 @@ import {
 } from '../../electron/services/autofill/portal/course/course-source'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
 import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import { readDocument } from '../../electron/services/autofill/portal/documents/document-reader'
 import { configureSavedRecognition, shutdownTextRecognition } from '../../electron/services/autofill/portal/documents/text-recognition'
 import { courseReadSummary, ProgressPosition, ProgressThrottle, stepOfCourseRead } from '../../electron/services/autofill/progress-position'
@@ -83,7 +83,7 @@ async function readCourse(dir: string, scan: Buffer, onProgress?: (p: CourseRead
       readDocument,
       signal: new AbortController().signal
     },
-    store: new CourseSnapshotStore(dir),
+    store: new CourseModel(dir).tree,
     ...(onProgress ? { onProgress } : {})
   })
 }

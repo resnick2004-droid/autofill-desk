@@ -1,7 +1,7 @@
 import { Type, type Schema } from '@google/genai'
 import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
 import { withRateLimitPause } from '../../rate-limit'
-import { looksLikeGarbledText } from '../course/course-context-store'
+import { looksLikeGarbledText } from '../course-model/source-store'
 
 /**
  * Reads course documents that have no text layer (scanned book chapters, photographed handouts,

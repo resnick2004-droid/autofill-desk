@@ -15,7 +15,7 @@
  *
  * Pure and local: no model, no network, no `electron` import. Times are milliseconds.
  */
-import type { KnowledgeItemKind } from './course-knowledge-store'
+import type { KnowledgeItemKind } from '../course-model/concept-types'
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // 1. The kind of course

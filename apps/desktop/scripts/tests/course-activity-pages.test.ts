@@ -15,6 +15,7 @@
  *
  * Zero network, zero API use.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,7 +25,6 @@ import { CourseCaptureStore, createReplayBrowser, type ReplayMiss, type ReplayWi
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
 import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import {
   COURSE_SO_FAR_MAX_NEW_READS,
   type AssignmentRef,
@@ -280,7 +280,7 @@ async function gatherCases(dir: string): Promise<void> {
       course,
       assignment: ref({ title: 'Week 3 Reflection', url: `${ORIGIN}/course/640/dropbox/33/submit`, pageText: 'Write a reflection on Week 3.' }),
       sources: [learningSource(weeklyCourse, read)],
-      store: new CourseSnapshotStore(join(dir, 'weekly')),
+      store: new CourseModel(join(dir, 'weekly')).tree,
       ctx: sourceCtx(logs)
     })
     assert.ok(r, logs.join(' / '))
@@ -306,7 +306,7 @@ async function gatherCases(dir: string): Promise<void> {
           node.id === 'file:w6-todo' ? body('This week: present your final project in eight slides, one per city, and hand in the file') : /^file:w6-/.test(node.id) ? body(node.title, 300) : body(node.title)
         )
       ],
-      store: new CourseSnapshotStore(join(dir, 'own')),
+      store: new CourseModel(join(dir, 'own')).tree,
       ctx: sourceCtx(logs)
     })
     assert.ok(r, logs.join(' / '))
@@ -340,7 +340,7 @@ async function gatherCases(dir: string): Promise<void> {
       course,
       assignment: ref({ title: 'Course Portfolio', pageText: 'Collect what you have learned in the whole course.' }),
       sources: [learningSource(big, read, (node) => body(node.title, 1800))],
-      store: new CourseSnapshotStore(join(dir, 'big')),
+      store: new CourseModel(join(dir, 'big')).tree,
       ctx: sourceCtx(logs)
     })
     assert.ok(r, logs.join(' / '))

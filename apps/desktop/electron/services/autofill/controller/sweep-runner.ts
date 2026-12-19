@@ -9,7 +9,7 @@ import { gateReadingWalkAddress, gateReadingWalkClick, resolveReloadedNavElement
 import { isAbortLikeError, raceNullableWithAbort, settleScanningStatus } from '../portal/mission/run-control'
 import { type AutoFillState, type CourseMapEntry, type CourseWorkLocation, type DiscoveredClassCandidate, type PortalMissionPlan, type PortalPacingMode } from '@copilot/shared'
 import { captureBrowserUniversalActionMap, captureExternalPortalScout, clickAndFollowNewTab, clickBrowserNavElement, closeBrowserTab, detectActiveBrowserTab, findMatchingOpenBrowserTab, listBrowserWindowTabs, navigateBrowserTabAndWait, openNewBrowserTab, type BrowserTabTarget } from '../browser-dom'
-import { isUsableCourseWorkUrl } from '../course-map-store'
+import { isUsableCourseWorkUrl } from '../portal/course-model/route-store'
 import { redactUrlForTrace } from '../flight-recorder'
 import { analyzeCourseWorkspace, decideDiscoveryTargets, decideExternalLaunchStep, detectExternalToolFromSyllabus, extractCoursesFromActionMap, isLoginWallSnapshot, looksLikePortalDashboard, mergeMissionPlans, scoutPortalDashboard, type DiscoveredCourseLink, type PortalScoutSnapshot } from '../portal-autopilot'
 import { formatWaitDuration } from '../rate-limit'
@@ -383,7 +383,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
    * - Opens the course URL
    * - Uses Universal analyzeCourseWorkspace (zero hardcoded vendors) to spot native tabs OR external LTI tools (Cengage, WebAssign, Pearson, etc.)
    * - Follows 1 hop if needed to reach the real assignment list or external platform
-   * - Saves the learned destination to CourseMapStore & returns any harvested assignments
+   * - Saves the learned destination to RouteStore & returns any harvested assignments
    */
   protected async inspectSingleCourseInTab(params: {
     tabTarget: BrowserTabTarget
@@ -406,7 +406,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     if (params.courseUrl && activeTarget.url.split('#')[0] !== params.courseUrl.split('#')[0]) {
       const nav = await navigateBrowserTabAndWait(activeTarget, params.courseUrl, params.signal)
       if (!nav || params.signal.aborted) {
-        const fallback = this.courseMap.upsert({
+        const fallback = this.courseModel.routes.upsert({
           name: params.courseName,
           portalDomain: params.portalDomain,
           courseUrl: params.courseUrl,
@@ -421,7 +421,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
     const firstCap = await captureExternalPortalScout(activeTarget)
     if (!firstCap || params.signal.aborted) {
-      const fallback = this.courseMap.upsert({
+      const fallback = this.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -434,7 +434,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     activeTarget = firstCap.target
 
     if (isLoginWallSnapshot(firstCap.scout)) {
-      const entry = this.courseMap.upsert({
+      const entry = this.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -512,7 +512,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           : analysis.location
 
     if (isLoginWallSnapshot(finalScout)) {
-      const entry = this.courseMap.upsert({
+      const entry = this.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -527,7 +527,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     }
 
     if (resolvedLocation === 'in-person') {
-      const entry = this.courseMap.upsert({
+      const entry = this.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -614,7 +614,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         `[Map] ${params.courseName} → ${extLabel}${extRes.fromOpenTab ? ' (open tab)' : ''} (${extTasks} assignment(s), ${extAlerts} alert(s))`
       )
 
-      const entry = this.courseMap.upsert({
+      const entry = this.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -675,7 +675,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           (extRes.plan?.items.length ?? 0) > 0
             ? extRes.reachedUrl
             : radar.externalUrl || params.courseUrl
-        const entry = this.courseMap.upsert({
+        const entry = this.courseModel.routes.upsert({
           name: params.courseName,
           portalDomain: params.portalDomain,
           courseUrl: params.courseUrl,
@@ -794,7 +794,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               (extRes.plan?.items.length ?? 0) > 0
                 ? extRes.reachedUrl
                 : radar.externalUrl || params.courseUrl
-            const entry = this.courseMap.upsert({
+            const entry = this.courseModel.routes.upsert({
               name: params.courseName,
               portalDomain: params.portalDomain,
               courseUrl: params.courseUrl,
@@ -830,7 +830,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
     const workUrl = analysis.workUrl || finalScout.url
     if (subPlan.items.length > 0 && workUrl) {
-      this.campusMemory.recordProductiveRoute(
+      this.courseModel.portals.recordProductiveRoute(
         params.courseUrl || finalScout.url,
         workUrl,
         `${params.courseName} (${analysis.workLabel})`,
@@ -838,7 +838,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       )
     }
 
-    const entry = this.courseMap.upsert({
+    const entry = this.courseModel.routes.upsert({
       name: params.courseName,
       portalDomain: params.portalDomain,
       courseUrl: params.courseUrl,
@@ -925,7 +925,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       })
 
       const candidates: DiscoveredClassCandidate[] = inv.courses.map((c) => {
-        const existing = this.courseMap.find(c.name, c.courseUrl)
+        const existing = this.courseModel.routes.find(c.name, c.courseUrl)
         return {
           name: c.name,
           courseUrl: c.courseUrl,
@@ -1103,11 +1103,11 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             this.log('info', `[Course data] "${course.name}": the course's address was found from its own work — ${redactUrlForTrace(found)}`)
           }
         }
-        const existing = this.courseMap.find(course.name, course.courseUrl)
+        const existing = this.courseModel.routes.find(course.name, course.courseUrl)
         if (course.courseUrl || course.elementId) {
           toInspect.push(course)
         } else if (homeTasks > 0) {
-          this.courseMap.upsert({
+          this.courseModel.routes.upsert({
             name: course.name,
             portalDomain,
             courseUrl: course.courseUrl,
@@ -1119,7 +1119,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             lastFoundCount: homeTasks
           })
         } else {
-          this.courseMap.upsert({
+          this.courseModel.routes.upsert({
             name: course.name,
             portalDomain,
             courseUrl: '',
@@ -1305,7 +1305,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         return { ok: false, state: this.getState(), mission: combined, error: 'Class mapping stopped.' }
       }
 
-      const mappedCount = this.courseMap.list().length
+      const mappedCount = this.courseModel.routes.list().length
       const taskCount = combined.items.filter((i) => i.bucket === 'task').length
       this.log(
         'success',
@@ -1361,8 +1361,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     }
 
     const existing = input.courseId
-      ? this.courseMap.findById(input.courseId)
-      : this.courseMap.find(input.name, input.courseUrl)
+      ? this.courseModel.routes.findById(input.courseId)
+      : this.courseModel.routes.find(input.name, input.courseUrl)
     const courseName = existing?.name || input.name.trim()
     const targetUrl =
       (existing?.workUrl && isUsableCourseWorkUrl(existing.workUrl) ? existing.workUrl : '') ||
@@ -1475,7 +1475,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
   /**
    * Fast Everyday "Daily Sweep":
    * Reads the portal home screen once, then jumps DIRECTLY to every enabled non-dashboard
-   * class destination in CourseMapStore (e.g. Cengage, Course Modules, External site) + saved
+   * class destination in RouteStore (e.g. Cengage, Course Modules, External site) + saved
    * Portal Sources — zero slow exploratory crawling.
    */
   async runDailySweep(): Promise<{
@@ -1579,7 +1579,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       // Skip the redundant home-page LLM scout whenever every enabled class in the student's
       // course map is already served by a read-only course-data connector (or is external/in-person).
       // Saves an entire large free-tier LLM call on every sweep!
-      const enabledCourses = this.courseMap.list().filter((c) => c.enabled)
+      const enabledCourses = this.courseModel.routes.list().filter((c) => c.enabled)
       const allServedWithoutHomeScout =
         enabledCourses.length > 0 &&
         enabledCourses.some((c) => Boolean(c.courseUrl && courseSourceFor(c.courseUrl))) &&
@@ -1636,7 +1636,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }> = []
 
       // 1) Add every enabled non-dashboard Course Map destination (e.g. Cengage, Modules, WebAssign)
-      for (const c of this.courseMap.list()) {
+      for (const c of this.courseModel.routes.list()) {
         if (!c.enabled || c.location === 'dashboard' || c.location === 'in-person') continue
         // Self-heal if an earlier sweep accidentally saved a broken/stale URL: fall back to courseUrl!
         const rawUrl =
@@ -1672,7 +1672,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       // what is due comes from the course's own data, and its course pages are not read by a model
       const dueClasses: ClassDueResult[] = []
       const dueServed = new Map<string, ClassDueResult>()
-      const dataClasses = this.courseMap.list().filter((c) => c.enabled && c.courseUrl && courseSourceFor(c.courseUrl))
+      const dataClasses = this.courseModel.routes.list().filter((c) => c.enabled && c.courseUrl && courseSourceFor(c.courseUrl))
       for (const [n, c] of dataClasses.entries()) {
         if (run.signal.aborted) break
         this.emitOverlay(
@@ -1702,7 +1702,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               'info',
               `[Daily Sweep] ${c.name}: detected external tool "${primaryTool.title}" in course data — sweeping it directly.`
             )
-            this.courseMap.update(c.id, {
+            this.courseModel.routes.update(c.id, {
               location: 'external',
               workUrl: primaryTool.url,
               workLabel: primaryTool.title
@@ -1743,10 +1743,10 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const dueFor = dest.courseId ? dueServed.get(dest.courseId) : undefined
         if (!dueFor || dest.isExternal) continue
         this.log('info', `[Daily Sweep] ${dest.label}: ${dueFor.listed.length} item(s) from the course data — page not read`)
-        this.courseMap.upsert({
+        this.courseModel.routes.upsert({
           name: dest.courseName || dest.label,
           portalDomain: this.getHostname(startUrl),
-          location: this.courseMap.findById(dest.courseId!)?.location ?? 'course-page',
+          location: this.courseModel.routes.findById(dest.courseId!)?.location ?? 'course-page',
           needsSignIn: false,
           lastCheckedAt: Date.now(),
           lastFoundCount: dueFor.listed.length
@@ -1796,7 +1796,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               'info',
               `[Daily Sweep] ${dest.label}: healed invalid saved external URL → launching via course page`
             )
-            this.courseMap.update(dest.courseId, { workUrl: initialExtUrl })
+            this.courseModel.routes.update(dest.courseId, { workUrl: initialExtUrl })
           }
 
           // For external platforms (e.g. WebAssign Cengage, Pearson, McGraw Hill), check already-open
@@ -1879,12 +1879,12 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           if (extRes.loginNeeded) {
             this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — left tab open for you.`)
             if (dest.courseId) {
-              this.courseMap.update(dest.courseId, { needsSignIn: true })
+              this.courseModel.routes.update(dest.courseId, { needsSignIn: true })
             }
           } else if (dest.courseId) {
             const reachedHost = extRes.reachedUrl ? this.getHostname(extRes.reachedUrl) : ''
             const portalHost = this.getHostname(startUrl)
-            const savedCourse = this.courseMap.findById(dest.courseId)
+            const savedCourse = this.courseModel.routes.findById(dest.courseId)
             const canSaveWorkUrl =
               Boolean(reachedHost) &&
               reachedHost !== portalHost &&
@@ -1894,7 +1894,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             const shouldHealSavedUrl = Boolean(
               dest.courseUrl && savedCourse?.workUrl && this.isStaleAuthUrl(savedCourse.workUrl)
             )
-            this.courseMap.update(dest.courseId, {
+            this.courseModel.routes.update(dest.courseId, {
               needsSignIn: false,
               ...(canSaveWorkUrl
                 ? { workUrl: extRes.reachedUrl }
@@ -1928,7 +1928,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           if (isLoginWallSnapshot(subCap.scout)) {
             this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — skipped cleanly.`)
             if (dest.courseId) {
-              this.courseMap.update(dest.courseId, { needsSignIn: true })
+              this.courseModel.routes.update(dest.courseId, { needsSignIn: true })
             }
             continue
           }
@@ -1960,10 +1960,10 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           }
         }
         if (dest.courseId) {
-          this.courseMap.upsert({
+          this.courseModel.routes.upsert({
             name: dest.courseName || dest.label,
             portalDomain: this.getHostname(startUrl),
-            location: this.courseMap.findById(dest.courseId)?.location ?? 'external',
+            location: this.courseModel.routes.findById(dest.courseId)?.location ?? 'external',
             needsSignIn: false,
             lastCheckedAt: Date.now(),
             lastFoundCount: subPlan.items.length
@@ -1977,7 +1977,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       // 3) Read-only School Email Scanner (professor emails matched from syllabi + course codes)
       if (!run.signal.aborted && emailSources.length > 0) {
-        const mappedCourseNames = this.courseMap
+        const mappedCourseNames = this.courseModel.routes
           .list()
           .filter((c) => c.enabled)
           .map((c) => c.name)
@@ -2075,7 +2075,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               extraction,
               emailUrl: emailSrc.url,
               defaultCompletionMode: settings.defaultCompletionMode,
-              courseContext: this.courseContextStore
+              courseContext: this.courseModel.sources
             })
             combined = merged.mission
             this.mission = { ...combined, status: 'scanning' }
@@ -2099,7 +2099,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }
 
       // Exclude any items belonging to paused/disabled classes in the user's Course Map
-      const pausedCourses = this.courseMap.list().filter((c) => !c.enabled)
+      const pausedCourses = this.courseModel.routes.list().filter((c) => !c.enabled)
       if (pausedCourses.length > 0) {
         combined.items = combined.items.filter(
           (item) => !pausedCourses.some((pc) => this.courseNameMatchesItem(pc.name, item.course))
@@ -2222,7 +2222,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     let plan = params.basePlan
     let activeTarget = params.tabTarget
     const homeTaskCount = plan.items.filter((i) => i.bucket === 'task').length
-    const learnedRoutes = this.campusMemory.getRoutesForUrl(params.portalUrl, 4)
+    const learnedRoutes = this.courseModel.portals.getRoutesForUrl(params.portalUrl, 4)
 
     const shouldExplore =
       params.deepCourses || learnedRoutes.length > 0 || homeTaskCount < 2
@@ -2357,7 +2357,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       const foundCount = subPlan.items.length
       if (foundCount > 0 && reachedUrl) {
-        this.campusMemory.recordProductiveRoute(params.portalUrl, reachedUrl, t.label, foundCount)
+        this.courseModel.portals.recordProductiveRoute(params.portalUrl, reachedUrl, t.label, foundCount)
       }
       plan = mergeMissionPlans(plan, subPlan)
     }

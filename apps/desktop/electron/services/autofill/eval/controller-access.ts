@@ -5,7 +5,7 @@
 import type { PortalMissionPlan } from '@copilot/shared'
 import type { BrowserTabTarget } from '../browser/types'
 import type { FlightEvent } from '../flight-recorder'
-import type { CourseContextSnippet } from '../portal/course/course-context-store'
+import type { CourseContextSnippet } from '../portal/course-model/source-store'
 import type { PortalFetch } from '../portal/course/course-source'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
 
