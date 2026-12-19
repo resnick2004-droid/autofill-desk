@@ -17,7 +17,7 @@ import {
   requireTicket,
   setGateContext
 } from '../../electron/services/autofill/portal/safety/action-gate'
-import { gateControlClick, gateQuestionSubmit, gateScreenField, gateTaskActionClick, previewControlClick } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { actWithTicket, gateControlClick, gateQuestionSubmit, gateReadingWalkAddress, gateReadingWalkControl, gateScreenField, gateTaskActionClick, previewControlClick } from '../../electron/services/autofill/portal/safety/persist-gate'
 import { clickAndFollowNewTab } from '../../electron/services/autofill/browser/transport'
 import { applyBrowserDomAnswerAnimated, applyBrowserDomAnswers, clickBrowserNavElement, clickBrowserQuestionSubmit, runBrowserStepNavigation } from '../../electron/services/autofill/browser/step-submit'
 import { runFillSteps } from '../../electron/services/autofill/input-driver'
@@ -150,6 +150,20 @@ async function main(): Promise<void> {
     assert.equal(verdict.allowed, false)
     assert.equal(readActionLog({ limit: 500 }).length, before)
     assert.equal('ticket' in verdict, false)
+  })
+
+  await test('the course reading clicks only what shows or hides the page, and only with the walk\'s ticket', () => {
+    // NOT-20 review: outline, table-of-contents and navigator clicks go through the read-only rules
+    const open = gateReadingWalkControl({ label: 'Week 3', role: 'treeitem', evidence: 'disclosure' }, { path: 'grounding', stage: 'course-outline' })
+    assert.equal(open.allowed, true)
+    assert.equal(actWithTicket(open.ticket, () => 'clicked'), 'clicked')
+    assert.equal(gateReadingWalkControl({ label: 'Submit Assignment', role: 'button', evidence: 'disclosure' }).allowed, false, 'a control that submits is not a reading click, whatever its structure says')
+    assert.equal(gateReadingWalkControl({ label: '', role: 'button' }).allowed, false, 'a control nothing places is left alone')
+    assert.equal(gateReadingWalkAddress('https://lms.example.edu/course/12/materials').allowed, true)
+    assert.equal(gateReadingWalkAddress('https://lms.example.edu/logout').allowed, false, 'a link that changes state is not opened')
+    assert.equal(previewControlClick({ label: '', role: 'link', tag: 'a' }, 'fill-and-review').allowed, false, 'a script-driven link with no address and no label is not placed')
+    assert.equal(previewControlClick({ label: '', role: 'link', tag: 'a', href: 'https://lms.example.edu/course/12' }, 'fill-and-review').allowed, true, 'an unlabelled link to a web address only navigates')
+    assert.throws(() => actWithTicket(undefined, () => 'clicked'), GateRefusedError)
   })
 
   rmSync(dir, { recursive: true, force: true })

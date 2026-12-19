@@ -24,7 +24,7 @@ export interface AssessmentItemFacts {
   handIn?: CourseHandIn[]
 }
 
-const PROCTORING_RE = /\b(respondus|lockdown\s+browser|honorlock|proctorio|examity|proctored)\b/i
+const PROCTORING_RE = /\b(respondus|lockdown\s+browser|honorlock|proctorio|examity)\b/i
 
 /** From what the course lists. Null for anything the data does not call a quiz. */
 export function assessmentFromCourseData(item: AssessmentItemFacts): AssessmentLabel | null {
@@ -47,8 +47,8 @@ export function assessmentFromPage(page: AssessmentPageFacts): AssessmentLabel |
   const text = `${page.title}\n${page.documentText.slice(0, 8000)}`
   const signals: AssessmentSignal[] = []
   if (page.hasTimerElement) signals.push('timer')
-  const proctored = Boolean(page.proctored) || PROCTORING_RE.test(text)
-  if (proctored) signals.push('proctoring-tool')
+  const proctored = Boolean(page.proctored) // the delivery engine's verdict only
+  if (proctored || PROCTORING_RE.test(text)) signals.push('proctoring-tool')
   if (signals.length === 0) return null
   return { kind: 'quiz', proctored, signals }
 }

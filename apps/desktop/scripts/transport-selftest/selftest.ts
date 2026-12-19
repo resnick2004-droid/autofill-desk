@@ -62,6 +62,7 @@ import { portalFetchForTab } from '../../electron/services/autofill/portal/cours
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildTabFieldsScript, parseTabFieldsReport } from '../../electron/services/autofill/browser/tab-fields'
 import { applyBrowserDomAnswerAnimated } from '../../electron/services/autofill/browser/step-submit'
+import { issueTicket } from '../../electron/services/autofill/portal/safety/action-gate'
 import { ownedTabNetworkState, readingTabRefusals, startOwnedSaveWatch } from '../../electron/services/autofill/browser/transport-owned'
 import { LONG_REQUEST_MS, NETWORK_QUIET_MAX_MS } from '../../electron/services/autofill/browser/request-hub'
 import { TypingSaveWatch } from '../../electron/services/autofill/browser/typing-save-watch'
@@ -245,7 +246,7 @@ async function phase1(A: string, B: string): Promise<void> {
   //    not shown while its opener isn't
   await routed.navigateBrowserTabAndWait(form, `${A}/setcookie`, live(), 8000)
   const opens = await open(`${A}/opens`)
-  const followed = await routed.clickAndFollowNewTab(opens, 'E1', live())
+  const followed = await routed.clickAndFollowNewTab(opens, 'E1', live(), issueTicket('click', 'fill-and-review', 'E1'))
   const childText = followed.openedNewTab ? await routed.executeInLockedTab(followed.target, `document.getElementById('c').textContent`) : ''
   check(
     'a new-window link opens a second app tab in the same session',
@@ -275,7 +276,7 @@ async function phase1(A: string, B: string): Promise<void> {
   destroy(launcher)
   // the same launch started by a click: clickAndFollowNewTab follows it
   const clickLaunch = await open(`${A}/click-launch`)
-  const viaClick = await routed.clickAndFollowNewTab(clickLaunch, 'E2', live())
+  const viaClick = await routed.clickAndFollowNewTab(clickLaunch, 'E2', live(), issueTicket('click', 'fill-and-review', 'E2'))
   check(
     'a tool launch out of a frame is followed by clickAndFollowNewTab',
     viaClick.ok && viaClick.openedNewTab && /\/landed/.test(viaClick.target.url),
@@ -558,7 +559,7 @@ async function saveWatchChecks(A: string): Promise<void> {
   const ans: DomAnswerAction = { id: 'cevap1', action: 'fill', value: typed }
   const beatsBefore = beats
   await watch!.beforeWrite(ans, 'Soru 1')
-  const wrote = await applyBrowserDomAnswerAnimated(tab, ans, live(), INSTANT)
+  const wrote = await applyBrowserDomAnswerAnimated(tab, ans, live(), issueTicket('answer', 'fill-and-review'), INSTANT)
   const sent = await watch!.settle()
   const held = watch!.held()
   check('the typed value was written by the app’s writer', wrote.ok, wrote.reason || '')
@@ -582,7 +583,7 @@ async function saveWatchChecks(A: string): Promise<void> {
   const w2 = TypingSaveWatch.forFill(review, tab2, live())!
   const pick: DomAnswerAction = { id: 'af_9', action: 'check', value: 'af_9_1' }
   await w2.beforeWrite(pick, 'Soru 2')
-  const picked = await applyBrowserDomAnswerAnimated(tab2, pick, live(), INSTANT)
+  const picked = await applyBrowserDomAnswerAnimated(tab2, pick, live(), issueTicket('answer', 'fill-and-review'), INSTANT)
   const sent2 = await w2.settle()
   const back2 = await w2.restoreAndStop()
   const radios = await value(tab2, `[].map.call(document.querySelectorAll('input[name=secim]'),function(r){return r.checked}).join()`)
@@ -600,7 +601,7 @@ async function saveWatchChecks(A: string): Promise<void> {
   const beats3 = beats
   const w3 = TypingSaveWatch.forFill(review, tab3, live())!
   await w3.beforeWrite(ans, 'Soru 1')
-  await applyBrowserDomAnswerAnimated(tab3, ans, live(), INSTANT)
+  await applyBrowserDomAnswerAnimated(tab3, ans, live(), issueTicket('answer', 'fill-and-review'), INSTANT)
   const sent3 = await w3.settle()
   const kept = await value(tab3, `document.getElementById('cevap1').value`)
   check('a page that sends nothing by itself keeps the fill; the heartbeat passes', !sent3 && w3.heldCount() === 0 && kept === typed && beats > beats3, `sent ${sent3}, beats ${beats - beats3}`)

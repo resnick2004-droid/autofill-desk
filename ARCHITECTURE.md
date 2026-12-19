@@ -44,7 +44,7 @@ Paths under `apps/desktop/electron/services/autofill/` unless noted. New code go
 
 ## 4. Execution Policy & Verification Buckets
 
-- **Execution policy (`policy/execution-policy.ts`):** Single frozen boolean table for `Prepare Only`, `Review First`, `Step-by-Step`, and `Auto-Fill & Submit`. Enforced by `persist-gate.ts` and `action-gate.ts` (every click, type and submit asks the gate; the page-touching helpers refuse without its ticket), `autosave-guard.ts`, `save-watch.ts`, and the controller runners (`controller/`). Test builds always clamp submit modes to `Review First` unless the owner starts with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
+- **Execution policy (`policy/execution-policy.ts`):** Single frozen boolean table for `Prepare Only`, `Review First`, `Step-by-Step`, and `Auto-Fill & Submit`. Enforced by `persist-gate.ts` and `action-gate.ts` (every click, type and submit asks the gate, the email sweep and course reading included; the page-touching helpers refuse without its ticket; field restore, which puts the student's own earlier text back, is the one exception), `autosave-guard.ts`, `save-watch.ts`, and the controller runners (`controller/`). Test builds always clamp submit modes to `Review First` unless the owner starts with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
 - **Failure buckets (always separate harness vs. model):**
   - **A (`A-wrapper`):** Missing/clipped context, figure, or course material → fix extraction/grounding.
   - **B (`B-model`):** Clean context delivered, weak reasoning/prose → test on stronger model (`npm run bench:models`).

@@ -11,6 +11,9 @@
  *     navigator's expander) are built only inside `actWithTicket(…)`, which needs the read-only walk
  *     gate's ticket.
  *  4. Only the two gate modules make tickets.
+ *  5. The course reading's clicking page scripts (`PAGE_…` constants) are called only inside one of
+ *     those builders. Field restore, which puts a field back to the student's own earlier value,
+ *     is the deliberate exception: it is a helper module and carries no ticket.
  *
  * The scanner is proven able to fail: it is run on a made-up file that skips the gate.
  */
@@ -24,7 +27,9 @@ const root = path.resolve(__dirname, '../../electron/services/autofill')
 const GUARDED = ['clickBrowserNavElement', 'clickAndFollowNewTab', 'clickBrowserQuestionSubmit', 'runBrowserStepNavigation', 'applyBrowserDomAnswerAnimated', 'applyBrowserDomAnswers', 'runFillSteps']
 /** Builders of scripts that click or type; only the ticketed helper modules may run them. */
 /** Builders of the course reading's clicking scripts; each is built inside `actWithTicket(`. */
-const READING_CLICK_SCRIPTS = ['buildNavigatorClickScript', 'buildClickInPageNavEntryScript', 'buildCourseOutlineOpenScript']
+const READING_CLICK_SCRIPTS = ['buildNavigatorClickScript', 'buildClickInPageNavEntryScript', 'buildCourseOutlineOpenScript', 'buildEmailRowOpenScript']
+/** Page scripts that click for the course reading; each is called only inside a `build…` function, so the builders above are the one way to run them. */
+const READING_CLICK_PAGE_SCRIPTS = ['PAGE_NAVIGATOR_CLICK', 'PAGE_IN_PAGE_NAV_CLICK', 'PAGE_COURSE_OUTLINE_OPEN', 'PAGE_EMAIL_ROW_OPEN']
 const MUTATING_SCRIPTS = ['buildClickNavElementScript', 'buildStepNavigationScript', 'buildQuestionSubmitClickScript', 'buildFillerScript', 'buildSingleFieldAnimateStartScript', 'buildSingleFieldAsyncScript']
 /** The modules that define the guarded helpers (and the transports that run their scripts). */
 const HELPER_MODULES = new Set(['browser/step-submit.ts', 'browser/dom-writer.ts', 'browser/transport.ts', 'browser/transport-applescript.ts', 'browser/transport-owned.ts', 'input-driver.ts', 'browser-dom.ts', 'mock-browser.ts', 'portal/mission/page-scripts.ts'])
@@ -75,6 +80,14 @@ export function scan(rel: string, src: string): string[] {
       }
     }
   }
+  if (!HELPER_MODULES.has(rel)) {
+    for (const name of READING_CLICK_PAGE_SCRIPTS) {
+      const re = new RegExp(`pageScriptCall\\(\\s*${name}\\b`, 'g')
+      for (let m = re.exec(code); m; m = re.exec(code)) {
+        if (!/function\s+build\w+\([^)]*\)[^{]*\{\s*(return\s+)?$/.test(code.slice(Math.max(0, m.index - 200), m.index))) problems.push(`${rel}: runs ${name} outside a build… function`)
+      }
+    }
+  }
   if (!GATE_MODULES.has(rel) && /(?<![\w.])issueTicket\s*\(/.test(code)) problems.push(`${rel}: makes a gate ticket; only the gate modules may`)
   return problems
 }
@@ -105,6 +118,8 @@ test('the scanner fails on a new path that skips the gate', () => {
   assert.equal(scan('controller/new-path.ts', `const t = issueTicket('click', 'fill-and-submit')`).length, 1)
   assert.deepEqual(scan('portal/course/new-reader.ts', `await browser.act(tab, buildCourseOutlineOpenScript(args))`), ['portal/course/new-reader.ts: buildCourseOutlineOpenScript(…) is built outside actWithTicket(…)'])
   assert.deepEqual(scan('portal/course/new-reader.ts', `await actWithTicket(gate.ticket, () => browser.act(tab, buildCourseOutlineOpenScript(args)))`), [])
+  assert.deepEqual(scan('portal/course/new-reader.ts', `const r = await evalJsonInTab(tab, pageScriptCall(PAGE_EMAIL_ROW_OPEN, { index: 1 }))`), ['portal/course/new-reader.ts: runs PAGE_EMAIL_ROW_OPEN outside a build… function'])
+  assert.deepEqual(scan('portal/course/new-reader.ts', `export function buildEmailRowOpenScript(row: R): string {\n  return pageScriptCall(PAGE_EMAIL_ROW_OPEN, { index: row.index })\n}`), [])
 })
 
 console.log(`PASS (${passed} checks)`)

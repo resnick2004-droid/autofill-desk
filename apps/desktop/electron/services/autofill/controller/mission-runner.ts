@@ -304,6 +304,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           const openDedicated = keepTabOpen || isExternalUrl || isExternalCourse
           let activeTab: BrowserTabTarget | null = null
           let openedDedicatedTab = false
+          // The app pressed a launch control for this task: a timed attempt may already be running
+          let launchClicked = false
           // Set when the task's page is a to-do list (its progress checkboxes are never ticked).
           let todoChecklist: NonNullable<DomPageSnapshot['selfTracking']> | null = null
 
@@ -683,6 +685,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               const clickSig = `${activeTab.url}|${preDecision.elementId}|${targetEl?.label || ''}`
               if (clickedLaunchIds.has(clickSig)) break
               clickedLaunchIds.add(clickSig)
+              launchClicked = true
               const prevTab = activeTab
               const clk = await clickAndFollowNewTab(activeTab, preDecision.elementId, taskSignal, gate.ticket!)
               if (clk.ok) {
@@ -888,12 +891,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 handIn: item.handIn,
                 handInFileTypes: item.handInFileTypes
               })
-              // A timed page the course data had not labelled: the student chose the mode
-              // without being told, so a submit mode stops here rather than start an attempt (portal/mission/graded-assessment.ts)
+              // A timed page the course data had not labelled: the student chose the mode without being
+              // told, so a submit mode stops here rather than start an attempt (portal/mission/graded-assessment.ts).
+              // After the app's own launch click the attempt may already be running; walking away would
+              // abandon it, so the run goes on under the confirmed mode with the label kept.
               const pageAssessment = assessmentFromPage({ title: snapshot.title, documentText: snapshot.documentText, hasTimerElement: snapshot.hasTimer, proctored: deliv.isProctoredExam })
               const labelled = Boolean(item.assessment)
               if (pageAssessment) item.assessment = mergeAssessment(item.assessment ?? null, pageAssessment) ?? undefined
-              if (pageAssessment && !labelled && !pageAssessment.proctored && modeSubmits(policy.mode)) {
+              if (pageAssessment && !labelled && !pageAssessment.proctored && modeSubmits(policy.mode) && !launchClicked) {
                 item.status = 'flagged'
                 item.note = `${assessmentLine(item.assessment!)} It was not labelled when you chose, so nothing was started — check it and run it again.`
                 this.log('warn', `[Autopilot] ${item.note}`)

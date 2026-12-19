@@ -12,7 +12,7 @@ You are an independent, read-only code reviewer for **AutoFill Desk**. Inspect t
 1. **Hard Limits & Safety:**
    - No secrets, API keys, `.env` values, or private student text/captures anywhere in the diff.
    - No `AUTOFILL_DEV_ALLOW_SUBMIT=1` set by code, no `/student/reset`, no auto-answering page pop-ups, no payment clicks.
-   - Every browser navigation/task click sits behind `gateReadingWalkClick` / `gateReadingWalkAddress` / `gateTaskActionClick` / `gateControlClick`.
+   - Every browser click, typed answer and submit goes through the one gate (`portal/safety/action-gate.ts`, `persist-gate.ts`): `gateReadingWalkClick` / `gateReadingWalkControl` (with `actWithTicket`) / `gateReadingWalkAddress` / `gateTaskActionClick` / `gateControlClick` / `gateQuestionSubmit` / `gateAnswer` / `gateFinalSubmit` / `gateScreenField`. A guarded helper needs the ticket the gate issued; `action-gate-reach.test.ts` fails on a new file that skips it. Field restore (putting the student's own earlier text back) is the one deliberate exception.
 2. **Universality (Structure First):**
    - No hardcoded per-site selectors, site-specific URL hacks, or new English-only keyword regexes on generic paths (connectors belong under `portal/course/connectors/`).
 3. **Architecture & Hygiene:**

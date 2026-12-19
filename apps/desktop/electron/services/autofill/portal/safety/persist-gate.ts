@@ -309,7 +309,7 @@ function classifyByLabel(c: ControlDescription): ControlClassification {
   if (!label) {
     if (type === 'submit') return { effect: 'persist', opensEditor: false, reason: 'unlabelled submit control' }
     // An unlabelled link (an icon, a card, an address on its own) whose target does not change state only goes there
-    if (isLink && (!href || /^https?:\/\//i.test(href))) return { effect: 'navigate', opensEditor: false, plainLink: true, reason: 'link' }
+    if (isLink && /^https?:\/\//i.test(href)) return { effect: 'navigate', opensEditor: false, plainLink: true, reason: 'link' }
     return { effect: 'unknown', opensEditor: false, reason: 'no label' }
   }
   // A long link label is a title ("Complete the Week 3 reading"), not a command: it navigates.
@@ -335,7 +335,7 @@ function classifyByLabel(c: ControlDescription): ControlClassification {
     return { effect: 'navigate', opensEditor: false, reason: `"${label}" navigates` }
   }
   // A link (by tag or ARIA role) whose label names no state change is navigation.
-  if (isLink && (!href || /^https?:\/\//i.test(href))) {
+  if (isLink && /^https?:\/\//i.test(href)) {
     return { effect: 'navigate', opensEditor: false, plainLink: true, reason: 'link' }
   }
   if (type === 'submit') return { effect: 'persist', opensEditor: false, reason: 'form submit control' }

@@ -25,8 +25,10 @@ test('course data labels a quiz before any page is opened; homework is not label
 test('page signals are structure: a timer element or a proctoring tool by name; wording alone is not read', () => {
   assert.deepEqual(assessmentFromPage({ title: 'Quiz', documentText: 'Answer all questions', hasTimerElement: true })?.signals, ['timer'])
   const locked = assessmentFromPage({ title: 'Final Exam', documentText: 'This exam requires Respondus LockDown Browser.' })
-  assert.equal(locked?.proctored, true)
+  assert.equal(locked?.proctored, false, 'a tool name adds a signal; only the delivery engine\'s verdict makes it proctored')
   assert.deepEqual(locked?.signals, ['proctoring-tool'])
+  assert.equal(assessmentFromPage({ title: 'Final Exam', documentText: 'This exam is proctored.' }), null, 'the plain word is not read')
+  assert.equal(assessmentFromPage({ title: 'Final Exam', documentText: '', proctored: true })?.proctored, true)
   // "There is no time limit" must not turn homework into a timed quiz, and a time limit stated in words is not a signal
   assert.equal(assessmentFromPage({ title: 'Homework 5', documentText: 'There is no time limit. Attempts allowed: 3.' }), null)
   assert.equal(assessmentFromPage({ title: 'Chapter 4 Quiz', documentText: 'Time limit: 45 minutes. Attempts allowed: 1.' }), null)

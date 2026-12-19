@@ -42,6 +42,7 @@ import {
 } from '../../browser/transport'
 import type { BrowserTabTarget } from '../../browser/types'
 import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
+import { actWithTicket, gateReadingWalkAddress, gateReadingWalkControl } from '../safety/persist-gate'
 import type { CourseContextStore } from './course-context-store'
 import {
   extractCourseCodeTokens,
@@ -414,6 +415,10 @@ async function waitMs(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+export function buildEmailRowOpenScript(row: { index: number; subject: string; sender: string }): string {
+  return pageScriptCall(PAGE_EMAIL_ROW_OPEN, { index: row.index, expectedSubject: row.subject, expectedSender: row.sender })
+}
+
 async function evalJsonInTab<T>(tab: BrowserTabTarget, script: string): Promise<T | null> {
   try {
     const raw = await executeInLockedTab(tab, script)
@@ -503,7 +508,8 @@ export async function readMatchingEmailThreads(params: {
 
       let opened = false
       // Prefer direct safe navigation when the row exposes a thread URL
-      if (cand.row.href && /^https?:\/\//i.test(cand.row.href) && cand.row.href !== inboxUrl) {
+      // Reading mail is a read-only walk: the same gate as the sweep's, so a link that changes state is not opened
+      if (cand.row.href && /^https?:\/\//i.test(cand.row.href) && cand.row.href !== inboxUrl && gateReadingWalkAddress(cand.row.href, { path: 'sweep', stage: 'email' }).allowed) {
         const nav = await navigateBrowserTabAndWait(mailTab, cand.row.href, params.signal, 12_000, 'skip')
         if (nav) {
           mailTab = nav
@@ -527,14 +533,14 @@ export async function readMatchingEmailThreads(params: {
             await evalJsonInTab<EmailInboxSnapshot>(mailTab, pageScriptCall(PAGE_EMAIL_INBOX_READ, { maxRows: 45 }))
           }
         }
-        const clicked = await evalJsonInTab<{ ok: boolean; reason?: string }>(
-          mailTab,
-          pageScriptCall(PAGE_EMAIL_ROW_OPEN, {
-            index: cand.row.index,
-            expectedSubject: cand.row.subject,
-            expectedSender: cand.row.sender
-          })
-        )
+        // A message row opens a message: placed by structure as a disclosure, never by its subject's words
+        const rowGate = gateReadingWalkControl({ label: '', role: 'row', evidence: 'disclosure' }, { path: 'sweep', stage: 'email' })
+        const clicked = rowGate.allowed
+          ? await evalJsonInTab<{ ok: boolean; reason?: string }>(
+              mailTab,
+              actWithTicket(rowGate.ticket, () => buildEmailRowOpenScript(cand.row))
+            )
+          : null
         if (clicked?.ok) {
           await waitMs(1200, params.signal)
           opened = true
