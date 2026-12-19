@@ -27,7 +27,6 @@ export function unitsFromTree(tree: CourseTree | null): CourseUnit[] {
 // is the one place wording is matched; the objectives themselves are the list that follows it.
 const OBJECTIVES_HEADING_RE =
   /^\s*(?:[#>*\-\d.\s]*)(?:(?:course|unit|module|week|chapter|learning)\s+)?(?:learning\s+)?(?:objectives?|outcomes?|goals?|objetivos|resultados\s+de\s+aprendizaje|objectifs|lernziele)\b[^\n]{0,60}:?\s*$/i
-const ABLE_TO_RE = /(?:students?|you|learners?)\s+(?:will|should)\s+(?:be\s+able\s+to|learn\s+to)\s*:?\s*(.{12,220})/i
 const LIST_ITEM_RE = /^\s*(?:[-*•▪◦–]|\(?\d{1,2}[.)]|\(?[a-z][.)])\s+(.{12,260})$/
 const MAX_OBJECTIVES_PER_SOURCE = 12
 
@@ -35,7 +34,7 @@ function cleanLine(s: string): string {
   return s.replace(/\s+/g, ' ').replace(/[.;]\s*$/, '').trim()
 }
 
-/** The objectives one document states: the list under an objectives heading, and "students will be able to" lines. */
+/** The objectives one document states: the list under an objectives heading (the heading cue names the languages courses are commonly taught in). */
 export function objectivesIn(text: string, where: { sourceId: string; unitId?: string }): LearningObjective[] {
   const found: LearningObjective[] = []
   const seen = new Set<string>()
@@ -51,12 +50,6 @@ export function objectivesIn(text: string, where: { sourceId: string; unitId?: s
   for (const pg of pages) {
     const lines = pg.text.split('\n')
     for (let i = 0; i < lines.length; i++) {
-      const able = ABLE_TO_RE.exec(lines[i])
-      if (able) {
-        push(able[1], pg.page)
-        // "Students will be able to:" followed by a list
-        if (/:\s*$/.test(lines[i]) || able[1].trim().length < 3) continue
-      }
       if (!OBJECTIVES_HEADING_RE.test(lines[i])) continue
       for (let j = i + 1; j < lines.length && j <= i + 24; j++) {
         const line = lines[j]
@@ -67,7 +60,7 @@ export function objectivesIn(text: string, where: { sourceId: string; unitId?: s
         const item = LIST_ITEM_RE.exec(line)
         if (item) push(item[1], pg.page)
         else if (OBJECTIVES_HEADING_RE.test(line) || /^\s*#/.test(line)) break
-        else if (!ABLE_TO_RE.test(line) && line.trim().length > 90) break
+        else if (line.trim().length > 90) break
       }
     }
   }
@@ -93,7 +86,7 @@ const NONE: Coverage = { how: 'none', unitIds: [], objectiveIds: [], conceptIds:
 const MAX_CONCEPTS_COVERED = 60
 const MAX_QUERY_CHARS = 4_000
 
-function unitsNamedBy(text: string, units: readonly CourseUnit[], tree: CourseTree | null): string[] {
+function unitsNamedBy(text: string, units: readonly CourseUnit[]): string[] {
   const refs = namedUnitsIn(text)
   const ids = new Set<string>()
   if (refs.length > 0) {
@@ -109,10 +102,9 @@ function unitsNamedBy(text: string, units: readonly CourseUnit[], tree: CourseTr
   // A unit named by its own title ("Supply and Demand") is named as well
   const lower = text.toLowerCase()
   for (const u of units) {
-    const t = u.title.toLowerCase().replace(/^\s*(?:week|module|unit|chapter|lesson)\s*\d+\s*[:.\-–—]?\s*/, '').trim()
+    const t = u.title.toLowerCase().replace(/^\s*\p{L}+\s*\d+\s*[:.\-–—]?\s*/u, '').trim()
     if (t.length >= 8 && lower.includes(t)) ids.add(u.id)
   }
-  void tree
   return [...ids]
 }
 
@@ -125,7 +117,7 @@ export function coverageOf(index: CourseKnowledgeIndex | null, tree: CourseTree 
   if (!index || index.entries.length === 0) return NONE
   const text = `${task.title}\n${task.instructions || ''}`.slice(0, MAX_QUERY_CHARS)
   const units = index.units?.length ? index.units : unitsFromTree(tree)
-  const unitIds = unitsNamedBy(text, units, tree)
+  const unitIds = unitsNamedBy(text, units)
 
   const hits = queryCourseKnowledge(index, { query: text, limit: 16 }).hits
   const byId = new Map<string, KnowledgeEntry>(index.entries.map((e) => [e.id, e]))
@@ -161,9 +153,9 @@ export function coverageOf(index: CourseKnowledgeIndex | null, tree: CourseTree 
 }
 
 function shares(objective: string, text: string): boolean {
-  const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 5))
+  const words = new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 5))
   let n = 0
-  for (const w of objective.toLowerCase().split(/[^a-z0-9]+/)) if (w.length > 5 && words.has(w)) n++
+  for (const w of objective.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length > 5 && words.has(w)) n++
   return n >= 2
 }
 

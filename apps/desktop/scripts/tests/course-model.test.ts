@@ -117,10 +117,15 @@ export const suite: TestSuite = {
       // Study and Automate read the same file: a fresh model sees what this one saved
       assert.equal(new CourseModel(dir).knows(COURSE), true)
 
-      // Old page reads age out, notes and sources never do
-      const removed = pruneCourseReads({ userDataDir: dir, nowMs: Date.now() + 400 * 86_400_000 })
-      assert.ok(removed.some((p) => p.endsWith('tree.json')))
-      assert.ok(existsSync(join(dir, 'course-model', courseKeyOf(COURSE), 'model.json')))
+      // Old page reads age out and are capped in size, oldest first; notes and sources never go
+      const modelFile = join(dir, 'course-model', courseKeyOf(COURSE), 'model.json')
+      const aged = pruneCourseReads({ userDataDir: dir, nowMs: Date.now() + 400 * 86_400_000, dryRun: true })
+      assert.ok(aged.some((r) => r.path.endsWith('tree.json') && r.reason === 'age'))
+      assert.ok(existsSync(join(dir, 'course-model', courseKeyOf(COURSE), 'tree.json')), 'a dry run removes nothing')
+      const capped = pruneCourseReads({ userDataDir: dir, maxBytes: 10 })
+      assert.ok(capped.length > 0 && capped.every((r) => r.reason === 'size'), 'over the byte cap the reads go, whatever their age')
+      assert.ok(!existsSync(join(dir, 'course-model', courseKeyOf(COURSE), 'tree.json')))
+      assert.ok(existsSync(modelFile))
       assert.ok(existsSync(join(dir, 'course-model', courseKeyOf(COURSE), 'sources.json')))
     } finally {
       rmSync(dir, { recursive: true, force: true })

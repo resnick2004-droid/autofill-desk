@@ -402,7 +402,7 @@ export const suite: TestSuite = {
         upsertSnippet: (input: { courseName: string; title: string; excerpt: string }) => {
           savedSnippets.push(input)
           return null as unknown as ReturnType<
-            import('../../electron/services/autofill/portal/course/course-context-store').SourceStore['upsertSnippet']
+            import('../../electron/services/autofill/portal/course-model/source-store').SourceStore['upsertSnippet']
           >
         }
       }

@@ -68,6 +68,8 @@ export interface CourseContextDeps {
    * by the course's own structure alone.
    */
   model?: CourseModel
+  /** Read the course into the model (rules only) before asking what the task covers: an offline run has no earlier task to have done it. */
+  learnFirst?: boolean
   /** Where pages are opened and read: the student's browser, or saved pages in an offline run. */
   browser: GroundingBrowser
   /** Answers every connector request instead of the tab (offline runs). */
@@ -294,7 +296,15 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
       sources: [...(connectorCanFetch ? COURSE_SOURCES : []), ...(outline ? [outline] : [])],
       ctx: { fetch: fetch ?? NO_CONNECTOR_FETCH, readDocument, signal: req.signal, onLog: (lvl, msg) => log?.(lvl, `[Course] ${msg}`) },
       store: deps.store,
-      ...(deps.model ? { covers: (tree: CourseTree) => deps.model!.coveredNodeIds(tree.courseName || req.courseName, { title: req.assignmentTitle, instructions: req.pageText }) } : {}),
+      ...(deps.model
+        ? {
+            covers: async (tree: CourseTree) => {
+              const name = tree.courseName || req.courseName
+              if (deps.learnFirst) await deps.model!.refresh(name)
+              return deps.model!.coveredNodeIds(name, { title: req.assignmentTitle, instructions: req.pageText })
+            }
+          }
+        : {}),
       readOutside,
       ...(req.studentQuestion ? { studentQuestion: req.studentQuestion } : {}),
       ...(deps.onProgress ? { onProgress: deps.onProgress } : {})

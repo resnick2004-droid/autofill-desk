@@ -127,7 +127,6 @@ export interface RetrieveContextOptions {
    * which sources to read comes from what the task is about, not only from the words it shares.
    * It never lets a source in alone when `requireLexicalMatch` is set.
    */
-  boost?: (snippet: CourseContextSnippet) => number
 }
 
 export interface RetrievedCourseContext {
@@ -395,16 +394,26 @@ export class SourceStore {
     return `${folder}/sources.json`
   }
 
+  /** Each course's sources as last read or written: every state read asks, and reading 120 sources from disk each time is not needed. */
+  private readonly cache = new Map<string, CourseContextSnippet[]>()
+
   private loadFolder(folder: string): CourseContextSnippet[] {
+    const cached = this.cache.get(folder)
+    if (cached) return [...cached]
     const parsed = this.files.read(this.fileOf(folder)) as Partial<SourcesFile> | null
-    if (!parsed || !Array.isArray(parsed.snippets)) return []
-    return parsed.snippets.filter(
-      (s) =>
-        s && typeof s.id === 'string' && typeof s.courseKey === 'string' && typeof s.title === 'string' && typeof s.excerpt === 'string'
-    )
+    const list =
+      !parsed || !Array.isArray(parsed.snippets)
+        ? []
+        : parsed.snippets.filter(
+            (s) =>
+              s && typeof s.id === 'string' && typeof s.courseKey === 'string' && typeof s.title === 'string' && typeof s.excerpt === 'string'
+          )
+    this.cache.set(folder, list)
+    return [...list]
   }
 
   private saveFolder(folder: string, snippets: CourseContextSnippet[]): void {
+    this.cache.set(folder, [...snippets])
     if (snippets.length === 0) {
       this.files.remove(this.fileOf(folder))
       return
@@ -564,8 +573,9 @@ export class SourceStore {
     return false
   }
 
-  /** Every source of every course (migration, the student's "forget everything"). */
+  /** Every source of every course (the eval starts each case from none). */
   clear(): void {
+    this.cache.clear()
     for (const folder of this.files.list('')) this.files.remove(this.fileOf(folder))
   }
 
@@ -636,7 +646,7 @@ export class SourceStore {
               ? 1.0
               : 0
 
-      const totalScore = lexicalScore + kindBonus + (options?.boost?.(snippet) ?? 0)
+      const totalScore = lexicalScore + kindBonus
       return { snippet, lexicalScore, totalScore }
     })
 

@@ -3,7 +3,7 @@
  *
  * The checklist holds what the last sweep looked at, and a sweep can cover one site (a homework
  * platform) while the student's other courses were read earlier, when Automate worked on them.
- * Study reads those courses' saved trees (portal/course/course-snapshot-store.ts) and takes from
+ * Study reads those courses' saved trees (portal/course-model/tree-store.ts) and takes from
  * each course the checklist does not cover what a sweep would have listed from the same data: the
  * dated activities still ahead (`dueItemsFromTree` + `isListedOnChecklist`, the sweep's own rule).
  * The planner then picks the quizzes and exams out of them with its one exam rule.

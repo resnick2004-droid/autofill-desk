@@ -330,7 +330,7 @@ export const suite: TestSuite = {
     assert.equal(normalizeForMatch('cost – benefit'), normalizeForMatch('cost-benefit'))
     assert.equal(normalizeForMatch('ﬁnal'), 'final', 'ligatures folded')
 
-    // ── Parser round trip: course-context-store block ──
+    // ── Parser round trip: source-store block ──
     ctx.step?.('material split')
     const { block, withSilver } = courseStore()
     const split = splitMaterialSources(withSilver)

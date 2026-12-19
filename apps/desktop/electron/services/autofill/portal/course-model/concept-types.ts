@@ -8,6 +8,8 @@
  * 2: link lines are not knowledge; only teaching documents are read (2026-12-17).
  * 3: a model may write the entries; each is kept only where its anchor is found in the source.
  */
+/** How much of a source the model is shown; the rules read what is past it. */
+export const MODEL_READ_CHARS = 40_000
 export const DISTILLER_VERSION = 3
 
 export type KnowledgeItemKind =
@@ -109,6 +111,8 @@ export interface AssignmentLink {
   objectiveIds: string[]
   conceptIds: string[]
   sourceIds: string[]
+  /** What the task said, kept so the link can be made again when the course changes. */
+  about?: string
   linkedAt: number
 }
 

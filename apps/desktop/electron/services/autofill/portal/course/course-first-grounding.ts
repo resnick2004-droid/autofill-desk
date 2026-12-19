@@ -3,7 +3,7 @@
  * tree, place the assignment in it, select by rule what it needs (portal/course/course-select.ts), read each
  * pick whole, keep only real text, and pack the sources whole inside a measured budget into the same
  * `<course_materials course="…">` block the prompt builders and the eval's package reader already
- * understand (course-context-store.ts formatContextBlock, eval/package-blocks.ts).
+ * understand (course-model/source-store.ts formatContextBlock, eval/package-blocks.ts).
  *
  * No model request is spent here. Returns null when no connector serves the course or no tree can be
  * had (the caller then uses the click-navigation lookup). Never throws.

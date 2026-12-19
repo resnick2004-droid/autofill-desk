@@ -73,7 +73,7 @@ export interface TaskToLink extends TaskAbout {
 
 const SOURCE_KINDS_TO_LEARN_FROM: ReadonlySet<string> = new Set(['local-file', 'reading', 'slides', 'transcript'])
 const sha = (s: string): string => createHash('sha1').update(s, 'utf8').digest('hex')
-const titleKey = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const titleKey = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
 export class CourseModel {
   readonly files: CourseFiles
@@ -86,6 +86,8 @@ export class CourseModel {
   readonly portals: PortalMemory
   /** What opening the model found and brought over from the four older stores, when it did. */
   readonly migration: LegacyMigrationReport | null
+  /** The pass of each course that is being made now. */
+  private readonly running = new Map<string, { done: Promise<RefreshResult>; withModel: boolean }>()
 
   /** `null` keeps everything in memory (benchmark replays never touch the student's saved material). */
   constructor(baseDir: string | null) {
@@ -125,16 +127,37 @@ export class CourseModel {
    * one. Called after a course was read for work, and when Study opens it.
    */
   async refresh(courseName: string, opts: { modelDistiller?: ModelDistillerFn; force?: boolean } = {}): Promise<RefreshResult> {
-    const tree = this.tree.loadTree(courseName)
-    const name = tree?.courseName || courseName
+    const name = this.tree.loadTree(courseName)?.courseName || courseName
+    const key = courseKeyOf(name)
+    const running = this.running.get(key)
+    // One pass per course at a time, whoever asks (Automate after a read, Study on opening): a second asker
+    // takes the running pass, unless it brings a model the running one lacks, which then goes after it
+    if (running && (running.withModel || !opts.modelDistiller)) return running.done
+    const done = (async () => {
+      if (running) await running.done.catch(() => undefined)
+      return this.refreshNow(name, opts)
+    })()
+    const entry = { done, withModel: Boolean(opts.modelDistiller) }
+    this.running.set(key, entry)
+    void done.then(
+      () => undefined,
+      () => undefined
+    ).then(() => {
+      if (this.running.get(key) === entry) this.running.delete(key)
+    })
+    return done
+  }
+
+  private async refreshNow(name: string, opts: { modelDistiller?: ModelDistillerFn; force?: boolean }): Promise<RefreshResult> {
+    const tree = this.tree.loadTree(name)
     const snippets = this.sources.listForCourse(name).filter((s) => SOURCE_KINDS_TO_LEARN_FROM.has(s.sourceKind) && s.excerpt.trim().length >= 40)
     const inputs: KnowledgeSourceInput[] = [
       ...this.concepts.sourceInputsFromTree(name),
       ...snippets.map((s) => ({ sourceId: s.id, title: s.title, text: s.excerpt.trim() }))
     ]
-    const ingested = await this.concepts.ingestSources(name, inputs, opts)
-    const index = ingested.index
-
+    const ingested = await this.concepts.ingestSources(name, inputs, { ...opts, keep: this.concepts.teachingNodeIds(name) })
+    // The model was waited on: what the student saved meanwhile (a note, a star, a link) is read again here
+    const index = this.concepts.loadOrCreate(name)
     index.units = unitsFromTree(tree)
     index.objectives = this.objectivesOf(name, tree, inputs)
     index.links = this.relink(index, tree)
@@ -171,7 +194,7 @@ export class CourseModel {
   /** Links for every activity of the tree, and the ones made for tasks the tree does not list. */
   private relink(index: CourseKnowledgeIndex, tree: CourseTree | null): AssignmentLink[] {
     const now = Date.now()
-    const kept = (index.links ?? []).filter((l) => l.key.startsWith('task:'))
+    const kept = (index.links ?? []).filter((l) => !l.key.startsWith('node:'))
     const links: AssignmentLink[] = []
     const kinds: Record<string, AssignmentLinkKind | undefined> = { assignment: 'assignment', quiz: 'quiz', discussion: 'discussion' }
     for (const n of tree?.nodes ?? []) {
@@ -183,7 +206,7 @@ export class CourseModel {
   }
 
   private refreshLink(index: CourseKnowledgeIndex, tree: CourseTree | null, l: AssignmentLink, now: number): AssignmentLink {
-    return this.linkOf(index, tree, { key: l.key, title: l.title, kind: l.kind, nodeId: l.nodeId, dueAt: l.dueAt }, now)
+    return this.linkOf(index, tree, { key: l.key, title: l.title, instructions: l.about, kind: l.kind, nodeId: l.nodeId, dueAt: l.dueAt }, now)
   }
 
   private linkOf(index: CourseKnowledgeIndex, tree: CourseTree | null, t: TaskToLink, now: number): AssignmentLink {
@@ -198,6 +221,7 @@ export class CourseModel {
       objectiveIds: cov.objectiveIds,
       conceptIds: cov.conceptIds,
       sourceIds: cov.sourceIds,
+      about: t.instructions?.slice(0, 600) || undefined,
       linkedAt: now
     }
   }

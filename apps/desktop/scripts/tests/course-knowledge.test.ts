@@ -175,12 +175,12 @@ export const suite: TestSuite = {
         }
       })
 
-      const ingested = await store.ingestFromCourseSnapshot('ECON 361')
+      const ingested = await store.ingestSources('ECON 361', store.sourceInputsFromTree('ECON 361'))
       assert.equal(ingested.sourcesIndexed, 1, 'ingests only visible non-checklist readable source')
       assert.ok(ingested.index)
-      assert.ok(ingested.index!.entries.every((e) => e.unitId === 'mod:6' && e.unitTitle === 'Week 6: Care Economy'))
-      assert.ok(ingested.index!.subjectSignals.includes('reading-heavy'), 'infers reading-heavy DNA from arguments')
-      assert.ok(!ingested.index!.entries.some((e) => e.title.includes('Hidden')), 'hidden node excluded')
+      assert.ok(ingested.index.entries.every((e) => e.unitId === 'mod:6' && e.unitTitle === 'Week 6: Care Economy'))
+      assert.ok(ingested.index.subjectSignals.includes('reading-heavy'), 'infers reading-heavy DNA from arguments')
+      assert.ok(!ingested.index.entries.some((e) => e.title.includes('Hidden')), 'hidden node excluded')
 
       // 6. Student notes + BM25 query + starred boost + budgeted context block
       store.upsertStudentNote('ECON 361', {

@@ -11,8 +11,16 @@ staged=$(git diff --cached --name-only --diff-filter=ACM)
 [ -z "$staged" ] && exit 0
 
 # 1. Block .env files and private coursework folders
-if grep -Eq '(^|/)\.env($|\.[^e])|eval-set/|eval-runs/|course-context\.json$|(^|/)course-model/[^/]+/(model|sources|tree)\.json$|(^|/)course-model-legacy/' <<<"$staged"; then
+if grep -Eq '(^|/)\.env($|\.[^e])|eval-set/|eval-runs/|course-context\.json$|(^|/)course-model-legacy/' <<<"$staged"; then
   echo "[pre-commit] BLOCKED: Refusing to commit .env or private coursework data." >&2
+  exit 1
+fi
+
+# 1b. Block the Course Model's data folder (saved pages, document text, notes). Its code lives in
+# portal/course-model/, which is not data.
+data_paths=$(grep -Ev '(^|/)portal/course-model/' <<<"$staged" || true)
+if grep -Eq '(^|/)course-model/' <<<"$data_paths"; then
+  echo "[pre-commit] BLOCKED: Refusing to commit the Course Model's saved course data." >&2
   exit 1
 fi
 

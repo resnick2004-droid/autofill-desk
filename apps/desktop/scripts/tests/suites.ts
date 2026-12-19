@@ -74,6 +74,7 @@ import { suite as unifiedScheduleSuite } from './unified-schedule.test'
 import { suite as courseKnowledgeSuite } from './course-knowledge.test'
 import { suite as courseModelSuite } from './course-model.test'
 import { suite as courseModelDistillSuite } from './course-model-distill.test'
+import { suite as courseModelSafetySuite } from './course-model-safety.test'
 import { suite as courseModelMigrationSuite } from './course-model-migration.test'
 import { suite as courseActivityPagesSuite } from './course-activity-pages.test'
 import { suite as studyPlannerSuite } from './study-planner.test'
@@ -164,6 +165,7 @@ export const SUITES: TestSuite[] = [
   courseKnowledgeSuite,
   courseModelSuite,
   courseModelMigrationSuite,
+  courseModelSafetySuite,
   courseModelDistillSuite,
   courseActivityPagesSuite,
   studyPlannerSuite,

@@ -12,7 +12,7 @@
  *      profile text, `Course: … — …`, buildWritingSolverContext (open-writing.ts; untagged, ends with
  *      "Writing prompt as shown on the topic page:\n<prompt>"), buildWritingRequirementsContext
  *      (`<writing_requirements>`, writing-coverage.ts), the grounding block
- *      (`<course_materials course="…">`, course-context-store.ts formatContextBlock) and the
+ *      (`<course_materials course="…">`, course-model/source-store.ts formatContextBlock) and the
  *      writing-style block (writing-style.ts: `<writing_style kind="…">`, then a `<writing_voice>`
  *      block when the student has voice samples).
  *  - portal/deliver/deliverable-engine.ts `sharedContextBlocks` (decks, papers, scripts):
@@ -25,7 +25,7 @@
  *      (spec-coverage.ts buildRequirementsChecklistBlock).
  *
  * Course sources inside a material block are delimited by a head line
- *   `[Source N | <kind>] <title>`  (course-context-store.ts formatContextBlock), and
+ *   `[Source N | <kind>] <title>`  (course-model/source-store.ts formatContextBlock), and
  *   `[W<N>] <title> — <publisher>, <year>`  (outside-research.ts buildResearchBlock).
  */
 

@@ -559,7 +559,7 @@ export const COURSE_TREE_MAX_AGE_MS = 12 * 60 * 60 * 1000
 
 /**
  * The head line of one source inside the `<course_materials course="…">` block. Same shape as
- * course-context-store.ts `formatContextBlock`, which the prompt builders and the eval's package
+ * course-model/source-store.ts `formatContextBlock`, which the prompt builders and the eval's package
  * reader (eval/package-blocks.ts) already understand.
  */
 export function sourceHeadLine(n: number, kind: string, title: string): string {

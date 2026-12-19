@@ -5,7 +5,7 @@
  *   exams and day-by-day plans   study-planner.ts + study-timeline-store.ts          (S2)
  *   which courses                study-courses.ts: the checklist's and every course the app read
  *   what the student knows       learner-profile.ts + learner-profile-store.ts       (S3)
- *   what the course says         course-knowledge-store.ts, filled from the course   (S1)
+ *   what the course says         course-model/concept-store.ts, filled from the course   (S1)
  *                                 the app already read and saved (no new reading)
  *   sessions and the cheat sheet study-engine.ts + study-export.ts                   (S4)
  *
@@ -61,8 +61,9 @@ export interface StudyServiceDeps {
   model: CourseModel
   /**
    * The model that writes a course's concepts, when the student has set one up (a key). Asked once per
-   * source, in the background after the rule-based pass, so Study never waits on it
-   * (portal/course-model/model-distiller.ts). Absent: the rule-based concepts stay.
+   * source, in the background after the rule-based pass and only for a course the student opened, so Study
+   * never waits on it (portal/course-model/model-distiller.ts); the distiller itself refuses while a run is going.
+   * Absent: the rule-based concepts stay.
    */
   distiller?: () => ModelDistillerFn | undefined
   /** The checklist's items as they are now. */
@@ -94,8 +95,6 @@ export class StudyService {
   private readonly brainReadAt = new Map<string, { at: number; treeReadAt: number }>()
   /** Per course: the look through its saved material that is under way (two askers share it). */
   private readonly brainReading = new Map<string, Promise<void>>()
-  /** Courses the model is writing the concepts of now. */
-  private readonly distilling = new Set<string>()
   /** Changes to the timeline, one after the other (two at once would each save over the other). */
   private timelineQueue: Promise<unknown> = Promise.resolve()
 
@@ -154,9 +153,14 @@ export class StudyService {
     const trees = this.deps.model.tree.listTrees()
     const courseItems = courseDataItems(trees, items, now)
     const courses = studyCourseNames([items.map((i) => i.course), courseItems.map((i) => i.course), changed.exams.map((e) => e.course), changed.manual.map((e) => e.course), trees.map((t) => t.courseName)])
-    for (const course of courses) await this.brain(course)
+    for (const course of courses) await this.brain(course, false)
     const next = syncTimeline(changed, { items, courseItems, activities: courseActivityTitles(trees), syllabi: this.syllabi(courses), topicsOf: this.topicsOf, nowMs: now })
     this.timeline.save(next)
+    // An exam is linked to the concepts it covers once the course has any (Automate's tasks are linked as the course is read)
+    for (const e of next.exams) {
+      const key = `exam:${e.id}`
+      if (this.deps.model.knows(e.course) && !this.deps.model.linkFor(e.course, key)) this.deps.model.linkTask(e.course, { key, title: e.title, kind: 'exam' })
+    }
     return next
   }
 
@@ -237,7 +241,7 @@ export class StudyService {
    * read from the portal here). null when the app has not read the course and the student has
    * written no note for it.
    */
-  private async brain(course: string): Promise<CourseKnowledgeIndex | null> {
+  private async brain(course: string, opened = true): Promise<CourseKnowledgeIndex | null> {
     const key = course.trim().toLowerCase()
     const reading = this.brainReading.get(key)
     if (reading) await reading
@@ -260,22 +264,18 @@ export class StudyService {
           })
         this.brainReading.set(key, work)
         await work
-        this.distillInBackground(course)
       }
     }
+    // Only a course the student opened is written by the model, and only between runs (the distiller refuses during one)
+    if (opened) this.distillInBackground(course)
     return this.knowledge.load(course)
   }
 
   /** The model writes the course's concepts once per source, after the rules have given the student something to study. */
   private distillInBackground(course: string): void {
-    const key = course.trim().toLowerCase()
     const distiller = this.deps.distiller?.()
-    if (!distiller || this.distilling.has(key)) return
-    this.distilling.add(key)
-    void this.deps.model
-      .refresh(course, { modelDistiller: distiller })
-      .catch(() => undefined)
-      .finally(() => this.distilling.delete(key))
+    if (!distiller || !this.deps.model.tree.loadTree(course)) return
+    this.deps.model.refresh(course, { modelDistiller: distiller }).catch(() => undefined)
   }
 
   private courseView(course: string, index: CourseKnowledgeIndex | null): StudyCourseView {

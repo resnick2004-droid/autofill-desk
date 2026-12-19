@@ -45,6 +45,8 @@ export const SUBSTANTIAL_DESCRIPTION_CHARS = 250
 export const PAGE_NAMED_MAX = 6
 /** A module holding more than this share of a course's documents is the course, not a unit. */
 export const UNIT_SCOPE_MAX_SHARE = 0.5
+/** How many documents the Course Model's coverage may add to a task's own picks. */
+const COVERED_PICKS_MAX = 1
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Addresses
@@ -1210,9 +1212,15 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
   }
 
   // ── what the Course Model says the task covers: the documents that hold its concepts, wherever they sit
-  for (const id of a.coveredNodeIds ?? []) {
+  // Only where the course's own structure placed the task nowhere (no unit, no named material): a word
+  // shared with a far-off module is a weaker sign than where the instructor put the task. At most a few,
+  // best first: the documents the task is about, not the course
+  const placedByStructure = byRole.get('named')!.length + byRole.get('unit-material')!.length + namedLinkNodes.length > 0
+  let coveredPicked = 0
+  for (const id of placedByStructure ? [] : a.coveredNodeIds ?? []) {
+    if (coveredPicked >= COVERED_PICKS_MAX) break
     const n = t.byId.get(id)
-    if (n && n.kind === 'file') add(n, 'unit-material', 'content', 'Holds concepts the task covers (the course’s concepts and objectives).')
+    if (n && n.kind === 'file' && add(n, 'unit-material', 'content', 'Holds concepts the task covers (the course’s concepts and objectives).')) coveredPicked++
   }
 
   // ── the course so far (offered, not picked: the packer decides, course-first-grounding.ts)

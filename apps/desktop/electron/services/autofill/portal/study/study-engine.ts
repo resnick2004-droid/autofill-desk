@@ -1,7 +1,7 @@
 /**
  * Study sessions and the weak-spot cheat sheet (PLAN.md S4).
  *
- * Both are made from what the Course Brain already holds (portal/study/course-knowledge-store.ts)
+ * Both are made from what the Course Brain already holds (portal/course-model/concept-store.ts)
  * and what the learner profile knows about the student (portal/study/learner-profile.ts):
  *
  *  1. Topics. A course's topics are its units, in course order; an entry with no unit belongs to

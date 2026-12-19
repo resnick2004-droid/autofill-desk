@@ -109,25 +109,17 @@ export abstract class ControllerCore {
   protected readonly courseModel = new CourseModel(app.getPath('userData'))
   /** Aborted when the app closes: model calls that outlive a window (the course model's background distilling) stop with it. */
   private readonly shutdown = new AbortController()
-  /** Courses the model is being asked about now: one background pass each. */
-  private readonly learning = new Set<string>()
-
-  /** Reads what is saved of the course into the model, then lets the model write its concepts in the background. */
-  protected async learnCourse(courseName: string): Promise<void> {
-    try {
-      await this.courseModel.refresh(courseName)
-    } catch (e) {
-      this.log('warn', `[Course] what was read of the course could not be learned (${e instanceof Error ? e.message.slice(0, 120) : String(e).slice(0, 120)})`)
-      return
-    }
-    const distiller = this.courseDistiller()
-    const key = normalizeCourseKey(courseName)
-    if (!distiller || this.learning.has(key)) return
-    this.learning.add(key)
-    void this.courseModel
-      .refresh(courseName, { modelDistiller: distiller })
-      .catch(() => undefined)
-      .finally(() => this.learning.delete(key))
+  /**
+   * Reads what is saved of the course into the model (rules only, local) after the task that read it has
+   * its sources, so the next task of this course and Study find its concepts. The model writing the concepts
+   * is Study's, between runs (`courseDistiller`).
+   */
+  protected learnCourse(courseName: string): void {
+    setTimeout(() => {
+      this.courseModel.refresh(courseName).catch((e: unknown) => {
+        this.log('warn', `[Course] what was read of the course could not be learned (${e instanceof Error ? e.message.slice(0, 120) : String(e).slice(0, 120)})`)
+      })
+    }, 0).unref()
   }
 
   /** The Course Model Study reads (the same one Automate reads). */
@@ -137,13 +129,18 @@ export abstract class ControllerCore {
 
   /**
    * The model that writes a course's concepts, from the student's own key; none without one or in a
-   * test build with the mock solver. Its calls go through the router with pause and resume, and are
-   * stopped when the app closes.
+   * test build with the mock solver. Its calls go through the router with pause and resume, are stopped
+   * when the app closes, and are not made while a run is going: the student's key and its limits belong
+   * to the work in front of them (a call refused here leaves its source to be asked again later).
    */
   courseDistiller(): ModelDistillerFn | undefined {
     const apiKey = this.store.getApiKey().key
     if (!apiKey || isMockSolverEnabled()) return undefined
-    return createModelDistiller({ apiKey, backupApiKey: this.getBackupKey(), signal: this.shutdown.signal })
+    const ask = createModelDistiller({ apiKey, backupApiKey: this.getBackupKey(), signal: this.shutdown.signal })
+    return (source) => {
+      if (this.run !== null) return Promise.reject(new Error('A run is going: the model waits for it to end'))
+      return ask(source)
+    }
   }
 
   /** One course-first lookup per assignment page and run (classification and grounding share it). */
@@ -890,6 +887,7 @@ export abstract class ControllerCore {
       {
         store: this.courseModel.tree,
         model: this.courseModel,
+        learnFirst: !live,
         browser: this.evalOverrides?.groundingBrowser ?? liveGroundingBrowser, // eval seam (docs/quality/process.md §0)
         portalFetch: this.evalOverrides?.portalFetch, // eval seam: the case's saved course answers every request
         allowLiveFetch: live,
@@ -932,10 +930,10 @@ export abstract class ControllerCore {
       }
     )
       .then(async (result) => {
-        // What the read saved is learned from now, so the next task of this course (and Study) find its
-        // concepts. Local; the model writes them later, once per source, in the background. Never in the eval:
-        // it measures the harness on the course as saved, not on what an earlier case learned.
-        if (result && live) await this.learnCourse(args.courseName)
+        // What the read saved is learned from once the task has its sources, so the next task of this course
+        // (and Study) find its concepts. Never in the eval: each case there learns the course it reads first
+        // (`learnFirst`), not what an earlier case learned.
+        if (result && live) this.learnCourse(args.courseName)
         return result
       })
       .catch((err: unknown) => {
@@ -2001,7 +1999,7 @@ export abstract class ControllerCore {
       }
       let added = 0
       for (const filePath of result.filePaths) {
-        const snippet = this.courseModel.sources.ingestLocalFile(cleanCourse, filePath)
+        const snippet = this.courseModel.addStudentFile(cleanCourse, filePath)
         if (snippet) added += 1
       }
       if (added > 0) {

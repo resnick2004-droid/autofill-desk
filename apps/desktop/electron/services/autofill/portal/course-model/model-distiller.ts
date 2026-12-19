@@ -9,10 +9,10 @@ import { Type, type Schema } from '@google/genai'
 import { parseSolverJsonWithRepair } from '../../calc-engine'
 import { generateStructuredJson, type LlmJsonRequest } from '../../llm-router'
 import { withRateLimitPause } from '../../rate-limit'
-import type { DistilledDraftEntry, KnowledgeItemKind, KnowledgeSourceInput, ModelDistillerFn } from './concept-types'
+import { MODEL_READ_CHARS, type DistilledDraftEntry, type KnowledgeItemKind, type KnowledgeSourceInput, type ModelDistillerFn } from './concept-types'
 
 /** How much of one source one call reads. A longer document is distilled from its first part; its later pages stay rule-distilled. */
-export const MODEL_DISTILL_MAX_CHARS = 40_000
+export const MODEL_DISTILL_MAX_CHARS = MODEL_READ_CHARS
 
 const KINDS: readonly KnowledgeItemKind[] = ['concept', 'formula', 'definition', 'argument', 'exam-topic', 'worked-example']
 

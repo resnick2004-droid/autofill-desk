@@ -18,6 +18,7 @@ import type { CourseNode } from '../course/course-source'
 import { cleanText, distillSourceDeterministic, entryIdFor, inferSubjectSignals, sha1, uniqueKeywords, verifyDistilledDrafts } from './concept-distill'
 import { queryCourseKnowledge } from './concept-query'
 import {
+  MODEL_READ_CHARS,
   DISTILLER_VERSION,
   type CourseKnowledgeIndex,
   type DistilledDraftEntry,
@@ -109,7 +110,7 @@ export class ConceptStore {
       .map((i) => ({ courseName: i.courseName, courseKey: i.courseKey }))
   }
 
-  /** Forgets everything the model learned about every course (the student's "forget what you learned"). */
+  /** Forgets everything learned about every course (the eval starts each case from none). */
   clearAll(): void {
     for (const key of this.files.list('')) this.files.remove(`${key}/model.json`)
   }
@@ -117,49 +118,56 @@ export class ConceptStore {
   /**
    * Distills and indexes one source into the course's Knowledge Index.
    * Skips re-work when `contentHash` matches the already-indexed version (unless `force` is true).
+   * The model is waited on with nothing held: the index is read again just before it is changed and
+   * saved, so a note, star or link the student saved meanwhile is never written over.
    */
   async indexSource(
     courseName: string,
     source: KnowledgeSourceInput,
     opts?: { modelDistiller?: ModelDistillerFn; force?: boolean }
-  ): Promise<{ indexed: boolean; addedEntries: number; index: CourseKnowledgeIndex }> {
-    const index = this.loadOrCreate(courseName)
+  ): Promise<{ indexed: boolean; addedEntries: number; index: CourseKnowledgeIndex; modelFailed?: boolean }> {
+    const before = this.loadOrCreate(courseName)
     const normalizedText = (source.text || '').trim()
     if (normalizedText.length < 40) {
-      return { indexed: false, addedEntries: 0, index }
+      return { indexed: false, addedEntries: 0, index: before }
     }
 
     const contentHash = sha1(`${DISTILLER_VERSION}|${(source.linkTexts || []).join('\n')}|${normalizedText}`)
-    const prev = index.sources[source.sourceId]
-    // A source is distilled once per version of its text. A model asked and answered (or failed) is not
-    // asked again; a source distilled by rules while no model was available is distilled again once one is
+    const prev = before.sources[source.sourceId]
+    // A source is distilled once per version of its text. A model that answered is not asked again; a
+    // source distilled by rules while no model was available (or while it failed) is distilled again once one is
     const settled = prev && prev.contentHash === contentHash && (!opts?.modelDistiller || prev.modelAsked || prev.distilledBy === 'model')
     if (!opts?.force && settled) {
-      return { indexed: false, addedEntries: 0, index }
+      return { indexed: false, addedEntries: 0, index: before }
     }
-
-    // Remove stale citations from an older version of this same sourceId
-    this.removeSourceCitations(index, source.sourceId)
 
     let drafts: DistilledDraftEntry[] = []
     let distilledBy: 'model' | 'rules' = 'rules'
-    let modelAsked = false
+    let modelAnswered = false
+    let modelFailed = false
     if (opts?.modelDistiller) {
-      modelAsked = true
       try {
         const modelDrafts = await opts.modelDistiller(source)
+        modelAnswered = Array.isArray(modelDrafts)
         if (Array.isArray(modelDrafts) && modelDrafts.length > 0) {
           drafts = verifyDistilledDrafts(source, modelDrafts, { requireAnchor: true })
           if (drafts.length > 0) distilledBy = 'model'
         }
       } catch {
-        drafts = []
+        // Stopped (the app closed), rate-limited or offline: not an answer, so the source is asked again later
+        modelFailed = true
       }
     }
     if (drafts.length === 0) {
       drafts = distillSourceDeterministic(source)
+    } else if (normalizedText.length > MODEL_READ_CHARS) {
+      // The model read only the start of a long document: the rules read the rest
+      drafts = [...drafts, ...distillSourceDeterministic({ ...source, text: normalizedText.slice(MODEL_READ_CHARS) })]
     }
 
+    const index = this.loadOrCreate(courseName)
+    // Remove stale citations from an older version of this same sourceId
+    this.removeSourceCitations(index, source.sourceId)
     const now = Date.now()
     let added = 0
     for (const d of drafts) {
@@ -209,14 +217,14 @@ export class ConceptStore {
       unitTitle: source.unitTitle,
       contentHash,
       distilledBy,
-      modelAsked: modelAsked || undefined,
+      modelAsked: modelAnswered || undefined,
       charCount: normalizedText.length,
       pageCount: pages.length > 1 ? pages.length : undefined,
       indexedAt: now
     }
 
     this.save(index)
-    return { indexed: true, addedEntries: added, index }
+    return { indexed: true, addedEntries: added, index, modelFailed }
   }
 
   /**
@@ -260,38 +268,39 @@ export class ConceptStore {
     return inputs
   }
 
-  /** Hydrates the concepts from the saved tree alone (`sourceInputsFromTree`). */
-  async ingestFromCourseSnapshot(
-    courseName: string,
-    opts?: { modelDistiller?: ModelDistillerFn; force?: boolean }
-  ): Promise<{ sourcesIndexed: number; addedEntries: number; index: CourseKnowledgeIndex | null }> {
+  /**
+   * The ids of the tree's teaching documents, saved or not: a document whose saved text was cleared by a
+   * newer read of the course is still a source of the course and keeps its concepts.
+   */
+  teachingNodeIds(courseName: string): Set<string> {
     const tree = this.tree.loadTree(courseName)
-    if (!tree) return { sourcesIndexed: 0, addedEntries: 0, index: this.load(courseName) }
-    return this.ingestSources(tree.courseName || courseName, this.sourceInputsFromTree(courseName), opts)
+    return new Set((tree?.nodes ?? []).filter((n) => isTeachingDocument(n, tree!.nodes)).map((n) => n.id))
   }
 
   /**
    * Distills each source (skipping what is already distilled at its hash), then drops from the index
-   * every source not in the list: what an older read counted as material (a discussion's prompt, a
-   * unit's welcome), or what the course dropped.
+   * the sources that are neither in the list nor in `keep`: what an older read counted as material (a
+   * discussion's prompt, a unit's welcome), or what the course dropped. After the model fails once the
+   * rest of the pass is read by rules, so one busy minute does not cost a call per source.
    */
   async ingestSources(
     courseName: string,
     inputs: KnowledgeSourceInput[],
-    opts?: { modelDistiller?: ModelDistillerFn; force?: boolean }
+    opts?: { modelDistiller?: ModelDistillerFn; force?: boolean; keep?: ReadonlySet<string> }
   ): Promise<{ sourcesIndexed: number; addedEntries: number; index: CourseKnowledgeIndex }> {
     let sourcesIndexed = 0
     let addedEntries = 0
-    let latest: CourseKnowledgeIndex = this.loadOrCreate(courseName)
+    let modelDistiller = opts?.modelDistiller
     for (const input of inputs) {
-      const res = await this.indexSource(courseName, input, opts)
-      latest = res.index
+      const res = await this.indexSource(courseName, input, { modelDistiller, force: opts?.force })
+      if (res.modelFailed) modelDistiller = undefined
       if (res.indexed) {
         sourcesIndexed++
         addedEntries += res.addedEntries
       }
     }
-    const keep = new Set(inputs.map((i) => i.sourceId))
+    const keep = new Set([...inputs.map((i) => i.sourceId), ...(opts?.keep ?? [])])
+    const latest = this.loadOrCreate(courseName)
     const stale = Object.keys(latest.sources).filter((id) => !keep.has(id))
     if (stale.length > 0) {
       for (const id of stale) {
