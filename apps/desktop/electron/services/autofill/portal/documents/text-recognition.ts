@@ -175,7 +175,8 @@ interface MadePicture {
   /**
    * Why there is no picture when the page itself may have one: `time`, it was not made within the
    * time it was given; `lost`, the page-picture thread stopped before answering (another page's
-   * picture ran out of time and stopped it, or the thread failed). Absent when the page has no
+   * picture ran out of time and stopped it, or the thread failed), or its document was closed
+   * first (a stopped read: nothing waits for the picture any more). Absent when the page has no
    * picture or is damaged: then it is read as a blank page.
    */
   cut?: 'time' | 'lost'
@@ -756,22 +757,6 @@ interface PictureDoc {
   close(): Promise<void>
 }
 
-function within<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve('timeout'), Math.max(1, ms))
-    p.then(
-      (v) => {
-        clearTimeout(t)
-        resolve(v)
-      },
-      () => {
-        clearTimeout(t)
-        resolve('timeout')
-      }
-    )
-  })
-}
-
 let nextDocId = 0
 let nextRequestId = 0
 
@@ -787,14 +772,40 @@ async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | nul
   let thread: PictureThread | null = null
   let id = 0
   let pages = 0
+  // A wait that runs out of time stops the shared thread. Closing the document ends its waits:
+  // pictures of a stopped read are asked ahead and may still be being made, and a deadline left
+  // running would stop the thread later under the next document's open or picture, which then
+  // came back with no pages.
+  let closed = false
+  const waits = new Set<() => void>()
+  /** The thread's answer, 'timeout' once `ms` have passed, or 'closed' once the document is closed. */
+  const answer = <T>(p: Promise<T>, ms: number): Promise<T | 'timeout' | 'closed'> => {
+    if (closed) return Promise.resolve('closed')
+    return new Promise((resolve) => {
+      const end = (v: T | 'timeout' | 'closed'): void => {
+        clearTimeout(timer)
+        waits.delete(onClose)
+        resolve(v)
+      }
+      const onClose = (): void => end('closed')
+      const timer = setTimeout(() => end('timeout'), Math.max(1, ms))
+      waits.add(onClose)
+      p.then(end, () => end('timeout'))
+    })
+  }
   /** Opens (or opens again, after the thread was stopped) the document in the thread. */
-  const ensureOpen = async (wait: number): Promise<'ok' | 'failed' | 'timeout' | 'no-thread'> => {
+  const ensureOpen = async (wait: number): Promise<'ok' | 'failed' | 'timeout' | 'no-thread' | 'closed'> => {
     if (thread && !thread.dead && id) return 'ok'
     const t = getPictureThread()
     if (!t) return 'no-thread'
     const myId = ++nextDocId
     const copy = new Uint8Array(bytes)
-    const r = await within(t.request({ op: 'open', id: myId, bytes: copy }, `o:${myId}`, [copy.buffer as ArrayBuffer]), wait)
+    const r = await answer(t.request({ op: 'open', id: myId, bytes: copy }, `o:${myId}`, [copy.buffer as ArrayBuffer]), wait)
+    if (r === 'closed') {
+      // The thread answers in order: this close follows the open still waiting there
+      t.post({ op: 'close', id: myId })
+      return 'closed'
+    }
     if (r === 'timeout') {
       // A PDF that holds the thread holds every document behind it: the thread is stopped
       t.stop()
@@ -821,7 +832,8 @@ async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | nul
         return { pic: null, ms: Date.now() - started, ...(cut ? { cut } : {}) }
       }
       const req = ++nextRequestId
-      const r = await within(thread.request({ op: 'picture', id, req, n, limits: pictureLimits() }, `p:${id}:${req}`), Math.max(1, pageMs - (Date.now() - started)))
+      const r = await answer(thread.request({ op: 'picture', id, req, n, limits: pictureLimits() }, `p:${id}:${req}`), Math.max(1, pageMs - (Date.now() - started)))
+      if (r === 'closed') return { pic: null, ms: 0, cut: 'lost' }
       if (r === 'timeout') {
         // A picture that holds the thread this long is this document's cost
         thread.stop()
@@ -835,6 +847,8 @@ async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | nul
       return { pic: r.pic, ms: r.ms || 0 }
     },
     close: async () => {
+      closed = true
+      for (const end of [...waits]) end()
       if (thread && id) thread.post({ op: 'close', id })
     }
   }

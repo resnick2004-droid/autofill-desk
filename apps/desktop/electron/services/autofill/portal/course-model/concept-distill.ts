@@ -275,6 +275,29 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
   return drafts
 }
 
+const squash = (t: string): string => t.toLowerCase().replace(/\s+/g, ' ')
+
+/**
+ * The quote rule, for every model-written entry and question: an anchor counts only when its words
+ * (12 characters or more, case and spacing aside) stand word for word in the source. `page` is the page it
+ * is on when the source is paged, `at` its place in the source's squashed text.
+ */
+export function anchorPlace(sourceText: string, anchor: string | undefined): { found: boolean; page?: number; at: number } {
+  const a = squash((anchor || '').trim())
+  if (a.length < 12) return { found: false, at: -1 }
+  const at = squash(sourceText).indexOf(a)
+  if (at < 0) return { found: false, at: -1 }
+  const pages = splitIntoPages(sourceText)
+  return { found: true, at, ...(pages.length > 1 ? { page: pages.find((p) => squash(p.text).includes(a))?.page } : {}) }
+}
+
+/** The words of the source around an anchor: the passage a claim about the anchor is read against. */
+export function passageAround(sourceText: string, anchor: string, radius = 320): string {
+  const t = squash(sourceText)
+  const at = t.indexOf(squash(anchor.trim()))
+  return at < 0 ? '' : t.slice(Math.max(0, at - radius), at + anchor.length + radius)
+}
+
 /**
  * Verifies model-produced drafts against the real source text so hallucinated entries or fabricated
  * anchors never enter the Course Brain.

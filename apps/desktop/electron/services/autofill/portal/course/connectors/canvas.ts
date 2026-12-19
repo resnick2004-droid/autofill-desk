@@ -116,6 +116,9 @@ export interface CanvasSubmission {
   submitted_at?: string | null
   excused?: boolean | null
   missing?: boolean | null
+  /** Points the instructor gave, once graded. */
+  score?: number | null
+  graded_at?: string | null
 }
 
 export interface CanvasAssignment {
@@ -130,6 +133,8 @@ export interface CanvasAssignment {
   html_url?: string
   published?: boolean
   locked_for_user?: boolean
+  /** The most the assignment is worth, in points. */
+  points_possible?: number | null
   /** Present only when asked for (`include[]=submission`): the signed-in student's own. */
   submission?: CanvasSubmission | null
   /**
@@ -912,6 +917,10 @@ export function applyCanvasSubmissions(
       const state = str(sub.workflow_state)
       if (sub.excused === true) out.exempt = true
       else out.done = Boolean(str(sub.submitted_at)) || HANDED_IN_STATES.has(state) || (state === 'graded' && sub.missing !== true)
+    }
+    if (sub && sub.excused !== true && str(sub.workflow_state) === 'graded' && typeof sub.score === 'number' && Number.isFinite(sub.score) && sub.score >= 0 && typeof a.points_possible === 'number' && a.points_possible > 0) {
+      const gradedAt = timeOf(sub.graded_at)
+      out.result = { earned: sub.score, possible: a.points_possible, ...(Number.isFinite(gradedAt) ? { gradedAt: new Date(gradedAt).toISOString() } : {}) }
     }
     const opens = timeOf(a.unlock_at)
     if (Number.isFinite(opens) && opens > now) out.hidden = true

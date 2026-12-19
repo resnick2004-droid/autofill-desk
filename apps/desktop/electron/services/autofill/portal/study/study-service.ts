@@ -23,7 +23,11 @@ import type {
   StudyExamView,
   StudyGuideView,
   StudyNoteInput,
+  StudyAnswerInput,
+  StudyAnswerResult,
   StudyOverview,
+  StudyPracticeCourseView,
+  StudyPracticeQuizView,
   StudyRecall,
   StudySessionView,
   StudySheetFiles
@@ -51,6 +55,8 @@ import {
   type StudyTimeline,
   type StudyTopic
 } from './study-planner'
+import { PracticeService, WARM_WITHIN_DAYS } from './practice/practice-service'
+import type { PracticeWriterFn, WrittenGraderFn } from './practice/question-writer'
 import { courseActivityTitles, courseDataItems, studyCourseNames } from './study-courses'
 import { StudyTimelineStore } from './study-timeline-store'
 
@@ -66,6 +72,9 @@ export interface StudyServiceDeps {
    * Absent: the rule-based concepts stay.
    */
   distiller?: () => ModelDistillerFn | undefined
+  /** The model that writes practice questions, and the one that grades a written answer, when the student has a key. */
+  practiceWriter?: () => PracticeWriterFn | undefined
+  practiceGrader?: () => WrittenGraderFn | undefined
   /** The checklist's items as they are now. */
   checklist: () => readonly ExamChecklistItem[]
   /** The folder a course's cheat sheets are written to. */
@@ -91,6 +100,9 @@ export class StudyService {
   private readonly timeline: StudyTimelineStore
   private readonly profiles: LearnerProfileStore
   private readonly knowledge: ConceptStore
+  private readonly practiceSvc: PracticeService
+  /** Per exam: when its practice was last written ahead (not asked again for a while, so a refused model is not hammered). */
+  private readonly warmedAt = new Map<string, number>()
   /** Per course: when its saved material was last looked through, and which read of the course that was. */
   private readonly brainReadAt = new Map<string, { at: number; treeReadAt: number }>()
   /** Per course: the look through its saved material that is under way (two askers share it). */
@@ -102,6 +114,7 @@ export class StudyService {
     this.timeline = new StudyTimelineStore(deps.baseDir)
     this.profiles = new LearnerProfileStore(deps.baseDir)
     this.knowledge = deps.model.concepts
+    this.practiceSvc = new PracticeService({ baseDir: deps.baseDir, model: deps.model, writer: deps.practiceWriter, grader: deps.practiceGrader, now: deps.now })
   }
 
   private now(): number {
@@ -194,7 +207,22 @@ export class StudyService {
   }
 
   async overview(): Promise<StudyOverview> {
-    return this.view(await this.sync())
+    const timeline = await this.sync()
+    this.warmPractice(timeline)
+    return this.view(timeline)
+  }
+
+  /** The practice of exams within `WARM_WITHIN_DAYS` is written in the background, at most once in half an hour per exam. */
+  private warmPractice(t: StudyTimeline): void {
+    const now = this.now()
+    const today = dayOf(now)
+    for (const e of t.exams) {
+      const away = daysBetween(today, e.at.slice(0, 10)).length - 1
+      if (away < 0 || away > WARM_WITHIN_DAYS || now - (this.warmedAt.get(e.id) ?? 0) < 30 * 60 * 1000) continue
+      this.warmedAt.set(e.id, now)
+      const index = this.knowledge.load(e.course)
+      if (index) this.practiceSvc.warm(e.course, [{ id: e.id, title: e.title, unitKeys: this.examTopics(index, e.id, false) }])
+    }
   }
 
   /** An exam the student adds by hand; one of the same course and title replaces a found one. */
@@ -397,6 +425,27 @@ export class StudyService {
     const files = await exportCheatSheet({ build: (maxChars) => this.sheetFor(index, input, maxChars), dir: this.deps.sheetsDir(index.courseName || input.course), name: first.title, ...(this.deps.renderPdf ? { renderPdf: this.deps.renderPdf } : {}) })
     if (!files.pdfPath && !files.docxPath) return { ok: false, error: 'The cheat sheet could not be saved.' }
     return { ok: true, ...(files.pdfPath ? { pdfPath: files.pdfPath } : {}), ...(files.docxPath ? { docxPath: files.docxPath } : {}), ...(files.pages ? { pages: files.pages } : {}) }
+  }
+
+  // ── practice ────────────────────────────────────────────────────────────────────────────────
+
+  practice(course: string): Promise<StudyPracticeCourseView> {
+    return this.practiceSvc.practice(course)
+  }
+
+  /** A practice quiz for an upcoming test (its units and concepts), or for the course when no test is named. */
+  async practiceQuiz(input: { course: string; examId?: string; size?: number }): Promise<StudyPracticeQuizView> {
+    const index = this.knowledge.load(input.course)
+    const exam = input.examId ? this.timeline.load(this.now()).exams.find((e) => e.id === input.examId && sameCourse(e.course, input.course)) : undefined
+    return this.practiceSvc.quiz({
+      course: input.course,
+      ...(exam && index ? { exam: { id: exam.id, title: exam.title, unitKeys: this.examTopics(index, exam.id, false) } } : {}),
+      ...(input.size ? { size: input.size } : {})
+    })
+  }
+
+  practiceAnswer(input: StudyAnswerInput): Promise<StudyAnswerResult> {
+    return this.practiceSvc.answer(input)
   }
 
   // ── the student's notes ─────────────────────────────────────────────────────────────────────

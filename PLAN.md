@@ -1,10 +1,34 @@
 # PLAN.md — Single Source of Truth
 
-> **Status (2026-12-17):** Rescoped v1 around two connected student workflows in 6 flat tabs (**`Home · Courses · Calendar · My Voice · Stealth · Settings`**, UI v2 from 2026-12-18; `S6`):
-> 1. **Automate** — locally proven one-button homework & deliverable autopilot.
-> 2. **Study** — adaptive exam timelines, interactive study sessions, cheat sheets, and a shared **Course Brain** flywheel feeding cleaner context back into Automate.
+> **Status (2026-12-19):** A study platform with two connected products, in 6 flat tabs (**`Home · Courses · Calendar · My Voice · Stealth · Settings`**, UI v2 from 2026-12-18; UI is out of scope this round). Goals and owner answers: [docs/product/goals.md](docs/product/goals.md).
+> 1. **Automate** — one click finds a student's homework, quizzes, tests and deliverables in the portal and any browser resource, and completes them or prepares them. Built and proven locally (eval context 30/30, delivery 30/30). Gaps to close are listed under the build sequence below.
+> 2. **Study** — self-study built from the course's own material: practice written in the test's format and checked against its source, scheduled review, explanations for misses, and a practice quiz for each upcoming test. Today's Course Brain is built by rules and has no checked practice yet; the build sequence closes that.
 >
 > Older planning logs archived under `docs/archive/` (`handoff-2026-12-11.md`, `roadmap-2026-12-13.md`, `polish-plan-2026-12-13.md`).
+
+## Owner's answers and the build sequence (2026-12-19)
+
+The owner answered the audit's questions on 2026-12-19. The answers set the plan:
+- **Student's choice per task.** The student picks review or auto-submit for each task, graded quizzes and non-proctored tests included. New tasks start on Review First unless the student sets their own default. The app never picks auto-submit itself. This reverses the earlier "no submission without an explicit named item" rule for students' own accounts; agents and developer runs keep Review First / Prepare Only (AGENTS.md limit 1, restated).
+- **Proctored exams stay refused.**
+- **Stealth HUD kept as built**, with no new work this round. The owner asked to remove AGENTS.md limit 4 for it; that removal is not planned, and the limit stays until the owner decides it in the open.
+- **Practice:** a model writes questions in the test's format once per unit; each is checked against its source and saved.
+- **Careful review** on the authority gate and the course model.
+- **Humanization** means the student's own voice and course specifics. Detector evasion is out of scope.
+- **Everything stays free while developing.**
+
+The build is six separate parts, each with its own risk. They run in this order; a part starts when the part it needs is done.
+
+| Part | Scope | Needs | Review |
+|---|---|---|---|
+| **land-ui-v2** | Push `ui-v2` and open its pull request into `main` | none | none |
+| **authority-gate** | One gate on every click, type and submit path (final submit, quick-fill, screenshot fallback, input driver, vision, step-submit). A test fails if a new path skips it. Unknown controls are blocked in Prepare Only and Review First. The student's mode is enforced in the main process and on retries. Quizzes and tests are detected and labelled. The student can read the action log. The course AI-use rule is shown and never blocks. | land-ui-v2 | Careful |
+| **course-model** | One store replacing the four course stores: concepts, objectives, iCal feeds and student files. Distillation is model-checked. The eval stays 30/30 and 30/30. **Landed on main** (`9732a82`). | land-ui-v2 | Careful |
+| **study-v2** | Practice written by a model in the test's format, with anchors checked. Answers are checked, scheduled with FSRS, and mastery is tracked per concept. Explanations for misses, grades read back, formats that suit the student learned, open resources linked, and a practice quiz built for each upcoming test. | course-model | none |
+| **proof-metrics** | Time to ready, review minutes, and a study eval. **Study eval built (2026-12-19):** part of `npm run eval` (anchors, answer key, exam coverage, anchor drop rate, offline replay); no real cassette yet | study-v2 | none |
+| **code-health** | Model-name check; splits of `deliverable-engine.ts` and its neighbours under the file-size ratchet; prose checks re-anchored to the rubric and the student's own samples rather than human-versus-AI statistics; docs restated around Automate and Study | authority-gate | none |
+
+**Known gaps the build closes** (verified on `ui-v2` at 2026-12-18, before the gate work): the final submit skipped the click gate and the flight log; quick-fill, the screenshot fallback, input driver and vision had no gate; controls the classifier could not place were allowed in every mode; the Fill and Submit confirm lived only in the window, and the retry path skipped it; a Settings default of Fill and Submit was stamped onto quizzes; timed or one-attempt quizzes were not detected; the action log was for developers only.
 
 ## Two-Bucket Rule
 
@@ -21,6 +45,7 @@ Every task must belong to one bucket before work starts:
 | **Stage 1 — Local Core (Automate)** | Desktop autopilot works end-to-end on D2L + mocks | Done |
 | **Stage 2 — Hardening & Evals (Automate)** | Course-first grounding, OCR, compiled page scripts, app browser, offline evals | Done (`B6` closed 2026-12-18: context 30/30) |
 | **Stage 2B — Adaptive Study Engine & Course Brain** | Shared local knowledge index, exam timelines, adaptive learner profile, study sessions/cheat sheets, clean 4-tab UX | Done (`S1`–`S5`, 2026-12-17; run on the owner's real courses through the service, fixes in) |
+| **Stage 2C — Build sequence (2026-12-19)** | Land `ui-v2`; authority gate; one course store; study-v2; proof metrics; code health (see above) | In progress: `code-health` is the change under review; the other five parts are queued in their order |
 | **Stage 3 — Launch Proof** | Prove copy-paste bar on launch model + cold friend test across Automate & Study | Next (`D-1`, `C11`, `D-2`) |
 | **Stage 4 — Distribution & Ops** | Zero-setup hosted proxy, Windows build, signed installers, auto-update | After Stage 3 (`G0–G4`) |
 
@@ -45,6 +70,7 @@ Every task must belong to one bucket before work starts:
 | **S3** | **Adaptive Learner Profile & Mastery Tracker (`portal/study/learner-profile.ts`)** — Course subject DNA detection (quant vs. seminar vs. memorization), spaced-repetition mastery (`unseen / shaky / solid`), and 1-click in-flow adaptation (*Simpler / Example / Quiz me / session length*). | Unit tests prove mastery decay, spaced-repetition prioritization, and format adaptation per course type. | **Done** (2026-12-17, Unit: `learner-profile.test.ts`) |
 | **S4** | **Study Sessions, Cheat Sheet Export & Automation Flywheel (`portal/study/study-engine.ts`)** — Generate adaptive study blocks + 1-page weak-spot `.pdf`/`.docx` cheat sheets, and wire Course Brain + student notes into Automate grounding (completing the flywheel). | Synthetic eval + unit tests prove source-cited sessions, valid `.pdf` cheat-sheet round-trip, and Automate grounding using Course Brain with zero eval regression. | **Done** (2026-12-17, Unit: `study-engine.test.ts`; Eval: synthetic 20/20 with `syn-course-first-study-notes`, whole set context 29/30 · delivery 30/30, unchanged — the one failing case is `B6`'s open re-capture). Automate gets the student's own notes and starred entries, not the distilled entries ([decisions](docs/decisions.md)) |
 | **S5** | **Clean 4-Tab UX (`Automate · Study · Stealth · Settings`)** — Build 2-level `Study` tab (Exam countdowns → Plan / Session / Guide & Cheat Sheet), rename Today → `Automate` with subtle study prompt, fold `My Voice` into `Settings → Writing & Voice`. | `npm run check` + headless Chromium layout audit (720–1200 px, light & dark) + local walkthrough. | **Done** (2026-12-17, Unit: `study-service.test.ts`; Mock: `npm run audit:layout` 14 screens × 5 widths × light/dark clean, walkthrough of the built app on a throwaway profile with a made-up course; Eval unchanged: synthetic 20/20, whole set context 29/30 · delivery 30/30). Not yet seen in the built app: the one study line in Automate (the throwaway profile stops at set-up). Used on the owner's real courses through the service (Bucket 2a, 2026-12-17) |
+| **S6** | **Study practice on the Course Model (NOT-2 study-v2)** — model-written, anchored, checked questions in the test's format; FSRS; mastery per concept; Canvas grades read back; a practice quiz per upcoming test; dropped-for-no-anchor counts and a rule-made fallback. | Unit: a scripted model's sound and invented questions, counts, fallback, answers, a Canvas grade. | **Done (engine, 2026-12-19, Unit: `study-practice.test.ts`)**; no screen yet, no real-model measurement (needs the writer model key), outside resources and D2L grades not built |
 | **S6** | **UI v2: Bento redesign, six flat tabs (owner request, branch `ui-v2`)** — Light/Dark/System tokens; one read-only schedule (`schedule-model.ts`, `useUnifiedSchedule`) for Home, Courses and Calendar. 3A: tokens, shell, Home, Courses, Calendar. 3B: My Voice, Stealth, Settings, first-run set-up, CSS cleanup (one fixed indigo accent, dead `.af-cal-*` rules gone). | Typecheck + build + `unified-schedule.test.ts` + `calendar-and-reminders.test.ts` + file-size check + `npm run audit:layout` (30 screens × 720–1200 px × Light/Dark/System) clean, then the owner's screenshot review. | **3A + 3B done** (2026-12-18, Mock + Unit); the owner's screenshot review next |
 
 ### Phase C — Launch Proof
@@ -53,7 +79,7 @@ Every task must belong to one bucket before work starts:
 |---|---|---|---|
 | **D-1** | **Quality proof:** Run ~10 real assignments on the launch-quality writer model; blind-grade against a student copy-pasting into a chatbot for 30 min. | Results table recorded in [docs/quality/benchmark.md](docs/quality/benchmark.md); clear go/fix verdict per task type. | **Yes** — owner enables paid writer model |
 | **C11** | **Cold friend test:** 2–3 friends install AutoFill Desk and complete 5 Automate + Study tasks unaided. | Every friction point logged and fixed; fresh install works with zero guidance. | **Yes** — owner runs test with friends |
-| **D-2** | **Submit-mode live check:** Exercise `Auto-Fill & Submit` once on a real assignment. | Single named item submits cleanly end-to-end; nothing unintended touched. | **Local test bed passed (2026-12-18, Testbed):** "Week 1 Response" on the local Moodle (invented course and student) typed, saved, submitted and confirmed; the course data reads it back as handed in, nothing else on record changed. A real school portal waits for an active course: the owner names the item. On D2L, confirm that a dropbox hand-in reads back as handed in (the folder's own record now overrides a lagging completion record, Unit only). |
+| **D-2** | **Submit-mode live check:** Exercise `Auto-Fill & Submit` once on a real assignment, as the student's own per-task choice (owner, 2026-12-19). | Single named item submits cleanly end-to-end; nothing unintended touched. | **Local test bed passed (2026-12-18, Testbed):** "Week 1 Response" on the local Moodle (invented course and student) typed, saved, submitted and confirmed; the course data reads it back as handed in, nothing else on record changed. A real school portal waits for an active course: the owner names the item. On D2L, confirm that a dropbox hand-in reads back as handed in (the folder's own record now overrides a lagging completion record, Unit only). |
 
 ### Phase D — Stage 4 Distribution & Ops
 
@@ -95,4 +121,4 @@ Do **not** invest tokens here unless explicitly requested by the owner:
 - **Additional automation task types** — spreadsheets (`.xlsx`), coding assignments.
 - **Extra visual/prose polish** — no new slide themes, chart engines, or prose analyzers until `D-1` says output quality needs them.
 - **Hosted web storefront (`apps/web`, `packages/db`)** — stays parked until `G0` is live.
-- **Stealth HUD** — isolated sidecar owned solely by the product owner (see [docs/stealth.md](docs/stealth.md)).
+- **Stealth HUD** — isolated sidecar owned solely by the product owner (see [docs/stealth.md](docs/stealth.md)). Kept as built (owner, 2026-12-19); no new work this round. It stays bound by AGENTS.md limit 4 (no concealment from proctors, instructors or detectors).

@@ -25,6 +25,7 @@ import {
   shutdownTextRecognition,
   textRecognitionStats
 } from '../../electron/services/autofill/portal/documents/text-recognition'
+import { buildLongScan } from './scan-fixture'
 import type { TestSuite } from './suites'
 
 function fixtureDir(): string {
@@ -315,6 +316,30 @@ async function run(step: (name: string) => void): Promise<void> {
   assert.ok(again && again.pagesRecognized === 1 && !again.stoppedBy)
   assert.match(flat(again!.pageTexts[2]), /Questions for Discussion/)
 
+  step('a read stopped while its pictures are still being made leaves the next read whole')
+  // Fault it guards (seen once in CI, after a read cut short by its time limit): the pictures a
+  // stopped read had asked for ahead were still being made, and their deadline outlived the read
+  // and stopped the page-picture thread under the next read, which came back with no page. Four
+  // engines ask for eight 300 dpi pictures ahead; the read stops as it begins, so the thread is
+  // still making them when their 300 ms deadline comes.
+  const savedEngines = OCR_LIMITS.engines
+  OCR_LIMITS.engines = 4
+  try {
+    const heavy = buildLongScan(8, 'stopped-ahead', { heavy: true })
+    const stopAtStart = new AbortController()
+    const stoppedAhead = await recognizePdfPages(heavy, [1, 2, 3, 4, 5, 6, 7, 8], {
+      budgetMs: 300,
+      signal: stopAtStart.signal,
+      onStart: () => stopAtStart.abort()
+    })
+    assert.equal(stoppedAhead?.stoppedBy, 'cancel')
+    const following = await recognizePdfPages(scan, [2], {})
+    assert.ok(following && following.pagesRecognized === 1 && !following.stoppedBy, JSON.stringify(following && { ...following, pageTexts: undefined }))
+    assert.match(flat(following!.pageTexts[1]), /forty-two barrels of whale oil/)
+  } finally {
+    OCR_LIMITS.engines = savedEngines
+  }
+
   step('blank page pictures stay scanned and never reach the engine')
   const blankPages = textRecognitionStats().enginePages
   const blank = await readDocument(buildFlatPicturePdf(3, 255), 'blank-scan.pdf')
@@ -425,7 +450,8 @@ async function run(step: (name: string) => void): Promise<void> {
     writeFileSync(file, '{not json')
     const redo = await recognizePdfPages(scan, [2], {})
     const redo3 = await recognizePdfPages(scan, [3], {})
-    assert.ok(redo && redo.pagesRecognized === 1 && redo3 && redo3.pagesRecognized === 1)
+    const brief = (r: typeof redo): string => JSON.stringify(r && { ...r, pageTexts: undefined })
+    assert.ok(redo && redo.pagesRecognized === 1 && redo3 && redo3.pagesRecognized === 1, `page 2 ${brief(redo)}, page 3 ${brief(redo3)}`)
   } finally {
     delete process.env.AUTOFILL_OCR_CACHE_DIR
     rmSync(cacheDir, { recursive: true, force: true })

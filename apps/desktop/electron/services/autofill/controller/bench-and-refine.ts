@@ -322,6 +322,8 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     const source = courseSourceFor(courseUrl)
     if (!source || signal.aborted) return null
     const due = await readClassDue(source, { name, courseUrl }, this.courseDueContext(tab, courseUrl, signal))
+    // Grades the portal gives are kept in the Course Model, where Study reads them back
+    if (due.read.items) this.courseModel.recordResults(name, due.read.items)
     this.log(
       'info',
       `[Course data] ${name}: ${

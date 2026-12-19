@@ -17,6 +17,7 @@ import { gatherReactiveCourseContext, type ReactiveGroundingResult } from '../po
 import { CourseModel } from '../portal/course-model/course-model'
 import type { ModelDistillerFn } from '../portal/course-model/concept-types'
 import { createModelDistiller } from '../portal/course-model/model-distiller'
+import { createPracticeWriter, createWrittenGrader, type PracticeWriterFn, type WrittenGraderFn } from '../portal/study/practice/question-writer'
 import { studyNotesFor, withStudyNotes } from '../portal/study/study-grounding'
 import { gatherCourseFirst } from '../portal/course/course-context'
 import type { CourseFirstResult } from '../portal/course/course-source'
@@ -144,6 +145,21 @@ export abstract class ControllerCore {
       if (this.run !== null) return Promise.reject(new Error('A run is going: the model waits for it to end'))
       return ask(source)
     }
+  }
+
+  /** The model that writes a unit's practice questions: the student's own key, between runs, one attempt per call (like `courseDistiller`). */
+  practiceWriter(): PracticeWriterFn | undefined {
+    const apiKey = this.store.getApiKey().key
+    if (!apiKey || isMockSolverEnabled()) return undefined
+    const write = createPracticeWriter({ apiKey, backupApiKey: this.getBackupKey(), signal: this.shutdown.signal, pauseOnRateLimit: false })
+    return (req) => (this.run !== null ? Promise.reject(new Error('A run is going: the model waits for it to end')) : write(req))
+  }
+
+  /** The model that grades a written practice answer against its source; the student is waiting on it, so it may wait out a rate limit. */
+  practiceGrader(): WrittenGraderFn | undefined {
+    const apiKey = this.store.getApiKey().key
+    if (!apiKey || isMockSolverEnabled()) return undefined
+    return createWrittenGrader({ apiKey, backupApiKey: this.getBackupKey(), signal: this.shutdown.signal })
   }
 
   /** One course-first lookup per assignment page and run (classification and grounding share it). */

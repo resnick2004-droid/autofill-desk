@@ -5,20 +5,30 @@ Keep this file under 150 lines—put detailed rules in linked docs under `docs/`
 
 ## Product Vision
 
-**AutoFill Desk** (`apps/desktop`, Electron + React + TypeScript, `electron-vite`) is an academic
-**autopilot** for university students: one click scans the student's portal(s), builds a dated
-checklist, grounds each task in that course's own materials, and completes online homework or
-prepares `.docx`/`.pptx`/`.pdf`/script deliverables. The student chooses the completion mode
-(**Prepare Only · Review First · Step-by-Step · Auto-Fill & Submit**).
+**AutoFill Desk** (`apps/desktop`, Electron + React + TypeScript, `electron-vite`) is a study platform
+for university students with two products in one app:
+- **Automate:** one click scans the student's portal(s), builds a dated checklist, grounds each task
+  in that course's own materials, and completes homework, quizzes, tests and deliverables or prepares
+  them (`.docx`/`.pptx`/`.pdf`/script). The student picks the completion mode per task
+  (**Prepare Only · Review First · Step-by-Step · Auto-Fill & Submit**).
+- **Study:** self-study built from the course's own material. Practice is written in the format of the
+  student's own quizzes and tests, every answer is checked against its source, and outside resources
+  are open sources labelled as outside.
+
+The bar for both is the 30-minute copy-paste into a chatbot: faster, less manual work, and better,
+more personal output. New tasks start on Review First unless the student sets their own default; the
+app never picks auto-submit itself.
 
 Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`), `apps/api`,
 `apps/web`, `packages/db` (hosted product — **parked** until Stage 4 `G0` in [PLAN.md](PLAN.md)).
 
 ## Hard Limits (Non-Negotiable)
 
-1. **Never submit or persist anything on the owner's real account.** No submissions, posts, quiz
-   starts, or save-on-click controls unless the owner explicitly names the exact item. Agents run
-   Review First / Prepare Only (`AUTOFILL_DEV_ALLOW_SUBMIT=1` is owner-only). Never call `/student/reset`.
+1. **Submit only on the student's own choice, per task.** No submission, post, quiz start, or
+   save-on-click control runs unless the student picked Auto-Fill & Submit for that task and confirmed
+   it; graded quizzes and tests follow the same rule. Agent and developer runs on the owner's real
+   account use Review First / Prepare Only (`AUTOFILL_DEV_ALLOW_SUBMIT=1` is owner-only). Never call
+   `/student/reset`. Proctored exams are refused, never run.
 2. **Never spend money.** No paid API keys, credits, plans, certificates, or paid services.
 3. **Never leak secrets or private coursework.** Never commit/log `.env`, keys, or URL session tokens
    (use `redactUrlForTrace()`). Keep captured pages/student text out of git and quote ≤60 chars in reports.
@@ -32,7 +42,9 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 - **Course-first reactive grounding:** Read a course once as a tree when worked on, cache it, send selected sources whole inside budget. Never pre-crawl every class.
 - **Harness is the work, not cheap-model prose:** Measure **Context** (bucket A) and **Delivery** (bucket D) on the frozen offline eval set (`npm run eval`). Fix failures by shared root cause, never single-assignment patch loops. Never accept a failing eval case.
 - **Zero setup & UX Simplicity Gate:** Fits 6 flat tabs (`Home · Courses · Calendar · My Voice · Stealth · Settings`) + always-on-top Status Bar. Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
-- **Mode-aware safety floor:** Submit, save-on-click, autosave, and payment rules live in `policy/execution-policy.ts`. Payments are never clicked in any mode; page pop-ups are never auto-answered.
+- **Mode-aware safety floor:** Submit, save-on-click, autosave, and payment rules live in `policy/execution-policy.ts`. Payments are never clicked in any mode; page pop-ups are never auto-answered. Target (`authority-gate` in [PLAN.md](PLAN.md)): one gate on every click, type and submit path, with the student's mode enforced in the main process and on retries.
+- **Humanization is the student's own voice and course specifics:** drafts are shaped by the student's own past writing and the course's material. Detector evasion is excluded by limit 4.
+- **Study is tied to the course (target, `study-v2`):** every study item traces to a source in the course's own material. The app learns how a student studies from their results, not from a questionnaire.
 - **Zero custom infra where free OSS exists:** Keep `pdf.js` and local `tesseract.js` WebAssembly OCR.
 
 ## How to Work

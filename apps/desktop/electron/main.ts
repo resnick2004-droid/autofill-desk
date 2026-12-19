@@ -337,6 +337,8 @@ app.whenReady().then(() => {
       baseDir: app.getPath('userData'),
       model: autofill.getCourseModel(),
       distiller: () => autofill.courseDistiller(),
+      practiceWriter: () => autofill.practiceWriter(),
+      practiceGrader: () => autofill.practiceGrader(),
       checklist: () => autofill.getState().mission?.items ?? [],
       sheetsDir: (course) => join(deliverablesRoot(), 'Study', safeSheetName(course))
     })

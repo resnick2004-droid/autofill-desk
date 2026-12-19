@@ -25,6 +25,7 @@ import type {
   AssignmentLink,
   AssignmentLinkKind,
   CourseEvent,
+  GradedResult,
   CourseKnowledgeIndex,
   KnowledgeSourceInput,
   LearningObjective,
@@ -100,6 +101,33 @@ export class CourseModel {
     this.portals = new PortalMemory(this.files)
   }
 
+  /**
+   * Keeps the grades the portal's course data gave (`CourseDueItem.result`), by the key of the task's link.
+   * Returns the ones not seen before: those are what Study moves mastery with, once each.
+   */
+  recordResults(courseName: string, items: ReadonlyArray<{ id: string; title: string; result?: { earned: number; possible: number; gradedAt?: string } }>): GradedResult[] {
+    const graded = items.filter((i) => i.result && i.result.possible > 0)
+    if (graded.length === 0) return []
+    const index = this.concepts.loadOrCreate(courseName)
+    const have = new Map((index.results ?? []).map((r) => [r.key, r]))
+    const fresh: GradedResult[] = []
+    for (const i of graded) {
+      const r = i.result!
+      const key = `node:${i.id}`
+      const prior = have.get(key)
+      // The same grade read again is not news; a changed one (a regrade) is
+      if (prior && prior.earned === r.earned && prior.possible === r.possible) continue
+      const next: GradedResult = { key, title: i.title, earned: r.earned, possible: r.possible, gradedAt: r.gradedAt ?? new Date().toISOString() }
+      have.set(key, next)
+      fresh.push(next)
+    }
+    if (fresh.length > 0) {
+      index.results = [...have.values()]
+      this.concepts.save(index)
+    }
+    return fresh
+  }
+
   /** Whether the model has anything to say about the course. */
   knows(courseName: string): boolean {
     return Boolean(this.concepts.load(courseName)?.entries.length)
@@ -153,11 +181,7 @@ export class CourseModel {
 
   private async refreshNow(name: string, opts: { modelDistiller?: ModelDistillerFn; force?: boolean }): Promise<RefreshResult> {
     const tree = this.tree.loadTree(name)
-    const snippets = this.sources.listForCourse(name).filter((s) => SOURCE_KINDS_TO_LEARN_FROM.has(s.sourceKind) && s.excerpt.trim().length >= 40)
-    const inputs: KnowledgeSourceInput[] = [
-      ...this.concepts.sourceInputsFromTree(name),
-      ...snippets.map((s) => ({ sourceId: s.id, title: s.title, text: s.excerpt.trim() }))
-    ]
+    const inputs = this.learnableSources(name)
     const ingested = await this.concepts.ingestSources(name, inputs, { ...opts, keep: this.concepts.teachingNodeIds(name) })
     // The model was waited on: what the student saved meanwhile (a note, a star, a link) is read again here
     const index = this.concepts.loadOrCreate(name)
@@ -172,6 +196,12 @@ export class CourseModel {
       objectives: index.objectives.length,
       links: index.links.length
     }
+  }
+
+  /** The text of every source Study and the distiller learn from: the tree's teaching documents and the outside readings. */
+  learnableSources(courseName: string): KnowledgeSourceInput[] {
+    const snippets = this.sources.listForCourse(courseName).filter((s) => SOURCE_KINDS_TO_LEARN_FROM.has(s.sourceKind) && s.excerpt.trim().length >= 40)
+    return [...this.concepts.sourceInputsFromTree(courseName), ...snippets.map((s) => ({ sourceId: s.id, title: s.title, text: s.excerpt.trim() }))]
   }
 
   private objectivesOf(courseName: string, tree: CourseTree | null, inputs: readonly KnowledgeSourceInput[]): LearningObjective[] {
