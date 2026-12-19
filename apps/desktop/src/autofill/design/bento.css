@@ -916,6 +916,21 @@
   gap: var(--sp-5);
 }
 
+/* Updates & help (UpdatesHelpCard): the problem report the student reads before sending it */
+.dash .settings-report {
+  margin: 0 0 var(--sp-3);
+  max-height: 220px;
+  overflow: auto;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* School email under School & sign-in (SchoolSignInCard) */
 .dash .school-email {
   margin-top: var(--sp-2);

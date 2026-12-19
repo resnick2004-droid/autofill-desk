@@ -68,6 +68,7 @@ const SCREENS: Screen[] = [
   { name: 'voice', variant: 'full', steps: [{ nav: 'My Voice' }, { expect: 'Quick prompts' }, { expect: 'Notes for every class' }] },
   { name: 'stealth', variant: 'full', steps: [{ nav: 'Stealth' }, { expect: 'Live Preview' }, { expect: 'Quick Controls' }] },
   { name: 'settings', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'Automation defaults' }, { expect: 'Notifications & privacy' }] },
+  { name: 'settings-help', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'Updates & help' }, { expect: 'Version 1.1.0 is out.' }, { click: 'Make a report' }, { expect: 'Save as file' }] },
   { name: 'settings-advanced', variant: 'full', steps: [{ nav: 'Settings' }, { press: '.advanced-toggle' }, { expect: 'Engine key' }, { expect: 'Ways around your portal' }] },
   // AutoFill Desk's own browser, signed out: Sign in is the main action (Reconnect once signed in)
   { name: 'settings-signed-out', variant: 'signed-out', steps: [{ nav: 'Settings' }, { expect: 'Sign in to your school' }] },

@@ -15,6 +15,7 @@ import { loadAppConfig } from './config/env'
 import { registerAutoFillIpcHandlers } from './ipc/autofill-handlers'
 import { registerIpcHandlers } from './ipc/handlers'
 import { registerStudyIpcHandlers } from './ipc/study-handlers'
+import { privateNamesOf, registerDiagnosticsIpcHandlers } from './ipc/diagnostics-handlers'
 import { createAiProvider, formatAiErrorMessage } from './services/ai'
 import { AuthService } from './services/auth'
 import { AutoFillConfigStore } from './services/autofill/config-store'
@@ -339,6 +340,13 @@ app.whenReady().then(() => {
       sheetsDir: (course) => join(deliverablesRoot(), 'Study', safeSheetName(course))
     })
   )
+  // Updates & help: the update check (only once a release address is set) and a problem report
+  // the student reads, saves and sends themselves
+  registerDiagnosticsIpcHandlers({
+    crashLogDir: join(app.getPath('userData'), 'crash-logs'),
+    logs: () => autofill.getState().logs,
+    privateNames: () => privateNamesOf(autofill.getState())
+  })
   autofill.init()
   devHarnessServer = startDevHarnessServer({
     autofill,

@@ -12,6 +12,7 @@ import {
   type SchoolSignInPayload
 } from '@copilot/shared/autofill'
 import { STUDY_CHANNELS, type StudyBridgeApi } from '@copilot/shared/study'
+import { DIAGNOSTICS_CHANNELS, type DiagnosticsBridgeApi } from '@copilot/shared/diagnostics'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: IpcRendererEvent, payload: T): void => callback(payload)
@@ -141,3 +142,14 @@ const studyApi: StudyBridgeApi = {
 
 contextBridge.exposeInMainWorld('autofillApi', autofillApi)
 contextBridge.exposeInMainWorld('studyApi', studyApi)
+
+/** Settings → Updates & help (electron/ipc/diagnostics-handlers.ts). */
+const diagnosticsApi: DiagnosticsBridgeApi = {
+  version: () => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.VERSION),
+  checkForUpdate: () => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.CHECK_FOR_UPDATE),
+  lastUpdateCheck: () => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.LAST_UPDATE_CHECK),
+  openUpdate: () => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.OPEN_UPDATE),
+  buildProblemReport: () => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.BUILD_PROBLEM_REPORT),
+  saveProblemReport: () => ipcRenderer.invoke(DIAGNOSTICS_CHANNELS.SAVE_PROBLEM_REPORT)
+}
+contextBridge.exposeInMainWorld('diagnosticsApi', diagnosticsApi)

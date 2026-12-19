@@ -24,6 +24,7 @@ import {
   type SettingsSection
 } from '../constants'
 import { SchoolSignInCard } from '../components/SchoolSignInCard'
+import { UpdatesHelpCard } from '../components/UpdatesHelpCard'
 import { Chip, Segmented, ToggleSwitch } from '../components/UiPrimitives'
 import { isItemDone, laneOf } from '../today-model'
 
@@ -456,6 +457,16 @@ export function SettingsTab({
           <div className="row-list">
             <div className="af-row">
               <div className="af-row-label">
+                <span>What leaves this computer</span>
+                <small>
+                  Your courses, answers, notes, voice samples and history stay here. For a task, its page and the course
+                  material it needs go to the AI service that writes the answer. Your school password never leaves the
+                  sign-in page, and a problem report goes only where you send it.
+                </small>
+              </div>
+            </div>
+            <div className="af-row">
+              <div className="af-row-label">
                 <span>Deadline reminders</span>
                 <small>Notify 24 hours and 3 hours before an unstarted task is due</small>
               </div>
@@ -492,6 +503,8 @@ export function SettingsTab({
             </div>
           </div>
         </section>
+
+        <UpdatesHelpCard />
       </div>
 
       {/* 4 · Advanced (closed by default) ------------------------------------- */}
