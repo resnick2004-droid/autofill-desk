@@ -1,7 +1,10 @@
 /**
- * Regression suite for the 6-metric statistical prose quality analyzer (`portal/writing/prose-metrics.ts`)
- * powered by `compromise` + `text-readability` + bidirectional MTLD, plus `quality-grader.ts` integration
- * and the `shouldKeepMetricPolish` rollback guard.
+ * Regression suite for the prose measures (`portal/writing/prose-metrics.ts`) and their anchors
+ * (`prose-anchor.ts`): the measures flag nothing without an anchor; with one they check the rubric's own
+ * requirements or the student's own past writing. Also `quality-grader.ts` and the rollback guard.
+ *
+ * Intent source: the code-health part of the approved plan (prose checks re-anchored to rubric fit and
+ * the student's own samples, not human-versus-AI statistics).
  *
  * Zero network, zero LLM calls.
  */
@@ -12,6 +15,7 @@ import { join } from 'node:path'
 import {
   analyzeProseMetrics,
   buildMetricPolishInstruction,
+  buildStudentProfileFromTexts,
   computeMTLD,
   shouldKeepMetricPolish
 } from '../../electron/services/autofill/portal/writing/prose-metrics'
@@ -21,7 +25,7 @@ import { migrateLegacyUserDataIfNeeded } from '../../electron/services/autofill/
 import { gradeProseDeliverable } from '../../electron/services/autofill/quality/quality-grader'
 import type { SuiteContext, TestSuite } from './suites'
 
-const STIFF_AI_SAMPLE = `
+const STIFF_DRAFT_SAMPLE = `
 In today's rapidly evolving landscape, sustainable tourism serves as a vital catalyst for economic resilience. Furthermore, it is important to note that local communities play a crucial role in fostering environmental stewardship. Moreover, tourism operators must delve into multifaceted strategies to navigate emerging challenges. Consequently, businesses that prioritize sustainability ultimately pave the way for long-term prosperity. Additionally, policymakers play a pivotal role in establishing frameworks that underscore ecological preservation. Notably, rising labor costs present a significant challenge for hospitality enterprises across the region. Furthermore, shifting consumer preferences require organizations to adopt innovative approaches to remain competitive. Crucially, balancing economic growth with environmental protection remains a complex endeavor. In conclusion, sustainable tourism represents a testament to the enduring importance of strategic planning in today's modern world.
 `
 
@@ -51,46 +55,62 @@ export const suite: TestSuite = {
     assert.ok(lowMtld < 30, `Expected low MTLD on repetitive text, got ${lowMtld}`)
     assert.ok(highMtld > 80, `Expected high MTLD on rich college prose, got ${highMtld}`)
 
-    ctx.step?.('6-signal differentiation: stiff AI essay vs natural college paper')
-    const stiffReport = analyzeProseMetrics(STIFF_AI_SAMPLE, 'paper')
-    const naturalReport = analyzeProseMetrics(NATURAL_PAPER_SAMPLE, 'paper', {
-      courseTerms: ['Bonham', 'Pratt', 'minimum wage', 'kamaaina']
+    ctx.step?.('no anchor: the measures describe the draft and flag nothing')
+    const stiffNoAnchor = analyzeProseMetrics(STIFF_DRAFT_SAMPLE, 'paper')
+    assert.equal(stiffNoAnchor.bands.length, 0, 'With no rubric and no student samples there is nothing to check against')
+    assert.equal(stiffNoAnchor.passing, true)
+    assert.equal(buildMetricPolishInstruction(stiffNoAnchor), '', 'No anchor means no polish directive')
+    assert.ok(stiffNoAnchor.burstiness < 0.28, `Measure still computed: flat burstiness, got ${stiffNoAnchor.burstiness}`)
+
+    ctx.step?.('student anchor: the student\'s own sample passes, a flat draft is flagged against it')
+    const student = buildStudentProfileFromTexts([NATURAL_PAPER_SAMPLE])
+    assert.ok(student, 'A sample of 150+ words gives a profile')
+    assert.equal(student.sampleCount, 1)
+    const ownReport = analyzeProseMetrics(NATURAL_PAPER_SAMPLE, 'paper', {
+      courseTerms: ['Bonham', 'Pratt', 'minimum wage', 'kamaaina'],
+      anchor: { student }
     })
-    assert.equal(stiffReport.passing, false, 'Stiff AI sample must fail objective prose benchmarks')
-    assert.ok(stiffReport.burstiness < 0.28, `Expected flat burstiness < 0.28, got ${stiffReport.burstiness}`)
-    assert.ok(stiffReport.discourseMarkerPer1k > 25, `Expected high signpost density, got ${stiffReport.discourseMarkerPer1k}`)
-    assert.ok(stiffReport.overallScore < 60, `Expected stiff score < 60, got ${stiffReport.overallScore}`)
-    assert.ok(stiffReport.failingFindings.length >= 3, 'Expected actionable failing findings')
-
-    assert.equal(naturalReport.passing, true, `Natural college paper should pass, failed: ${naturalReport.failingFindings.join('; ')}`)
-    assert.ok(naturalReport.burstiness >= 0.38, `Expected natural burstiness >= 0.38, got ${naturalReport.burstiness}`)
-    assert.ok(naturalReport.openerEntropyBits >= 2.5, `Expected varied syntactic openers, got ${naturalReport.openerEntropyBits}`)
-    assert.equal(naturalReport.discourseMarkerPer1k, 0)
-    assert.ok(naturalReport.specificityPer100 >= 8, `Expected strong entity/number specificity, got ${naturalReport.specificityPer100}`)
-    assert.ok(naturalReport.overallScore >= 88, `Expected natural paper score >= 88, got ${naturalReport.overallScore}`)
-
-    ctx.step?.('genre calibration: spoken script readability band')
-    const scriptReport = analyzeProseMetrics(NATURAL_SCRIPT_SAMPLE, 'script')
-    assert.equal(scriptReport.passing, true, `Natural spoken script should pass, got: ${scriptReport.failingFindings.join('; ')}`)
-    assert.ok(scriptReport.fleschKincaidGrade <= 11.2, `Spoken script should stay crisp (<=11.2), got ${scriptReport.fleschKincaidGrade}`)
-
-    ctx.step?.('zero-token skip & surgical polish directive + rollback guard')
-    assert.equal(buildMetricPolishInstruction(naturalReport), '', 'Passing draft must produce empty polish directive (0 extra tokens)')
+    assert.equal(ownReport.passing, true, `The student's own sample must pass against itself: ${ownReport.failingFindings.join('; ')}`)
+    assert.ok(ownReport.bands.length >= 5, 'Each measure the profile holds is a band')
+    const stiffReport = analyzeProseMetrics(STIFF_DRAFT_SAMPLE, 'paper', { anchor: { student } })
+    assert.equal(stiffReport.passing, false, 'A flat, signpost-heavy draft must fail against the student\'s usual writing')
+    assert.equal(stiffReport.bands.find((b) => b.id === 'burstiness')?.status, 'fail')
+    assert.equal(stiffReport.bands.find((b) => b.id === 'signposts')?.status, 'fail')
+    assert.ok(stiffReport.failingFindings.every((f) => f.includes('your own usual')), 'Findings name the student\'s own usual level')
+    assert.equal(shouldKeepMetricPolish(stiffReport, ownReport), true, 'Rollback guard accepts a move back to the student\'s usual writing')
+    assert.equal(shouldKeepMetricPolish(ownReport, stiffReport), false, 'Rollback guard rejects a move away from it')
     const directive = buildMetricPolishInstruction(stiffReport)
-    assert.ok(directive.includes('burstiness') || directive.includes('signpost'), 'Failing draft must produce specific numeric polish guidance')
-    assert.equal(shouldKeepMetricPolish(stiffReport, naturalReport), true, 'Rollback guard must accept genuine improvement')
-    assert.equal(shouldKeepMetricPolish(naturalReport, stiffReport), false, 'Rollback guard must reject statistical regression')
+    assert.ok(directive.includes('burstiness') || directive.includes('Sentence rhythm'), 'Failing draft gets specific guidance')
+    assert.equal(buildMetricPolishInstruction(ownReport), '', 'Passing draft produces an empty polish directive (0 extra tokens)')
 
-    ctx.step?.('quality-grader integration')
+    ctx.step?.('rubric anchor: reading level and concrete-detail floor')
+    const tooHard = analyzeProseMetrics(NATURAL_PAPER_SAMPLE, 'paper', { anchor: { rubric: { gradeRange: { min: 1, max: 2 } } } })
+    const gradeBand = tooHard.bands.find((b) => b.id === 'rubric_grade')
+    assert.equal(gradeBand?.status, 'fail', 'A grade 1 to 2 rubric is missed by a college paragraph')
+    assert.equal(gradeBand?.value, tooHard.fleschKincaidGrade, 'The band reads the report\'s own reading level')
+    const wideGrade = analyzeProseMetrics(NATURAL_PAPER_SAMPLE, 'paper', { anchor: { rubric: { gradeRange: { min: 0, max: 40 } } } })
+    assert.equal(wideGrade.bands.find((b) => b.id === 'rubric_grade')?.status, 'pass')
+    const denseFloor = analyzeProseMetrics(NATURAL_PAPER_SAMPLE, 'paper', { anchor: { rubric: { minSpecificityPer100: 500 } } })
+    assert.equal(denseFloor.bands.find((b) => b.id === 'rubric_specificity')?.status, 'fail')
+    assert.equal(denseFloor.passing, false)
+
+    ctx.step?.('spoken script: its own speaker sample is the anchor')
+    const scriptStudent = buildStudentProfileFromTexts([NATURAL_SCRIPT_SAMPLE])
+    const scriptReport = analyzeProseMetrics(NATURAL_SCRIPT_SAMPLE, 'script', { anchor: { student: scriptStudent } })
+    assert.equal(scriptReport.passing, true, `A speaker's own script must pass: ${scriptReport.failingFindings.join('; ')}`)
+    assert.equal(analyzeProseMetrics(NATURAL_SCRIPT_SAMPLE, 'script').bands.length, 0)
+
+    ctx.step?.('quality-grader integration: the student\'s own samples are the voice anchor')
     const graded = gradeProseDeliverable({
       text: NATURAL_PAPER_SAMPLE,
       genre: 'paper',
       courseMaterials: 'Bonham et al. (2006) Hawaii tourism Pratt and Blake (2009) minimum wage $16',
+      voiceSamples: [NATURAL_PAPER_SAMPLE],
       rubricKeywords: ['Bonham', 'minimum wage', 'Pratt']
     })
     assert.ok(graded.mtld > 80)
     assert.ok(graded.openerEntropyBits >= 2.5)
-    assert.ok(graded.statisticalCraftScore >= 88)
+    assert.equal(graded.statisticalCraftScore, 100, 'The draft matches the student\'s own sample')
     assert.ok(graded.compositeScore >= 85)
 
     ctx.step?.('discussion metric polish skips passing draft with 0 calls')

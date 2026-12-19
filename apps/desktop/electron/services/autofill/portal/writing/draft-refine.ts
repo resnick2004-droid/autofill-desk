@@ -12,6 +12,7 @@ import { buildBaselineHumanVoiceBlock } from './baseline-voice'
 import {
   analyzeProseMetrics,
   buildMetricPolishInstruction,
+  buildStudentProfileFromTexts,
   shouldKeepMetricPolish
 } from './prose-metrics'
 
@@ -252,7 +253,8 @@ export async function polishDiscussionBodyIfNeeded(params: {
     return { body: params.body, polished: false }
   }
 
-  const before = analyzeProseMetrics(original, 'discussion')
+  const anchor = { student: buildStudentProfileFromTexts((params.writingVoice?.samples ?? []).map((s) => s.response)) }
+  const before = analyzeProseMetrics(original, 'discussion', { anchor })
   if (before.passing) return { body: params.body, polished: false }
 
   const directive = buildMetricPolishInstruction(before)
@@ -274,7 +276,7 @@ export async function polishDiscussionBodyIfNeeded(params: {
     const clean = (revised || '').trim()
     if (!clean || clean === original) return { body: params.body, polished: false }
 
-    const after = analyzeProseMetrics(clean, 'discussion')
+    const after = analyzeProseMetrics(clean, 'discussion', { anchor })
     if (!shouldKeepMetricPolish(before, after)) return { body: params.body, polished: false }
     return { body: clean, polished: true }
   } catch {
