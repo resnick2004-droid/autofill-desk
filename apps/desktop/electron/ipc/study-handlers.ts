@@ -85,8 +85,9 @@ export function studyRequestHandlers(study: StudyService): Record<string, StudyR
     [STUDY_CHANNELS.PRACTICE_QUIZ]: (raw: unknown) => {
       const f = fields(raw)
       const examId = optional(f.examId, 500)
+      const unitId = optional(f.unitId, 300)
       const size = numberOf(f.size)
-      return study.practiceQuiz({ course: text(f.course, 200), ...(examId ? { examId } : {}), ...(size !== undefined ? { size } : {}) })
+      return study.practiceQuiz({ course: text(f.course, 200), ...(examId ? { examId } : {}), ...(unitId ? { unitId } : {}), ...(size !== undefined ? { size } : {}) })
     },
 
     [STUDY_CHANNELS.PRACTICE_ANSWER]: (raw: unknown) => {

@@ -259,6 +259,15 @@ export const suite: TestSuite = {
         // Kept across launches
         const reopened = new StudyService({ baseDir: base1, model, checklist: () => items, sheetsDir: (c) => join(base1, 'sheets', c), now: () => now })
         assert.ok((await reopened.practice(COURSE)).concepts.some((c) => c.level === 'solid'), 'the answers are still there after another start')
+        // What the Study page reads: answers given, what is due and when, the tests' units, today's habit
+        const page = await reopened.practice(COURSE)
+        assert.equal(page.answered, 4, 'every answer is counted, the one waiting for a rating is not')
+        assert.ok(page.nextReviewAt || page.dueNow > 0, 'a scheduled card gives a next review or is due now')
+        assert.ok(page.examUnits?.[exam.id]?.includes('m1'), 'the test’s plan names its units')
+        assert.deepEqual(page.outside, [], 'no outside source is collected yet')
+        const habit = (await reopened.overview()).habit
+        assert.ok(habit && habit.practicedToday && habit.streakDays >= 1, 'practice today is a streak day')
+        assert.equal(habit.minutesToday, 2, 'two answers today (the other two were days earlier), 45 seconds each')
 
         // 2. A grade the portal gives moves mastery once, for the concepts of the graded work
         const graded = applyCanvasSubmissions(
@@ -274,6 +283,7 @@ export const suite: TestSuite = {
         assert.ok(link && link.conceptIds.includes(scheduleId), 'the graded work is linked to the concepts it covers')
         const levelOf = async (s: StudyService): Promise<string | undefined> => (await s.practice(COURSE)).concepts.find((c) => c.conceptId === scheduleId)?.level
         assert.equal(await levelOf(reopened), 'shaky', 'a 40% grade on work that covers it moves a concept never practised')
+        assert.deepEqual((await reopened.practice(COURSE)).grades.map((g) => [g.title, g.earned, g.possible]), [['Problem Set 1', 4, 10]], 'the grade read back is shown')
         const cardsFile = JSON.stringify(new PracticeStore(base1).load(COURSE).cards)
         await reopened.practice(COURSE)
         assert.equal(JSON.stringify(new PracticeStore(base1).load(COURSE).cards), cardsFile, 'the grade counts once')

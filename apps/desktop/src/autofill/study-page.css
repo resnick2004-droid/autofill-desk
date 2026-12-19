@@ -1,0 +1,424 @@
+/* Study page (UI v3, part ui-study): test chips, readiness, units, practice and its end screen.
+ * Calm Inter everywhere except the practice itself, which uses the playful Nunito face
+ * (docs/product/ux-rules.md). Every colour is a token from design/tokens.css, so Light, Dark and
+ * System read the same names and the layout audit measures all three. */
+
+.dash .study-habit {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.dash .study-habit-goal {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  color: var(--ink-2);
+}
+
+.dash .practice-bar {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--card-muted);
+  overflow: hidden;
+}
+
+/* Beside the Leave button the bar takes the row; in a column it keeps its own height */
+.dash .practice-top .practice-bar {
+  flex: 1;
+}
+
+.dash .practice-bar--small {
+  height: 8px;
+}
+
+.dash .practice-bar > span {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: 999px;
+  background: var(--go);
+  transition: width 0.3s ease;
+}
+
+/* Chips: one per upcoming test */
+.dash .study-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+}
+
+.dash .study-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--card-line-strong);
+  background: var(--card);
+  color: var(--ink-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash .study-chip small {
+  color: var(--ink-2);
+}
+
+.dash .study-chip.is-picked {
+  border-color: var(--brand-fill);
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+}
+
+.dash .study-chip.is-picked small {
+  color: var(--brand-soft-text);
+}
+
+.dash .study-chip:focus-visible,
+.dash .practice-choice:focus-visible,
+.dash .study-unit-head:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Readiness */
+.dash .study-ready-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.dash .study-ready-main {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dash .study-ready-label {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.dash .study-ready-pct {
+  margin: 0;
+  font-size: 40px;
+  line-height: 1;
+  font-weight: 800;
+  color: var(--ink-1);
+}
+
+.dash .study-ready-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* Units */
+.dash .study-units {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dash .study-unit {
+  border: 1px solid var(--card-line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.dash .study-unit.is-open {
+  border-color: var(--card-line-strong);
+}
+
+.dash .study-unit-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 14px;
+}
+
+.dash .study-unit-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dash .study-unit-title small {
+  color: var(--ink-2);
+}
+
+.dash .study-unit-caret {
+  color: var(--ink-2);
+  font-size: 16px;
+}
+
+.dash .study-unit-head .progress-ring-text {
+  font-size: 12px;
+}
+
+.dash .study-unit-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: 0 14px 14px;
+}
+
+.dash .study-ideas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.dash .study-ideas li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 8px 0;
+  border-top: 1px solid var(--card-line);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dash .study-ideas li:first-child {
+  border-top: 0;
+}
+
+.dash .study-outside-about {
+  display: block;
+  color: var(--ink-2);
+}
+
+/* Practice */
+.dash .study-practice {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  font-family: var(--font-play);
+}
+
+.dash .practice-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.dash .practice-count {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.dash .practice-card {
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: 18px;
+  padding: var(--sp-5, 24px);
+  box-shadow: var(--elev-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.dash .practice-kind {
+  margin: 0;
+  color: var(--ink-2);
+  font-weight: 700;
+}
+
+.dash .practice-stem {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.35;
+  font-weight: 800;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .practice-stem:focus {
+  outline: none;
+}
+
+.dash .practice-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dash .practice-choice {
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 2px solid var(--card-line-strong);
+  background: var(--card);
+  color: var(--ink-1);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.dash .practice-choice.is-picked {
+  border-color: var(--brand-fill);
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+}
+
+.dash .practice-choice:disabled {
+  cursor: default;
+}
+
+.dash .practice-number {
+  max-width: 240px;
+  font: inherit;
+  font-size: 20px;
+}
+
+.dash .practice-written {
+  width: 100%;
+  min-height: 112px;
+  font: inherit;
+  resize: vertical;
+}
+
+.dash .practice-foot,
+.dash .practice-verdict-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+.dash .practice-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: 16px;
+}
+
+.dash .practice-verdict-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dash .practice-verdict-text p {
+  margin: 4px 0 0;
+}
+
+.dash .practice-verdict-text strong {
+  font-size: 18px;
+}
+
+.dash .practice-verdict--right {
+  background: var(--go-soft);
+  color: var(--go-soft-text);
+}
+
+.dash .practice-verdict--wrong {
+  background: var(--pill-overdue-bg);
+  color: var(--pill-overdue-text);
+}
+
+.dash .practice-verdict--ask {
+  background: var(--card-muted);
+  color: var(--ink-1);
+}
+
+.dash .practice-source {
+  font-size: 0.9em;
+}
+
+/* End screen */
+.dash .practice-end {
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: 18px;
+  padding: var(--sp-5, 24px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.dash .practice-end h2 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.dash .practice-end h2:focus {
+  outline: none;
+}
+
+.dash .practice-end-score {
+  margin: 0;
+  font-size: 18px;
+  color: var(--ink-2);
+}
+
+.dash .practice-end-score strong {
+  font-size: 40px;
+  color: var(--ink-1);
+}
+
+.dash .practice-end-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--sp-3);
+}
+
+.dash .practice-stat {
+  background: var(--card-muted);
+  border-radius: 14px;
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dash .practice-stat h3 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.dash .practice-stat p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.dash .practice-stat .practice-big {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--ink-1);
+}

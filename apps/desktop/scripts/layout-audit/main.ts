@@ -21,8 +21,8 @@ const WIDTHS = [720, 780, 860, 980, 1200]
 const THEMES = ['dark', 'light', 'system']
 const HEIGHT = 820
 
-/** click: a page button by its words · nav: a tab · press: the first element a selector finds · expect: words that must be on the page */
-type Step = { click: string } | { nav: string } | { press: string } | { expect: string }
+/** click: a page button by its words · nav: a tab · press: the first element a selector finds · type: words into the field a selector finds · expect: words that must be on the page */
+type Step = { click: string } | { nav: string } | { press: string } | { expect: string } | { type: string; text: string }
 interface Screen {
   name: string
   variant: AuditVariant
@@ -39,6 +39,10 @@ const dayHeading = (n: number): string => {
 const TESTS: Step = { press: '.more-ways > summary' }
 const PLAN: Step[] = [COURSES, TESTS, { click: 'Midterm exam 2' }]
 const SESSION: Step[] = [COURSES, { click: 'Practise' }, { click: 'Start session' }]
+/** Study's Practise button, then the first question */
+const PRACTICE: Step[] = [{ nav: 'Study' }, { click: 'Practise · about' }, { expect: 'Check' }]
+/** Both right answers, so the third question (a written one) is up */
+const TO_WRITTEN: Step[] = [...PRACTICE, { press: '.practice-choice:nth-child(2)' }, { click: 'Check' }, { click: 'Continue' }, { type: '.practice-number', text: '-1.22' }, { click: 'Check' }, { click: 'Continue' }, { expect: 'In your own words' }]
 const SCREENS: Screen[] = [
   { name: 'home', variant: 'full', steps: [{ expect: 'Today’s Study Plan' }, { expect: 'Problem Set 5' }] },
   { name: 'home-nothing-due', variant: 'empty', steps: [] },
@@ -47,14 +51,24 @@ const SCREENS: Screen[] = [
   { name: 'homework-alerts', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Alerts' }] },
   { name: 'homework-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { expect: 'Problem Set 4' }] },
   { name: 'homework-nothing-due', variant: 'empty', steps: [{ nav: 'Homework' }] },
-  // Study: today's plan and the exams ahead
-  { name: 'study', variant: 'full', steps: [{ nav: 'Study' }, { expect: 'Today’s Study Plan' }, { expect: 'Exams and quizzes ahead' }] },
-  { name: 'study-empty', variant: 'empty', steps: [{ nav: 'Study' }] },
+  // Study: chips per test, readiness, units, today's plan, grades, outside sources; then each practice state
+  { name: 'study', variant: 'full', steps: [{ nav: 'Study' }, { expect: 'Ready for' }, { expect: 'Full practice test' }, { expect: 'From your grades' }, { expect: 'Outside source' }] },
+  { name: 'study-unit-open', variant: 'full', steps: [{ nav: 'Study' }, { press: '.study-unit-head' }, { expect: 'Practise this unit' }, { expect: 'Shaky' }] },
+  { name: 'study-empty', variant: 'empty', steps: [{ nav: 'Study' }, { expect: 'Nothing to study for yet' }] },
+  { name: 'study-not-read', variant: 'unread', steps: [{ nav: 'Study' }, { expect: 'Nothing to practise from yet' }] },
+  { name: 'study-guide', variant: 'full', steps: [{ nav: 'Study' }, { click: 'Cheat sheet' }, { expect: 'Back to Study' }] },
+  { name: 'practice-start', variant: 'full', steps: PRACTICE },
+  { name: 'practice-wrong', variant: 'full', steps: [...PRACTICE, { press: '.practice-choice' }, { click: 'Check' }, { expect: 'Not quite' }, { expect: 'From Unit 2 slides' }] },
+  { name: 'practice-right', variant: 'full', steps: [...PRACTICE, { press: '.practice-choice:nth-child(2)' }, { click: 'Check' }, { expect: 'Right' }] },
+  { name: 'practice-follow-up', variant: 'full', steps: [...PRACTICE, { press: '.practice-choice' }, { click: 'Check' }, { click: 'Continue' }, { expect: 'Demand is elastic and the price rises' }] },
+  { name: 'practice-number', variant: 'full', steps: [...PRACTICE, { press: '.practice-choice:nth-child(2)' }, { click: 'Check' }, { click: 'Continue' }, { expect: 'midpoint elasticity' }, { type: '.practice-number', text: '-1.22' }, { click: 'Check' }, { expect: 'Right' }] },
+  { name: 'practice-written', variant: 'full', steps: [...TO_WRITTEN, { type: '.practice-written', text: 'Revenue falls because quantity drops by a bigger share than the price went up.' }, { click: 'Check' }, { expect: 'Checked against the course' }] },
+  { name: 'practice-end', variant: 'full', steps: [...TO_WRITTEN, { type: '.practice-written', text: 'Revenue falls.' }, { click: 'Check' }, { click: 'Continue' }, { press: '.practice-choice' }, { click: 'Check' }, { click: 'See results' }, { expect: 'Next review' }, { expect: '12 day streak' }] },
   // The list's other views (TodayTab's Alerts and Done)
   { name: 'home-alerts', variant: 'full', steps: [{ click: 'Alerts' }] },
   { name: 'home-done', variant: 'full', steps: [{ click: 'Done' }, { expect: 'Problem Set 4' }] },
   // Start on today's study block opens that exam's session in Courses
-  { name: 'home-study-start', variant: 'full', steps: [{ press: '.home-side .study-start' }, { expect: '← Courses' }, { expect: 'Start session' }] },
+  { name: 'home-study-start', variant: 'full', steps: [{ press: '.home-side .study-start' }, { expect: 'Ready for' }, { expect: 'Full practice test' }] },
   // A course: its header and tabs, units by week, the next test with Practise, the AI rule; then Grades and feedback
   { name: 'courses', variant: 'full', steps: [COURSES, { expect: 'Units by week' }, { expect: 'Next test' }, { expect: 'What the course says about AI' }] },
   { name: 'courses-grades', variant: 'full', steps: [COURSES, { click: 'Grades and feedback' }, { expect: 'Used in your practice' }, { expect: 'Your graph labels are clear' }] },
@@ -72,7 +86,7 @@ const SCREENS: Screen[] = [
   { name: 'calendar-week-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }, { press: '.cal-pill--practice' }, { expect: '← Courses' }] },
   { name: 'calendar-pill-homework', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-pill--homework' }, { expect: 'Homework' }] },
   // Start on a study block in the Selected Day Inspector opens its session too
-  { name: 'calendar-study-start', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-inspector .study-start' }, { expect: '← Courses' }] },
+  { name: 'calendar-study-start', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-inspector .study-start' }, { expect: 'Ready for' }] },
   { name: 'plan', variant: 'full', steps: PLAN },
   { name: 'session-start', variant: 'full', steps: [COURSES, { click: 'Practise' }] },
   { name: 'session-read-card', variant: 'full', steps: SESSION },
@@ -104,6 +118,16 @@ const pressScript = (selector: string): string => `(() => {
   const hit = document.querySelector(${JSON.stringify(selector)})
   if (!hit || hit.disabled) return false
   hit.click()
+  return true
+})()`
+
+/** Sets a field's value the way a keystroke would, so React sees it. */
+const typeScript = (selector: string, text: string): string => `(() => {
+  const el = document.querySelector(${JSON.stringify(selector)})
+  if (!el) return false
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(text)})
+  el.dispatchEvent(new Event('input', { bubbles: true }))
   return true
 })()`
 
@@ -149,9 +173,10 @@ async function audit(): Promise<number> {
             'click' in step ? await run<boolean>(clickScript(step.click))
             : 'nav' in step ? await run<boolean>(navScript(step.nav))
             : 'press' in step ? await run<boolean>(pressScript(step.press))
+            : 'type' in step ? await run<boolean>(typeScript(step.type, step.text))
             : await run<boolean>(expectScript(step.expect))
           if (!ok) {
-            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : `"${step.expect}" is not on the page`
+            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : 'type' in step ? `no field at ${step.type}` : `"${step.expect}" is not on the page`
             break
           }
           await pause(90)

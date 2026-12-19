@@ -142,15 +142,29 @@ export class PracticeService {
     return { id: item.id, unitTitle, conceptTitle: this.titleOfConcept(index, item.conceptId).title, format: item.format, stem: item.stem, ...(item.choices ? { choices: item.choices } : {}), madeBy: item.madeBy, why }
   }
 
+  /** When each answer was given, across the courses named (the habit's streak and minutes read it). */
+  answerTimes(courses: readonly string[]): number[] {
+    return courses.flatMap((c) => this.store.load(c).log.map((l) => l.at))
+  }
+
   /** What the student has: mastery of every concept, what each unit's practice came to, and which formats suit them. */
   async practice(course: string): Promise<StudyPracticeCourseView> {
     const got = await this.ensure(course, null, '', false)
-    if (!got) return { course, concepts: [], units: [], formats: [] }
+    if (!got) return { course, answered: 0, dueNow: 0, grades: [], outside: [], concepts: [], units: [], formats: [] }
     const data = this.store.load(course)
     const cards = Object.values(data.cards)
+    const now = this.now()
+    const scheduled = cards.map((c) => new Date(c.due).getTime()).filter((t) => Number.isFinite(t))
+    const later = scheduled.filter((t) => t > now)
     const ids = [...new Set(got.units.flatMap((u) => u.items.map((i) => i.conceptId)))]
     return {
       course: got.index.courseName,
+      answered: data.log.length,
+      dueNow: scheduled.filter((t) => t <= now).length,
+      ...(later.length > 0 ? { nextReviewAt: new Date(Math.min(...later)).toISOString() } : {}),
+      grades: [...(got.index.results ?? [])].sort((a, b) => b.gradedAt.localeCompare(a.gradedAt)).map((r) => ({ title: r.title, earned: r.earned, possible: r.possible, gradedAt: r.gradedAt })),
+      // Open resources are not collected yet: the page says so rather than showing a made-up list
+      outside: [],
       concepts: masteryByConcept(ids, cards, this.now()).map((m) => ({ ...this.conceptView(got.index, data, m.conceptId), retrievability: m.retrievability, level: m.level })),
       units: got.units.map((u) => ({
         unitId: u.unitKey,
@@ -171,10 +185,11 @@ export class PracticeService {
    * A quiz for a test: the unit topics the exam's plan covers (the whole course when it has none), written in the
    * test's own format when the model is set up. The exam's concepts come from its Course Model link.
    */
-  async quiz(input: { course: string; exam?: { id: string; title: string; unitKeys: readonly string[] }; size?: number }): Promise<StudyPracticeQuizView> {
+  async quiz(input: { course: string; exam?: { id: string; title: string; unitKeys: readonly string[] }; unitId?: string; size?: number }): Promise<StudyPracticeQuizView> {
     const link = input.exam ? this.deps.model.linkFor(input.course, `exam:${input.exam.id}`) : null
     const testAbout = input.exam ? [input.exam.title, link?.about ?? ''].filter(Boolean).join('. ') : ''
-    const got = await this.ensure(input.course, input.exam && input.exam.unitKeys.length > 0 ? input.exam.unitKeys : null, testAbout, true)
+    const unitKeys = input.unitId ? [input.unitId] : input.exam && input.exam.unitKeys.length > 0 ? input.exam.unitKeys : null
+    const got = await this.ensure(input.course, unitKeys, testAbout, true)
     if (!got) return { course: input.course, ...(input.exam ? { examId: input.exam.id } : {}), title: input.exam ? `${input.exam.title}: practice` : 'Practice', questions: [], notes: [] }
     const data = this.store.load(input.course)
     const items = got.units.flatMap((u) => u.items)

@@ -82,9 +82,24 @@ export interface StudyExamView {
   plan: StudyPlanView | null
 }
 
+/** The student's practice habit: a streak of practice days, kept apart from the daily goal. */
+export interface StudyHabitView {
+  /** Days in a row with any practice; a day nothing was due neither adds to it nor breaks it. */
+  streakDays: number
+  practicedToday: boolean
+  /** Nothing is due today, so a day without practice would not break the streak. */
+  paused: boolean
+  /** Minutes of practice today, estimated from the answers given. */
+  minutesToday: number
+  /** The daily goal in minutes (the plan's `dailyMinutes`). */
+  goalMinutes: number
+}
+
 export interface StudyOverview {
   /** Today, "YYYY-MM-DD". */
   today: string
+  /** Absent when the service has no practice record yet. */
+  habit?: StudyHabitView
   /** Minutes a day the student means to study, all exams together. */
   dailyMinutes: number
   /** Soonest first. */
@@ -237,8 +252,36 @@ export interface StudyPracticeUnitView {
   note?: string
 }
 
+/** A grade the school gave, read back: the work counted in mastery. */
+export interface StudyGradeView {
+  title: string
+  earned: number
+  possible: number
+  /** ISO 8601. */
+  gradedAt: string
+}
+
+/** A free resource from outside the course, always shown labelled as outside. */
+export interface StudyOutsideSource {
+  title: string
+  url: string
+  about: string
+}
+
 export interface StudyPracticeCourseView {
   course: string
+  /** Practice answers given in this course, ever. */
+  answered: number
+  /** Cards due for review now. */
+  dueNow: number
+  /** ISO 8601: when the next card falls due after now; absent when nothing is scheduled. */
+  nextReviewAt?: string
+  /** Grades read back from the school, newest first. */
+  grades: StudyGradeView[]
+  /** Open resources outside the course's own material. */
+  outside: StudyOutsideSource[]
+  /** Per upcoming test: the unit ids its plan covers (the readiness of a test counts these units only). */
+  examUnits?: Record<string, string[]>
   concepts: StudyConceptMasteryView[]
   units: StudyPracticeUnitView[]
   /** What the student's later recall says about the formats, once there is enough of it. */
@@ -295,8 +338,8 @@ export interface StudyBridgeApi {
   /** A starred thing travels with this course's assignments in Automate, like a kept note. */
   star: (input: { course: string; entryId: string; starred: boolean }) => Promise<{ starred: boolean }>
   practice: (input: { course: string }) => Promise<StudyPracticeCourseView>
-  /** A practice quiz for an upcoming test (its concepts, in its format), or for the course when no test is named. */
-  practiceQuiz: (input: { course: string; examId?: string; size?: number }) => Promise<StudyPracticeQuizView>
+  /** A practice quiz for an upcoming test (its concepts, in its format), for one unit, or for the course when neither is named. */
+  practiceQuiz: (input: { course: string; examId?: string; unitId?: string; size?: number }) => Promise<StudyPracticeQuizView>
   practiceAnswer: (input: StudyAnswerInput) => Promise<StudyAnswerResult>
   /** A course's page in Courses, read from what the app already saved (read only: nothing reaches the portal). */
   coursePage: (course: string) => Promise<CoursePageView>
