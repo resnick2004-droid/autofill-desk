@@ -5,7 +5,7 @@ import { openEmbeddedToolTab, scoutThroughEmbeddedTool } from '../portal/fallbac
 import { decideEmbeddedToolForScout } from '../portal/fallback/embedded-frames'
 import { courseSourceFor, courseUrlFromItems } from '../portal/course/course-context'
 import { loadWithOneRetry, stopLoadFailed, uncheckedClassAlert, type ClassDueResult } from '../portal/mission/course-due'
-import { gateReadingWalkAddress, gateReadingWalkClick, resolveReloadedNavElement } from '../portal/safety/persist-gate'
+import { gateReadingWalkAddress, gateReadingWalkClick, gateReadingWalkControl, navControlDescription, resolveReloadedNavElement } from '../portal/safety/persist-gate'
 import { isAbortLikeError, raceNullableWithAbort, settleScanningStatus } from '../portal/mission/run-control'
 import { type AutoFillState, type CourseMapEntry, type CourseWorkLocation, type DiscoveredClassCandidate, type PortalMissionPlan, type PortalPacingMode } from '@copilot/shared'
 import { captureBrowserUniversalActionMap, captureExternalPortalScout, clickAndFollowNewTab, clickBrowserNavElement, closeBrowserTab, detectActiveBrowserTab, findMatchingOpenBrowserTab, listBrowserWindowTabs, navigateBrowserTabAndWait, openNewBrowserTab, type BrowserTabTarget } from '../browser-dom'
@@ -1175,7 +1175,12 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             }
           } else {
             // Never fall back to a stale course.elementId after reload; require a fresh gated match.
-            const clkGate = gateReadingWalkClick(matchedEl, { path: 'sweep', stage: 'map-classes' })
+            // The element was matched to a class the portal's own course list named, so it is a course
+            // entry: opening it is reading. Described as a disclosure, which settles only a control the
+            // labels leave unknown; a saving label, a payment form or a changing request still block.
+            const clkGate = matchedEl
+              ? gateReadingWalkControl({ ...navControlDescription(matchedEl), evidence: matchedEl.evidence ?? 'disclosure' }, { path: 'sweep', stage: 'map-classes' })
+              : gateReadingWalkClick(matchedEl, { path: 'sweep', stage: 'map-classes' })
             if (!clkGate.allowed) {
               this.log('warn', `[CourseMap] ${course.name}: ${clkGate.reason}`)
               this.flightRecorder.record('click_blocked', { stage: 'map-classes', label: (matchedEl?.label || course.name).slice(0, 60), effect: clkGate.effect })

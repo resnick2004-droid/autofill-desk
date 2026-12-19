@@ -166,6 +166,12 @@ async function main(): Promise<void> {
     // Email sweep: a message row is described with its own address, so a row that signs out is not opened
     assert.equal(gateReadingWalkControl({ label: '', role: 'row', href: 'https://mail.example.edu/logout', evidence: 'disclosure' }).allowed, false, 'a message row whose address signs out is not opened')
     assert.equal(gateReadingWalkControl({ label: '', role: 'row', href: 'https://mail.example.edu/thread/9', evidence: 'disclosure' }).allowed, true)
+    // Class cards: a course entry the portal's course list named, a script-driven card with a long title
+    const card = { label: 'STAT-401 Fall 2026 Statistics & Data Science STAT-401 · Applied', role: 'button' }
+    assert.equal(gateReadingWalkControl(card).allowed, false, 'a card nothing places is left alone')
+    assert.equal(gateReadingWalkControl({ ...card, evidence: 'disclosure' }).allowed, true, 'a matched course entry opens')
+    assert.equal(gateReadingWalkControl({ ...card, label: 'Submit Assignment', evidence: 'disclosure' }).allowed, false, 'a saving label still blocks')
+    assert.equal(gateReadingWalkControl({ ...card, evidence: 'disclosure', sendsChange: true }).allowed, false, 'a changing request still blocks')
     assert.throws(() => actWithTicket(undefined, () => 'clicked'), GateRefusedError)
   })
 
