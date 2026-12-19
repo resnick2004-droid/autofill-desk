@@ -82,8 +82,8 @@ const SCREENS: Screen[] = [
   { name: 'home-week-day', variant: 'full', steps: [{ press: '.week-strip .week-day:nth-child(3)' }, { expect: dayHeading(2) }] },
   { name: 'calendar-week', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }, { expect: 'Practice' }, { expect: 'Problem Set 5' }] },
   // A pill opens what it is: practice opens its session, homework the Homework page (month and week)
-  { name: 'calendar-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-pill--practice' }, { expect: '← Courses' }] },
-  { name: 'calendar-week-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }, { press: '.cal-pill--practice' }, { expect: '← Courses' }] },
+  { name: 'calendar-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-pill--practice' }, { expect: 'Ready for' }] },
+  { name: 'calendar-week-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }, { press: '.cal-pill--practice' }, { expect: 'Ready for' }] },
   { name: 'calendar-pill-homework', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-pill--homework' }, { expect: 'Homework' }] },
   // Start on a study block in the Selected Day Inspector opens its session too
   { name: 'calendar-study-start', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-inspector .study-start' }, { expect: 'Ready for' }] },
