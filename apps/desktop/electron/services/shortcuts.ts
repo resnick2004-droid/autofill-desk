@@ -189,24 +189,30 @@ export function unregisterManagedShortcuts(): void {
 
 export function registerGlobalShortcuts(
   handlers: ShortcutHandlers,
-  keybinds: KeybindMap = DEFAULT_KEYBINDS
+  keybinds: KeybindMap = DEFAULT_KEYBINDS,
+  opts?: { stealthActive?: boolean }
 ): void {
   unregisterManagedShortcuts()
 
+  const stealthActive = opts?.stealthActive !== false
   const bindings: Array<[string, () => void]> = [
-    [keybinds.stealthCapture, handlers.onCapture],
-    [keybinds.stealthToggleDecoy, handlers.onToggleDecoy],
-    [keybinds.stealthCopy, handlers.onCopy],
-    [DEFAULT_SHORTCUTS.SCROLL_LEFT, () => handlers.onScroll('left')],
-    [DEFAULT_SHORTCUTS.SCROLL_RIGHT, () => handlers.onScroll('right')],
-    [DEFAULT_SHORTCUTS.SCROLL_UP, () => handlers.onScroll('up')],
-    [DEFAULT_SHORTCUTS.SCROLL_DOWN, () => handlers.onScroll('down')],
-    [keybinds.stealthCycleTheme, handlers.onCycleTheme],
-    [keybinds.stealthToggleLock, handlers.onToggleLock],
-    [DEFAULT_SHORTCUTS.MOVE_LEFT, () => handlers.onNudge(-NUDGE_STEP_X, 0)],
-    [DEFAULT_SHORTCUTS.MOVE_RIGHT, () => handlers.onNudge(NUDGE_STEP_X, 0)],
-    [DEFAULT_SHORTCUTS.MOVE_UP, () => handlers.onNudge(0, -NUDGE_STEP_Y)],
-    [DEFAULT_SHORTCUTS.MOVE_DOWN, () => handlers.onNudge(0, NUDGE_STEP_Y)],
+    ...(stealthActive
+      ? ([
+          [keybinds.stealthCapture, handlers.onCapture],
+          [keybinds.stealthToggleDecoy, handlers.onToggleDecoy],
+          [keybinds.stealthCopy, handlers.onCopy],
+          [DEFAULT_SHORTCUTS.SCROLL_LEFT, () => handlers.onScroll('left')],
+          [DEFAULT_SHORTCUTS.SCROLL_RIGHT, () => handlers.onScroll('right')],
+          [DEFAULT_SHORTCUTS.SCROLL_UP, () => handlers.onScroll('up')],
+          [DEFAULT_SHORTCUTS.SCROLL_DOWN, () => handlers.onScroll('down')],
+          [keybinds.stealthCycleTheme, handlers.onCycleTheme],
+          [keybinds.stealthToggleLock, handlers.onToggleLock],
+          [DEFAULT_SHORTCUTS.MOVE_LEFT, () => handlers.onNudge(-NUDGE_STEP_X, 0)],
+          [DEFAULT_SHORTCUTS.MOVE_RIGHT, () => handlers.onNudge(NUDGE_STEP_X, 0)],
+          [DEFAULT_SHORTCUTS.MOVE_UP, () => handlers.onNudge(0, -NUDGE_STEP_Y)],
+          [DEFAULT_SHORTCUTS.MOVE_DOWN, () => handlers.onNudge(0, NUDGE_STEP_Y)]
+        ] as Array<[string, () => void]>)
+      : []),
     [keybinds.openDashboard, handlers.onOpenDashboard],
     [keybinds.toggleOverlay, handlers.onToggleOverlay],
     [keybinds.quitApp, handlers.onQuit]

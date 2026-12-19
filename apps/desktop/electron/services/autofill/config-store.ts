@@ -1,7 +1,9 @@
+import { randomBytes } from 'crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, safeStorage } from 'electron'
 import {
+  DEFAULT_COMPLETION_MODE_CHOICES,
   AUTOFILL_DEFAULT_ANSWER_STYLE,
   AUTOFILL_DEFAULT_HOTKEY,
   AUTOFILL_DEFAULT_MODEL,
@@ -14,11 +16,15 @@ import {
   type AutoFillOverlayPosition,
   type AutoFillSpeed,
   type AutoFillTheme,
+  type BrowserTransport,
+  type DefaultCompletionMode,
   type KeybindActionId,
   type KeybindMap,
   type PortalSource,
   type PortalSourceKind
 } from '@copilot/shared'
+
+const VALID_DEFAULT_MODES: ReadonlySet<string> = new Set<string>(DEFAULT_COMPLETION_MODE_CHOICES)
 
 const VALID_SOURCE_KINDS: ReadonlySet<string> = new Set<PortalSourceKind>([
   'portal',
@@ -60,7 +66,7 @@ const VALID_OPERATING_MODES: ReadonlySet<string> = new Set<AppOperatingMode>([
   'both'
 ])
 const VALID_SPEEDS: ReadonlySet<string> = new Set<AutoFillSpeed>(['smooth', 'fast', 'instant'])
-const VALID_THEMES: ReadonlySet<string> = new Set<AutoFillTheme>(['dark', 'midnight', 'light'])
+const VALID_THEMES: ReadonlySet<string> = new Set<AutoFillTheme>(['light', 'dark', 'system', 'midnight'])
 const VALID_ACCENTS: ReadonlySet<string> = new Set<AutoFillAccent>([
   'blue',
   'emerald',
@@ -68,6 +74,7 @@ const VALID_ACCENTS: ReadonlySet<string> = new Set<AutoFillAccent>([
   'rose',
   'amber'
 ])
+const VALID_BROWSER_TRANSPORTS: ReadonlySet<string> = new Set<BrowserTransport>(['student-browser', 'app-browser'])
 const VALID_OVERLAY_POS: ReadonlySet<string> = new Set<AutoFillOverlayPosition>([
   'bottom-center',
   'top-right',
@@ -84,6 +91,9 @@ interface AutoFillConfigFile {
   /** Optional backup key (OpenRouter / OpenAI / Anthropic / 2nd Gemini) for instant 429 failover */
   backupApiKeyEncrypted?: string
   backupApiKey?: string
+  /** Ordered failover key pool (up to 5 additional keys, individually safeStorage-encrypted) */
+  backupApiKeysEncrypted?: string[]
+  backupApiKeys?: string[]
   profile: string
   profileName: string
   operatingMode: AppOperatingMode
@@ -103,7 +113,18 @@ interface AutoFillConfigFile {
   portalSources: PortalSource[]
   portalHomeUrl: string
   hideWindowWhileFilling: boolean
+  /** Opt-in local zero-PII engagement log (default false). */
+  engagementLogEnabled: boolean
+  /** Local OS deadline reminders 24h & 3h before unstarted tasks are due (default true). */
+  deadlineRemindersEnabled: boolean
+  /** 30-day rotating anonymous install ID for local engagement-log.jsonl (never linked to auth). */
+  engagementInstallId?: string
+  engagementInstallIdCreatedAt?: number
   listenerEnabled: boolean
+  /** Browser driven when no tab is named (browser/transport.ts). Default the student's own browser. */
+  browserTransport: BrowserTransport
+  /** The mode new work on the list starts in (Settings → How far the app goes). Default Review First. */
+  defaultCompletionMode: DefaultCompletionMode
 }
 
 export interface AutoFillSettings {
@@ -126,7 +147,13 @@ export interface AutoFillSettings {
   portalSources: PortalSource[]
   portalHomeUrl: string
   hideWindowWhileFilling: boolean
+  /** Opt-in local zero-PII engagement log (default false). */
+  engagementLogEnabled: boolean
+  /** Local OS deadline reminders 24h & 3h before unstarted tasks are due (default true). */
+  deadlineRemindersEnabled: boolean
   listenerEnabled: boolean
+  browserTransport: BrowserTransport
+  defaultCompletionMode: DefaultCompletionMode
 }
 
 const DEFAULTS: AutoFillConfigFile = {
@@ -140,7 +167,7 @@ const DEFAULTS: AutoFillConfigFile = {
   showFieldGlow: true,
   autoScrollToField: true,
   autoScrollFullPage: true,
-  theme: 'dark',
+  theme: 'light',
   accent: 'blue',
   overlayPosition: 'bottom-center',
   hotkey: AUTOFILL_DEFAULT_HOTKEY,
@@ -150,18 +177,31 @@ const DEFAULTS: AutoFillConfigFile = {
   portalSources: [],
   portalHomeUrl: '',
   hideWindowWhileFilling: true,
-  listenerEnabled: false
+  engagementLogEnabled: false,
+  deadlineRemindersEnabled: true,
+  listenerEnabled: false,
+  // A new install works in the app's own browser (roadmap A4): nothing to set up in the student's
+  // browser, the sign-in is one step of the first run. A saved choice is kept as it is.
+  browserTransport: 'app-browser',
+  defaultCompletionMode: 'fill-and-review'
 }
 
 export class AutoFillConfigStore {
   private data: AutoFillConfigFile | null = null
   private cachedApiKey: string | null = null
-  private cachedBackupApiKey: string | null = null
+  private cachedBackupApiKeys: string[] | null = null
 
-  constructor(private readonly envApiKey: string) {}
+  /**
+   * `filePath` is an eval seam (docs/quality/process.md §0): eval record mode reads the student's
+   * real key from the real config file through this store. The app itself never passes it.
+   */
+  constructor(
+    private readonly envApiKey: string,
+    private readonly filePath?: string
+  ) {}
 
   getFilePath(): string {
-    return join(app.getPath('userData'), 'config.json')
+    return this.filePath || join(app.getPath('userData'), 'config.json')
   }
 
   private load(): AutoFillConfigFile {
@@ -185,6 +225,12 @@ export class AutoFillConfigStore {
       backupApiKeyEncrypted:
         typeof parsed.backupApiKeyEncrypted === 'string' ? parsed.backupApiKeyEncrypted : undefined,
       backupApiKey: typeof parsed.backupApiKey === 'string' ? parsed.backupApiKey : undefined,
+      backupApiKeysEncrypted: Array.isArray(parsed.backupApiKeysEncrypted)
+        ? parsed.backupApiKeysEncrypted.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : undefined,
+      backupApiKeys: Array.isArray(parsed.backupApiKeys)
+        ? parsed.backupApiKeys.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : undefined,
       profile: typeof parsed.profile === 'string' ? parsed.profile : DEFAULTS.profile,
       profileName:
         typeof parsed.profileName === 'string' && parsed.profileName.trim()
@@ -270,8 +316,28 @@ export class AutoFillConfigStore {
         typeof parsed.hideWindowWhileFilling === 'boolean'
           ? parsed.hideWindowWhileFilling
           : DEFAULTS.hideWindowWhileFilling,
+      engagementLogEnabled:
+        typeof parsed.engagementLogEnabled === 'boolean' ? parsed.engagementLogEnabled : false,
+      deadlineRemindersEnabled:
+        typeof parsed.deadlineRemindersEnabled === 'boolean' ? parsed.deadlineRemindersEnabled : true,
+      engagementInstallId:
+        typeof parsed.engagementInstallId === 'string' && parsed.engagementInstallId.trim()
+          ? parsed.engagementInstallId.trim().slice(0, 32)
+          : undefined,
+      engagementInstallIdCreatedAt:
+        typeof parsed.engagementInstallIdCreatedAt === 'number'
+          ? parsed.engagementInstallIdCreatedAt
+          : undefined,
       listenerEnabled:
-        typeof parsed.listenerEnabled === 'boolean' ? parsed.listenerEnabled : DEFAULTS.listenerEnabled
+        typeof parsed.listenerEnabled === 'boolean' ? parsed.listenerEnabled : DEFAULTS.listenerEnabled,
+      browserTransport:
+        typeof parsed.browserTransport === 'string' && VALID_BROWSER_TRANSPORTS.has(parsed.browserTransport)
+          ? (parsed.browserTransport as BrowserTransport)
+          : DEFAULTS.browserTransport,
+      defaultCompletionMode:
+        typeof parsed.defaultCompletionMode === 'string' && VALID_DEFAULT_MODES.has(parsed.defaultCompletionMode)
+          ? (parsed.defaultCompletionMode as DefaultCompletionMode)
+          : DEFAULTS.defaultCompletionMode
     }
     return this.data
   }
@@ -310,7 +376,11 @@ export class AutoFillConfigStore {
       portalSources,
       portalHomeUrl,
       hideWindowWhileFilling,
-      listenerEnabled
+      engagementLogEnabled,
+      deadlineRemindersEnabled,
+      listenerEnabled,
+      browserTransport,
+      defaultCompletionMode
     } = this.load()
     return {
       profile,
@@ -332,8 +402,38 @@ export class AutoFillConfigStore {
       portalSources: portalSources.map((s) => ({ ...s })),
       portalHomeUrl,
       hideWindowWhileFilling,
-      listenerEnabled
+      engagementLogEnabled: Boolean(engagementLogEnabled),
+      deadlineRemindersEnabled: deadlineRemindersEnabled !== false,
+      listenerEnabled,
+      browserTransport,
+      defaultCompletionMode
     }
+  }
+
+  /**
+   * 30-day rotating anonymous install ID for the opt-in local engagement log.
+   * Never linked to user identity, auth, or school URLs.
+   */
+  getRotatingEngagementInstallId(now = Date.now()): string {
+    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
+    const current = this.load()
+    const createdAt = current.engagementInstallIdCreatedAt ?? 0
+    if (
+      current.engagementInstallId &&
+      createdAt > 0 &&
+      now - createdAt >= 0 &&
+      now - createdAt < THIRTY_DAYS_MS
+    ) {
+      return current.engagementInstallId
+    }
+    const fresh = randomBytes(8).toString('hex')
+    this.data = {
+      ...current,
+      engagementInstallId: fresh,
+      engagementInstallIdCreatedAt: now
+    }
+    this.persist()
+    return fresh
   }
 
   update(patch: Partial<AutoFillSettings>): AutoFillSettings {
@@ -353,6 +453,12 @@ export class AutoFillConfigStore {
       } else {
         delete nextPatch.portalHomeUrl
       }
+    }
+    if ('browserTransport' in nextPatch && !VALID_BROWSER_TRANSPORTS.has(String(nextPatch.browserTransport))) {
+      delete nextPatch.browserTransport
+    }
+    if ('defaultCompletionMode' in nextPatch && !VALID_DEFAULT_MODES.has(String(nextPatch.defaultCompletionMode))) {
+      delete nextPatch.defaultCompletionMode
     }
     if (nextPatch.keybinds) {
       nextPatch.keybinds = { ...current.keybinds, ...nextPatch.keybinds }
@@ -411,48 +517,134 @@ export class AutoFillConfigStore {
   }
 
   getBackupApiKey(): { key: string; source: AutoFillApiKeySource } {
-    const stored = this.readStoredBackupApiKey()
-    if (stored) return { key: stored, source: 'config' }
-    const envBackup = (process.env.BACKUP_API_KEY || process.env.OPENROUTER_API_KEY || '').trim()
-    if (envBackup) return { key: envBackup, source: 'env' }
+    const pool = this.getBackupApiKeys()
+    if (pool.length > 0) return pool[0]
     return { key: '', source: 'none' }
+  }
+
+  /**
+   * Returns the full ordered failover key pool (stored keys first, then optional env backup keys),
+   * deduplicated and capped at 5 failover keys (+ primary = up to 6 total keys).
+   */
+  getBackupApiKeys(): Array<{ key: string; source: AutoFillApiKeySource }> {
+    const out: Array<{ key: string; source: AutoFillApiKeySource }> = []
+    const seen = new Set<string>()
+    const add = (k: string, source: AutoFillApiKeySource): void => {
+      const trimmed = k.trim()
+      if (!trimmed || seen.has(trimmed)) return
+      seen.add(trimmed)
+      out.push({ key: trimmed, source })
+    }
+    for (const stored of this.readStoredBackupApiKeys()) {
+      add(stored, 'config')
+    }
+    const envRaw = [process.env.BACKUP_API_KEY || '', process.env.OPENROUTER_API_KEY || ''].join('\n')
+    for (const token of envRaw.split(/[\r\n,]+/)) {
+      if (token.trim()) add(token.trim(), 'env')
+    }
+    return out.slice(0, 5)
+  }
+
+  /** Appends one or more newline/comma-separated failover keys to the encrypted pool (max 5). */
+  addBackupApiKeys(rawInput: string): void {
+    const incoming = rawInput
+      .split(/[\r\n,;\s]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 8)
+    if (incoming.length === 0) return
+    const primary = this.getApiKey().key.trim()
+    const existing = this.readStoredBackupApiKeys()
+    const merged: string[] = []
+    const seen = new Set<string>(primary ? [primary] : [])
+    for (const k of [...existing, ...incoming]) {
+      if (!k || seen.has(k)) continue
+      seen.add(k)
+      merged.push(k)
+      if (merged.length >= 5) break
+    }
+    this.writeStoredBackupApiKeys(merged)
+  }
+
+  /** Removes a stored failover key by its 0-based index in the saved list. */
+  removeBackupApiKey(index: number): void {
+    const existing = this.readStoredBackupApiKeys()
+    if (index < 0 || index >= existing.length) return
+    const next = existing.filter((_, i) => i !== index)
+    this.writeStoredBackupApiKeys(next)
   }
 
   setBackupApiKey(rawKey: string): void {
     const key = rawKey.trim()
-    const current = this.load()
     if (!key) {
-      this.data = { ...current, backupApiKeyEncrypted: undefined, backupApiKey: undefined }
-    } else if (safeStorage.isEncryptionAvailable()) {
+      this.writeStoredBackupApiKeys([])
+      return
+    }
+    this.addBackupApiKeys(key)
+  }
+
+  private writeStoredBackupApiKeys(keys: string[]): void {
+    const current = this.load()
+    const clean = keys.map((k) => k.trim()).filter(Boolean).slice(0, 5)
+    if (clean.length === 0) {
       this.data = {
         ...current,
-        backupApiKeyEncrypted: safeStorage.encryptString(key).toString('base64'),
-        backupApiKey: undefined
+        backupApiKeyEncrypted: undefined,
+        backupApiKey: undefined,
+        backupApiKeysEncrypted: undefined,
+        backupApiKeys: undefined
+      }
+    } else if (safeStorage.isEncryptionAvailable()) {
+      const enc = clean.map((k) => safeStorage.encryptString(k).toString('base64'))
+      this.data = {
+        ...current,
+        backupApiKeyEncrypted: enc[0],
+        backupApiKey: undefined,
+        backupApiKeysEncrypted: enc,
+        backupApiKeys: undefined
       }
     } else {
-      this.data = { ...current, backupApiKeyEncrypted: undefined, backupApiKey: key }
+      this.data = {
+        ...current,
+        backupApiKeyEncrypted: undefined,
+        backupApiKey: clean[0],
+        backupApiKeysEncrypted: undefined,
+        backupApiKeys: clean
+      }
     }
-    this.cachedBackupApiKey = key || null
+    this.cachedBackupApiKeys = clean
     this.persist()
   }
 
-  private readStoredBackupApiKey(): string {
-    if (this.cachedBackupApiKey !== null) return this.cachedBackupApiKey
-    const { backupApiKeyEncrypted, backupApiKey } = this.load()
-
-    let key = ''
-    if (backupApiKeyEncrypted && safeStorage.isEncryptionAvailable()) {
-      try {
-        key = safeStorage.decryptString(Buffer.from(backupApiKeyEncrypted, 'base64'))
-      } catch (error) {
-        console.warn('[AutoFill] Could not decrypt saved backup API key:', error)
-      }
-    } else if (backupApiKey) {
-      key = backupApiKey
+  private readStoredBackupApiKeys(): string[] {
+    if (this.cachedBackupApiKeys !== null) return this.cachedBackupApiKeys
+    const { backupApiKeysEncrypted, backupApiKeys, backupApiKeyEncrypted, backupApiKey } = this.load()
+    const out: string[] = []
+    const seen = new Set<string>()
+    const push = (k: string): void => {
+      const t = k.trim()
+      if (!t || seen.has(t)) return
+      seen.add(t)
+      out.push(t)
     }
-
-    this.cachedBackupApiKey = key
-    return key
+    const encList = backupApiKeysEncrypted?.length
+      ? backupApiKeysEncrypted
+      : backupApiKeyEncrypted
+        ? [backupApiKeyEncrypted]
+        : []
+    if (encList.length > 0 && safeStorage.isEncryptionAvailable()) {
+      for (const blob of encList) {
+        try {
+          push(safeStorage.decryptString(Buffer.from(blob, 'base64')))
+        } catch (error) {
+          console.warn('[AutoFill] Could not decrypt saved backup API key:', error)
+        }
+      }
+    } else {
+      const plainList = backupApiKeys?.length ? backupApiKeys : backupApiKey ? [backupApiKey] : []
+      for (const k of plainList) push(k)
+    }
+    this.cachedBackupApiKeys = out
+    return out
   }
 }
 

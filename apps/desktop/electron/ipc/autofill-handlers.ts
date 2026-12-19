@@ -13,12 +13,14 @@ import {
   type PortalPacingMode,
   type PortalSourceKind,
   type RefineDeliverableInput,
+  type RefineWritingDraftInput,
   type StealthBookmarkTheme,
   type WritingVoiceSampleInput,
   type WritingVoiceSettingsPatch
 } from '@copilot/shared'
 import type { AutoFillController } from '../services/autofill/controller'
 import type { AssignmentOverlayManager } from '../services/autofill/overlay-window'
+import { createStudentPopupAnswerHandler } from './page-popup-ipc'
 
 export function registerAutoFillIpcHandlers(
   controller: AutoFillController,
@@ -37,6 +39,14 @@ export function registerAutoFillIpcHandlers(
   )
 
   ipcMain.handle(AUTOFILL_CHANNELS.CLEAR_BACKUP_API_KEY, () => controller.saveBackupApiKey(''))
+
+  ipcMain.handle(AUTOFILL_CHANNELS.ADD_BACKUP_API_KEY, (_event, apiKey: unknown) =>
+    controller.addBackupApiKey(typeof apiKey === 'string' ? apiKey : '')
+  )
+
+  ipcMain.handle(AUTOFILL_CHANNELS.REMOVE_BACKUP_API_KEY, (_event, index: unknown) =>
+    controller.removeBackupApiKey(typeof index === 'number' ? index : -1)
+  )
 
   ipcMain.handle(AUTOFILL_CHANNELS.SAVE_PROFILE, (_event, profile: unknown) =>
     controller.saveProfile(typeof profile === 'string' ? profile : '')
@@ -97,6 +107,12 @@ export function registerAutoFillIpcHandlers(
     )
   )
 
+  ipcMain.handle(AUTOFILL_CHANNELS.VOICE_IMPORT_DOCUMENT, (_event, register: unknown) =>
+    controller.importVoiceDocument(
+      typeof register === 'string' ? (register as WritingVoiceSampleInput['register']) : undefined
+    )
+  )
+
   ipcMain.handle(AUTOFILL_CHANNELS.VOICE_DELETE_SAMPLE, (_event, sampleId: unknown) =>
     controller.deleteVoiceSample(typeof sampleId === 'string' ? sampleId : '')
   )
@@ -112,6 +128,14 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_CHANNELS.VOICE_TEST, (_event, prompt: unknown) =>
     controller.testVoice(typeof prompt === 'string' ? prompt : '')
   )
+
+  ipcMain.handle(AUTOFILL_CHANNELS.VOICE_TEST_OUTCOME, (_event, outcome: unknown) => {
+    if (outcome === 'accepted' || outcome === 'regenerated' || outcome === 'adjusted') {
+      controller.recordVoiceTestOutcome(outcome)
+    }
+  })
+
+  ipcMain.handle(AUTOFILL_CHANNELS.ENGAGEMENT_LOG_CLEAR, () => controller.clearEngagementLog())
 
   // Portal Autopilot — Mission Queue & Daily Briefing
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_SCAN, (_event, opts: unknown) =>
@@ -185,7 +209,11 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_CHANNELS.COURSE_CONTEXT_CLEAR, (_event, courseName: unknown) =>
     controller.clearCourseNotes(typeof courseName === 'string' ? courseName : '')
   )
-  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION, () => void controller.runMission())
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RUN_MISSION, (_event, opts: unknown) => {
+    const ids = opts && typeof opts === 'object' ? (opts as { itemIds?: unknown }).itemIds : undefined
+    const itemIds = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string' && x.length > 0) : undefined
+    void controller.runMission(itemIds && itemIds.length > 0 ? { itemIds } : undefined)
+  })
   ipcMain.handle(
     AUTOFILL_CHANNELS.PORTAL_UPDATE_ITEM,
     (_event, itemId: unknown, patch: unknown) =>
@@ -236,9 +264,30 @@ export function registerAutoFillIpcHandlers(
           } as RefineDeliverableInput)
     )
   )
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_UNDO_REFINE_DELIVERABLE, (_event, folderPath: unknown) =>
+    controller.undoRefineDeliverable(typeof folderPath === 'string' ? folderPath : '')
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_REFINE_WRITING_DRAFT, (_event, input: unknown) =>
+    controller.refineWritingDraft(
+      input && typeof input === 'object'
+        ? (input as RefineWritingDraftInput)
+        : ({ itemId: '', refinementPrompt: '' } as RefineWritingDraftInput)
+    )
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_UNDO_WRITING_DRAFT, (_event, itemId: unknown) =>
+    controller.undoRefineWritingDraft(typeof itemId === 'string' ? itemId : '')
+  )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_RESTORE_MISSION, (_event, mission: unknown) =>
     controller.restoreMission(mission as PortalMissionPlan)
   )
+  // AutoFill Desk's own browser: the student signs in to their school (or school email) by hand, in its window
+  ipcMain.handle(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN, (_event, url?: unknown) =>
+    controller.openSchoolSignIn(typeof url === 'string' && url.trim() ? url.trim() : undefined)
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.SCHOOL_SIGN_IN_CHECK, async () => {
+    await controller.checkSchoolSignIn()
+    return controller.getSchoolSignIn()
+  })
   ipcMain.handle(AUTOFILL_CHANNELS.STEALTH_SET_THEME, (_event, theme: unknown) =>
     controller.setStealthTheme(theme as StealthBookmarkTheme)
   )
@@ -256,17 +305,11 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.START, () => void controller.fillScreen())
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.SCAN_PORTAL, () => {
     const state = controller.getState()
-    const hasMapped =
-      Boolean(state.portalHomeUrl) ||
-      state.courseMap.some(
-        (c) =>
-          c.enabled &&
-          c.location !== 'dashboard' &&
-          c.location !== 'in-person' &&
-          Boolean(c.workUrl)
-      )
+    const hasMapped = state.courseMap.some((c) => c.enabled)
     if (hasMapped) {
       void controller.runDailySweep()
+    } else if (state.portalHomeUrl) {
+      void controller.discoverClasses()
     } else {
       void controller.scanPortal()
     }
@@ -279,4 +322,18 @@ export function registerAutoFillIpcHandlers(
     }
   })
   ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.DISMISS, () => overlay.dismiss())
+  ipcMain.handle(AUTOFILL_OVERLAY_CHANNELS.SIGN_IN, () => {
+    controller.openSchoolSignIn()
+  })
+  // A page's pop-up shown on the status bar: the student's click on OK/Cancel is the ONLY answer.
+  // This handler holds the one function that passes it to the page (claimed once, here).
+  ipcMain.handle(
+    AUTOFILL_OVERLAY_CHANNELS.ANSWER_PAGE_POPUP,
+    createStudentPopupAnswerHandler({
+      isStatusBar: (sender) => {
+        const own = overlay.getWebContents()
+        return Boolean(own) && sender === own
+      }
+    })
+  )
 }

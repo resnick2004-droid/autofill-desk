@@ -33,6 +33,16 @@ export function createAuthMiddleware(config: ApiConfig): MiddlewareHandler<ApiEn
       return c.text('Missing Bearer token', 401)
     }
 
+    if (config.proxyStaticTokens.length > 0 && config.proxyStaticTokens.includes(token)) {
+      const prefix = token.startsWith('afd_test_') ? 'beta-test' : 'beta-live'
+      c.set('user', {
+        userId: `${prefix}-${token.slice(-8)}`,
+        email: `${prefix}@autofilldesk.local`,
+        plan: 'pro'
+      })
+      return next()
+    }
+
     if (config.supabaseUrl && config.supabaseServiceRoleKey) {
       const userRes = await fetch(`${config.supabaseUrl}/auth/v1/user`, {
         headers: {

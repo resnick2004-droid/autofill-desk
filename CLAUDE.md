@@ -1,7 +1,9 @@
 @AGENTS.md
 
-## Claude Code specifics
+## Claude Code Specifics
 
-- Run-and-verify workflow for real portal tests: see [docs/live-testing.md](docs/live-testing.md).
-- Long-running waits (app launch, a mission run) go in background shells; tail the app log with a
-  filtered Monitor instead of polling.
+- Live portal & local testbed mechanics: [docs/live-testing.md](docs/live-testing.md).
+- Long-running waits (app launch, mission runs) go in background shells; tail logs rather than polling.
+- Specialist subagents live in `.claude/agents/` (`context-auditor`, `loss-analyst`, `eval-grader`, `code-reviewer`, `doc-syncer`).
+- Eval diagnosis graph: `.claude/workflows/eval-round.js`. Reusable playbooks: `.agents/workflows/`.
+- Live portal work is never delegated to subagents.

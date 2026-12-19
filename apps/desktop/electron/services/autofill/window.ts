@@ -108,9 +108,9 @@ export class AutoFillWindowManager {
       this.win = null
     })
 
-    // Open external links in the default browser, never inside the app
+    // Open external links (and mailto) in the default OS app, never inside AutoFill Desk
     win.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+      if (/^(?:https?:\/\/|mailto:)/i.test(url)) void shell.openExternal(url)
       return { action: 'deny' }
     })
 

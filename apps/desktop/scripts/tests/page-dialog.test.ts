@@ -10,6 +10,7 @@ import type { BrowserWindow } from 'electron'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildSingleFieldAsyncScript } from '../../electron/services/autofill/browser/dom-writer'
 import {
+  buildOpenModalDialogScript,
   buildUnsavedAppWorkScript,
   classifyFrozenTab,
   clearFrozenTab,
@@ -18,6 +19,7 @@ import {
   markTabFrozen,
   PageDialogBlockedError,
   pageDialogMessage,
+  parseOpenModalDialog,
   tabKey
 } from '../../electron/services/autofill/browser/page-dialog'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
@@ -94,6 +96,82 @@ async function unsavedWorkCases(win: BrowserWindow): Promise<void> {
   assert.equal(await count(), 0)
 }
 
+/**
+ * A dialog the PAGE opens over itself (live on the local Canvas, 2026-12-12: the editor asked
+ * whether to restore auto-saved text and the place to write sat behind it). Found by structure,
+ * whatever it says and in any language; a closed dialog kept in the page, a side panel that is not
+ * modal and a dialog nobody can see are not one. The app only reports it.
+ */
+async function modalDialogCases(win: BrowserWindow): Promise<void> {
+  const page = (body: string): string => 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><body><main><h1>Semana 4</h1><textarea aria-label="Respuesta"></textarea></main>${body}</body></html>`)
+  const probe = async (body: string, after?: string) => {
+    await win.loadURL(page(body))
+    if (after) await win.webContents.executeJavaScript(`${after}; 'ok'`)
+    return parseOpenModalDialog(await win.webContents.executeJavaScript(buildOpenModalDialogScript()))
+  }
+  // The window the pages are judged in has a size (the pointer rule samples its edges)
+  win.setContentSize(900, 700)
+
+  assert.deepEqual(await probe(''), { open: false, label: '' }, 'no dialog')
+  // Pages keep closed dialogs in the document
+  assert.equal((await probe('<div role="dialog" aria-modal="true" style="display:none"><h2>Borrador</h2></div><dialog><h2>Cerrado</h2></dialog>')).open, false, 'closed dialogs')
+  assert.equal((await probe('<div role="dialog" aria-modal="true" aria-hidden="true"><h2>Oculto</h2></div>')).open, false, 'hidden from assistive technology')
+  // Not modal: a side panel with the dialog role, an open <dialog> shown beside the page
+  assert.equal((await probe('<div role="dialog"><h2>Ayuda</h2><p>Panel</p></div>')).open, false, 'a dialog that does not declare itself modal')
+  assert.equal((await probe('<dialog open><h2>Notas</h2></dialog>')).open, false, 'an open dialog that is not modal')
+
+  // Declared modal, named by aria-labelledby — the words are never read to decide
+  assert.deepEqual(
+    await probe('<div role="dialog" aria-modal="true" aria-labelledby="t"><h2 id="t">¿Restaurar el contenido guardado?</h2><button>Sí</button><button>No</button></div>'),
+    { open: true, label: '¿Restaurar el contenido guardado?' }
+  )
+  // The browser's own modal dialog, named by its first heading
+  assert.deepEqual(await probe('<dialog id="d"><h2>Wiederherstellen?</h2><button>Ja</button></dialog>', "document.getElementById('d').showModal()"), { open: true, label: 'Wiederherstellen?' })
+  // An alert dialog is modal unless it says it is not; aria-label names it
+  assert.deepEqual(await probe('<div role="alertdialog" aria-label="Unsaved draft found"><p>Restore it?</p></div>'), { open: true, label: 'Unsaved draft found' })
+  assert.equal((await probe('<div role="alertdialog" aria-modal="false"><p>Saved</p></div>')).open, false)
+  // Inside a shadow root, like many portal editors
+  const shadow = await probe(
+    '<div id="host"></div>',
+    `document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<div role="dialog" aria-modal="true"><h3>Restore</h3></div>'`
+  )
+  assert.deepEqual(shadow, { open: true, label: 'Restore' })
+  // Modal without saying so (the local Canvas's restore dialog: role and a name, no aria-modal):
+  // the page outside it is hidden from assistive technology…
+  const outsideHidden = (attr: string): string =>
+    `<div id="app" ${attr} style="width:100vw;height:100vh">Kursinhalt</div><span><span role="dialog" aria-label="Automatisch Gespeichertes wiederherstellen?"><button>Ja</button></span></span>`
+  assert.deepEqual(await probe(outsideHidden('aria-hidden="true"')), { open: true, label: 'Automatisch Gespeichertes wiederherstellen?' })
+  assert.equal((await probe(outsideHidden('inert'))).open, true, 'the page outside is inert')
+  assert.equal((await probe(outsideHidden(''))).open, false, 'the page outside is in reach: a panel, not a modal dialog')
+  // …or the page behind cannot be reached by the pointer: the dialog's backdrop covers the window
+  assert.equal(
+    (await probe('<div style="position:fixed;inset:0;background:rgba(0,0,0,.5)"><div role="dialog" aria-label="Restore?" style="margin:80px auto;width:300px;background:#fff"><button>OK</button></div></div>')).open,
+    true,
+    'a layer over the whole window that holds the dialog'
+  )
+  assert.equal(
+    (await probe('<div style="position:fixed;inset:0;background:rgba(0,0,0,.5)"></div><div role="dialog" aria-label="Restore?" style="position:fixed;top:80px;left:80px;width:300px;background:#fff"><button>OK</button></div>')).open,
+    true,
+    'an empty backdrop beside the dialog'
+  )
+  assert.equal(
+    (await probe('<div role="dialog" aria-label="Chat" style="position:fixed;right:0;bottom:0;width:260px;height:200px;background:#fff"><button>Send</button></div>')).open,
+    false,
+    'a corner panel leaves the page in reach'
+  )
+  // A small hidden thing beside the dialog (an icon) hides no page
+  assert.equal((await probe('<div><svg aria-hidden="true" width="16" height="16"></svg><div role="dialog" aria-label="Tips"><p>…</p></div></div>')).open, false)
+
+  // A long name is cut; no name is fine
+  const long = await probe(`<div role="dialog" aria-modal="true" aria-label="${'x'.repeat(200)}"><p>…</p></div>`)
+  assert.equal(long.open && long.label.length, 80)
+  assert.deepEqual(await probe('<div role="dialog" aria-modal="true"><p>…</p><button>OK</button></div>'), { open: true, label: '' })
+
+  // A reply that is not the script's JSON means "no dialog", never a throw
+  assert.deepEqual(parseOpenModalDialog(undefined), { open: false, label: '' })
+  assert.deepEqual(parseOpenModalDialog('{"open":"yes","label":3}'), { open: false, label: '' })
+}
+
 export const suite: TestSuite = {
   name: 'Page pop-up guard (frozen tabs detected & reported; app-filled tabs never navigated away)',
   run: async (ctx) => {
@@ -101,5 +179,7 @@ export const suite: TestSuite = {
     const win = ctx.newWindow()
     ctx.step?.('unsavedWorkCases')
     await unsavedWorkCases(win)
+    ctx.step?.('modalDialogCases')
+    await modalDialogCases(win)
   }
 }

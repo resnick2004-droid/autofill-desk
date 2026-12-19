@@ -9,6 +9,8 @@ import type {
 import { parseSolverJsonWithRepair } from './calc-engine'
 import { detectProviderFromKey, generateStructuredJson } from './llm-router'
 import { isMockSolverEnabled } from './mock-solver'
+import { computeStylometricFingerprint, formatStylometricDirective } from './portal/writing/stylometry'
+import { buildBaselineHumanVoiceBlock, formatStylePreferencesLines } from './portal/writing/baseline-voice'
 
 const DEFAULT_AVOID_WORDS = [
   'delve',
@@ -304,6 +306,17 @@ export function buildWritingVoiceBlock(
     )
   }
 
+  const stylometricDirective = formatStylometricDirective(
+    computeStylometricFingerprint(profile.samples.map((s) => s.response))
+  )
+  if (stylometricDirective) {
+    cadenceLines.push(stylometricDirective)
+  }
+  const prefLines = formatStylePreferencesLines(profile.preferences, profile.learnedBiases)
+  if (prefLines.length > 0) {
+    cadenceLines.push(...prefLines)
+  }
+
   const exemplarText = samples
     .map(
       (s, i) =>
@@ -525,7 +538,8 @@ export async function polishWithVoiceFidelity(params: {
   model?: string
   draftText: string
   promptContext: string
-  writingVoice: WritingVoiceProfile
+  writingVoice?: WritingVoiceProfile
+  allowBaselineFallback?: boolean
   courseContextBlock?: string
   kind: 'essay' | 'discussion' | 'script' | 'paper'
   signal: AbortSignal
@@ -537,6 +551,7 @@ export async function polishWithVoiceFidelity(params: {
     draftText,
     promptContext,
     writingVoice,
+    allowBaselineFallback,
     courseContextBlock,
     kind,
     signal
@@ -545,13 +560,24 @@ export async function polishWithVoiceFidelity(params: {
   const trimmedDraft = (draftText || '').trim()
   if (!trimmedDraft || countWords(trimmedDraft) < 12) return draftText
   if (signal.aborted) return draftText
-  if (!isVoiceProfileEnabled(writingVoice)) return draftText
   if (isMockSolverEnabled()) return draftText
 
-  const { block: voiceBlock } = buildWritingVoiceBlock(
-    writingVoice,
-    `${promptContext}\n${trimmedDraft.slice(0, 1200)}`
-  )
+  let voiceBlock = ''
+  if (writingVoice && isVoiceProfileEnabled(writingVoice)) {
+    voiceBlock = buildWritingVoiceBlock(
+      writingVoice,
+      `${promptContext}\n${trimmedDraft.slice(0, 1200)}`
+    ).block
+  } else if (allowBaselineFallback && writingVoice?.strength !== 'off') {
+    voiceBlock = buildBaselineHumanVoiceBlock({
+      register: detectWritingRegister(`${promptContext}\n${trimmedDraft.slice(0, 800)}`),
+      seed: writingVoice?.baselineSeed,
+      avoidWords: writingVoice?.avoidWords,
+      customNotes: writingVoice?.customNotes,
+      preferences: writingVoice?.preferences,
+      learnedBiases: writingVoice?.learnedBiases
+    })
+  }
   if (!voiceBlock) return draftText
 
   const kindGuidance: Record<typeof kind, string> = {

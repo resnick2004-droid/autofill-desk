@@ -48,10 +48,20 @@ function App(): React.JSX.Element {
 
   const activeContent = useMemo(() => {
     const raw = errorMessage || answer
-    return raw.replace(/\s*\n+\s*/g, ' ').trimStart()
+    // Preserve intentional [Slide N] / paragraph breaks for teleprompter reading while normalizing spaces
+    return raw
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
   }, [answer, errorMessage])
 
   const showingAnswer = !showDecoy && Boolean(activeContent)
+  // Never let background AutoFill status overwrite Stealth disguise or an active answer/teleprompter script;
+  // only show activity during an active Stealth Quick-Answer capture (`status === 'scanning'`) or when empty & revealed.
+  const showActivityOverlay =
+    Boolean(activity?.text) &&
+    (status === 'scanning' || (!showDecoy && !showingAnswer))
 
   useEffect(() => {
     const api = window.hudApi
@@ -273,7 +283,9 @@ function App(): React.JSX.Element {
         )}
 
         <div className="bookmark-viewport" ref={viewportRef}>
-          {activity?.text ? (
+          {status === 'copied' ? (
+            <span className="bookmark-activity bookmark-activity--success">Copied</span>
+          ) : showActivityOverlay && activity?.text ? (
             <span
               className={`bookmark-activity bookmark-activity--${activity.tone ?? 'working'}`}
             >
@@ -285,7 +297,7 @@ function App(): React.JSX.Element {
               className={errorMessage ? 'bookmark-answer bookmark-answer--error' : 'bookmark-answer'}
               style={trackStyle}
             >
-              {status === 'copied' ? 'Copied' : activeContent}
+              {activeContent}
             </p>
           ) : (
             <span className="bookmark-decoy">{bookmarkLabel}</span>

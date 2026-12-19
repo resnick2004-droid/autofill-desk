@@ -1,221 +1,141 @@
-# Product decisions log
+# Decisions Log (Active)
 
-What the product owner asked for, and why, distilled from the development chats (Gemini/Antigravity,
-then Claude Code). Newest first. The rules that came out of this are in [AGENTS.md](../AGENTS.md);
-add an entry here whenever a durable requirement is stated.
+> Architectural and product decisions, newest first.
+> Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
-## 2026-12-10 — Goals, roadmap and quality process embedded in the repo
+## 2026-12-19 — G3: Updates & help, built with no server
+- **Update check reads electron-builder's version file** (`services/diagnostics/update-check.ts`): `latest-mac.yml` / `latest.yml` / `latest-linux.yml` at the update address, the files a release already publishes, so the same address later feeds an installing updater once builds are signed (`G2`). Newer, up to date (a pre-release of the same version counts as up to date) or could not reach (8 s, a non-version answer, any error). Only https, or http to this computer; no query or sign-in in the address. The download opened is the file the version file names, only inside the update address's own site, else the address itself. Checked once 15 s after start when an address is set, with one system notice for a newer version; Settings checks on demand and re-reads the start-up answer while open. The version shown is rebuilt from its parts (`x.y.z[-pre]`, 40 characters at most), never the file's own text. A redirect may end only where an address could be (https, or http on this computer), and an answer declared over 64 KB is not read. A compromised update site could still point the download at any file on its own site: acceptable for opening a download in the browser, where the student sees it. The bridge's requests carry no input, so a page cannot pass anything through them; like the app's other bridges it does not check which window asked.
+- **The update address is empty until the owner picks where releases live** (`UPDATE_FEED_URL`; `AUTOFILL_UPDATE_FEED_URL` stands in for tests and a release rehearsal). The repo is private, so its GitHub releases would not reach students; the address goes with signing and publishing (`G2`/`G4`). With no address the app says so and asks nothing.
+- **Problem report is read, then saved or copied, never sent** (`services/diagnostics/problem-report.ts`, Settings → Updates & help): the crash guard's report (keys, tokens, address queries, home-folder names, student-text fields removed) plus the recent activity log. Then, across the whole report, every web address goes (its site names the school) and every name the app knows (`privateNamesOf`: the student's, each course's and its parts split at " - " / ":" / "(", each task's, each portal's and its site), in any letter case; in the activity log every quoted span too, since it quotes file names and page text. Quote-stripping alone was not enough (review): many log lines print course and task names bare (`[CourseMap] <course>: …`, `Building deliverable files for <task>`). Crash logs keep their error text otherwise. Save writes exactly the report the student was shown (kept in the main process), never a newer one; nothing before one is made. Saved to Downloads, this user only (0600), shown in Finder. No support address exists yet: the student sends it to whoever helps them.
+- **Plain privacy note** at the top of Notifications & privacy: what stays on the computer, what goes to the AI service for a task, the school password never leaving the sign-in page, and the report going only where the student sends it.
 
-- **End goal (owner):** take workload off any student, on any portal, for any task; where the
-  student must be involved (present, record, sit an exam), still complete every part the app can.
-- **Objective bar (owner):** if the result isn't at least as good as a student spending ~30 minutes
-  pasting the work into a chatbot, and faster, it isn't a good product. The app can only win on
-  finding the work, gathering the right context, doing it in place, and checking it — so those are
-  the product. To be measured with a rubric-graded baseline benchmark (roadmap M3).
-- **Universality by task type, not by portal:** a fixed list of task types each with one handler,
-  generic perception/actions, a "does this persist?" safety gate, outcome checks per stage.
-- **Replace "run again and hope" (owner):** stage scorecard, real-task case files replayed offline,
-  live runs only to confirm. Written into docs/product/goals.md, docs/product/capabilities.md,
-  docs/roadmap.md and docs/quality/process.md, linked from AGENTS.md so every session works from
-  them rather than from chat memory.
-- **Parallel work (owner: "complete several of these at once"):** roadmap items run as separate
-  agents in their own git worktrees from one snapshot, each adding tests as its own suite file
-  (`scripts/tests/suites.ts`), then merged in an integration worktree and gated by the full test
-  suite before reaching the working copy. First batch: M1 scorecard + case replay, M2 spec coverage,
-  M4 embedded external tools, M4 text-box writing + persist gate.
-- **Live findings 2026-12-10 (fixed generically):** controls holding a value (a search box with leftover
-  text, a sort dropdown, a page number) counted as "already answered" and made a discussion page look
-  like a half-done quiz; some editors only render when the page is on screen, so a writing task's page
-  is brought forward before its editor is opened (it's where the student reviews the draft anyway);
-  a metrics slide's callout was dropped by the renderer (caught by the scorecard's render line).
-- **Owner, restated:** during tests, submit nothing — no posts, no submissions, no saved drafts.
-- **Writing quality (owner: add "your voice" and writing-style templates):** a live discussion post was
-  on-topic but generic (bucket B). Writing tasks now get a requirement list from the prompt, must name
-  specific course items they read (checked), follow a per-type style template, and use the student's
-  voice learned with zero setup from their own past posts on the portal (read-only, local, removable).
-  Voice matching is personalization and quality only — nothing aimed at AI detectors (out of scope);
-  detector-flavored prompt labels ("burstiness", "AI tells") were reworded accordingly.
-- **Global vs. portal-specific (owner's concern):** a fix is global when it keys on signals every site
-  shares (ARIA labels, input types, browser behavior, file formats), never on one site's URLs, IDs or
-  wording. Bugs found on other students' portals are handled the same way: capture the page read-only,
-  replay offline, fix the pattern, re-run every saved portal page so no fix breaks another portal.
+## 2026-12-19 — A field the page labels nowhere takes the text shown just before it
+- **Visual label of an editor's hidden textarea** (`textShownBefore`, `field-extractor/labels.ts`): when the textarea a frame editor stands in for has no name of its own (Canvas's text-entry hand-in), the label is the nearest shown text before it in reading order, inside its own form. Buttons, hidden parts and scripts are passed over; a shown field met first ends the look (that text is the other field's); a block over 160 characters is instructions; with no form nothing is guessed. A message is never a label: text in a live region (`role="alert"`/`status`/`log`, `aria-live`), or text the page also announces in one. Canvas's editor on the test bed shows "Something went wrong…" just above the box and announces it; without that rule it became the label. Eval: `canvas-hist210-response` now sends "Copy and paste or type your submission right here."; context 30/30, delivery 30/30. Testbed: a Review First run of "Week 1 Response" on the local Canvas (Arabic interface) labels the box with the page's own Arabic line; nothing submitted.
+- **The same for a plain text box or list** (`getLabelText`): with no label, placeholder or title it takes that visual label before its form name, a code. Radios and checkboxes keep their own rule (the text before them is the question, not the option). Eval, only two cases' labels moved: `canvas-hist210-quiz`'s essay box "question_5" → its question; `econ321-ch11-hw` (WebAssign) 25 boxes from codes like "RN_4927618_3_0_4937211" → their part's question ("(a) What is the level of significance?"). Context 30/30, delivery 30/30.
+- **Left as is, on purpose:** the Canvas package's page text starts with an off-screen announced error and the course navigation. Both are in the page text every reader shares (sweeps, page checks, guards), the set's noise share stays 0%, and dropping off-screen announcements would also drop a quiz's "Correct" / "Incorrect" where a page announces it only there.
 
-## 2026-12-10 — Course grounding & generality (Claude Code session)
+## 2026-12-18 — After D-2: an editor field's label, the no-page message, D2L's lagging completion record
+- **An editor field is labelled by the question, not the editor library** (`editorStandInLabel`, `field-extractor/labels.ts`): an editable region named only by its own `aria-label` takes the label of what it stands in for. For a frame's whole-document editor (TinyMCE on Moodle and Canvas) that is the frame's own label, else the label of the one hidden textarea beside it that the page submits (`label[for]` / aria-labelledby). The climb from the editor stops at a form, at a second hidden textarea, and at an ancestor holding another shown field. With no stand-in the editor keeps its own name: D2L puts the field's label there ("Comments", which keeps a dropbox's comment box out of the answer). Blanking it sent `econ361-final-project` to the comment box. A label the page gives the region itself still stands. Eval: `moodle-hist210-discussion` now sends "Message", `canvas-hist210-discussion` "Write a reply". `canvas-hist210-response` (a Canvas text-entry hand-in) still sent "Rich Text Area. Press ALT-0 for help.": that page labels the box nowhere (fixed 2026-12-19).
+- **No-page message names the browser in use** (`noPortalPageMessage`, `browser/app-browser-start.ts`): with the app's own browser a tab was chosen but its page could not be read, so the message says that and never sends the student to Chrome or Safari. In the student's-browser mode it names the browsers and the Settings → School & sign-in switch. One method (`noPortalPage`) replaces six hand-written copies in the sweep, the class check and the sources scan; it logs and flight-records the failure, which went unlogged before.
+- **D2L: a folder's own hand-in record beats a lagging completion record** (`settleUploadFolders`): upload folders the per-student list shows as open are asked too (`mysubmissions`, GET, after the folders the list says nothing about, same cap of 12). A hand-in there makes the item done; nothing there leaves the list's answer. Before, a real dropbox hand-in could read back as "not handed in", and a sweep could list it as still open. Still to confirm on the first real D2L hand-in.
 
-- **Whole-course prompts need the whole course (live run 8, bucket A).** "What was your biggest
-  takeaway from this course?" was grounded in the syllabus and two to-do lists (they were saved and
-  shared the prompt's words), so the post cited "the syllabus". Now a prompt about the course as a
-  whole (detected from its wording, any LMS) counts only lecture/slide/reading sources: with fewer
-  than 3 across 3 units it looks up lecture pages spread across the term (bounded: ≤4 pages, ≤4
-  table-of-contents clicks or ≤3 unit folders), and the post is told to draw on 2–3 different weeks.
-  The syllabus, to-do lists, announcements and instructions stay background; naming them never
-  passes the specificity check. Also: quoted button names in posting instructions ('click "Start New
-  Thread"') no longer become search cues.
-- **Page pop-ups are a universal automation hazard (owner: "that messes with something that could
-  mess with an automation task").** Reloading a tab holding an unposted draft froze it behind the
-  site's "Leave site?" prompt; every script in that tab timed out. Guard: text the app writes is
-  marked; a tab still holding it is never reloaded or navigated away (the destination opens in a new
-  tab); a frozen tab is detected (browser answers, page scripts don't) and the task is flagged with
-  plain steps for the student. The app never answers a pop-up — "Leave" can discard the student's
-  typing, "OK" can start or submit something.
-- **Live run 9 (ECON 320 Week 16 discussion, Review First, nothing posted):** grounding PASS — 6
-  sources led by Week 1/2/4 lectures instead of the syllabus; the post named the Week 2 and Week 4
-  lectures. Follow-up fixes, all generic: (A) lecture decks were Google Slides whose .pptx export
-  exceeded 12 MB — Slides are now read through their plain-text export (KBs); (A) the week picker
-  re-spread after every click and walked Weeks 4→5→6→7 — the spread is now planned once; (A) a
-  "Video Assignment" external-tool launch took a slot — assignments and LTI launches are not lecture
-  material; (A) five ~700-char lecture-page shells would have counted as "enough" — whole-course
-  coverage also needs ≥6,000 characters of material; (B) the post repeated page titles ("the Week 2
-  Lecture Video and Slides") — it is now told to refer to material by week and topic; (D, checker)
-  the title already in the editor wasn't counted and length was judged against the default instead
-  of the style target the model was given — both fixed.
-- **Relevance by meaning, not shared words (owner: "how does it decide what is a valuable
-  resource"; approved: "build the relevance step").** Rule scoring picked material by word overlap
-  and, for whole-course prompts, spread blindly across the term. Now one cheap ranking call decides
-  which unread pages / table-of-contents sections to open, and one decides which saved sources go to
-  the writer (`portal/relevance-ranker.ts`). The model sees the prompt, the syllabus's week-by-week
-  outline and objectives, and only candidates the rules already allowed (no admin/to-do pages, no
-  controls that save, nothing already read). No key, a timeout (20 s), a rate limit or an unusable
-  answer keeps the rule order — the step is optional and never holds up or cancels a task. A fixture
-  for it exposed a rule bug: any title containing "policy" counted as course administration, hiding
-  lectures like "Monetary Policy"; only course-policy titles ("late work policy") count now.
-- **Live run 10 (ECON 320 Week 16 discussion, Review First, nothing posted): every scorecard stage
-  PASS.** Weeks 3/7/8/12 were read (spread fix confirmed), the 145-word post fell inside the style
-  target (118–178) and its specifics all appear in the saved lecture. Open: the post drew on one
-  week where the prompt invites several (B), and decks still need a live read.
-- **Live run 11 (same discussion, Review First, nothing posted): scorecard all PASS, but two real
-  gaps.** (A) The nine saved weeks were all ~600–700-char lecture pages cached in earlier runs; they
-  counted as covered, so the decks they link were never read and the post added details (equilibrium,
-  traffic congestion) from general knowledge. Now a lecture page under 1,500 characters doesn't cover
-  its week, a whole-course lookup may open it again, and the one deck it links is saved under that
-  week ("Week 5 – Lecture Slides"). (B) Told to spread across the term, the ranking still chose Weeks
-  3–7. Now whole-course rankings order up to 10 candidates and the app takes the best-ranked item
-  from each third of the term (early/middle/late) before filling by rank. Also seen: an unposted
-  draft left in the editor is read as part of the page, so it steered both the ranking and the new
-  post — runs must start from a clean page.
-- **Live run 12 (same discussion, clean page, Review First, nothing posted): all stages PASS and the
-  output is grounded.** The app opened the editor itself, recognised the nine saved weeks as short
-  lecture pages, ranked the course's sections (Weeks 1, 7, 13 + 2 — spread across the term), and read
-  four Google Slides decks through their text export (~36,500 characters). The 127-word post cites
-  Weeks 1, 7 and 13, and every specific in it (open-access resources, waste capacity, GNP, free-market
-  efficiency) appears in those decks. Follow-ups fixed: a short lecture page could take a deck's
-  place in the writer's sources (now left out once 3+ real sources exist), and the specificity log
-  credited one source twice and hid the others (each source now credited once).
-- **Pages that save answers as you type: never typed into during the test phase (owner: "build the
-  WebAssign autosave guard").** A WebAssign homework page stores answers 10 s after any question is
-  touched (`new WA.Assignment.AutosaveManager(…, { delay: 10000 })`), so even Review First would
-  change the student's saved work. The guard (`browser/autosave-guard.ts`) checks the page before the
-  first answer is typed, using universal signals: autosave code in its own scripts, status text
-  ("saved automatically", "saved at 12:03"), autosave-labelled elements. On such a page the app still
-  works out the answers, saves them to "… - Prepared answers.txt" (or the post as a draft file), and
-  flags the task — nothing is typed, stepped through or submitted. Checked on 17 captured real pages
-  (only the WebAssign homework flagged) and live, read-only, on the WebAssign homework (flagged) and
-  the D2L discussion editor (not flagged). The policy is a named test-phase setting; letting Review
-  First fill such pages later is the owner's decision.
-- **Generality is the main bottleneck.** The product can't be tested per site — schools use countless
-  LMSs and external tools. Fixes must target universal patterns (script-driven content trees, PDF
-  viewers, scanned/garbled PDFs), proven with synthetic fixtures; runtime outcome checks and an
-  AI-navigation fallback handle unknown layouts. A Lamaku-only fix doesn't count.
-- **No manual navigation.** Sweep → checklist → run; the app opens the right pages itself.
-- **References are pulled automatically.** The student never supplies class materials; *Refine* is an
-  optional tweak box ("make it shorter").
-- **Must stay free.** Live tests use the app's own free Gemini key; scanned course readings are read
-  by Gemini flash-lite on that key (bounded per run).
-- **Live tests: Review First only**, one named item (ECON/WGSS-361 Final Project), never auto-submit.
-- Findings from live runs on Lamaku (D2L): content tree entries are `javascript:` anchors; readings sit
-  behind a pdf.js viewer; many readings are scanned chapters (no text layer); the syllabus PDF's fonts
-  have no Unicode map (extracts as glyph noise). Each became a universal fix + regression test.
-- **No unconfirmed references in the deliverable.** Run 7 cited an invented "SEWA (2025) Annual
-  Report". Citations that can't be traced to material the app read are moved out of References into
-  the student's review steps to look up (owner approved: "Add the reference check").
-- Run 7 also showed a 429 cancelling an AI page read — against the pause-and-resume rule. Fixed with a
-  shared `withRateLimitPause()` helper for every new model call.
-- **Priority (owner):** the framework itself — the wrapper must not degrade the model's output, and
-  the sweep → run loop must work flawlessly. Rate limits are a later, launch-scale concern; testing
-  can rotate between two free Gemini keys (primary + backup in Settings).
-- Every deliverable now gets an automatic output-integrity report (buckets A/D). Its first findings
-  on run 7: statistic captions chopped mid-citation at 90 chars, and table slides silently dropping
-  the model's bullets — both fixed generically (fit-to-box rendering; table slides draw bullets).
-- Dropped connections are transient: retried with backoff instead of failing the task.
-- **Live tests submit nothing (owner, after the first full loop):** "when you are testing with real
-  lamaku work please do not submit anything at the moment only test for output quality." No
-  submissions, posts, or click-to-save controls on the real account; live runs judge output only.
-  Test-phase only — auto-submit stays a core feature once quality control proves the product.
-- **Mocks aren't evidence (owner):** the mock portals "do not even come close" to Lamaku and external
-  tools like Cengage. Fixes are proven on real pages; synthetic tests only guard against regressions.
-- **Real-page corpus (owner approved):** real portal pages are saved read-only to a private local
-  corpus (`~/Library/Application Support/@copilot/desktop/page-corpus/`, never committed — it holds
-  the student's data) and replayed offline through the app's own extractor (`npm run corpus:replay`).
-- **To-do lists are not forms.** A checklist item pointed at a weekly to-do list; the app sent its
-  four progress checkboxes to the solver and then reported "Filled 0 — ready for review". Progress /
-  "mark as done" checkboxes are now never fillable (they can save on click), a to-do-only page routes
-  to building the deliverable its entries describe, and a task that filled nothing is flagged with an
-  honest note instead of "ready for review".
-- **Pauses must say why, and daily caps aren't short waits (owner: "paused because AI was in use for
-  several minutes and nothing was progressing").** Free-tier daily caps ("…per day… retry in 15h")
-  were retried on 15–95 s countdowns that could never succeed, and no wait was logged. Now every
-  failed model attempt is logged with its cause (busy / rate limit / daily cap / connection), used-up
-  models are skipped for the day, and only when every model on every key is used up does the task
-  pause until the real reset time, with the status bar saying so.
-- **Read the instructions the assignment points to.** On the real ECON 320 project, the spec and
-  rubric were a Google Doc linked from the lesson page (inside its content frame) and the assignment
-  page. Grounding now follows linked instruction documents (Google Docs/Drive, Dropbox share links,
-  instruction-labelled files; max 3 per run, public documents only — never the student's session),
-  and a lookup only counts as done when it found the numbered material the assignment names.
+## 2026-12-18 — D-2 on the local Moodle: Fill and Submit hands the work in, and says so only when it did
+Owner: submitting on the local test beds (Docker on this Mac, invented course and students) is allowed without asking; never on the real portal, never a payment. The practice app was started with `AUTOFILL_DEV_ALLOW_SUBMIT=1`; the owner's own app never is.
+- **Fill and Submit types into a page that saves as you type** (`typeIntoAutosavingPage`, owner's call): the mode may already click every save and submit control, so a page keeping a draft is less than it is allowed. Held, no submit mode could hand in a typed-text assignment on a Moodle or Canvas editor. Step-by-Step, Review First and Prepare Only still hold. An agent's run in a test build is still Review First.
+- **A hand-in is finished by the chooser, not a word list:** after a click that hands work in, the run takes up to 3 look-decide-act steps (`decideUniversalTaskStep` stage `after-submit`), every click through the gate. Moodle's "Continue" on "Are you sure you want to submit your work for grading?" was missed by the English "Confirm submission" pattern, and the task still said "submitted" while Moodle kept a draft. A statement the student must agree to (own work, honor pledge) is left to them.
+- **"Submitted" only when the course says so:** after a hand-in the class's due list is read again through its connector (GET only, `portal/mission/hand-in-check.ts`); "not handed in" flags the task with a plain note. No connector: the note is as before.
+- **Scorecard:** a mode that may hand the work in is no longer described as "nothing submitted or saved".
+- **Whose "done" counts:** Moodle and Canvas read it from the submission record (`submissionstatussubmitted`, `submitted_at`); D2L from its content-completion record, which may lag a dropbox hand-in. Check the read-back on the first real D2L hand-in.
+- **Seen in the same runs, not fixed here:** the prepared-answers file and the writer get the editor's screen-reader name ("Rich text area. Press ALT-0 for help.") as the question label; a sweep with no portal tab ends with "No browser tab detected. Open your school portal in Chrome, Safari…" in the app's own browser, and that error is not in the log.
 
-## 2026-12-09 → 12-10 — Product design & quality (Antigravity chat `c7510eb7`)
+## 2026-12-18 — Deliverables: the student's model first, Refine's full course budget, no silent fallbacks
+- **The selected model is tried first** for generation and Refine (`deliverableModelCascade`): Turbo's `gemini-3.5-flash-lite` is no longer overridden by `gemini-3.5-flash`. On a busy model a Turbo run falls back to flash.
+- **Refine gets the same course material as generation:** the saved grounding keeps up to `COURSE_PACKAGE_CHAR_BUDGET` (was 64,000 chars). The source list sent to the writer names every grounded source (was 12).
+- **A fallback says so:** a failed designed `.pptx`, `.xlsx`, post-upgrade output check or polish pass is warned with the cause (keys, URL tokens and home-folder names redacted), and the fallback is still delivered. Today the warnings go to the console only, because the controller callers do not pass `onLog` yet.
 
-- Shift focus to **product design & UX testing** of the 4-tab app, Daily Sweep, Deliverables and the
-  status bar — not LLM accuracy tuning.
-- Build a **simulated student** loop (mock solver, `npm run sim:student`) that walks the whole student
-  lifecycle and reports bugs, UX friction and earned feature ideas. The mock portal must be realistic
-  (real-looking LMS, external links, bulletin posts, essays, presentations, video assignments, exams,
-  quizzes) — not plain hyperlinks.
-- **Label and split work:** what the app can complete vs. what's student-only (presenting, recording),
-  and what it can still prepare for those (make the deck even if it can't give the talk).
-- Students keep the choice to have easy tasks **filled but not submitted**.
-- Deliverable quality was poor. Owner's bar: **easier than pasting into ChatGPT, faster, and
-  potentially higher quality**; "I don't care how we get there."
-- Quality levers agreed: course-specific grounding, the student's writing Voice, multi-stage
-  generation, better `.pptx`/`.docx` rendering.
-- **React, don't anticipate:** only pull course material an assignment references; never pre-crawl all
-  slides/lectures for every class.
+## 2026-12-18 — UI v2: six flat tabs, one schedule (reverses the 2026-12-17 four tabs)
+Owner request (`S6`, branch `ui-v2`); phases 3A and 3B. The Study tab (`StudyTab.tsx`) is gone: its pieces live in Courses (`tabs/study/`, `ExamPieces.tsx`).
+- **Tabs:** `Home · Courses · Calendar · My Voice · Stealth · Settings`. Home is the to-do list in a two-column Bento page (`HomeTab.tsx`; `TodayTab.tsx` stays the list's engine, since the size ratchet keys on paths). Courses replaces the Study tab: a course strip, then a course's progress, modules & mastery, upcoming work, exams and an autopilot override; Your classes moved here from Automate. Calendar and My Voice are tabs again.
+- **One schedule:** `schedule-model.ts` / `useUnifiedSchedule` merge the checklist's tasks, Study's exams and study blocks into one typed list. Read-only. `AutoFillApp` reads the Study overview once and passes it down. A checklist exam joins its task on the exam's `itemId` (now in Study's view), titles only as a fallback: nothing is listed twice.
+- **One way to start one task:** `components/TaskStarter.tsx` (`runMission` with that task; Fill and Submit asks first with `ModeConfirm`) on Home, Courses and Calendar. Start on a study block opens its session in Courses.
+- **Bulk bar:** shown only when two or more tasks are checked, above the list and not sticky. One task starts from its row.
+- **Per-course autopilot** sets the completion mode of the course's open tasks the app fills, as they are on the list now (`bulkUpdateMissionItems`). The backend has no per-course default, so a later sweep starts new tasks with the Settings default.
+- **Themes:** Light · Dark · System. `AutoFillTheme` adds `system`, new configs default to `light`, and `midnight` still loads (shown as Dark). Tokens use `light-dark()` in `design/tokens.css`, scoped to `.dash`, so the status bar and the Stealth overlay never read them. The status bar's own code is unchanged and shows its dark look for System.
+- **One kind per task on every screen:** a task Study did not join keeps the kind its own data gives (`workKindOf`: a course-data quiz is a quiz, a proctored or in-person one an exam), and Home's type chip takes the schedule's exam / quiz kind (`rowChipsOf(…, scheduleKind)`). The Calendar's day cells take the schedule pill's tone (`scheduleCellTone`), so an assignment due today is amber there as on Home and Courses.
+- **One fixed indigo accent.** The accent picker is gone from Settings: in the main window `--accent` is `--sync`, and emerald stays Start's alone (an Emerald accent made selection and Start the same colour). The stored `accent` is kept, so the status bar keeps the look it has.
+- **Settings (3B):** four Bento cards in two columns (School & sign-in · Automation defaults · Appearance · Notifications & privacy); Engine keys, Shortcuts, On-screen behaviour, Memory and History under Advanced. Signed in to AutoFill Desk’s browser, the sign-in button is a quiet Reconnect; signed out, the sidebar's portal pill warns (`portalPillOf`) instead of reporting the last check.
+- **My Voice, Stealth and the first-run setup (3B)** are on Bento cards in two columns, scoped to `.dash`. Stealth is restyled only: its handlers, its calls to the main process and its Chrome preview colours are unchanged.
+- **Layout audit:** draws the real `AutoFillApp` with the made-up student (`fixture.ts`, dates counted from today): 30 screens covering all six tabs, Home's Alerts and Done, Settings signed out, the first-run setup, a week-strip day opening the Calendar on that day, and Start on a study block landing on its session; Light, Dark and System (System drawn with the computer dark).
 
-## 2026-12-08 → 12-09 — From autofill to full-portal automation (Antigravity chat `df607467`)
+## 2026-12-18 — A whole-course assignment reads by topic (`B6` closed)
+Found when the ECON/WGSS 361 final project was captured again on the current code (docs/quality/benchmark.md).
+- **The assignment's own page is asked for the topic unless it is a menu.** Before, only instructions found in the course counted, because "a page's menu names other topics". An assignment whose instructions live only on its own hand-in page, the usual case on D2L and Canvas, then had no topic at all. The guard is the one naming already uses (`pageIsMenu`: the page names more than `PAGE_NAMED_MAX` course items).
+- **The course so far is read in the order it is packed:** topic first, nearest unit first among equals (`courseSoFar.nodeIds`). The 40-read limit had stopped before the earliest units, which is where a course's foundations are.
+- **Packing by topic in two tiers** (at least half the top score, then the rest), shortest first within a tier. Score alone let one long reading take the room; a yes/no tier lost the readings a "the ethics-focused readings" instruction points at.
+- **Speaker notes are paragraphs again.** The PptxGenJS deck builder wrote notes through the one-line inline reader and as one paragraph, so a student's notes ran together in PowerPoint (eval `--messy`: 4 presentation cases). Notes are read as blocks and each line of a notes page is written as its own paragraph after PptxGenJS (`pptx-notes.ts`). The zip writer moved out of `deliverable-engine.ts` to `format/zip-write.ts`. Every eval mode (plain, `--messy`, `--type-on-saving-pages`) is part of a whole-set check.
 
-- Autofill = one keypress captures the **entire** page (not just the visible part) and fills every
-  question top to bottom, regardless of where the student starts; must survive accidental mouse
-  moves/tab changes and never claim an answer was filled when it wasn't.
-- **Visible progress** in the status bar (scanning, working, answering, failed…).
-- **Any browser**, not only Chrome. **Zero setup** so friends can use it.
-- Fill piece by piece with a visible animation rather than instantly.
-- App modes: Stealth (bookmark-style HUD, "set in stone") and Assignment (the autofill flow, the
-  focus). Settings for keybinds and HUD appearance. UI must read like a real consumer app; copy
-  describes what a task does for the student.
-- Writing **Voice**: the student answers 5–10 prompts; drafts follow their tone and phrasing.
-- **Whole-portal automation:** one action from the portal home scans to-dos, announcements and updates,
-  highlights what matters (importance + due date), asks approval, then completes tasks. Modes: fill &
-  review vs. submit; human-paced vs. express.
-- Due dates live in many places (portal, external platforms like Cengage/VitalSource, emails): do one
-  big "lay of the land" scan; read syllabi to discover external platforms — but don't hardcode
-  syllabus structure (professors deviate).
-- Checklist: list the assignment (not just the class), sort soonest-first, merge an announcement and
-  its assignment, drop past/future-term classes, let the student remove items.
-- Rate limits **pause and resume**, never cancel.
-- Multi-step assignments: answer walls (later parts unlock after submitting earlier ones), per-question
-  submits, multiple attempts; review-mode fills must be recognized and submitted correctly later.
-- Projects (e.g. a slideshow) must produce real work products, never text typed into a Comments box.
-- **Wrapper vs. model:** classify each failure as our pipeline (bad/missing context) or the LLM (weak
-  reasoning) — became Buckets A–D. Focus on product design testing.
-- Architecture audit & modular refactor approved; revert tags `snapshot/pre-audit-2026-12-09` and
-  `snapshot/post-audit-2026-12-09` were created.
-- Model/cost: avoid outdated models; owner is cost-sensitive; consider multiple providers
-  (`llm-router.ts`) and a Claude subscription for personal testing.
+## 2026-12-17 — Study on a real course: which courses it sees, what it reads
+Found by running Study (read-only, offline) on the owner's two saved real courses.
+- **Every course the app read is a Study course**, not only the last sweep's. A sweep can cover one site (here a homework platform) while the other courses were read earlier, and those were invisible: not in Study's list, their quizzes never found. For a read course that no checklist item belongs to, the course data's dated activities still ahead go through the sweep's own rule (`isListedOnChecklist`) and then the planner's one exam rule (`portal/study/study-courses.ts`). Exams found this way say "From your course page". A course the checklist covers is left to the checklist: its sweep knew what was done, and the saved tree does not.
+- **A grading row is shared over all the course's work that answers it**, done or not. Two weekly quizzes left of fourteen are not half of the "Weekly quizzes" row each; each was shown as 13% of the grade.
+- **Exams of one course at the same minute are one sitting:** one exam ("Week 13: Quiz + Week 15: Quiz"), one plan, one "Not an exam". Two plans over the same topics had put 2 h 40 min of study on one day for two small quizzes.
+  - The sitting's id is the smallest of its parts' ids, so it does not change with the order they come in. It keeps its parts (`parts`).
+  - "Not an exam" on a sitting is recorded for every part, and dismissals are applied to each found exam before joining. A part set aside stays aside, and a dismissed sitting stays dismissed when one of its parts leaves the list.
+  - The sitting's weight adds the weights its parts have.
+- **The Course Brain reads only the course's teaching documents** (`isTeachingDocument`): documents and outside readings, not the syllabus, a rubric or an activity's handout. These are the lines Automate already draws. Descriptions are not read: a unit's description is its welcome and instructions (a real one held a roster of classmates' names), and an activity's is its prompt. A source that stops being one of these leaves the index on the next read. A starred entry is the student's and is never removed with a source; read again, the same entry keeps its star.
+- **The distiller reads statements, not lines:**
+  - A PDF's lines are joined where a sentence runs on and cut at sentence ends, using punctuation and letter case only.
+  - A line that only points at a link is not knowledge.
+  - A definition has five words or more (ten characters in writing without spaces), no web address, and is not a title.
+  - A numbered line that ends like a sentence is a footnote, not a heading.
+  - A bare "final" is not an exam cue.
+  - The app's own page marks (`[[page N]]`) now give page numbers.
+  - `DISTILLER_VERSION` is part of each source's hash, so anything an older distiller made is distilled again.
+- **The statement rules** live in `portal/study/knowledge-statements.ts`, out of the oversized `course-knowledge-store.ts`.
+- **Moved, not changed:** `isListedOnChecklist` and `itemTypeForKind` (now in `course/course-due-list.ts`) and `localDueAt` (now in `mission/upcoming.ts`) left `mission/course-due.ts`, which re-exports them. Study uses the sweep's rule without pulling in the sweep's model call.
 
-## 2026-12-02 → 12-08 — Origins (Antigravity chats `015219bd`, `1c252de0`)
+## 2026-12-17 — S5: four tabs, Study two levels deep
+- **Tabs:** `Automate · Study · Stealth · Settings`. Today is Automate (the file is still `TodayTab.tsx`: the size ratchet keys on paths). My Voice is the second level of Settings (Settings → Writing & Voice → "Set up my voice"), not a tab.
+- **Study is two levels and no more:** what is ahead (exam countdowns, today's study, courses), then one exam or course with Plan · Session · Guide & Cheat Sheet. Notes live with the guide.
+- **Study reads only what is saved:** the checklist the app already has and the courses Automate already read (`CourseSnapshotStore`); a course is distilled into its Course Brain when Study is opened (again when Automate read the course again, else at most every ten minutes; nothing for a course never read; two askers share one pass). No portal, no model, no network: the Study bridge (`window.studyApi`, `ipc/study-handlers.ts`) has no way to reach any of them.
+- **One sitting, one answer per topic:** a topic's cards in a session count as one look at it — the weakest of the answers — sent when the topic's last card is done, when the session is changed, or when the page is left. Three right cards do not make a topic solid in one sitting.
+- **Timeline changes go one after the other** (`StudyService.sync`): the app's shell and the Study tab both ask for the overview when the tab opens, and two at once would each save over the other's change. An answer that could not be sent stays in the session's waiting list (`tabs/study/pending-answers.ts`) and goes with the next sending.
+- **Simpler / More examples / Quiz me more in a session** make the cards still ahead again; what was answered is not asked again.
+- **One line in Automate:** the nearest exam inside two weeks, with today's planned minutes and the way into Study. Nothing is shown when no exam is near.
+- **Cheat sheets are saved** under the deliverables folder (`Study/<course>/`), so the existing open-file allow-list covers them.
+- **Layout audit:** `npm run audit:layout` draws the real Study tab in the app's shell (hidden Chromium, made-up student) at 720/780/860/980/1200 px, light and dark, and measures overflow, clipped text, targets under 24 px that crowd another control, overlap and text contrast. It is not in `npm run check` (the gate's definition is the owner's). Stylesheet order matters: `study.css` loads after `autofill.css`, and a rule that changes a shared piece names that piece too.
+- **Changed in S4's code by the walkthrough:** common words are counted by unit (a word in more than two thirds of a course's units, once it has three), since counting by text made a small course's own subjects "common"; a sheet for a course the student knows well is no longer empty; an entry named by its own first words is shown once.
 
-- Started as a small notch HUD for macOS (Electron + `@google/genai`): hotkey → screen capture →
-  concise answer in a compact pill; low-contrast, small, scrollable answer line; later styled to look
-  like a Chrome bookmark tab and draggable. Ported to Windows.
-- Owner then decided to grow it into real, shippable software (full-stack: `apps/api`, `apps/web`,
-  `packages/db`), keeping the desktop app as the working foundation and testing locally first.
+## 2026-12-17 — S4: study sessions, cheat sheet, and the student's notes in Automate
+- **A session is built by rule, not written by a model:** cards come from the Course Brain's own entries, weakest topic first (the S3 queue), in the formats the course's mix asks for, and each card names the source and page it came from. A fill-in card hides the entry's term wherever it stands; a practice problem is never the example just shown. No model call, so a session costs nothing and cannot say what the course did not.
+- **Cheat sheet = one printed page of what is weakest:** room is counted in printed rows (two columns), shared out round by round with the weak topics first; a topic whose next line does not fit is closed, the others go on. The page is printed to PDF and counted; while it runs over, it is built again shorter (five tries at most). The Word file holds the same lines. A sheet saved before is never written over (`name (2)`), and the page count is only stated when it was counted.
+- **Only what the student made goes into Automate:** the notes they kept for assignments and the entries they starred — never what the app distilled by itself (the course material already carries that, whole). They arrive as the last source of the course material, of a kind of its own (`student-notes`) that no reader of the package takes for a course source: never offered as something to cite, never counted as a reference that was sent, never a course item a post is told to build on, never counted by the writing plan (a package holding only the notes still says no course material was found).
+- **Which notes go with which assignment:** a note about the whole course always goes. A note of one unit, or a starred entry, goes when it shares telling words with the assignment's title and instructions: words of four letters or more that are not found all over the course (in more than two thirds of its units, once it has three: what every unit says carries nothing, a unit's own subject stays telling however often that unit says it), at least two of them and at least a quarter of the note's own (four at most), one of them six letters or longer (a course just begun cannot say which words are common; a language's most used words are its short ones). Words are cut by the computer's own language tables (`Intl.Segmenter`), so writing with no spaces between words is compared too (two characters make a word there). No word list. Inside 3,000 characters; a note's text cannot close the block or start a source of its own.
+- **Why not the whole Course Brain:** sending distilled entries beside the sources they were distilled from says the same thing twice in the package and takes the room of a source that was not sent.
+
+## 2026-12-17 — S3: learner profile and mastery
+- **The kind of course is counted, not guessed from its name:** from the kinds of entries its Course Brain holds. Formulas and worked examples make a problem-solving course, arguments a seminar, definitions and concepts a course to memorise; a formula or an argument counts double a definition (every course defines its terms). Under 6 telling entries, no kind holding 45% of them, or two kinds holding as much as each other, the course is `mixed`.
+- **Mastery is spaced repetition that fades:** each answer (`again / hard / good / easy`) sets the days until the next look (1, then 3, then times the topic's ease; a miss brings it back to 1 and is kept as a lapse). What is remembered falls from 1 to 0.9 over that interval and goes on falling, so `solid` (two right answers in a row and at least 0.75 still remembered) becomes `shaky` again when a topic is left too long. Levels are worked out when asked, never stored.
+- **What to study next:** what is being forgotten (shaky and due; least remembered, then lapsed, first), then what was never seen in course order, then solid topics that are due, then the rest, shaky before solid.
+- **How:** each kind of course starts from its own mix of formats (worked example and practice problem; arguments side by side; flashcards and quizzes); a topic never seen is explained and shown, a shaky one shown and asked, a solid one only asked. Simpler / Example / Quiz me / shorter / longer are kept per course and bend the mix (three clicks at most each; sessions 10 to 90 minutes).
+- **Kept in** `<app data>/study/learner-profile.json`, per course, beside the timeline. Nothing read from that file reaches the maths unchecked (`cleanProfile`): a number out of its range is put back in it, a topic row that makes no sense is dropped (the topic is unseen again), and a course or topic may be called anything (`constructor`) because only a map's own keys count.
+
+## 2026-12-17 — S2: study timeline counted back from the exam
+- **What counts as an exam:** the course data first (handed in as a quiz), then the checklist's own lane for work the student does alone (proctored, in person), and only where the data says nothing the app's one exam word rule (`isExamOrQuizWork`, moved out of the mission runner so there is one copy). Work the checklist already knows as a file to make is never an exam, whatever its title says.
+- **Weights come from the syllabus's numbers, not its words:** a grading scheme is a run of lines that each carry one percentage and add up to 100 (of several such runs: the nearest to 100, then the longest, then the one whose numbers do not sit in the middle of a sentence, so "Late work: 10% per day" above the scheme is not a row). A row is matched to an exam by the words only it carries ("exam" in both "Midterm exam" and "Final exam" matches nothing); the row carrying the most of them wins, an even match answers none, and a row several items answer is shared out. A heavy row no checklist item answers whole, on a line carrying one date still ahead that no exam of that row is on, is an exam the portal does not list — and it keeps its weight for itself (a checklist "Midterm exam" under a syllabus with only a "Final exam" row neither takes the final's weight nor hides the final). Month names come from the computer's own language tables (`Intl`), never a hardcoded list.
+- **Exam or quiz:** what the course data hands in as a quiz is a quiz; what only the title's words name is planned as an exam (a short plan for a midterm is the worse mistake) unless its title differs from another's only in its numbers ("Quiz 3", "Quiz 4"); a grading row of its own settles it by its share (10% or more is an exam).
+- **Backward plan:** the last study day is a look over everything; before it the topics go in course order with a second look two days later; the plan starts as late as it fits. More of the grade means more minutes, and the heaviest exam is planned first so it keeps the days nearest to it.
+- **Missed days:** blocks not done on a day gone by move onto the days left, nearest first, up to the day's ordinary minutes and then its most (180); what cannot fit is left to the final review and the plan says it is short. Done blocks never move; rebalancing twice changes nothing.
+- **Plans survive sweeps:** exam ids are made of the course and the title (a sweep renumbers its items); an exam a sweep misses keeps its plan while it is ahead. A plan is made again when its exam's date moved, or when nothing in it is done yet and the course's topics or the exam's weight changed since (a plan made before the course was read follows what was learned); a plan already begun keeps its blocks and done marks. Kept plans are rebalanced one after another, each seeing the days the others filled.
+- **One JSON file helper:** `storage/json-file.ts` replaces the third copy of the temp-file-then-rename write (the course snapshot and Course Brain stores now use it).
+
+## 2026-12-17 — B6: what an outline entry is, is learned from its opened page
+- **Kinds are learned, not guessed from addresses:** on a portal with no connector every table-of-contents entry can have the same kind of address, so the outline reader cannot tell a reading from a quiz or a to-do list before opening it. The material-page script now reports what the main content holds for the student to act on (`holds`: boxes to tick, places to answer, file hand-ins, frame addresses — structure only, no words), and `learnedActivityOf` (`portal/course/outline-source.ts`) marks the opened item as an activity when it lands on an activity address, shows a frame of the course's own site that is a quiz, hand-in or discussion, or holds nothing to act on but two or more boxes to tick with little text beside them (400 characters a box). Deliberately not signals, because they would drop teaching pages: a frame of an outside tool (how a lecture embeds its video or slides — seen on 23 saved pages of one real course), and a file input on its own (a comment box's attach button). `CourseItemContent.activity` travels with the saved item; items saved before this are cleared with the tree's next read (12 h).
+- **An activity page is never course material:** it is still packed when it is the assignment's own page or named by it, never as unit or course-so-far material, and its read does not use up the reads of material (it has the same limit of its own, `COURSE_SO_FAR_MAX_NEW_READS`).
+- **Text inside web components is the page's text:** `shared/readable-text.ts` walks open shadow roots; the material page uses it only when a shadow root under the main content holds text, so every other page reads exactly as before (no capture drift).
+- **Placement by the page the assignment opens:** when neither address nor title places an assignment, the document title of the page it opens does, if exactly one listed entry (8+ letters, not a unit, link or checklist, and not called after the course itself, whose name most page titles end with) carries it (`how: 'page-title'`).
+- **A series name names nothing:** when more than two differently-titled items share one name once the unit prefix is off ("Week N To-Do List"), the bare name in the instructions names none of them; the whole title still names one.
+- **Replay is bounded:** a saved tab that ended on a page of the browser's own gives a tab no script answers on, and a replayed script that never answers counts as unanswered after 30 s, after which nothing more is asked of that tab until it shows another page (the eval used to hang on such a capture).
+- **Not done:** `econ361-final-project` still lacks one source because its saved capture never read that page; a failing case is not accepted, so `B6` stays open in [../PLAN.md](../PLAN.md) until the outline walk is captured again (read-only) on the current code.
+
+## 2026-12-17 — Review of the structure cleanup (fixes)
+- **Every test file runs in the gate:** 17 standalone test scripts (the click-gate audit `walk-safety.test.ts` among them) were in no npm script. `scripts/tests/run-standalone.mjs` now runs every `*.test.ts` that `suites.ts` does not import, at the end of `npm run test:autofill`.
+- **Pre-commit key scan:** it missed a key in a large commit (`grep -q` ending a pipeline under `pipefail`). Fixed, with `pre-commit-hook.test.ts` running the real hook in a throwaway repo.
+- **Owner rules the AGENTS.md trim dropped** are back in [product/goals.md](product/goals.md) §5 (references pulled not supplied, rate limits pause, real portals are the proof, instructor AI statements, course facts found not asked, what the eval set must hold) and the unrestorable-action stops are back in `AGENTS.md` How to Work 3.
+- **`B6` moved ahead of `S2`** in [../PLAN.md](../PLAN.md): the two failing cases are fixed before more Study work, since `S4` is judged on "zero eval regression". Full eval after the controller split: context 28/30, delivery 30/30, unchanged.
+- **File-size rule made mechanical:** the "~800 lines" alert fired on 39 existing files, so it is now `file-size-ratchet.test.ts` (no new product file past 800 lines; a recorded oversized file grows by at most 200).
+- **CI cost guards:** one run per branch (push and pull-request events no longer both run), 30-minute cap. Git hooks install themselves on `npm install` (`prepare`).
+- **Stale worktrees:** the three `wt/*` folders from 2026-12-10 were removed after checking all their exports exist on this branch; the branches are kept.
+- **Controller split described as it is:** one class across six files joined by inheritance, not six independent modules ([../ARCHITECTURE.md](../ARCHITECTURE.md) §5).
+
+## 2026-12-17 — v1 Rescope: Automate + Adaptive Study Engine & Shared Course Brain
+- **Product scope:** Added Stage 2B (`S1–S5` in [../PLAN.md](../PLAN.md)) to build a local Adaptive Study Engine + shared Course Brain before Stage 4 packaging/Windows/proxy work, since local automation mechanics are proven.
+- **Shared Course Brain flywheel:** Course units are distilled once into structured, source-cited JSON (`concepts`, `formulas`, `definitions`, `keyArguments`, `examTopics`, `studentNotes`) with deterministic local BM25/keyword retrieval—powering adaptive study guides/timelines and feeding cleaner, bounded context back into Automate with zero vector-DB infrastructure.
+- **Clean 4-tab UX (`Automate · Study · Stealth · Settings`):** Top-level navigation maps to daily student jobs (`Automate` = one-button homework autopilot, `Study` = adaptive exam plans/sessions/guides, `Stealth` = isolated sidecar, `Settings` absorbs `My Voice` under Writing & Voice). Max 2 levels deep.
+
+## 2026-12-17 — Repo Structure Cleanup & Launch-First Discipline
+- **Lean root instructions:** Trimmed `AGENTS.md` from 516 lines (44 KB, truncating in system prompts) to <140 lines acting as a table of contents + non-negotiable guardrails. Moved the full universal generalization catalog and gotchas to [engineering-patterns.md](engineering-patterns.md) (loaded on demand).
+- **Single source of truth (`PLAN.md`):** Consolidated overlapping status docs (`handoff.md`, `roadmap.md`, `polish-plan.md`, archived in `docs/archive/`) into root [../PLAN.md](../PLAN.md) with a strict Two-Bucket rule (**Blocks v1 Launch** vs. **Parking Lot**) and a v1 Feature Freeze until `D-1` (launch-model quality proof) and `C11` (cold friend test) are complete.
+- **Sidecar isolation:** Documented Stealth HUD in [stealth.md](stealth.md) to keep off-roadmap features cleanly separated from core AutoFill context.
+- **Mechanical guardrails & portable workflows:** Added `npm run check`, GitHub Actions CI (`.github/workflows/ci.yml`), optional pre-commit hook (`.githooks/pre-commit`), portable workflow playbooks (`.agents/workflows/`), and specialist `code-reviewer` + `doc-syncer` agent definitions.
+- **Workspace hygiene & monolith split:** Pruned 30 stale Dec 11–13 `.claude/worktrees/agent-*` directories (all already merged) and extracted focused modules out of the 10,522-line `controller.ts` monolith.

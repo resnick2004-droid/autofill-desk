@@ -13,8 +13,39 @@ export interface LearnedCampusRoute {
 export interface CampusDomainMemory {
   hostname: string
   routes: LearnedCampusRoute[]
+  /** Generalized route patterns (numeric/UUID segments -> `*`) where TypingSaveWatch caught silent saves. */
+  autosaveRoutes?: string[]
   totalScans: number
   updatedAt: number
+}
+
+const UUID_SEG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const HEX_OR_OPAQUE_ID_RE = /^(?:\d+|[0-9a-f]{12,}|[a-z0-9_-]*\d{4,}[a-z0-9_-]*)$/i
+
+/**
+ * Generalizes a URL into a reusable host + path pattern (`host/courses/* /quizzes/* /take`)
+ * by replacing numeric, UUID, and opaque ID segments with `*`.
+ * Guardrail: requires >= 2 path segments so root paths like `/` are never generalized to lock out a domain.
+ */
+export function generalizeAutosaveRoutePattern(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    const host = u.hostname.toLowerCase()
+    const segments = u.pathname
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (segments.length < 2) return null
+    const normalized = segments.map((seg) =>
+      UUID_SEG_RE.test(seg) || HEX_OR_OPAQUE_ID_RE.test(seg) ? '*' : seg.toLowerCase()
+    )
+    // Require at least one literal non-wildcard segment so we don't store `host/*/*`
+    if (!normalized.some((s) => s !== '*')) return null
+    return `${host}/${normalized.join('/')}`
+  } catch {
+    return null
+  }
 }
 
 interface CampusMemoryFile {
@@ -31,8 +62,10 @@ interface CampusMemoryFile {
 export class CampusMemoryStore {
   private data: CampusMemoryFile | null = null
 
+  constructor(private readonly filePath?: string) {}
+
   private getFilePath(): string {
-    return join(app.getPath('userData'), 'campus-memory.json')
+    return this.filePath || join(app.getPath('userData'), 'campus-memory.json')
   }
 
   private load(): CampusMemoryFile {
@@ -68,7 +101,7 @@ export class CampusMemoryStore {
   getSummary(): CampusMemorySummary {
     const file = this.load()
     const entries = Object.values(file.domains)
-    const routes = entries.reduce((sum, d) => sum + d.routes.length, 0)
+    const routes = entries.reduce((sum, d) => sum + d.routes.length + (d.autosaveRoutes?.length ?? 0), 0)
     return { domains: entries.length, routes }
   }
 
@@ -84,6 +117,46 @@ export class CampusMemoryStore {
     return [...domain.routes]
       .sort((a, b) => b.itemsFound - a.itemsFound || b.lastVisitedAt - a.lastVisitedAt)
       .slice(0, max)
+  }
+
+  recordAutosaveRoute(rawUrl: string): string | null {
+    const pattern = generalizeAutosaveRoutePattern(rawUrl)
+    if (!pattern) return null
+    let host = ''
+    try {
+      host = new URL(rawUrl).hostname.toLowerCase()
+    } catch {
+      return null
+    }
+    const file = this.load()
+    const domain: CampusDomainMemory = file.domains[host] ?? {
+      hostname: host,
+      routes: [],
+      autosaveRoutes: [],
+      totalScans: 0,
+      updatedAt: Date.now()
+    }
+    const list = Array.isArray(domain.autosaveRoutes) ? domain.autosaveRoutes : []
+    if (!list.includes(pattern)) {
+      domain.autosaveRoutes = [...list, pattern].slice(-20)
+      domain.updatedAt = Date.now()
+      file.domains[host] = domain
+      this.persist()
+    }
+    return pattern
+  }
+
+  isKnownAutosaveRoute(rawUrl: string): boolean {
+    const pattern = generalizeAutosaveRoutePattern(rawUrl)
+    if (!pattern) return false
+    let host = ''
+    try {
+      host = new URL(rawUrl).hostname.toLowerCase()
+    } catch {
+      return false
+    }
+    const domain = this.load().domains[host]
+    return Boolean(domain?.autosaveRoutes?.includes(pattern))
   }
 
   recordProductiveRoute(portalUrl: string, routeUrl: string, label: string, itemsFound: number): void {

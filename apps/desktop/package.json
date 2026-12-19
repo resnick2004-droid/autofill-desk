@@ -5,23 +5,46 @@
   "description": "Cross-platform Stealth HUD Copilot desktop client (Electron + React + TypeScript)",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "node scripts/page-scripts/build.mjs && electron-vite dev",
     "start": "electron-vite preview",
-    "build": "npm run typecheck && electron-vite build",
+    "build": "node scripts/page-scripts/build.mjs --check && npm run typecheck && electron-vite build",
+    "read:doc": "npx esbuild scripts/read-document.ts --bundle --platform=node --external:electron --log-level=warning --outfile=out/read-document.cjs && ELECTRON_RUN_AS_NODE=1 ../../node_modules/.bin/electron out/read-document.cjs",
+    "test:transport": "node scripts/page-scripts/build.mjs --check && npx esbuild scripts/transport-selftest/selftest.ts --bundle --platform=node --external:electron --log-level=warning --outfile=out/transport-selftest.cjs && node scripts/transport-selftest/run.cjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
-    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "typecheck:page": "tsc --noEmit -p page-scripts/tsconfig.json",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run typecheck:page",
     "package:mac": "npm run build && electron-builder --mac --config electron-builder.yml",
     "package:win": "npm run build && electron-builder --win --config electron-builder.yml"
   },
   "dependencies": {
+    "@citation-js/core": "^0.9.0",
+    "@citation-js/plugin-csl": "^0.9.0",
     "@copilot/shared": "*",
     "@google/genai": "^1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "compromise": "^14.21.0",
     "dotenv": "^16.4.7",
+    "echarts": "^6.1.0",
+    "exceljs": "^4.4.0",
+    "katex": "^0.19.1",
+    "markdown-it": "15.0.3",
+    "mathjs": "^15.3.0",
+    "minisearch": "^7.2.0",
+    "nerdamer": "^2.1.0",
+    "node-html-parser": "^9.0.21",
+    "pdfjs-dist": "6.5.438",
+    "pptx-automizer": "^0.9.4",
+    "pptxgenjs": "^4.0.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "roughjs": "^4.6.6",
+    "tesseract.js": "7.0.0",
+    "text-readability": "^1.1.1",
+    "write-good": "^1.0.8"
   },
   "devDependencies": {
+    "@types/katex": "^0.16.8",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -33,4 +56,3 @@
     "vite": "^6.2.0"
   }
 }
-

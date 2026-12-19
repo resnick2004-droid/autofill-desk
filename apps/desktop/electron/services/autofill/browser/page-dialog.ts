@@ -12,13 +12,18 @@
  *  - Never answer the pop-up: "Leave" can discard the student's own typing and "OK" can start or
  *    submit something. The student is told what to click.
  */
+import { PAGE_OPEN_MODAL_DIALOG, PAGE_UNSAVED_APP_WORK } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 
 export class PageDialogBlockedError extends Error {
   readonly tabTitle: string
-  constructor(tabTitle: string) {
-    super(pageDialogMessage(tabTitle))
+  /** 'browser': the pop-up is in the student's own browser; 'status-bar': AutoFill Desk shows it */
+  readonly answeredOn: 'browser' | 'status-bar'
+  constructor(tabTitle: string, answeredOn: 'browser' | 'status-bar' = 'browser') {
+    super(answeredOn === 'status-bar' ? statusBarPopupMessage(tabTitle) : pageDialogMessage(tabTitle))
     this.name = 'PageDialogBlockedError'
     this.tabTitle = tabTitle
+    this.answeredOn = answeredOn
   }
 }
 
@@ -43,6 +48,11 @@ function shortTitle(title: string): string {
 /** Plain status text for a frozen tab: what happened and what the student clicks. Pure. */
 export function pageDialogMessage(tabTitle: string): string {
   return `The "${shortTitle(tabTitle)}" tab is showing a pop-up (for example "Leave site?") and is paused until it's answered. Click Leave or Cancel there yourself, then run the task again — AutoFill never answers these for you.`
+}
+
+/** Plain status text when a page in AutoFill Desk's browser asks something and nobody answered yet. Pure. */
+export function statusBarPopupMessage(tabTitle: string): string {
+  return `The "${shortTitle(tabTitle)}" page is asking you something (shown on the status bar) and is paused until you answer. Answer it there, then run the task again — AutoFill never answers these for you.`
 }
 
 /** True when an osascript call was killed by our timeout or hit an AppleEvent timeout. Pure. */
@@ -110,27 +120,32 @@ export function clearFrozenTab(key: string): void {
  * A page that was submitted/posted has navigated away, so anything left is unsaved.
  */
 export function buildUnsavedAppWorkScript(): string {
-  return `(function(){
-  var n = 0;
-  function scan(root, depth){
-    if (!root || depth > 4) return;
-    var els = [];
-    try { els = root.querySelectorAll('[data-af-written]'); } catch (e) {}
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      var v = '';
-      try { v = el.isContentEditable ? String(el.textContent || '') : String(el.value == null ? '' : el.value); } catch (e) {}
-      if (v.trim()) n++;
-    }
-    var all = [];
-    try { all = root.querySelectorAll('*'); } catch (e) {}
-    for (var j = 0; j < all.length && j < 20000; j++) {
-      var a = all[j];
-      if (a.shadowRoot) scan(a.shadowRoot, depth + 1);
-      if (a.tagName === 'IFRAME') { try { if (a.contentDocument) scan(a.contentDocument, depth + 1); } catch (e) {} }
-    }
-  }
-  scan(document, 0);
-  return String(n);
-})()`
+  return pageScriptCall(PAGE_UNSAVED_APP_WORK)
 }
+
+/**
+ * A dialog the PAGE has opened over itself (not the browser's pop-up above): a modal `<dialog>` or
+ * an element with the dialog role that declares itself modal, shown. Read by structure, in any
+ * language (page-scripts/src/browser/modal-dialog.ts). What is behind it cannot be reached until
+ * the student answers it; the app never answers it (one of its answers can discard text the
+ * student has not sent).
+ */
+export function buildOpenModalDialogScript(): string {
+  return pageScriptCall(PAGE_OPEN_MODAL_DIALOG)
+}
+
+export interface OpenModalDialog {
+  open: boolean
+  /** The dialog's own name as the page gives it, cut short; '' when it has none. */
+  label: string
+}
+
+export function parseOpenModalDialog(raw: unknown): OpenModalDialog {
+  try {
+    const v = JSON.parse(String(raw)) as { open?: unknown; label?: unknown }
+    return { open: v.open === true, label: typeof v.label === 'string' ? v.label.replace(/\s+/g, ' ').trim().slice(0, 80) : '' }
+  } catch {
+    return { open: false, label: '' }
+  }
+}
+

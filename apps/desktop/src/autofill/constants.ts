@@ -1,5 +1,4 @@
 import type {
-  AutoFillAccent,
   AutoFillStatus,
   KeybindActionId,
   PortalMissionItem,
@@ -7,22 +6,37 @@ import type {
   WritingVoiceRegister
 } from '@copilot/shared'
 
-export type NavTab = 'workspace' | 'stealth' | 'voice' | 'settings'
-export type SettingsSubTab = 'general' | 'keybinds' | 'appearance' | 'history'
+/** The six flat tabs (UI v2, docs/decisions.md 2026-12-18) */
+export type NavTab = 'home' | 'courses' | 'calendar' | 'voice' | 'stealth' | 'settings'
+/** The four groups of Settings (polish plan C8) */
+export type SettingsSection = 'school' | 'modes' | 'writing' | 'advanced'
+/** The views of Home's task list (Calendar and Classes are tabs of their own) */
+export type TodayView = 'list' | 'alerts' | 'done'
+/**
+ * What another tab asks Courses to open: a course, optionally one exam's plan or a study session
+ * (Start on a study block), or the class list. `n` makes each request new.
+ */
+export interface CoursesFocus {
+  course?: string
+  examId?: string
+  view?: 'plan' | 'session' | 'guide'
+  classes?: boolean
+  n: number
+}
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
 
 export const PACING_META: Record<PortalPacingMode, { label: string; hint: string }> = {
   human: {
-    label: 'Human-Paced',
-    hint: 'Natural typing speed & reading pauses between questions'
+    label: 'Steady',
+    hint: 'Moves at a person’s pace and pauses between questions'
   },
   balanced: {
-    label: 'Balanced',
-    hint: 'Smooth visual typing with brisk transitions'
+    label: 'Normal',
+    hint: 'Types smoothly and moves on briskly'
   },
   express: {
-    label: 'Express',
-    hint: 'Maximum speed instant fill across every task'
+    label: 'Fast',
+    hint: 'Fills everything at once, as fast as it can'
   }
 }
 
@@ -181,14 +195,6 @@ export const SUBJECT_PRESETS: Array<{ name: string; instructions: string }> = [
   }
 ]
 
-export const ACCENT_OPTIONS: Array<{ id: AutoFillAccent; label: string; swatch: string }> = [
-  { id: 'blue', label: 'Ocean Blue', swatch: '#5b8cff' },
-  { id: 'emerald', label: 'Emerald', swatch: '#22c58b' },
-  { id: 'violet', label: 'Violet', swatch: '#9b7bff' },
-  { id: 'rose', label: 'Rose', swatch: '#f4637d' },
-  { id: 'amber', label: 'Amber', swatch: '#f09c24' }
-]
-
 export interface KeybindMeta {
   id: KeybindActionId
   group: 'assignment' | 'stealth'
@@ -200,8 +206,8 @@ export const KEYBIND_ROWS: KeybindMeta[] = [
   {
     id: 'fillPage',
     group: 'assignment',
-    label: 'Fill Page (Start / Stop)',
-    description: 'Start filling the current page or stop an active run'
+    label: 'Fill this page (start / stop)',
+    description: 'Fill the assignment open in your browser, or stop the app'
   },
   {
     id: 'openDashboard',

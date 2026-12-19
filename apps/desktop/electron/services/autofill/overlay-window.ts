@@ -1,11 +1,14 @@
 import { join } from 'path'
 import { app, BrowserWindow, powerMonitor, screen } from 'electron'
+import { isEvalMode } from './eval/eval-mode'
 import {
   AUTOFILL_OVERLAY_CHANNELS,
   type AutoFillAccent,
+  type AutoFillAttentionItem,
   type AutoFillOverlayPosition,
   type AutoFillOverlayState,
-  type AutoFillTheme
+  type AutoFillTheme,
+  type PagePopupPrompt
 } from '@copilot/shared'
 
 const OVERLAY_WIDTH = 476
@@ -43,7 +46,7 @@ export class AssignmentOverlayManager {
   private systemSleeping = false
   private lastDisplayId: number | null = null
   private position: AutoFillOverlayPosition = 'bottom-center'
-  private enabled = true
+  private enabled = !isEvalMode() // eval seam (docs/quality/process.md §0): never shown in eval
   private dismissed = false
   private onVisibilityChanged?: (visible: boolean) => void
 
@@ -140,7 +143,8 @@ export class AssignmentOverlayManager {
     theme: AutoFillTheme
     hotkeyHint?: string
   }): void {
-    this.enabled = opts.enabled
+    // eval seam (docs/quality/process.md §0): an offline eval app never shows the always-on-top bar
+    this.enabled = opts.enabled && !isEvalMode()
     this.position = opts.position
     this.state = {
       ...this.state,
@@ -159,7 +163,7 @@ export class AssignmentOverlayManager {
           ...this.state,
           visible: false,
           title: 'AutoFill Desk',
-          detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage',
+          detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready',
           actionLabel: undefined,
           actionPath: undefined
         }
@@ -172,7 +176,7 @@ export class AssignmentOverlayManager {
         ...this.state,
         visible: true,
         title: 'AutoFill Desk',
-        detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready to fill webpage',
+        detail: opts.hotkeyHint ? `Ready · ${opts.hotkeyHint} to fill` : 'Ready',
         actionLabel: undefined,
         actionPath: undefined
       }
@@ -194,12 +198,16 @@ export class AssignmentOverlayManager {
       return
     }
 
+    // A page's pop-up waiting for the student, and the checklist items that wait on them, stay on
+    // the bar whatever the progress line says
+    const pagePopup = this.state.pagePopup ?? null
+    const attention = this.state.attention ?? []
     if (this.dismissed) {
-      this.state = { ...next, visible: false }
+      this.state = { ...next, pagePopup, attention, visible: false }
       return
     }
 
-    this.state = { ...next, visible: true }
+    this.state = { ...next, pagePopup, attention, visible: true }
     const win = this.ensure()
     this.reposition(win)
     this.raiseAboveAll(win)
@@ -218,16 +226,43 @@ export class AssignmentOverlayManager {
           visible: true,
           stage: 'idle',
           title: 'AutoFill Desk',
-          detail: 'Ready to fill webpage',
+          detail: 'Ready',
           completed: 0,
           total: 0,
           running: false,
           actionLabel: undefined,
-          actionPath: undefined
+          actionPath: undefined,
+          signInAction: undefined,
+          where: undefined
         }
         this.sendState()
       }, revertToIdleAfterMs)
     }
+  }
+
+  /**
+   * Shows (or clears) a page's pop-up waiting for the student. It brings the bar back if the student
+   * had closed it — the pop-up needs their answer — unless the bar is turned off in this mode.
+   * Showing it answers nothing: only the student's click on its buttons does.
+   */
+  setPagePopup(prompt: PagePopupPrompt | null): void {
+    this.state = { ...this.state, pagePopup: prompt }
+    if (prompt && !this.isVisible() && this.enabled) {
+      this.restore()
+      return
+    }
+    if (this.win && !this.win.isDestroyed()) this.sendState()
+  }
+
+  /**
+   * The checklist items that wait on the student (problem states, plan C9), refreshed whenever the
+   * checklist changes. Unlike a pop-up it does not bring back a bar the student closed.
+   */
+  setAttention(items: AutoFillAttentionItem[]): void {
+    const before = JSON.stringify(this.state.attention ?? [])
+    if (before === JSON.stringify(items)) return
+    this.state = { ...this.state, attention: items }
+    if (this.win && !this.win.isDestroyed()) this.sendState()
   }
 
   hide(): void {
@@ -414,6 +449,9 @@ export class AssignmentOverlayManager {
       win.setAlwaysOnTop(true, 'screen-saver')
       win.setVisibleOnAllWorkspaces(true)
     }
+
+    // Keep floating status bar out of screen shares and Vision screenshots
+    win.setContentProtection(true)
 
     win.webContents.on('did-finish-load', () => {
       this.sendState()

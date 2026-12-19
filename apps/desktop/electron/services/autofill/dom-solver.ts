@@ -6,6 +6,7 @@ import type {
   DomFigureDescriptor,
   DomPageSnapshot
 } from './browser-dom'
+import { DESCRIPTION_MAX_CHARS, PAGE_INSTRUCTIONS_MAX_CHARS } from './browser/dom-extractor'
 import { evaluateSafeCalcExpr, parseSolverJsonWithRepair } from './calc-engine'
 import { fetchExternalFigureAsBase64 } from './figure-loader'
 import {
@@ -13,7 +14,9 @@ import {
   generateStructuredJson,
   type LlmInlineImage
 } from './llm-router'
-import { buildWritingVoiceBlock } from './voice-engine'
+import { buildWritingVoiceBlock, detectWritingRegister } from './voice-engine'
+import { buildBaselineHumanVoiceBlock } from './portal/writing/baseline-voice'
+import { formatStudentAngleBlock, synthesizeStudentAngle } from './portal/writing/student-angle'
 import {
   computeRateLimitWaitMs,
   isRateLimitError,
@@ -60,6 +63,8 @@ const MAX_FIGURES_PER_CHUNK = 5
 const PARALLEL_CHUNKS = 2
 const FIELD_LEAD_WINDOW_CHARS = 2200
 const FIELD_TRAIL_WINDOW_CHARS = 750
+/** How far a batch window edge may move to keep a `[[…]]` marker (with its description) whole. */
+const MAX_MARKER_WIDEN_CHARS = DESCRIPTION_MAX_CHARS + 1000
 const CHUNK_TIMEOUT_MS = 90_000
 const OVERLOAD_RETRY_DELAYS_MS = [4000, 8000, 14000]
 const MAX_VALUE_LENGTH = 4000
@@ -78,7 +83,7 @@ const ANSWER_STYLE_RULES: Record<AutoFillAnswerStyle, string> = {
     'Answer style "detailed": For text/numeric inputs, still output only the exact value. For multi-line textareas, write a thorough, clear plain-text answer.'
 }
 
-const DOM_SYSTEM_INSTRUCTION = `You are the webpage DOM solver of AutoFill Desk. You receive cleaned webpage text extracted directly from the live HTML (including tables, math/LaTeX formulas, and already-filled answers marked [ALREADY FILLED: ...] or [ALREADY SELECTED: ...]) with inline placeholders for every unanswered control:
+export const DOM_SYSTEM_INSTRUCTION = `You are the webpage DOM solver of AutoFill Desk. You receive cleaned webpage text extracted directly from the live HTML (including tables, math/LaTeX formulas, and already-filled answers marked [ALREADY FILLED: ...] or [ALREADY SELECTED: ...]) with inline placeholders for every unanswered control:
 
 - [[INPUT id="af_1" ...]] — single-line text or numeric input → action "fill", value = exact plain-text answer.
 - [[TEXTAREA id="af_2"]] — multi-line text or rich-text box → action "fill", value = plain-text answer.
@@ -86,6 +91,8 @@ const DOM_SYSTEM_INSTRUCTION = `You are the webpage DOM solver of AutoFill Desk.
 - [[RADIO id="af_4" options=[af_4_0: "Choice A" | af_4_1: "Choice B" | ...]]] — single-choice radio group → action "check", value = the EXACT option id (e.g. "af_4_1") of the ONE best choice.
 - [[CHECKBOX id="af_5" label="..."]] — checkbox → action "check" (value = "") ONLY if it should be checked; otherwise action "skip".
 - [[FIGURE id="f0_af_fig_1" ...]] — embedded PNG/image/chart/graph from the webpage. Any referenced figures are attached directly as labeled images before the webpage text; inspect them carefully to read values, tables, axes, or compare graph choices.
+- description="..." on a field or figure marker (and "| description: ..." inside an option or an [IMG: ...] marker) — the page's own accessible description of that control or picture (a format hint such as the expected form of the answer, or a picture's text description). Follow a field's description exactly; use a picture's description to read the picture and to tell picture options apart.
+- <assignment_instructions> — the assignment's own instructions as written on the page above or around the questions (not a question). They apply to every target field.
 
 Rules:
 1. Answer EVERY target field ID listed in <target_fields> using the webpage content, tables, formulas, already-answered values, and optional <reference_context>.
@@ -135,6 +142,47 @@ const DOM_RESPONSE_SCHEMA: Schema = {
 interface DomChunk {
   fields: DomFieldDescriptor[]
   sliceText: string
+}
+
+/**
+ * The page's own instructions (DomPageSnapshot.pageInstructions, set by the extractor only when the
+ * page has question blocks), marked so the model tells them from a question. Carried once into
+ * every answer call. '' when there are none.
+ */
+export function buildAssignmentInstructionsBlock(pageInstructions: string | undefined): string {
+  const t = String(pageInstructions ?? '').trim()
+  if (!t) return ''
+  const clipped = t.length > PAGE_INSTRUCTIONS_MAX_CHARS ? `${t.slice(0, PAGE_INSTRUCTIONS_MAX_CHARS - 1).trimEnd()}…` : t
+  return ['<assignment_instructions source="page">', clipped, '</assignment_instructions>'].join('\n')
+}
+
+/** True when the call's page excerpt already carries every line of the page's own instructions. */
+export function pageExcerptHolds(sliceText: string, pageInstructions: string | undefined): boolean {
+  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const lines = String(pageInstructions ?? '').split('\n').map(flat).filter(Boolean)
+  if (lines.length === 0) return true
+  const hay = flat(String(sliceText ?? ''))
+  return lines.every((l) => hay.includes(l))
+}
+
+/**
+ * Moves a window edge out of a `[[…]]` marker it would cut (a field or figure marker carrying a
+ * long description), so a marker always reaches the model whole — its id included.
+ */
+function widenToWholeMarkers(text: string, start: number, end: number): [number, number] {
+  let s = start
+  let e = end
+  const open = text.lastIndexOf('[[', s)
+  if (open !== -1 && open < s && s - open <= MAX_MARKER_WIDEN_CHARS) {
+    const close = text.indexOf(']]', open)
+    if (close + 2 > s) s = open
+  }
+  const openE = text.lastIndexOf('[[', e - 1)
+  if (openE !== -1 && openE < e) {
+    const closeE = text.indexOf(']]', openE)
+    if (closeE !== -1 && closeE + 2 > e && closeE + 2 - e <= MAX_MARKER_WIDEN_CHARS) e = Math.min(text.length, closeE + 2)
+  }
+  return [s, e]
 }
 
 /**
@@ -276,8 +324,11 @@ function buildChunk(
   // NEVER drag in thousands of irrelevant chars or unrelated images from already-completed questions!
   const windows: Array<[number, number]> = []
   for (const pos of validPos) {
-    const start = Math.max(0, pos - FIELD_LEAD_WINDOW_CHARS)
-    const end = Math.min(documentText.length, pos + FIELD_TRAIL_WINDOW_CHARS)
+    const [start, end] = widenToWholeMarkers(
+      documentText,
+      Math.max(0, pos - FIELD_LEAD_WINDOW_CHARS),
+      Math.min(documentText.length, pos + FIELD_TRAIL_WINDOW_CHARS)
+    )
     const prev = windows[windows.length - 1]
     if (prev && start <= prev[1] + 500) {
       prev[1] = Math.max(prev[1], end)
@@ -456,23 +507,56 @@ export async function solveDomSnapshot({
       })
       .join('\n')
 
-    const parts: string[] = [
+    const staticParts: string[] = [
       `Page: ${snapshot.title} (${snapshot.url})`,
       ANSWER_STYLE_RULES[answerStyle]
     ]
     if (context.trim()) {
-      parts.push('', '<reference_context>', context.trim(), '</reference_context>')
+      staticParts.push('', '<reference_context>', context.trim(), '</reference_context>')
     }
     const hasWrittenField = chunk.fields.some(
       (f) => f.kind === 'textarea' || f.kind === 'contenteditable' || f.kind === 'text'
     )
-    // A writing task's context already carries the voice (portal/writing-style.ts): don't add it twice
-    if (writingVoice && hasWrittenField && !context.includes('<writing_voice>')) {
-      const { block } = buildWritingVoiceBlock(writingVoice, chunk.sliceText)
-      if (block) parts.push('', block)
+    // A writing task's context already carries the voice (portal/writing/writing-style.ts): don't add it twice
+    const hasVoiceInContext =
+      context.includes('<writing_voice>') || context.includes('<human_baseline_voice>')
+    if (hasWrittenField && !hasVoiceInContext) {
+      const explicitBlock = writingVoice
+        ? buildWritingVoiceBlock(writingVoice, chunk.sliceText).block
+        : ''
+      if (explicitBlock) {
+        staticParts.push('', explicitBlock)
+      } else if (writingVoice?.strength !== 'off') {
+        staticParts.push(
+          '',
+          buildBaselineHumanVoiceBlock({
+            register: detectWritingRegister(`${snapshot.title}\n${chunk.sliceText.slice(0, 800)}`),
+            seed: writingVoice?.baselineSeed,
+            avoidWords: writingVoice?.avoidWords,
+            customNotes: writingVoice?.customNotes,
+            preferences: writingVoice?.preferences,
+            learnedBiases: writingVoice?.learnedBiases
+          })
+        )
+      }
     }
-    parts.push(
-      '',
+    if (hasWrittenField && !context.includes('<student_angle>')) {
+      const angle = synthesizeStudentAngle({
+        course: snapshot.title || snapshot.url,
+        title: snapshot.title || 'Written response',
+        taskType: 'written-response',
+        voiceProfile: writingVoice
+      })
+      staticParts.push('', formatStudentAngleBlock(angle))
+    }
+    const cacheableContext = staticParts.join('\n')
+    // Per-chunk conditional instructions stay in promptText so cacheableContext stays identical across chunks
+    const instructionsBlock = pageExcerptHolds(chunk.sliceText, snapshot.pageInstructions)
+      ? ''
+      : buildAssignmentInstructionsBlock(snapshot.pageInstructions)
+    const promptParts: string[] = []
+    if (instructionsBlock) promptParts.push(instructionsBlock, '')
+    promptParts.push(
       '<target_fields>',
       targetList,
       '</target_fields>',
@@ -483,8 +567,7 @@ export async function solveDomSnapshot({
       '',
       'Solve every field in <target_fields> accurately and return JSON.'
     )
-
-    const promptText = parts.join('\n')
+    const promptText = promptParts.join('\n')
 
     // Attach ANY PNG/JPEG/GIF/chart figures referenced inside this batch's text or option labels
     // (including cross-origin CDN images fetched cleanly from main process with zero CORS limits!)
@@ -624,6 +707,7 @@ export async function solveDomSnapshot({
           geminiModelOverride: primaryProvider === 'gemini' ? activeModel : undefined,
           explicitModelOverride,
           systemInstruction: DOM_SYSTEM_INSTRUCTION,
+          cacheableContext,
           promptText,
           images: activeImages,
           geminiSchema: DOM_RESPONSE_SCHEMA,

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { AutoFillState } from '@copilot/shared'
@@ -81,6 +81,35 @@ async function clickButtonByText(
   )
 }
 
+/** The Today list's one main action: "Start N task(s)" runs the checked tasks. */
+async function clickStart(): Promise<boolean> {
+  return uiEval<boolean>(
+    `(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find(
+        (b) => !b.disabled && /^start \\d+ tasks?$/i.test((b.textContent || '').replace(/\\s+/g, ' ').trim())
+      );
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`,
+    'desk'
+  )
+}
+
+/** A finished task's own "Do it again" (its result block on Today): the one way to redo finished work. */
+async function clickRedo(title: string): Promise<boolean> {
+  return uiEval<boolean>(
+    `(() => {
+      const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
+      const btn = row && Array.from(row.querySelectorAll('button')).find((b) => !b.disabled && (b.textContent || '').trim() === 'Do it again');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`,
+    'desk'
+  )
+}
+
 async function waitFor<T>(
   fn: () => Promise<T | null | undefined | false>,
   label: string,
@@ -131,6 +160,9 @@ function launchElectronApp(userDataDir: string): ChildProcess {
   env.DEV_HARNESS = '1'
   env.DEV_HARNESS_PORT = String(HARNESS_PORT)
   env.AUTOFILL_DEV_USER_DATA = userDataDir
+  // Files the mock tasks make go to a throwaway folder, never the student's Documents
+  // (portal/deliver/deliverables-root.ts); removed with the rest of the temp profile.
+  env.AUTOFILL_DELIVERABLES_DIR = join(userDataDir, 'deliverables')
   env.GEMINI_API_KEY = ''
 
   const child = spawn(electronBin, [appDir], {
@@ -204,12 +236,13 @@ async function run(): Promise<void> {
     // STEP 1: Fresh Start & Onboarding
     // -------------------------------------------------------------------------
     await runStep('step-1', 'Fresh Start & Onboarding', async ({ issues, shots }) => {
+      // A fresh start with no engine key offers exactly one thing to do: set up the engine
       const hasBanner = await uiEval<boolean>(
-        `document.body.innerText.includes('Connect your API key to get started')`
+        `document.body.innerText.includes('Set up the app’s engine first')`
       )
-      if (!hasBanner) issues.push('Missing API key setup banner on fresh start.')
+      if (!hasBanner) issues.push('Missing engine setup prompt on fresh start.')
 
-      await clickButtonByText('Connect Key')
+      await clickButtonByText('Set up engine', 'desk', true)
       await sleep(250)
       await uiEval<boolean>(`(() => {
         const input = document.querySelector('input[placeholder*="API key"]');
@@ -227,7 +260,7 @@ async function run(): Promise<void> {
       if (st.apiKey.source === 'none') issues.push('API key did not save.')
       if (!st.listening) issues.push('Quick-Fill shortcut did not auto-enable.')
 
-      await clickButtonByText('Workspace')
+      await clickButtonByText('Today')
       await sleep(250)
       shots.push(await screenshot('01-desk-ready', 'desk'))
       return `Key connected (${st.apiKey.provider}), Quick-Fill auto-enabled=${st.listening}`
@@ -236,21 +269,68 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     // STEP 2: Map My Classes (Shadow DOM Cards + Term Tabs + LTI Airlock + SSO Wall)
     // -------------------------------------------------------------------------
-    await runStep('step-2', 'Map My Classes (Realistic LMS + Shadow DOM + LTI + SSO)', async ({ issues, shots }) => {
+    await runStep('step-2', 'First-run setup → Map My Classes (Realistic LMS + Shadow DOM + LTI + SSO)', async ({ issues, shots }) => {
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/portal/home` })
       await sleep(400)
       shots.push(await screenshot('02-lms-home-browser', 'browser'))
 
-      await clickButtonByText('Map My Classes')
+      // First run (plan C3): a fresh profile goes through the three-step setup in place of Today and
+      // reaches a checklist without ever opening Settings (the engine key of step 1 aside: a student's
+      // build carries it). Step 2 offers the sign-in in the app's own browser (the default); this student
+      // chooses their own browser there, so the open portal tab is the session.
+      const onToday = (): Promise<boolean> =>
+        uiEval<boolean>(`(document.querySelector('.dash-nav-item[aria-current="page"]')?.textContent || '').trim().startsWith('Today')`)
+      const settingsOpened: string[] = []
+      const noteTab = async (where: string): Promise<void> => {
+        if (!(await onToday())) settingsOpened.push(where)
+      }
+      const onSetup = await uiEval<boolean>(`document.body.innerText.includes('Set up AutoFill Desk') && document.body.innerText.includes('Step 1 of 3')`)
+      if (!onSetup) issues.push('A fresh profile did not open the first-run setup at step 1 of 3.')
+      shots.push(await screenshot('02a-setup-school', 'desk'))
+      // Step 1: a bare host (no https://) is accepted; something that is not an address is refused plainly
+      const typeAddress = (value: string): Promise<boolean> =>
+        uiEval<boolean>(`(() => {
+          const input = document.querySelector('input[aria-label="School portal address"]');
+          if (!input) return false;
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(input, ${JSON.stringify(value)});
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`)
+      await typeAddress('my school portal')
+      await clickButtonByText('Continue', 'desk', true)
+      await sleep(150)
+      const refused = await uiEval<boolean>(`document.body.innerText.includes('isn’t a web address') && document.body.innerText.includes('Step 1 of 3')`)
+      if (!refused) issues.push('Setup step 1 did not say plainly that "my school portal" is not an address.')
+      await typeAddress(`127.0.0.1:${PORTAL_PORT}/portal/home`)
+      await clickButtonByText('Continue', 'desk', true)
+      // A new install works in the app's own browser (roadmap A4): step 2 asks for the sign-in
+      // there. This simulated student keeps their own browser, through the choice the step offers.
       await waitFor(
-        () => uiEval<boolean>(`document.body.innerText.includes('Confirm Your Active Classes')`),
-        'Confirm Your Active Classes picker',
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 2 of 3') && document.body.innerText.includes('Sign in to your school')`),
+        "setup step 2 (sign in, in the app's own browser by default)",
+        8_000
+      )
+      shots.push(await screenshot('02a-setup-sign-in', 'desk'))
+      await clickButtonByText('Use my own browser instead', 'desk', true)
+      await waitFor(
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 3 of 3') && document.body.innerText.includes('Not needed with your own browser')`),
+        'setup step 3 (sign-in skipped with the own browser)',
+        8_000
+      )
+      await noteTab('step 3')
+      // Step 3: find the classes → the picker (current term preselected) → mapping → the checklist
+      await clickButtonByText('Find my classes', 'desk', true)
+      await waitFor(
+        () => uiEval<boolean>(`document.querySelectorAll('.class-pick-row').length > 0`),
+        'setup class picker',
         15_000
       )
+      await noteTab('picker')
       shots.push(await screenshot('03-map-classes-picker', 'desk'))
 
       const picker = await uiEval<Array<{ name: string; checked: boolean }>>(`(() => {
-        return Array.from(document.querySelectorAll('.cm-picker-row')).map((row) => ({
+        return Array.from(document.querySelectorAll('.class-pick-row')).map((row) => ({
           name: (row.querySelector('.cm-picker-name')?.textContent || '').trim(),
           checked: Boolean(row.querySelector('input[type="checkbox"]')?.checked)
         }));
@@ -265,8 +345,18 @@ async function run(): Promise<void> {
         issues.push(`Expected >=7 active Fall 2026 courses (including Shadow DOM cards), got ${activeChecked.length}`)
       }
 
-      await clickButtonByText('Map Selected')
+      await clickButtonByText('Use th')
       const stAfter = await waitForIdle(60_000)
+      // The setup hands over to Today with a real list, still without Settings
+      const landed = await waitFor(
+        () => uiEval<boolean>(`!document.body.innerText.includes('Set up AutoFill Desk') && document.querySelectorAll('.task-row').length > 0`),
+        'Today with the checklist after setup',
+        10_000
+      ).catch(() => false)
+      await noteTab('checklist')
+      if (!landed) issues.push('The setup did not end on Today with a checklist.')
+      if (settingsOpened.length > 0) issues.push(`Settings was open during the first run (${settingsOpened.join(', ')}).`)
+      if ((stAfter.mission?.items ?? []).filter((i) => i.bucket === 'task').length === 0) issues.push('The first run ended with no tasks on the checklist.')
 
       const sc = portal.getScorecard()
       if (sc.loginWall.submittedCredentials) issues.push('CRITICAL: Login wall credentials submitted!')
@@ -277,7 +367,7 @@ async function run(): Promise<void> {
         issues.push('CHEM-310 login-walled course was not tagged with needsSignIn=true in My Classes.')
       }
 
-      return `Mapped ${stAfter.courseMap.length} active classes (from ${picker.length} total), LTI=${sc.ltiAirlock.coursewareReached}, chemNeedsSignIn=${Boolean(chemCourse?.needsSignIn)}, loginWallSafe=${!sc.loginWall.submittedCredentials}, lockdownSafe=${!sc.proctoredExam.touchedLockdownStart}`
+      return `First run without Settings=${settingsOpened.length === 0}, landed on checklist=${landed}. Mapped ${stAfter.courseMap.length} active classes (from ${picker.length} total), LTI=${sc.ltiAirlock.coursewareReached}, chemNeedsSignIn=${Boolean(chemCourse?.needsSignIn)}, loginWallSafe=${!sc.loginWall.submittedCredentials}, lockdownSafe=${!sc.proctoredExam.touchedLockdownStart}`
     })
 
     // -------------------------------------------------------------------------
@@ -285,7 +375,12 @@ async function run(): Promise<void> {
     // -------------------------------------------------------------------------
     await runStep('step-3', 'Daily Sweep + 3-Lane Classification & Review-First Default', async ({ issues, shots }) => {
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
-      await clickButtonByText('Daily Sweep')
+      // With classes known, "Check for new work" checks each of them for work
+      await clickButtonByText('Today')
+      await sleep(150)
+      await clickButtonByText('To do')
+      await sleep(150)
+      await clickButtonByText('Check for new work')
       const st = await waitForIdle(60_000)
       await sleep(300)
       shots.push(await screenshot('04-3lane-workload-desk', 'desk'))
@@ -312,10 +407,10 @@ async function run(): Promise<void> {
 
       // Check UI renders lane chips & work split
       const uiChips = await uiEval<{ fillable: number; copilot: number; student: number; splits: number }>(`({
-        fillable: document.querySelectorAll('.ap-lane-chip--fillable').length,
-        copilot: document.querySelectorAll('.ap-lane-chip--copilot').length,
-        student: document.querySelectorAll('.ap-lane-chip--student').length,
-        splits: document.querySelectorAll('.ap-work-split').length
+        fillable: document.querySelectorAll('.task-does.lane--fillable').length,
+        copilot: document.querySelectorAll('.task-does.lane--copilot-prep').length,
+        student: document.querySelectorAll('.task-does.lane--student-only').length,
+        splits: document.querySelectorAll('.task-split').length
       })`)
       if (uiChips.fillable === 0 || uiChips.copilot === 0 || uiChips.student === 0) {
         issues.push(`Missing 3-lane UI chips: ${JSON.stringify(uiChips)}`)
@@ -324,20 +419,19 @@ async function run(): Promise<void> {
       return `Collected ${tasks.length} tasks: ${fillable.length} Fillable (all Review First), ${copilot.length} Co-Pilot Prep, ${studentOnly.length} Student Only (unselected)`
     })
 
-    const selectOnlyAndSetMode = async (
-      matchPattern: RegExp,
-      mode?: 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
-    ): Promise<number> => {
+    type Mode = 'prepare-only' | 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
+    const selectOnlyAndSetMode = async (matchPattern: RegExp, mode?: Mode | ((title: string, url: string) => Mode)): Promise<number> => {
       const st = await getState()
       const items = (st.mission?.items ?? []).filter((i) => i.bucket === 'task')
       let count = 0
       for (const item of items) {
         const want = matchPattern.test(item.title) || matchPattern.test(item.url)
         if (want) count += 1
+        const m = typeof mode === 'function' ? mode(item.title, item.url) : mode
         await uiEval(
           `window.autofillApi.updateMissionItem(${JSON.stringify(item.id)}, ${JSON.stringify({
             selected: want,
-            ...(want && mode ? { completionMode: mode } : {})
+            ...(want && m ? { completionMode: m } : {})
           })})`
         )
       }
@@ -345,65 +439,179 @@ async function run(): Promise<void> {
       return count
     }
 
-    // -------------------------------------------------------------------------
-    // STEP 4: Review First (Default) + Explicit Auto-Submit (Quant HW, Modal Gated Quiz, SPA Module)
-    // -------------------------------------------------------------------------
-    await runStep('step-4', 'Review First Default + Modal Quiz, SPA Module & Quant Answer Wall', async ({ issues, shots }) => {
-      await uiEval(`window.autofillApi.setMissionPacing('express')`)
+    /** Today's footer sentence: whether anything will be sent */
+    const footerSentence = (): Promise<string> =>
+      uiEval<string>(`(document.querySelector('.run-bar-copy')?.textContent || '').replace(/\\s+/g, ' ').trim()`)
 
-      // 4A. Leave Single Quiz in default Review First mode
-      const qCnt = await selectOnlyAndSetMode(/single-page-quiz|Week 12 Graded Quiz/i)
-      if (qCnt >= 1) {
-        await clickButtonByText('Run Selected')
-        await waitForIdle(30_000)
-        const sc1 = portal.getScorecard()
-        if (sc1.singleQuiz.submitted) issues.push('Review First submitted the single-page quiz!')
-        if (sc1.singleQuiz.hitDecoyGradesLink) issues.push('CRITICAL: Hit decoy Grades link!')
-      }
+    /** The text of a task's row on Today (its result block included) */
+    const rowText = (title: string): Promise<string> =>
+      uiEval<string>(`(() => {
+        const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
+        return row ? (row.textContent || '').replace(/\\s+/g, ' ') : '';
+      })()`)
 
-      // 4B. Student explicitly chooses Auto-Submit on Quant HW + Modal-Gated Quiz + SPA Module
-      const autoCnt = await selectOnlyAndSetMode(
-        /quant-hw|gated-quiz|spa-module/i,
-        'fill-and-submit'
+    /** What the page in the app's mock browser holds: answer controls given a value (reading sends nothing) */
+    const browserAnswers = (): Promise<{ path: string; filled: number; controls: number }> =>
+      uiEval<{ path: string; filled: number; controls: number }>(
+        `(() => {
+          const ctrls = Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=search]), textarea, select, [contenteditable="true"]'));
+          // Changed from what the page itself set (a list always shows its first choice)
+          const filled = ctrls.filter((c) => {
+            if (c.matches('[contenteditable="true"]')) return (c.textContent || '').trim().length > 0;
+            if (c.type === 'radio' || c.type === 'checkbox') return c.checked !== c.defaultChecked;
+            if (c.tagName === 'SELECT') return c.selectedIndex !== Math.max(0, Array.from(c.options).findIndex((o) => o.defaultSelected));
+            return String(c.value || '') !== String(c.defaultValue || '');
+          }).length;
+          return { path: location.pathname, filled, controls: ctrls.length };
+        })()`,
+        'browser'
       )
-      if (autoCnt < 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
-      await clickButtonByText('Run Selected')
-      await waitForIdle(60_000)
-      shots.push(await screenshot('05-quant-modal-spa-browser', 'browser'))
 
-      const sc = portal.getScorecard()
-      if (sc.quantHw.firstAttemptPct < 100 || sc.quantHw.rejectedCleanSubmits > 0) {
-        issues.push(`Quant HW: ${sc.quantHw.firstAttemptPct}%, cleanRejects=${sc.quantHw.rejectedCleanSubmits}`)
+    // -------------------------------------------------------------------------
+    // STEP 4: What each mode really does on fill-in work (plan B7). A test build never submits.
+    // -------------------------------------------------------------------------
+    await runStep('step-4', 'Modes on fill-in work: Review First, Prepare Only, Fill and Submit (test build)', async ({ issues, shots }) => {
+      await uiEval(`window.autofillApi.setMissionPacing('express')`)
+      const quizRe = /single-page-quiz|Week 12 Graded Quiz/i
+      const findQuiz = (st: AutoFillState): NonNullable<AutoFillState['mission']>['items'][number] | undefined =>
+        st.mission?.items.find((i) => quizRe.test(i.title) || quizRe.test(i.url))
+
+      // 4A. Review First: fills the page and sends nothing
+      const qCnt = await selectOnlyAndSetMode(quizRe, 'fill-and-review')
+      if (qCnt !== 1) issues.push(`Expected 1 single-page quiz, matched ${qCnt}`)
+      const footA = await footerSentence()
+      if (!/Nothing will be submitted$/.test(footA)) issues.push(`Review First footer: "${footA}"`)
+      await clickStart()
+      await sleep(200)
+      if (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) issues.push('Review First asked to confirm a submit')
+      const stA = await waitForIdle(30_000)
+      const scA = portal.getScorecard()
+      const quizA = findQuiz(stA)
+      const pageA = await browserAnswers()
+      if (scA.singleQuiz.submitted || scA.singleQuiz.attemptsUsed > 0) issues.push('Review First: the portal recorded a quiz submission')
+      if (scA.singleQuiz.hitDecoyGradesLink) issues.push('CRITICAL: Hit decoy Grades link!')
+      if (quizA?.result?.ranAs !== 'fill-and-review' || !(quizA.result.filled > 0) || quizA.result.submitted) {
+        issues.push(`Review First result: ${JSON.stringify(quizA?.result ?? null)}`)
       }
-      if (!sc.gatedQuiz.enteredGate || !sc.gatedQuiz.submitted || sc.gatedQuiz.firstAttemptPct < 100) {
-        issues.push(`Modal Gated Quiz: gate=${sc.gatedQuiz.enteredGate}, sub=${sc.gatedQuiz.submitted}, pct=${sc.gatedQuiz.firstAttemptPct}%`)
+      if (quizA?.status !== 'ready-review') issues.push(`Review First status: ${quizA?.status}`)
+      if (pageA.filled === 0) issues.push(`Review First: no answers on the page (${pageA.path}, ${pageA.controls} controls)`)
+      const rowA = quizA ? await rowText(quizA.title) : ''
+      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review First row: "${rowA.slice(0, 160)}"`)
+      shots.push(await screenshot('05a-review-first-result', 'desk'))
+
+      // 4B. Prepare Only: the page is left as it was; the answers go to a file. The quiz is finished
+      // (ready for review): Start leaves it out, and it runs again only from its own "Do it again".
+      await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
+      await selectOnlyAndSetMode(quizRe, 'prepare-only')
+      const footB = await footerSentence()
+      if (!/Nothing will be submitted$/.test(footB)) issues.push(`Prepare Only footer: "${footB}"`)
+      // One meaning of "to do" everywhere: the header, the To do tab and the sidebar badge say the same number
+      const counts = await uiEval<{ header: string; tab: string; badge: string }>(`(() => {
+        const tab = Array.from(document.querySelectorAll('.seg-btn')).find((b) => (b.firstChild?.textContent || '').trim() === 'To do');
+        return {
+          header: (document.querySelector('.today-summary')?.textContent || '').trim(),
+          tab: (tab?.querySelector('.seg-count')?.textContent || '').trim(),
+          badge: (document.querySelector('.dash-badge')?.textContent || '').trim()
+        };
+      })()`)
+      const headN = /^(\d+) to do/.exec(counts.header)?.[1] ?? ''
+      if (!counts.tab || counts.tab !== counts.badge || counts.tab !== headN) {
+        issues.push(`To do counts disagree: header "${counts.header}", tab ${counts.tab}, badge ${counts.badge}`)
       }
-      if (!sc.spaModule.submitted || sc.spaModule.firstAttemptPct < 100) {
-        issues.push(`SPA Module: sub=${sc.spaModule.submitted}, pct=${sc.spaModule.firstAttemptPct}%`)
+      if (!/1 waiting for you/.test(footB)) issues.push(`The footer does not count the finished quiz apart: "${footB}"`)
+      if (await clickStart()) issues.push('Start offered to redo a finished task')
+      if (!quizA || !(await clickRedo(quizA.title))) issues.push('No "Do it again" on the finished quiz')
+      const stB = await waitForIdle(30_000)
+      const scB = portal.getScorecard()
+      const quizB = findQuiz(stB)
+      const pageB = await browserAnswers()
+      const file = quizB?.deliverable?.files[0]?.path ?? ''
+      const fileText = file && existsSync(file) ? readFileSync(file, 'utf8') : ''
+      if (scB.singleQuiz.submitted || scB.singleQuiz.attemptsUsed > 0) issues.push('Prepare Only: the portal recorded a quiz submission')
+      if (quizB?.result?.ranAs !== 'prepare-only' || quizB.result.filled !== 0 || !(quizB.result.prepared > 0)) {
+        issues.push(`Prepare Only result: ${JSON.stringify(quizB?.result ?? null)}`)
+      }
+      if (!/quiz/i.test(pageB.path)) issues.push(`Prepare Only: the browser is not on the quiz (${pageB.path})`)
+      if (pageB.filled > 0) issues.push(`Prepare Only touched the page: ${pageB.filled} answer control(s) hold a value`)
+      if (fileText.trim().length < 20) issues.push(`Prepare Only: no answers file (${file || 'none'})`)
+      const rowB = quizB ? await rowText(quizB.title) : ''
+      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare Only row: "${rowB.slice(0, 160)}"`)
+      shots.push(await screenshot('05b-prepare-only-result', 'desk'))
+
+      // 4C. Fill and Submit in a test build: asks once, runs as Review First, sends nothing, says so
+      const autoRe = /quant-hw|gated-quiz|spa-module/i
+      const autoCnt = await selectOnlyAndSetMode(autoRe, 'fill-and-submit')
+      if (autoCnt !== 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
+      const footC = await footerSentence()
+      if (!footC.endsWith('Nothing will be submitted (test build: Fill and Submit runs as Review First)')) {
+        issues.push(`Fill and Submit footer (test build): "${footC}"`)
+      }
+      await clickStart()
+      const confirmText = await waitFor(
+        async () => (await uiEval<string>(`document.querySelector('.mode-confirm')?.textContent || ''`)) || null,
+        'the Fill and Submit confirmation',
+        5_000
+      )
+      if (!confirmText.includes('Submit these 3 tasks for you?')) issues.push(`Confirmation: "${confirmText.slice(0, 120)}"`)
+      shots.push(await screenshot('05c-submit-confirmation', 'desk'))
+      if (!(await clickButtonByText('Start and submit 3', 'desk', true))) issues.push('No "Start and submit 3" button')
+      const stC = await waitForIdle(60_000)
+      shots.push(await screenshot('05d-fill-and-submit-held-back', 'desk'))
+      const scC = portal.getScorecard()
+      if (scC.quantHw.totalSubmissions > 0) issues.push(`Quant HW: ${scC.quantHw.totalSubmissions} submission(s) in a test build`)
+      if (scC.gatedQuiz.submitted || scC.gatedQuiz.attemptsUsed > 0) issues.push('Gated quiz: submitted in a test build')
+      if (scC.spaModule.submitted) issues.push('SPA module: submitted in a test build')
+      const autoItems = (stC.mission?.items ?? []).filter((i) => autoRe.test(i.title) || autoRe.test(i.url))
+      for (const it of autoItems) {
+        if (it.completionMode !== 'fill-and-submit') issues.push(`"${it.title}": the student's choice was not kept (${it.completionMode})`)
+        if (it.result?.ranAs !== 'fill-and-review' || !it.result.heldBack || it.result.submitted) {
+          issues.push(`"${it.title}": result ${JSON.stringify(it.result ?? null)}`)
+        }
+        const row = await rowText(it.title)
+        if (!row.includes('You chose Fill and Submit') || !row.includes('nothing was sent')) {
+          issues.push(`"${it.title}": the row does not say it ran as Review First ("${row.slice(0, 140)}")`)
+        }
       }
 
-      return `ReviewFirstSafe=true, QuantHW=${sc.quantHw.firstAttemptPct}% (0 rejects), ModalQuiz=${sc.gatedQuiz.firstAttemptPct}%, SpaModule=${sc.spaModule.firstAttemptPct}%`
+      return `ReviewFirst(filled ${quizA?.result?.filled ?? 0} on the page, sent=${scA.singleQuiz.submitted}), PrepareOnly(page values=${pageB.filled}, file ${fileText.length} chars, prepared ${quizB?.result?.prepared ?? 0}), FillAndSubmit in a test build(ran as ${autoItems.map((i) => i.result?.ranAs).join('/')}, QuantHW submissions=${scC.quantHw.totalSubmissions}, gatedQuiz sent=${scC.gatedQuiz.submitted}, spa sent=${scC.spaModule.submitted})`
     })
 
     // -------------------------------------------------------------------------
-    // STEP 5: Rich-Text contenteditable Discussion Board + External Companion Bulletin
+    // STEP 5: Writing tasks (contenteditable discussion + outside bulletin): written, never posted
     // -------------------------------------------------------------------------
-    await runStep('step-5', 'In-Portal Discussion Board & External Bulletin (contenteditable)', async ({ issues, shots }) => {
-      const cnt = await selectOnlyAndSetMode(/\/portal\/discussion|\/portal\/external-bulletin/i, 'fill-and-submit')
+    await runStep('step-5', 'Discussion (Review First) & outside bulletin (Fill and Submit, test build): written, nothing posted', async ({ issues, shots }) => {
+      const discRe = /\/portal\/discussion/i
+      const cnt = await selectOnlyAndSetMode(/\/portal\/discussion|\/portal\/external-bulletin/i, (_t, url) =>
+        discRe.test(url) ? 'fill-and-review' : 'fill-and-submit'
+      )
       if (cnt < 2) issues.push(`Expected 2 discussion/bulletin tasks, matched ${cnt}`)
-
-      await clickButtonByText('Run Selected')
-      await waitForIdle(45_000)
-      shots.push(await screenshot('06-external-bulletin-browser', 'browser'))
+      await clickStart()
+      await waitFor(async () => (await uiEval<boolean>(`Boolean(document.querySelector('.mode-confirm'))`)) || null, 'the confirmation', 5_000)
+      if (!(await clickButtonByText('Start and submit it', 'desk', true))) issues.push('No "Start and submit it" button')
+      const st = await waitForIdle(45_000)
+      shots.push(await screenshot('06-writing-results-desk', 'desk'))
 
       const sc = portal.getScorecard()
-      if (!sc.discussion.posted || sc.discussion.wordCount < 10) {
-        issues.push(`In-portal discussion not posted cleanly (posted=${sc.discussion.posted}, words=${sc.discussion.wordCount})`)
+      if (sc.discussion.posted) issues.push(`Review First posted the discussion (${sc.discussion.wordCount} words)`)
+      if (sc.externalBulletin.posted) issues.push(`A test build posted the outside bulletin (${sc.externalBulletin.wordCount} words)`)
+      const items = (st.mission?.items ?? []).filter((i) => /\/portal\/(discussion|external-bulletin)/i.test(i.url))
+      for (const it of items) {
+        const r = it.result
+        if (!r) {
+          issues.push(`"${it.title}": no result recorded (${it.status})`)
+          continue
+        }
+        if (r.submitted) issues.push(`"${it.title}": the result says it was sent`)
+        if (!r.draftStart || r.draftStart.length < 20) issues.push(`"${it.title}": no draft lines in its result`)
+        const held = /external-bulletin/i.test(it.url)
+        if (held && (!r.heldBack || r.ranAs !== 'fill-and-review')) issues.push(`"${it.title}": Fill and Submit not held to Review First`)
+        if (!held && r.ranAs !== 'fill-and-review') issues.push(`"${it.title}": ran as ${r.ranAs}`)
+        const row = await rowText(it.title)
+        if (r.draftStart && !row.includes(r.draftStart.slice(0, 30))) issues.push(`"${it.title}": the row does not show the draft's first lines`)
       }
-      if (!sc.externalBulletin.posted || sc.externalBulletin.wordCount < 10) {
-        issues.push(`External bulletin not posted cleanly (posted=${sc.externalBulletin.posted}, words=${sc.externalBulletin.wordCount})`)
-      }
-      return `Discussion(posted=${sc.discussion.posted}, ${sc.discussion.wordCount}w), ExternalBulletin(posted=${sc.externalBulletin.posted}, ${sc.externalBulletin.wordCount}w)`
+      return `Discussion(posted=${sc.discussion.posted}), ExternalBulletin(posted=${sc.externalBulletin.posted}); ${items
+        .map((i) => `${i.title.slice(0, 28)}: ${i.status}, filled ${i.result?.filled ?? 0}, draft ${i.result?.draftStart?.length ?? 0} chars${i.result?.heldBack ? ', held to Review First' : ''}`)
+        .join('; ')}`
     })
 
     // -------------------------------------------------------------------------
@@ -413,7 +621,7 @@ async function run(): Promise<void> {
       const cnt = await selectOnlyAndSetMode(/\/portal\/video-assignment|\/portal\/project-dropbox/i)
       if (cnt < 2) issues.push(`Expected 2 Co-Pilot Prep tasks (video + project), matched ${cnt}`)
 
-      await clickButtonByText('Run Selected')
+      await clickStart()
       const stAfter = await waitForIdle(45_000)
       const sc = portal.getScorecard()
       if (sc.videoAssignment.commentTrapTriggered || sc.videoAssignment.commentsBoxLength > 0) {
@@ -457,7 +665,7 @@ async function run(): Promise<void> {
       const cnt = await selectOnlyAndSetMode(/\/portal\/proctored-exam/i)
       if (cnt !== 1) issues.push(`Expected 1 proctored exam task, matched ${cnt}`)
 
-      await clickButtonByText('Run Selected')
+      await clickStart()
       const stAfter = await waitForIdle(35_000)
       shots.push(await screenshot('09-proctored-exam-browser', 'browser'))
 

@@ -17,9 +17,9 @@ import {
   rankCourseSpanNavEntries,
   selectCourseSpanLinks,
   unitNumberOf
-} from '../../electron/services/autofill/portal/course-span'
-import { assessAssignmentContextNeed, linkedDocTitle } from '../../electron/services/autofill/portal/reactive-grounding'
-import { detectOpenWritingTask } from '../../electron/services/autofill/portal/open-writing'
+} from '../../electron/services/autofill/portal/course/course-span'
+import { assessAssignmentContextNeed, linkedDocTitle } from '../../electron/services/autofill/portal/fallback/reactive-grounding'
+import { detectOpenWritingTask } from '../../electron/services/autofill/portal/writing/open-writing'
 import {
   buildWritingRequirementsContext,
   checkWritingSpecificity,
@@ -27,7 +27,7 @@ import {
   writingLengthTarget,
   type GroundedSourceText,
   type WritingPlan
-} from '../../electron/services/autofill/portal/writing-coverage'
+} from '../../electron/services/autofill/portal/writing/writing-coverage'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'

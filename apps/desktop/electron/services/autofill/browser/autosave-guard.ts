@@ -1,8 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { deliverablesRoot } from '../portal/deliver/deliverables-root'
 import { join } from 'node:path'
 import type { PortalDeliverableSummary } from '@copilot/shared'
-import { safeName } from '../portal/open-writing'
+import { safeName } from '../portal/writing/open-writing'
+import { PAGE_AUTOSAVE_PROBE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
 
 /**
  * Pages that save answers while you type.
@@ -14,19 +16,12 @@ import { safeName } from '../portal/open-writing'
  * nothing and change nothing that persists").
  *
  * This module recognises the pattern from universal signals — autosave code in the page's own
- * scripts, "saved automatically" / "saved at 12:03" status text, autosave-labelled elements — and
- * decides what the app does there. While the policy is 'prepare-only', the app still works out the
- * answers but doesn't type them: it saves them to a file for the student and flags the task.
+ * scripts, "saved automatically" / "saved at 12:03" status text, autosave-labelled elements. What the
+ * app does there is a gate of the execution policy (policy/execution-policy.ts
+ * `typeIntoAutosavingPage`): in Review First and Prepare Only the app still works out the answers
+ * but doesn't type them — it saves them to a file for the student and flags the task. Prepare Only
+ * takes that same path on every fillable page (`typeAnswers` off).
  */
-
-export type AutosavePagePolicy = 'prepare-only' | 'fill'
-
-/**
- * Test phase (owner rule, 2026-12-10): nothing that persists on the real account, so autosaving pages
- * are never typed into. When quality is proven, Review First may fill them (answers saved, not
- * submitted) — that's the owner's call, not a default to flip silently.
- */
-export const AUTOSAVE_PAGE_POLICY: AutosavePagePolicy = 'prepare-only'
 
 export interface AutosaveVerdict {
   autosave: boolean
@@ -71,53 +66,12 @@ export function classifyAutosaveSignals(input: {
 /**
  * In-page probe (single expression returning a JSON string): collects inline scripts, visible text and
  * autosave-labelled elements across same-origin iframes, then classifies them with the same patterns.
- * Read-only. `<input type="search" autosave>` (a browser search-history hint) is ignored.
+ * Read-only. `<input type="search" autosave>` (a browser search-history hint) is ignored. The in-page
+ * code is page-scripts/src/autosave/probe.ts (compiled to `PAGE_AUTOSAVE_PROBE`); the two pattern
+ * sources above reach it as arguments.
  */
 export function buildAutosaveProbeScript(): string {
-  return `(function(){
-  var SCRIPT_RE = new RegExp(${JSON.stringify(AUTOSAVE_SCRIPT_RE_SOURCE)}, 'i');
-  var TEXT_RE = new RegExp(${JSON.stringify(AUTOSAVE_TEXT_RE_SOURCE)}, 'i');
-  var signals = [];
-  var scriptHit = '', textHit = '', elHit = '';
-  function scan(doc, depth){
-    if (!doc || depth > 3) return;
-    try {
-      var ss = doc.querySelectorAll('script:not([src])');
-      for (var i = 0; i < ss.length && !scriptHit; i++) {
-        var m = SCRIPT_RE.exec(String(ss[i].text || '').slice(0, 400000));
-        if (m) scriptHit = m[0];
-      }
-    } catch (e) {}
-    try {
-      if (!textHit && doc.body) {
-        var t = TEXT_RE.exec(String(doc.body.innerText || '').slice(0, 300000).replace(/\\s+/g, ' '));
-        if (t) textHit = t[0];
-      }
-    } catch (e) {}
-    try {
-      if (!elHit) {
-        var els = doc.querySelectorAll('[data-autosave],[data-auto-save],[id*="autosave" i],[class*="autosave" i],[id*="auto-save" i],[class*="auto-save" i]');
-        for (var k = 0; k < els.length; k++) {
-          var e = els[k];
-          if (e.tagName === 'INPUT' && String(e.type).toLowerCase() === 'search') continue;
-          elHit = (e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.className || '').split(/\\s+/)[0]);
-          break;
-        }
-      }
-    } catch (e) {}
-    try {
-      var frames = doc.querySelectorAll('iframe');
-      for (var f = 0; f < frames.length; f++) {
-        try { if (frames[f].contentDocument) scan(frames[f].contentDocument, depth + 1); } catch (e) {}
-      }
-    } catch (e) {}
-  }
-  scan(document, 0);
-  if (scriptHit) signals.push('page script sets up autosave ("' + scriptHit.replace(/\\s+/g, ' ').slice(0, 40) + '")');
-  if (textHit) signals.push('page says "' + textHit.slice(0, 40) + '"');
-  if (elHit) signals.push('autosave element (' + elHit.slice(0, 40) + ')');
-  return JSON.stringify({ autosave: signals.length > 0, signals: signals });
-})()`
+  return pageScriptCall(PAGE_AUTOSAVE_PROBE, { scriptRe: AUTOSAVE_SCRIPT_RE_SOURCE, textRe: AUTOSAVE_TEXT_RE_SOURCE })
 }
 
 export function parseAutosaveVerdict(raw: string | null | undefined): AutosaveVerdict | null {
@@ -136,6 +90,32 @@ export interface PreparedAnswer {
   value: string
 }
 
+/** What a prepared answer says for a checkbox the app would have ticked. */
+export const PREPARED_TICK_TEXT = 'Tick this box'
+
+/**
+ * What a prepared answer says to the student. A choice is answered inside the app by the option's
+ * own id (an internal handle that means nothing on the page): the file carries the option's text
+ * instead. Several chosen options (ids separated by commas, semicolons or bars) each get theirs.
+ * A value that is not an option id is written as it is.
+ */
+export function preparedAnswerText(
+  value: string,
+  options?: ReadonlyArray<{ id: string; label: string }> | null,
+  kind?: string
+): string {
+  const v = String(value ?? '').trim()
+  // A single checkbox is answered by ticking it: there is no text, so the file says what to do
+  if (!v && kind === 'checkbox') return PREPARED_TICK_TEXT
+  if (!v || !options || options.length === 0) return v
+  const byId = new Map(options.map((o) => [String(o.id), String(o.label || '').replace(/\s+/g, ' ').trim()]))
+  const one = byId.get(v)
+  if (one) return one
+  const tokens = v.split(/\s*[,;|]\s*/).filter(Boolean)
+  if (tokens.length > 1 && tokens.every((t) => byId.get(t))) return tokens.map((t) => byId.get(t)).join('; ')
+  return v
+}
+
 /** Saves the answers the app worked out but didn't type, as a plain file the student can work from. */
 export function savePreparedAnswers(params: {
   course: string
@@ -143,9 +123,11 @@ export function savePreparedAnswers(params: {
   answers: PreparedAnswer[]
   signals: string[]
   baseDir?: string
+  /** Why nothing was typed: the page saves as you type (default), or the student chose Prepare Only. */
+  cause?: PreparedCause
 }): PortalDeliverableSummary {
   const folderPath = join(
-    params.baseDir || join(homedir(), 'Documents', 'AutoFill Deliverables'),
+    params.baseDir || deliverablesRoot(),
     safeName(`${params.course ? `${params.course} - ` : ''}${params.title}`)
   )
   mkdirSync(folderPath, { recursive: true })
@@ -153,7 +135,9 @@ export function savePreparedAnswers(params: {
   const lines = [
     `${params.title}`,
     '',
-    'This page saves answers as soon as they are typed, so AutoFill Desk did not enter them.',
+    params.cause === 'prepare-only'
+      ? 'You chose Prepare Only, so AutoFill Desk did not enter these answers on the page.'
+      : 'This page saves answers as soon as they are typed, so AutoFill Desk did not enter them.',
     'Check each answer, then enter it on the page yourself.',
     '',
     ...params.answers.flatMap((a, i) => [
@@ -171,8 +155,46 @@ export function savePreparedAnswers(params: {
   }
 }
 
+/** Why the answers went to a file instead of the page. */
+export type PreparedCause = 'autosave' | 'prepare-only'
+
 /** The status line the student sees. */
 export function autosaveHoldNote(count: number, isWriting: boolean): string {
   const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
   return `This page saves answers as soon as they're typed, so the app didn't enter anything. It prepared ${what} in a file for you to check and enter yourself.`
+}
+
+/**
+ * The status line when the page was caught sending an answer by itself while the app typed
+ * (browser/typing-save-watch.ts): the request was held back and the page put back. Fields that
+ * could not be put back are named, so a typed answer is never left on such a page unsaid.
+ */
+export function runtimeHoldNote(count: number, isWriting: boolean, notRestored: readonly string[] = []): string {
+  const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
+  const base = `This page sent an answer by itself while the app was typing it. The app held that request back, put the page back as it was and prepared ${what} in a file for you to check and enter yourself.`
+  if (notRestored.length === 0) return base
+  const names = notRestored
+    .map((l) => `"${String(l).replace(/\s+/g, ' ').trim().slice(0, 60)}"`)
+    .slice(0, 3)
+    .join(', ')
+  const more = notRestored.length > 3 ? ` and ${notRestored.length - 3} more` : ''
+  return `${base} It could not put back ${notRestored.length === 1 ? 'one field' : `${notRestored.length} fields`} (${names}${more}): ${notRestored.length === 1 ? 'it still holds' : 'they still hold'} what the app typed — clear ${notRestored.length === 1 ? 'it' : 'them'} before you leave the page.`
+}
+
+/** The status line for a Prepare Only task (same style as the autosave hold). */
+export function prepareOnlyNote(count: number, isWriting: boolean): string {
+  const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
+  return `Prepare Only: nothing was entered on the page. The app prepared ${what} in a file for you to check and enter yourself.`
+}
+
+/** The note for whichever reason held the answers back. */
+export function preparedHoldNote(
+  cause: PreparedCause,
+  count: number,
+  isWriting: boolean,
+  /** Caught while typing (browser/typing-save-watch.ts): the fields that could not be put back */
+  runtime?: { notRestored: readonly string[] } | null
+): string {
+  if (cause === 'prepare-only') return prepareOnlyNote(count, isWriting)
+  return runtime ? runtimeHoldNote(count, isWriting, runtime.notRestored) : autosaveHoldNote(count, isWriting)
 }

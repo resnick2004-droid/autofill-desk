@@ -1,71 +1,36 @@
-# Capabilities — what works, and how we know
+# Capabilities — Status & Evidence Matrix
 
-Living status of every capability against [goals.md](goals.md). **Update this table in the same change
-that alters a capability or its evidence.** Evidence levels, strongest first:
+> Concise living inventory of what AutoFill Desk can do and how it has been verified.
+> Update this table in the same change whenever a capability or its evidence level changes.
+> Full detailed Dec 2026 verification log archived at [../archive/capabilities-log-2026-12.md](../archive/capabilities-log-2026-12.md).
 
-- **Live** — verified on a real portal (Review First, nothing persisted), with date
-- **Replay** — verified offline against saved real pages (`npm run corpus:replay`)
-- **Mock** — verified only against the mock portals (not evidence of real-world behaviour)
-- **Unit** — logic covered by `npm run test:autofill` only
-- **None** — not built / not working
+**Evidence levels (strongest first):** `Live` (real portal, Review First) · `Eval` (private offline eval set) · `Replay` (saved real pages) · `Testbed` (local open-source LMS) · `Mock` (mock portal server) · `Unit` (automated unit/headless tests) · `None`.
 
-Last reviewed: 2026-12-10.
+Last updated: 2026-12-19.
 
-## Pipeline stages
-
-| Stage | Capability | Evidence | Known gaps |
+| Stage | Capability | Evidence | Open Gaps |
 |---|---|---|---|
-| Find | Daily Sweep → dated checklist, dedupe, soonest-first | Live 2026-12-10 (D2L) | Email; other LMSs untested |
-| Find | Tools embedded in frames (incl. inside shadow roots) are opened and swept | Replay 2026-12-10 (real D2L→Cengage pages: CH11 H.W. found with due date) | Needs live sweep; found items can lack a direct link |
-| Find | Due-date accuracy per item | Live (partial) | A to-do list item took the list's earliest due date, not the project's |
-| Classify | App / prepare / student-only lanes; proctored-exam guard | Live | — |
-| Classify | File-upload deliverable detection (Comments-box trap) | Live | — |
-| Classify | To-do / self-tracking checklists (never ticked) | Live 2026-12-10 | — |
-| Classify | Discussion post / text-box writing (search, sort, page-number controls never treated as answers) | Live 2026-12-10 (D2L) | — |
-| Ground | Course material lookup (index, script-driven TOC, folders) | Live | — |
-| Ground | AI navigator fallback (read-only) | Live 2026-12-10 | — |
-| Ground | Linked instruction docs (Google Docs/Drive, Dropbox, labelled files) | Live 2026-12-10 | Non-public docs need sign-in (reported, not read) |
-| Ground | Numbered references ("Week 16") must be found, not just "something" | Live 2026-12-10 | — |
-| Ground | Documents: text PDF, scanned PDF (AI page reader), garbled fonts, DOCX, PPTX | Live | Spreadsheets |
-| Ground | Whole-course prompts ("biggest takeaway from this course"): lecture/reading material spread across the term; syllabus, to-do lists and instructions are background only, never cited | Live 2026-12-10 (ECON 320 run 10, all stages PASS: Weeks 3/7/8/12 read, 145-word post grounded in a real lecture; Slides read as text — Unit only) | Live run 12: decks read (Weeks 1/7/12/13, ~36k chars), picks spread across the term, post cites Weeks 1/7/13 with every detail traced to the slides. Open: AI still picks intro weeks (Week 1) |
-| Ground | Relevance by meaning: a cheap AI ranking picks which course pages/sections to open and which saved sources reach the writer (rules stay as filters; any failure keeps the word-match order; ≤2 Lite calls per run) | Live 2026-12-10 (runs 11–12, ECON 320) | Whole-course picks spread by term thirds after the model bunched them |
-| Ground | Prior feedback/grades, student's own past work | None | — |
-| Do | Question filling: multi-part, answer walls, per-question submit | Mock (+ earlier live WebAssign runs) | Re-verify on real external tools |
-| Do | .pptx / .docx / speaker script | Live 2026-12-10 | Spreadsheets, code |
-| Do | Text-box writing in place: open the editor (page shown on screen first), fill subject + body, never post | Live 2026-12-10 (D2L discussion; filled, run stopped before review, nothing posted) | Draft quality not yet judged; other LMS editors untested |
-| Do | Writing requirements: requirement list from the prompt only (no classmates' posts), stated length honored, student-only steps ("reply to 2 classmates") listed for the student | Unit + Replay 2026-12-10 | Needs live run |
-| Do | Writing specificity: names 1–2 course items it actually read (lectures/slides/readings — naming the syllabus or a to-do list doesn't count); generic posts flagged (scorecard WARN, bucket B) | Unit + offline replay | Needs live run (does the model follow it?) |
-| Do | Zero-setup writing voice: learns from the student's own past posts in that course (read-only, cached per course, removable in the Voice tab) | Replay 2026-12-10 (real D2L: 3 of 3 own posts, 0 of 30 classmate posts) + synthetic Canvas/Moodle-like | Needs live run |
-| Do | Writing-style templates per kind (discussion, reply, reflection, journal, short answer); length = prompt > student's past posts > default | Unit | Output quality not yet judged |
-| Check | Output integrity (everything the model wrote reached the file) | Live 2026-12-10 | — |
-| Check | Reference check (citations traced to material actually read) | Live | — |
-| Check | Spec coverage (every requirement of the instructions addressed) | Unit 2026-12-10 | Needs live run; ≤2 extra Lite calls per deliverable |
-| Check | Honest status (nothing filled ≠ ready for review) | Unit + Live 2026-12-10 | — |
-| Check | Per-task scorecard (7 stages, PASS/WARN/FAIL + bucket) in log, flight recorder and `.scorecard.json` | Unit + Replay 2026-12-10 | Needs live confirmation |
-| Check | Offline case replay of saved real pages (`npm run quality:replay`) | Replay 2026-12-10 | Find stage not replayed (no sweep capture yet) |
-| Safety | Page pop-ups ("Leave site?", alert/confirm): app-filled tabs never navigated away; frozen tabs detected and reported, never answered | Unit 2026-12-10 | Needs live confirmation |
-| Safety | Pages that save answers while you type (autosave scripts, "saved at" status, autosave elements): never typed into during the test phase — answers prepared in a file, task flagged | Unit + Replay (17 real pages: only the WebAssign homework flagged) + live read-only probe 2026-12-10 (WebAssign homework flagged; D2L discussion editor not) | Not yet exercised in a full mission run |
-| Safety | Review First; save-on-click controls never touched; persist gate classifies every click (persist / reveal / navigate) | Live (persist gate: Unit + Replay + Live reveal 2026-12-10) | — |
-| Reliability | Rate limits pause & resume; daily caps skipped/paused until reset; key failover; causes logged | Unit + Live 2026-12-10 | — |
-| Platform | macOS + Chrome (AppleScript) | Live | Windows, other browsers (M6) |
-
-## Task types (see goals.md §3)
-
-| Task type | Status |
-|---|---|
-| Auto-graded questions | Mock / earlier live; needs real re-verification |
-| Open writing in a text box | Live (fill only; quality not yet judged) |
-| File deliverable (deck / paper) | Live |
-| Presentation / recording prep | Live (deck + script) |
-| Proctored exam → study guide | Unit / Mock |
-| Reading / video → notes | None |
-| To-do list | Live |
-| External tool launch (LTI) | Replay — iframe/shadow-root embedded tools followed; needs live sweep |
-| Peer review / group / sign-ups | None |
-
-## Measured against the bar (goals.md §2)
-
-| Measure | Status |
-|---|---|
-| Rubric-graded quality vs. copy-paste baseline | **Not measured** (M3) |
-| Student time incl. review vs. 30 min | **Not measured** (M3) |
+| **Find** | Daily Sweep → dated checklist from course data (D2L) with dedupe & soonest-first sort | **Live** (D2L) · **Testbed** (Canvas, Moodle) | Overdue unknown-state items omitted; real-school Canvas/Moodle unverified |
+| **Find** | Embedded external LTI tools (Cengage/frames/shadow roots) + URL self-healing | **Replay** + **Unit** | Live re-check needed on Cengage after self-healing fix |
+| **Find** | Read-only School Email Scanner (syllabus contacts + Gmail/Outlook/webmail) | **Unit** (headless DOM fixtures) | Not yet verified live on a real student inbox |
+| **Classify** | Task lanes (auto-graded · writing · deliverable · student-only), Comments-box & to-do guards, hand-in from course data | **Live** (D2L) · **Testbed** (Canvas, Moodle) · **Eval** | Multi-part tasks (video + written) get one lane; Blackboard untested |
+| **Ground** | Course-first connectors: D2L (Live), Canvas (local Testbed 25/25), Moodle 5.0 (local Testbed 33/33) | **Live** (D2L) · **Testbed** (Canvas, Moodle) · **Eval** | Real-school Canvas/Moodle SSO & CDN redirects; Blackboard (`None`) |
+| **Ground** | Generic outline reader (connector-less fallback) & AI navigator fallback | **Live** (read-only D2L walk) · **Testbed** | **`B6`:** entry kinds learned from the opened page, page-title placement and shadow-root text are in; a whole-course task reads the course by topic (**Eval** 30/30 context, 2026-12-18) |
+| **Ground** | Document reading: text PDF (`pdf.js`), multi-worker local OCR (`tesseract.js`, 96–99.7% acc.), DOCX/PPTX, linked cloud docs | **Live** + **Eval** | Spreadsheets (`None`), image-only PPTX, units exceeding 1-call token budget |
+| **Ground** | Per-student split isolation (`student-share.ts`), whole-course selection, outside boards (page → visible tab → vision → ask student) | **Replay** + **Eval** + **Unit** | Ask-student UI and visible-tab/vision escalation not yet verified live |
+| **Ground** | Free outside scholarly research (OpenAlex + Wikipedia fallback when Google Search refused on free key) | **Live** | Writer occasionally attaches valid citation to unsupported claim (bucket B) |
+| **Do** | Deliverables: `.pptx` decks, `.docx` papers, speaker scripts, stated format layout & direct `.pdf` export | **Live** (`.docx`/`.pptx`/script) · **Unit** (`.pdf`) | Direct `.pdf` export not yet confirmed live; spreadsheets/code (`None`) |
+| **Do** | Open-ended text-box writing (structural body choice, chooser-opened editor, markdown → rich-text rendering) | **Live** (D2L) · **Testbed** (Canvas/Moodle) · **Eval** (`--messy` 30/30) | Blackboard editor untested; subject box uses English label fallback |
+| **Do** | Online homework filling (native inputs, ARIA widgets, multi-part, math `calc-engine.ts`) | **Eval** (saved pages 185/185) · **Mock** · **Unit** | Live re-verification on real external homework tool; `Auto-Fill & Submit` on a real school portal (`D-2`: passed on the local Moodle test bed) |
+| **Do** | Writing voice learning (zero-setup from student's own past posts) & guarded Refine + Undo | **Replay** + **Unit** | Needs live end-to-end quality validation (`D-1`) |
+| **Check** | Spec coverage, citation verification, output integrity read-back, file format check, statistical prose metrics (`bench:prose`) | **Live** (integrity/coverage) · **Eval** · **Unit** | Automatic repair loop never triggered live; launch-model blind proof (`D-1`) pending |
+| **Safety** | Mode-aware policy gates (`Prepare Only · Review First · Step-by-Step · Submit`), payment/POST/toggle/dismiss guards, silent-autosave network watch, pop-up & modal dialog holds | **Live** (Review First) · **Testbed** (Arabic Canvas/Moodle; Fill and Submit hand-in on the local Moodle, `D-2`) · **Eval** · **Unit** | `Submit` mode on a real school portal (`D-2`, needs an active course); script-only unlabeled saves outside app browser |
+| **Study** | Shared Course Brain (`portal/study/course-knowledge-store.ts`): page-cited distillation of the course's teaching documents only (no syllabus, rubric, activity handout, prompt or unit welcome), read as whole statements, hallucination-verified model hook, local BM25 retrieval, student notes | **Replay** (owner's 2 saved real courses, 2026-12-17) · **Unit** (`course-knowledge.test.ts`, `study-real-course.test.ts`) | Only the student's own notes and stars reach Automate (below), not the distilled entries. A course is distilled from what Automate saved for it: one real course had only its lesson pages saved (its slides were never read), so its cards are the weeks' overviews. On real readings the rule-made entries still include OCR noise and a few half-statements |
+| **Study** | Exam detector & study timeline (`portal/study/study-planner.ts`): exams and quizzes from the checklist (course data first) and from the course data of every course the app read that the checklist does not cover, two of one course at the same minute as one sitting, weights from the syllabus's grading scheme, exams only the syllabus lists, manual add; day-by-day plan counted back from the exam, heavier exam first; missed days moved onto the days left | **Replay** (owner's real course: two quizzes due next day found from its saved data, weight from its syllabus) · **Unit** (`study-planner.test.ts`, `study-real-course.test.ts`) | With no course data an item is an exam by the words of its title (English); a syllabus exam needs its date on the same line as its name; a read course's saved tree does not know which quizzes were already taken (only a sweep does), so one may show until dismissed |
+| **Study** | Learner profile & mastery (`portal/study/learner-profile.ts`): kind of course (problem-solving / seminar / memorising) counted from the Course Brain's entry kinds; per-topic spaced repetition with `unseen / shaky / solid` that fades when left; study queue (forgetting, new, due, rest); format mix per kind of course, bent by Simpler / Example / Quiz me / shorter / longer | **Unit** (`learner-profile.test.ts`) | The intervals are fixed rules, not fitted to the student; two sittings on one day count as two looks |
+| **Study** | Study sessions & cheat sheet (`portal/study/study-engine.ts`, `study-export.ts`): cards built by rule from the Course Brain's entries, weakest topic first, in the course's format mix, each naming its source and page; one printed page of the weakest topics as `.pdf` (page counted, rebuilt shorter until it fits) and `.docx`; an earlier sheet is never written over | **Unit** (`study-engine.test.ts`: session per kind of course, PDF and Word read back) | Cards are the course's own lines (no model rewording, so "explain it simpler" picks a shorter line, it does not rewrite); a course with no Course Brain has no session |
+| **Study** | Study → Automate flywheel (`portal/study/study-grounding.ts`): the notes the student kept for assignments and the entries they starred join the course material of an assignment they bear on, as a last source that is never cited | **Eval** (synthetic `syn-course-first-study-notes`; whole set unchanged) · **Unit** | A unit note needs two telling words in common with the assignment, one of them long, so a very short note about a unit may stay behind (a whole-course note always goes) |
+| **Platform** | App-owned Electron browser (default for new installs), persistent session, request-hub readiness, live structured progress (`Automate` + Status Bar) | **Live** (D2L sweep/ground) · **Testbed** · **Unit** | Windows build (`G1`); AppleScript removal after parity; live task-progress watch |
+| **UI** | UI v2 (`S6`): six flat tabs (`Home · Courses · Calendar · My Voice · Stealth · Settings`), Light / Dark / System, one schedule for Home, Courses and Calendar; 3-step onboarding, macOS reminders | **Mock** (`npm run audit:layout`: the real app shell with a made-up student, 21 screens × 720–1200 px × light/dark) · **Unit** (`unified-schedule.test.ts`, `calendar-and-reminders.test.ts`) | Not yet seen in the built app or on a real course; My Voice, Stealth, Settings and set-up keep the older look until 3B; cold first-time-user test (`C11`) not yet run |
+| **UI** | Study inside Courses (`tabs/CoursesTab.tsx`, `tabs/courses/`, `tabs/study/`; `portal/study/study-service.ts` behind it): per course its modules & mastery and exams, then per exam or course Plan · Session · Guide & Cheat Sheet; today's study plan on Home; answers move mastery once per topic per sitting; notes and stars kept for assignments | **Replay** (the real service on the owner's 2 saved real courses, offline: exams, plan, session, guide, one-page PDF + Word, the Automate line) · **Mock** (walkthrough of the built app on a throwaway profile with a made-up course; `npm run audit:layout`: 14 screens × 720–1200 px × light/dark measured) · **Unit** (`study-service.test.ts`, `study-real-course.test.ts`) | The built app's screens not yet seen on a real course (the owner's dev app was running older code); the screens' own click logic has no automated test beyond the layout audit; a course shows up only after the app has read it; the app window itself cannot be made narrower than 780 px |
+| **Install** | Branded `AutoFill Desk.app` bundle + `--self-check` (`package:check`), crash guard, storage hygiene; Settings → Updates & help (update check, problem report safe to share, privacy note; `G3`) | **Local Mac pack** (unsigned); update check and report **Unit + Mock** | Code signing/notarization (`G2`), Windows installer (`G1`), an update address students can reach and installing updates by itself (`G3`, after `G2`), hosted AI proxy (`G0`) |

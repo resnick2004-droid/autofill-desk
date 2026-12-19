@@ -1,7 +1,12 @@
+import { randomBytes } from 'crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
 import type {
+  RefineCritiqueTag,
+  WritingStylePreferences,
+  WritingStyleVector,
+  WritingVoiceLearnedBias,
   WritingVoiceLearnStatus,
   WritingVoiceLearnedCourse,
   WritingVoiceProfile,
@@ -12,7 +17,7 @@ import type {
   WritingVoiceStrength
 } from '@copilot/shared'
 import { computeVoiceMetrics, countWords, DEFAULT_AVOID_WORDS } from './voice-engine'
-import { courseVoiceKey, fingerprintText } from './portal/voice-learning'
+import { courseVoiceKey, fingerprintText } from './portal/writing/voice-learning'
 
 export { courseVoiceKey }
 
@@ -58,7 +63,11 @@ interface VoiceStoreFile {
   avoidWords: string[]
   customNotes: string
   analyzedAt: number | null
-  /** Zero-setup voice (portal/voice-learning.ts): kept apart from the Voice-tab samples */
+  baselineSeed?: string
+  preferences: WritingStylePreferences
+  critiqueHistory: Array<{ taskType: string; tag: RefineCritiqueTag; taskKey: string; at: number }>
+  learnedBiases: WritingVoiceLearnedBias[]
+  /** Zero-setup voice (portal/writing/voice-learning.ts): kept apart from the Voice-tab samples */
   learnFromPortal: boolean
   portalSamples: WritingVoiceSample[]
   portalCourses: Record<string, WritingVoiceLearnedCourse>
@@ -74,6 +83,9 @@ const DEFAULTS: VoiceStoreFile = {
   avoidWords: [...DEFAULT_AVOID_WORDS],
   customNotes: '',
   analyzedAt: null,
+  preferences: { length: 'standard', tone: 'balanced', plainProse: true },
+  critiqueHistory: [],
+  learnedBiases: [],
   learnFromPortal: true,
   portalSamples: [],
   portalCourses: {},
@@ -130,6 +142,36 @@ export class WritingVoiceStore {
         : [...DEFAULT_AVOID_WORDS],
       customNotes: typeof parsed.customNotes === 'string' ? parsed.customNotes.slice(0, 600) : '',
       analyzedAt: typeof parsed.analyzedAt === 'number' ? parsed.analyzedAt : null,
+      baselineSeed:
+        typeof parsed.baselineSeed === 'string' && parsed.baselineSeed.trim()
+          ? parsed.baselineSeed.trim().slice(0, 32)
+          : randomBytes(6).toString('hex'),
+      preferences: {
+        length:
+          parsed.preferences?.length === 'shorter' ||
+          parsed.preferences?.length === 'detailed' ||
+          parsed.preferences?.length === 'standard'
+            ? parsed.preferences.length
+            : 'standard',
+        tone:
+          parsed.preferences?.tone === 'casual' ||
+          parsed.preferences?.tone === 'formal' ||
+          parsed.preferences?.tone === 'balanced'
+            ? parsed.preferences.tone
+            : 'balanced',
+        plainProse:
+          typeof parsed.preferences?.plainProse === 'boolean' ? parsed.preferences.plainProse : true
+      },
+      critiqueHistory: Array.isArray(parsed.critiqueHistory)
+        ? parsed.critiqueHistory
+            .filter((c) => c && typeof c.taskType === 'string' && typeof c.tag === 'string' && typeof c.taskKey === 'string')
+            .slice(-60)
+        : [],
+      learnedBiases: Array.isArray(parsed.learnedBiases)
+        ? parsed.learnedBiases
+            .filter((b) => b && typeof b.taskType === 'string' && typeof b.tag === 'string')
+            .slice(0, 12)
+        : [],
       learnFromPortal: parsed.learnFromPortal !== false,
       portalSamples: (Array.isArray(parsed.portalSamples) ? parsed.portalSamples : [])
         .filter((s): s is WritingVoiceSample => Boolean(s && typeof s === 'object' && typeof s.response === 'string' && s.response.trim()))
@@ -154,6 +196,10 @@ export class WritingVoiceStore {
       portalRemoved: Array.isArray(parsed.portalRemoved) ? parsed.portalRemoved.map(String).slice(-200) : []
     }
 
+    if (!parsed.baselineSeed && !this.filePath) {
+      this.persist()
+    }
+
     return this.data
   }
 
@@ -171,14 +217,60 @@ export class WritingVoiceStore {
 
   getProfile(): WritingVoiceProfile {
     const file = this.load()
+    const metrics = computeVoiceMetrics(file.samples)
+    const formalityFromMetrics =
+      metrics.totalWords >= 30
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              Number(
+                (
+                  0.45 +
+                  Math.max(-0.25, Math.min(0.25, (metrics.avgSentenceLength - 16) * 0.025)) +
+                  Math.max(-0.2, Math.min(0.2, (metrics.avgWordLength - 4.6) * 0.25)) -
+                  Math.min(0.25, metrics.contractionRate * 0.08)
+                ).toFixed(2)
+              )
+            )
+          )
+        : file.preferences.tone === 'formal'
+          ? 0.78
+          : file.preferences.tone === 'casual'
+            ? 0.28
+            : 0.52
+    const styleVector: WritingStyleVector = {
+      avgSentenceWords:
+        metrics.avgSentenceLength > 0
+          ? metrics.avgSentenceLength
+          : file.preferences.length === 'shorter'
+            ? 13
+            : file.preferences.length === 'detailed'
+              ? 18
+              : 15.5,
+      contractionRate:
+        metrics.totalWords >= 30
+          ? metrics.contractionRate
+          : file.preferences.tone === 'casual'
+            ? 2.2
+            : file.preferences.tone === 'formal'
+              ? 0.2
+              : 1.0,
+      formalityScore: formalityFromMetrics,
+      prefersPlainProse: file.preferences.plainProse
+    }
     return {
       strength: file.strength,
       samples: file.samples.map((s) => ({ ...s })),
-      metrics: computeVoiceMetrics(file.samples),
+      metrics,
+      styleVector,
+      preferences: { ...file.preferences },
+      learnedBiases: file.learnedBiases.map((b) => ({ ...b })),
       aiSummary: file.aiSummary,
       avoidWords: [...file.avoidWords],
       customNotes: file.customNotes,
       analyzedAt: file.analyzedAt,
+      baselineSeed: file.baselineSeed,
       learning: {
         enabled: file.learnFromPortal,
         samples: file.portalSamples.map((s) => ({ ...s })),
@@ -323,8 +415,101 @@ export class WritingVoiceStore {
     if (typeof patch.learnFromPortal === 'boolean') {
       file.learnFromPortal = patch.learnFromPortal
     }
+    if (patch.preferences) {
+      if (
+        patch.preferences.length === 'shorter' ||
+        patch.preferences.length === 'standard' ||
+        patch.preferences.length === 'detailed'
+      ) {
+        file.preferences.length = patch.preferences.length
+      }
+      if (
+        patch.preferences.tone === 'casual' ||
+        patch.preferences.tone === 'balanced' ||
+        patch.preferences.tone === 'formal'
+      ) {
+        file.preferences.tone = patch.preferences.tone
+      }
+      if (typeof patch.preferences.plainProse === 'boolean') {
+        file.preferences.plainProse = patch.preferences.plainProse
+      }
+    }
+    if (patch.resetLearnedBiases) {
+      file.critiqueHistory = []
+      file.learnedBiases = []
+    }
     this.persist()
     return this.getProfile()
+  }
+
+  /**
+   * Self-tuning carryover: records structured critique enums for a task; when the student triggers
+   * the same style critique on >= 2 distinct tasks of the same `taskType`, automatically updates
+   * local preference biases so future drafts adapt without manual re-prompting.
+   */
+  recordCritiqueTags(
+    taskType: string,
+    taskKey: string,
+    tags: RefineCritiqueTag[]
+  ): { newlyApplied: string[]; profile: WritingVoiceProfile } {
+    const file = this.load()
+    const cleanType = (taskType || 'deliverable').toLowerCase().trim().slice(0, 32)
+    const cleanKey = (taskKey || String(Date.now())).toLowerCase().trim().slice(0, 120)
+    const now = Date.now()
+    const newlyApplied: string[] = []
+
+    const BIAS_LABELS: Record<RefineCritiqueTag, string> = {
+      'too-long': 'Keep drafts tighter and more concise',
+      'too-formal': 'Use a more natural, conversational student tone',
+      'needs-course-material': 'Anchor every section explicitly to named course readings',
+      'missed-requirement': 'Verify every rubric sub-part explicitly before finishing',
+      'fix-formatting': 'Prefer clean plain prose with crisp formatting',
+      'add-detail': 'Include deeper analysis and concrete supporting examples'
+    }
+
+    for (const tag of [...new Set(tags)]) {
+      const alreadyForTask = file.critiqueHistory.some(
+        (h) => h.taskType === cleanType && h.tag === tag && h.taskKey === cleanKey
+      )
+      if (!alreadyForTask) {
+        file.critiqueHistory.push({ taskType: cleanType, tag, taskKey: cleanKey, at: now })
+      }
+      const distinctTasks = new Set(
+        file.critiqueHistory.filter((h) => h.taskType === cleanType && h.tag === tag).map((h) => h.taskKey)
+      ).size
+      if (distinctTasks >= 2) {
+        const appliedLabel = BIAS_LABELS[tag]
+        const existingBias = file.learnedBiases.find((b) => b.taskType === cleanType && b.tag === tag)
+        if (existingBias) {
+          existingBias.count = distinctTasks
+          existingBias.updatedAt = now
+        } else {
+          file.learnedBiases.push({
+            taskType: cleanType,
+            tag,
+            count: distinctTasks,
+            appliedLabel,
+            updatedAt: now
+          })
+          newlyApplied.push(appliedLabel)
+        }
+        // Automatically tune the corresponding explicit style preference too
+        if (tag === 'too-long' && file.preferences.length !== 'shorter') {
+          file.preferences.length = 'shorter'
+        } else if (tag === 'add-detail' && file.preferences.length !== 'detailed') {
+          file.preferences.length = 'detailed'
+        } else if (tag === 'too-formal' && file.preferences.tone !== 'casual') {
+          file.preferences.tone = 'casual'
+        } else if (tag === 'fix-formatting') {
+          file.preferences.plainProse = true
+        }
+      }
+    }
+
+    file.critiqueHistory = file.critiqueHistory.slice(-60)
+    file.learnedBiases = file.learnedBiases.slice(-12)
+    this.persist()
+    return { newlyApplied, profile: this.getProfile() }
   }
 
   saveAnalysis(summary: string, avoidWords: string[]): WritingVoiceProfile {

@@ -1,159 +1,86 @@
 # AGENTS.md — AutoFill Desk
 
-Instructions for any AI coding agent (Claude Code, Gemini/Antigravity, Codex, …) working in this repo.
-Read this whole file before changing code. Then read [ARCHITECTURE.md](ARCHITECTURE.md) for the module
-map and [docs/decisions.md](docs/decisions.md) for the history behind each rule below.
+Root instructions for every AI coding agent (Antigravity/Gemini, Claude Code, Codex, …).
+Keep this file under 150 lines—put detailed rules in linked docs under `docs/`.
 
-## What this product is
+## Product Vision
 
-**AutoFill Desk** (`apps/desktop`, Electron + React + TypeScript, `electron-vite`) is a desktop
-assistant for university students. One click scans the student's school portal (any LMS plus external
-platforms like Cengage), builds a dated checklist of everything due, and then works through the tasks:
-filling online homework, and preparing non-form deliverables (`.pptx` decks, `.docx` papers, speaker
-scripts) grounded in that course's own materials. A floating status bar shows progress.
+**AutoFill Desk** (`apps/desktop`, Electron + React + TypeScript, `electron-vite`) is an academic
+**autopilot** for university students: one click scans the student's portal(s), builds a dated
+checklist, grounds each task in that course's own materials, and completes online homework or
+prepares `.docx`/`.pptx`/`.pdf`/script deliverables. The student chooses the completion mode
+(**Prepare Only · Review First · Step-by-Step · Auto-Fill & Submit**).
 
-Other workspaces: `packages/shared` (IPC types/channels — `@copilot/shared` resolves to its `dist/`),
-`apps/api`, `apps/web`, `packages/db` (future hosted product; not the current focus).
+Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`), `apps/api`,
+`apps/web`, `packages/db` (hosted product — **parked** until Stage 4 `G0` in [PLAN.md](PLAN.md)).
 
-## Goals, roadmap and how work is chosen
+## Hard Limits (Non-Negotiable)
 
-- **Goals and the bar** (beat the 30-minute copy-paste-into-a-chatbot alternative, by task type, on
-  any portal): [docs/product/goals.md](docs/product/goals.md). Start here.
-- **What works today, with evidence level:** [docs/product/capabilities.md](docs/product/capabilities.md).
-  Update it in the same change whenever a capability or its evidence changes.
-- **What to work on:** [docs/roadmap.md](docs/roadmap.md). Work outside the current milestone needs a
-  failing scorecard line or an owner request.
-- **How quality is measured:** [docs/quality/process.md](docs/quality/process.md) — stage scorecard,
-  case files, testing ladder (unit → replay of real pages → one live confirmation), fix protocol.
-  Never "run again and hope": a live run starts with the expected scorecard written down.
+1. **Never submit or persist anything on the owner's real account.** No submissions, posts, quiz
+   starts, or save-on-click controls unless the owner explicitly names the exact item. Agents run
+   Review First / Prepare Only (`AUTOFILL_DEV_ALLOW_SUBMIT=1` is owner-only). Never call `/student/reset`.
+2. **Never spend money.** No paid API keys, credits, plans, certificates, or paid services.
+3. **Never leak secrets or private coursework.** Never commit/log `.env`, keys, or URL session tokens
+   (use `redactUrlForTrace()`). Keep captured pages/student text out of git and quote ≤60 chars in reports.
+4. **Out of scope:** Never build features meant to conceal use in proctored/live exams, bypass
+   lockdown/proctoring, or defeat AI-detection/instructor monitoring. Decline those parts and continue.
 
-## Product principles (stated by the product owner — treat as requirements)
+## Core Principles & Engineering Rules
 
-1. **Beat the copy-paste-into-ChatGPT bar.** Every feature must be easier, faster and better than the
-   student pasting the instructions into ChatGPT themselves. If it isn't, it isn't done.
-2. **Universal, never platform-specific.** It must work on every school's portal and external tool,
-   not just Lamaku (D2L) or Cengage. When a live test on one platform fails, fix the underlying
-   *pattern* (see "Generalization rule"), never that site's markup. No per-site selectors, URL paths
-   or labels as requirements. Prove generality with synthetic fixtures, not per-site tests.
-3. **No manual navigation.** The flow is: Daily Sweep (scan the portal) → checklist of all
-   assignments → Run. The app navigates itself; the student never has to open the right page first.
-4. **Reactive course grounding.** Don't pre-crawl every class. When an assignment runs, pull only the
-   course material it references or needs (syllabus, rubric, readings), cache it per course, reuse it.
-   Class-specific references are pulled automatically — never supplied by the student. The in-app
-   *Refine* box is optional polish only.
-5. **Zero setup for end users.** Friends should install and go: no extra tools, extensions or config.
-6. **Free while developing.** Testing uses the app's own free Gemini key. Rate limits must *pause and
-   resume* a task, never cancel it. Don't recommend paid keys/credits unless asked.
-7. **Student chooses the completion mode** per task: *Review First* (fill, student submits) or submit.
-   Many students want work filled but not submitted. Agents testing on a real portal use Review First
-   only, unless the owner explicitly authorizes submission for a named item.
-   **Current rule for live tests on the owner's real account: submit nothing and change nothing that
-   persists** (no submissions, discussion posts, quiz submits, or controls that save on click such as
-   to-do checklist checkboxes). Live runs are for judging output quality only. If a code path could
-   auto-save on the portal, fix it before running live. This is a test-phase rule: auto-submit remains
-   a core product feature for when quality is proven — don't remove or weaken it.
-12. **Real portals are the test bed.** The mock portals don't come close to real portals (Lamaku/D2L,
-   Cengage). Verify every fix on the real pages (read-only probes, Review First runs); synthetic
-   fixtures are regression guards only, not proof that a fix works.
-8. **Know what the app can and can't do.** Classify each task: what the app can complete, what only
-   the student can do (record a video, present live, sit a proctored exam), and what the app can still
-   prepare for those (the deck, the script). Never type a project into a submission Comments box.
-9. **Checklist quality.** List the assignment name (not just the class), sort by due date (soonest
-   first), dedupe an announcement and its assignment into one task, ignore past/future-term classes,
-   flag importance (final exam / presentation / small homework).
-10. **UX Simplicity Gate** (see ARCHITECTURE.md §2): fits the 4-tab layout + status bar, removes real
-    student steps, every state readable at a glance. Copy explains what a task *does for the student*,
-    not internal mechanics. Never show raw model names (use Turbo / Deep).
-11. **Always-visible status.** The status bar always shows what's happening (scanning, working,
-    answering, paused for rate limit, failed, needs review). Only the status bar is always-on-top; its
-    X toggles it, never quits the app.
+- **Beat the 30-minute copy-paste bar:** If it isn't faster and better than pasting into a chatbot, it isn't done ([docs/product/goals.md](docs/product/goals.md)).
+- **Structure first, never per-site hacks:** Use ARIA roles, accessibility trees, course data connectors (D2L/Canvas/Moodle), and generic outline/browser fallback. Never hardcode site selectors or new English-only regexes.
+- **Course-first reactive grounding:** Read a course once as a tree when worked on, cache it, send selected sources whole inside budget. Never pre-crawl every class.
+- **Harness is the work, not cheap-model prose:** Measure **Context** (bucket A) and **Delivery** (bucket D) on the frozen offline eval set (`npm run eval`). Fix failures by shared root cause, never single-assignment patch loops. Never accept a failing eval case.
+- **Zero setup & UX Simplicity Gate:** Fits 6 flat tabs (`Home · Courses · Calendar · My Voice · Stealth · Settings`) + always-on-top Status Bar. Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
+- **Mode-aware safety floor:** Submit, save-on-click, autosave, and payment rules live in `policy/execution-policy.ts`. Payments are never clicked in any mode; page pop-ups are never auto-answered.
+- **Zero custom infra where free OSS exists:** Keep `pdf.js` and local `tesseract.js` WebAssembly OCR.
 
-## Generalization rule
+## How to Work
 
-When anything fails on any portal, ask *which universal pattern failed*, fix it generically, and add a
-synthetic regression case so no other platform with that pattern can hit it again. Known patterns:
+1. **Check [PLAN.md](PLAN.md) first.** Respect the Two-Bucket rule (**Blocks v1 Launch** vs. **Parking Lot**). Work outside active launch blockers requires an explicit owner request.
+2. **Plan before editing:** For non-trivial changes, align on a short plan with a binary verification check first (see `.agents/workflows/goal-to-plan.md`).
+3. **Work autonomously within Hard Limits:** Run tests, read logs, fix, re-run, and commit locally when green. Push only when asked. Keep `snapshot/pre-audit-2026-12-09` and `snapshot/post-audit-2026-12-09` tags intact. Stop and tell the owner instead of: rewriting or force-pushing history, deleting the private data folder, or working around a refused tool permission.
+4. **Verify every change:** Run `npm run check` (`check:page-scripts && test:autofill && typecheck && build:desktop`). Run `npm run eval -- --synthetic` when touching `eval/` or its seams, and `npm run eval` on the whole set for AutoFill behavior changes. Add a synthetic regression test for every bug fixed.
+5. **Report plainly:** State evidence level (**Live / Eval / Replay / Mock / Unit**), bucket (**A** context · **B** model · **C** math · **D** delivery), and update [PLAN.md](PLAN.md) / [docs/product/capabilities.md](docs/product/capabilities.md) / [docs/decisions.md](docs/decisions.md) when state or rules change.
+6. **Proactive hygiene alerts (always speak up):**
+   - **Fresh-chat alert:** At the end of a completed micro-goal, before switching to an unrelated domain/sidecar, or when a session gets long/noisy, explicitly recommend starting a fresh chat (or `/compact`) and give a 3-line handoff prompt.
+   - **Refactor / architecture alert:** A new product file may not pass 800 lines and a file already past it may grow by at most 200 (`file-size-ratchet.test.ts`, part of `npm run check`). When that check stops you, or a file mixes unrelated concerns, or a pattern repeats 3+ times, extract a focused module first and tell the owner; never raise the recorded sizes to get the gate green.
 
-- Session/auth state (stale logout tabs, expired sessions, SSO/LTI launches)
-- Async navigation & SPA hydration (redirect chains, auto-POST forms, spinners, shadow DOM, iframes)
-- Self-tracking controls (to-do lists, "mark as done"/progress checkboxes — never fill; they can save
-  on click, and a page made only of them is a to-do list, not a form)
-- Script-driven navigation (content trees/collapsible modules whose entries are `javascript:`/onclick
-  anchors or ARIA tree items — click, then read what appears)
-- Embedded & linked documents (PDF viewers such as pdf.js `?file=`, `data-*` file attributes, iframes,
-  cloud share links like Google Docs/Drive holding the instructions or rubric)
-- Document formats (text PDFs, scanned PDFs, PDFs with undecodable fonts, DOCX, PPTX, HTML, transcripts)
-- Page intent (interactive form/quiz · open-ended writing · file-upload deliverable · student-only)
-- Page pop-ups that freeze a tab ("Leave site?", alert/confirm such as "Start the quiz?"): while one
-  is open no script runs in that tab. Never navigate away from text the app filled and the student
-  hasn't sent (use a new tab); detect a frozen tab and tell the student what to click; never answer
-  the pop-up for them (`browser/page-dialog.ts`)
-- Pages that save answers while you type (autosave code in the page's scripts, "saved at 12:03" /
-  "saved automatically" status, autosave-labelled elements): during the test phase never type into
-  them — prepare the answers in a file and flag the task (`browser/autosave-guard.ts`)
-- Unified LLM execution (all calls via `llm-router.ts`: 429 rotation, failover, pacing)
-
-Prefer universal signals: ARIA roles/labels (school platforms must be accessible by law), standard
-viewer parameters, file magic bytes, language statistics. Validate *outcomes* at runtime (is this real,
-readable, relevant text?) and escalate or report honestly instead of passing junk downstream.
-
-## Diagnosing failures: wrapper vs. model (do this before fixing)
-
-Classify every bad result first (details in ARCHITECTURE.md §4):
-- **A — wrapper/context:** the model never received the right content (missing figure, clipped DOM,
-  no course material, garbled PDF text). Fix extraction/grounding.
-- **B — model:** clean context was delivered but the reasoning/writing was weak. Fix prompts/routing.
-- **C — math/format:** right method, wrong arithmetic/rounding. Use `calc-engine.ts`.
-- **D — DOM/submit:** right answer, dropped by fill/dirty-tracking/submit. Fix `browser/`.
-Say which bucket a failure is in when reporting it. Retries that succeed by exhausting attempts are not
-improvements.
-
-## How to work
-
-- **Close the loop yourself.** Run the app, run the test, read the logs, fix, re-run. Don't make the
-  owner relay errors. Use subagents/worktrees for independent work when it helps.
-- **Explain before driving the owner's screen** (real browser, real portal) and get an OK first.
-- **Report plainly:** what was verified live vs. only in tests, what's still broken, which bucket.
-- **Keep this file current.** When the owner states a durable requirement, add it here and log it in
-  docs/decisions.md in the same change.
-- Commit only when asked. Keep the revert tags (`snapshot/pre-audit-2026-12-09`,
-  `snapshot/post-audit-2026-12-09`) intact.
-
-## Commands (repo root)
+## Commands (Repo Root)
 
 ```bash
-npm run dev                  # launch the desktop app (electron-vite dev). If the env has
-                             # ELECTRON_RUN_AS_NODE set: env -u ELECTRON_RUN_AS_NODE npm run dev
-npm run build:shared         # REQUIRED after editing packages/shared (desktop imports its dist/)
-npm run typecheck            # all workspaces;  desktop only: npm run typecheck --workspace=@copilot/desktop
-npm run test:autofill        # unit + headless DOM + mock multi-portal E2E (0 API calls). Must pass.
-npm run mock:portals         # local mock portal server on http://127.0.0.1:17930
-npm run sim:student          # simulated-student end-to-end run against the mock portals
-npm run bench:models         # wrapper audit / same-payload model comparison
-npm run quality:replay       # per-stage scorecard for saved real cases, offline (0 API calls)
-npm run corpus:replay        # replay captured real portal pages through the extractors, offline
+npm run check                # GATE: check:page-scripts + test:autofill + typecheck + build:desktop
+npm run dev                  # launch desktop app (if ELECTRON_RUN_AS_NODE is set: env -u ELECTRON_RUN_AS_NODE npm run dev)
+npm run build:shared         # REQUIRED after editing packages/shared
+npm run build:page-scripts   # REQUIRED after editing apps/desktop/page-scripts/src (commit generated file)
+npm run eval                 # offline harness measure (flags after --: --synthetic, --messy, --case <id>)
+npm run package:check        # verify bundled app starts and runs OCR with no node_modules
+npm run sim:student          # simulated-student E2E on local mock portals (npm run mock:portals)
+npm run audit:layout         # all six tabs + first-run setup drawn headless at 720–1200 px, Light/Dark/System, measured
+npm run testbed:canvas       # verify Canvas connector on local Canvas testbed (GET only)
+npm run testbed:moodle       # verify Moodle connector on local Moodle testbed (GET only)
 ```
 
-Verification gate before calling a change done: `npm run test:autofill && npm run typecheck`
-(+ `npm run build:desktop` for anything touching build/config). Add a regression test for every bug
-fixed — `apps/desktop/scripts/test-autofill.ts` is the place for unit/regression checks.
+## Critical Gotchas
 
-## Gotchas
+- **Single-instance lock & main-process reload:** A tray instance blocks new launches (`ps` for `Electron`). Restart `npm run dev` after editing `apps/desktop/electron/`.
+- **Page scripts:** All non-trivial in-page JS lives in `apps/desktop/page-scripts/src/` (TypeScript → `browser/page-bundle.generated.ts`, never edited by hand).
+- **Packaged app has no `node_modules`:** Any new main-process runtime dep or OCR asset change must pass `npm run package:check`.
+- **OCR cache versioning:** Bump `SAVED_RESULT_VERSION` in `portal/documents/text-recognition.ts` whenever page-picture or OCR settings change.
+- **Capture identity:** Saved eval clicks key on compiled script name + args (`actIdentity`), so only full `npm run eval` detects capture drift.
 
-- The app holds a **single-instance lock**: a stale instance (often still in the tray after ⌘Q) blocks
-  a new launch silently. Check `ps` for `Electron.app/Contents/MacOS/Electron .` and its start time.
-- `electron-vite dev` does **not** reload the main process on edits: restart the app after changing
-  anything under `apps/desktop/electron/`, and confirm its start time is after your edit.
-- Browser control on macOS is AppleScript (`execute javascript` in Chrome tabs). Scripts must be a
-  single expression returning a string; results travel through `osascript` (32 MB buffer, 15 s timeout).
-- Dev harness (dev builds only) on `http://127.0.0.1:17923` — see docs/live-testing.md.
-  **Never call `/student/reset`** against the owner's real data.
-- Secrets: never print, log or commit API keys, `.env` values or session tokens; redact URLs with
-  `redactUrlForTrace()`. Keys are stored encrypted in the app config.
-- Saved course material lives in `~/Library/Application Support/@copilot/desktop/course-context.json`;
-  generated deliverables in `~/Documents/AutoFill Deliverables/`.
+## Context Map (Load On Demand)
 
-## Scope for agent work
-
-Out of scope: features whose purpose is to conceal use during proctored or live exams, get around
-lockdown browsers or proctoring, or defeat AI-content detection or instructor monitoring. Agents
-should decline those parts and continue with the rest of the task.
+| Read when you need… | File |
+|---|---|
+| Current stage, launch blockers, parking lot | [PLAN.md](PLAN.md) |
+| Module map by pipeline stage & transports | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Full universal patterns catalog & detailed gotchas | [docs/engineering-patterns.md](docs/engineering-patterns.md) |
+| Product bar, finite task types & standing owner rules | [docs/product/goals.md](docs/product/goals.md) |
+| Capability evidence matrix | [docs/product/capabilities.md](docs/product/capabilities.md) |
+| Eval harness, scorecards, fix protocol & results | [docs/quality/process.md](docs/quality/process.md) · [docs/quality/benchmark.md](docs/quality/benchmark.md) |
+| Live portal testing & local Canvas/Moodle testbeds | [docs/live-testing.md](docs/live-testing.md) |
+| Stealth HUD (isolated sidecar, owner-only) | [docs/stealth.md](docs/stealth.md) |
+| Active decision log (history in `docs/archive/`) | [docs/decisions.md](docs/decisions.md) |
+| Reusable playbooks (`goal-to-plan`, `sidecar-feature`, `build-verify-review`) | `.agents/workflows/` |
+| Specialist agents & eval diagnosis graph | `.claude/agents/` · `.claude/workflows/eval-round.js` |

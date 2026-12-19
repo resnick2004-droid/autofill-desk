@@ -32,7 +32,9 @@ body,
   --border: rgba(255, 255, 255, 0.12);
   --text: #eef1f7;
   --muted: #98a2b8;
-  --accent: #5b8cff;
+  --accent: #3563e9;
+  --on-accent: #fff;
+  --accent-text: #8db0ff;
   --track: rgba(255, 255, 255, 0.1);
   --ok: #3ecf8e;
   --warn: #f5a524;
@@ -65,11 +67,17 @@ body,
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
 }
 
-.ov-accent--blue { --accent: #5b8cff; }
-.ov-accent--emerald { --accent: #3ecf8e; }
-.ov-accent--violet { --accent: #a78bfa; }
-.ov-accent--rose { --accent: #fb7185; }
-.ov-accent--amber { --accent: #f5a524; }
+/* Same accent tokens as the desk (autofill.css): a fill with readable text on it, and a text tone */
+.ov-accent--blue { --accent: #3563e9; --on-accent: #fff; --accent-text: #8db0ff; }
+.ov-accent--emerald { --accent: #0b7a50; --on-accent: #fff; --accent-text: #4fd6a0; }
+.ov-accent--violet { --accent: #6d4ee0; --on-accent: #fff; --accent-text: #b9a5ff; }
+.ov-accent--rose { --accent: #c22f52; --on-accent: #fff; --accent-text: #ff8ea3; }
+.ov-accent--amber { --accent: #f0a43a; --on-accent: #1b1306; --accent-text: #f6bd63; }
+.ov-theme--light.ov-accent--blue { --accent-text: #2452c8; }
+.ov-theme--light.ov-accent--emerald { --accent-text: #08704a; }
+.ov-theme--light.ov-accent--violet { --accent-text: #5b3bc6; }
+.ov-theme--light.ov-accent--rose { --accent-text: #b4284a; }
+.ov-theme--light.ov-accent--amber { --accent-text: #8f520a; }
 
 .ov-top {
   display: flex;
@@ -101,7 +109,8 @@ body,
 }
 
 .ov-stage--retrying .ov-dot,
-.ov-stage--stopped .ov-dot {
+.ov-stage--stopped .ov-dot,
+.ov-stage--needs-input .ov-dot {
   background: var(--warn);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 26%, transparent);
 }
@@ -136,13 +145,12 @@ body,
 
 .ov-stage-tag {
   flex: 0 0 auto;
-  font-size: 9.5px;
-  font-weight: 750;
-  letter-spacing: 0.05em;
+  font-size: 10.5px;
+  font-weight: 650;
   padding: 1px 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-text);
 }
 
 .ov-stage--done .ov-stage-tag {
@@ -151,7 +159,8 @@ body,
 }
 
 .ov-stage--retrying .ov-stage-tag,
-.ov-stage--stopped .ov-stage-tag {
+.ov-stage--stopped .ov-stage-tag,
+.ov-stage--needs-input .ov-stage-tag {
   background: color-mix(in srgb, var(--warn) 18%, transparent);
   color: var(--warn);
 }
@@ -201,7 +210,7 @@ body,
 
 .ov-btn {
   height: 24px;
-  padding: 0 9px;
+  padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--text) 7%, transparent);
@@ -221,7 +230,7 @@ body,
 .ov-btn--primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 
 .ov-btn--primary:hover {

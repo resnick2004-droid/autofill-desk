@@ -1,0 +1,1016 @@
+/* AutoFill Desk UI v2 — Bento layout for the shell, Home, Courses and Calendar.
+ *
+ * Reads only the tokens in design/tokens.css. Everything is under `.dash` (the main window), so
+ * the status bar and the Stealth overlay never load it. Loaded after autofill.css and study.css.
+ * Two-column layouts follow the content column's width (container queries), not the window's.
+ */
+
+/* ---------------------------------------------------------------- shell */
+
+.dash {
+  background: var(--canvas);
+}
+
+.dash .dash-content {
+  container-type: inline-size;
+  container-name: content;
+}
+
+.dash .dash-sidebar {
+  background: var(--card);
+  border-right: 1px solid var(--card-line);
+}
+
+.dash .dash-nav-item.is-active {
+  background: var(--sync-soft);
+  color: var(--sync-soft-text);
+}
+
+.dash .dash-nav-item.is-active .dash-nav-icon {
+  color: var(--sync-text);
+}
+
+.dash .dash-sidebar-foot {
+  margin-top: auto;
+}
+
+.dash .v2-page {
+  max-width: 1180px;
+}
+
+/* ---------------------------------------------------------------- portal status pill */
+
+.dash .portal-pill-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.dash .portal-pill {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--card-line);
+  background: var(--card-muted);
+  color: var(--ink-2);
+  cursor: pointer;
+  text-align: left;
+}
+
+.dash .portal-pill:hover {
+  border-color: var(--card-line-strong);
+}
+
+.dash .portal-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.dash .portal-pill-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+
+.dash .portal-pill--ok .portal-pill-dot { background: var(--go); }
+/* Amber: something to do (signed out) · coral: something went wrong */
+.dash .portal-pill--warn {
+  border-color: transparent;
+  background: var(--pill-due-bg);
+  color: var(--pill-due-text);
+}
+.dash .portal-pill--warn .portal-pill-dot { background: var(--pill-due-text); }
+.dash .portal-pill--danger .portal-pill-dot { background: var(--pill-overdue-text); }
+.dash .portal-pill--sync .portal-pill-dot {
+  background: var(--sync);
+  animation: portal-pulse 1.2s ease-in-out infinite;
+}
+.dash .portal-pill--sync {
+  background: var(--sync-soft);
+  color: var(--sync-soft-text);
+}
+
+@keyframes portal-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash .portal-pill--sync .portal-pill-dot { animation: none; }
+}
+
+.dash .portal-pill-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.dash .portal-pill-text strong,
+.dash .portal-pill-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+}
+
+.dash .portal-pill-text strong {
+  color: var(--ink-1);
+  font-weight: var(--fw-medium);
+}
+
+/* ---------------------------------------------------------------- buttons, pills, dots */
+
+.dash .af-btn--go {
+  background: var(--go);
+  border-color: var(--go);
+  color: var(--on-go);
+  font-weight: var(--fw-bold);
+}
+
+.dash .af-btn--go:hover:not(:disabled) {
+  background: var(--go-hover);
+  border-color: var(--go-hover);
+}
+
+.dash .af-btn--primary {
+  background: var(--sync);
+  border-color: var(--sync);
+  color: var(--on-sync);
+}
+
+.dash .af-btn--primary:hover:not(:disabled) {
+  background: var(--sync-hover);
+  border-color: var(--sync-hover);
+}
+
+.dash .pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.dash .pill--overdue { background: var(--pill-overdue-bg); color: var(--pill-overdue-text); }
+.dash .pill--due { background: var(--pill-due-bg); color: var(--pill-due-text); }
+.dash .pill--study { background: var(--pill-study-bg); color: var(--pill-study-text); }
+.dash .pill--done { background: var(--pill-done-bg); color: var(--pill-done-text); }
+.dash .pill--neutral { background: var(--pill-neutral-bg); color: var(--pill-neutral-text); }
+
+.dash .course-dot {
+  flex: none;
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+/* ---------------------------------------------------------------- Bento card */
+
+.dash .bento-card {
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-card);
+  box-shadow: var(--elev-1);
+  padding: var(--bento-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.dash .bento-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.dash .bento-card-title {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+}
+
+.dash .bento-card-sub {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.dash .bento-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.dash .bento-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--card-line);
+  background: none;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  color: inherit;
+  text-align: left;
+  width: 100%;
+}
+
+.dash .bento-list > .bento-row:first-child {
+  border-top: 0;
+}
+
+.dash .bento-row--link {
+  cursor: pointer;
+  border-radius: var(--r-md);
+}
+
+.dash .bento-row--link:hover {
+  background: var(--card-muted);
+}
+
+.dash .bento-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.dash .bento-row-text strong {
+  font-weight: var(--fw-medium);
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .bento-row-text small {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.dash .bento-row.is-done .bento-row-text strong {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.dash .bento-empty {
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+}
+
+/* ---------------------------------------------------------------- Home */
+
+.dash .home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: start;
+}
+
+@container content (min-width: 860px) {
+  .dash .home-grid {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+.dash .home-main {
+  gap: var(--sp-4);
+}
+
+.dash .home-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bento-gap);
+  min-width: 0;
+}
+
+.dash .home-main .run-bar {
+  position: static;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--sync-soft);
+  border: 0;
+  border-radius: var(--r-tile);
+}
+
+.dash .home-main .run-bar .af-link-btn,
+.dash .run-bar-hint .af-link-btn {
+  min-height: 28px;
+}
+
+.dash .home-main .task-check input,
+.dash .bento-row input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.dash .run-bar-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.dash .task-start {
+  min-width: 60px;
+}
+
+.dash .week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--sp-1);
+}
+
+.dash .week-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 72px;
+  padding: var(--sp-2) 0;
+  border-radius: var(--r-tile);
+  border: 1px solid transparent;
+  background: var(--card-muted);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.dash .week-day:hover {
+  border-color: var(--card-line-strong);
+}
+
+.dash .week-day.is-today {
+  background: var(--sync-soft);
+  color: var(--sync-soft-text);
+}
+
+.dash .week-day-name {
+  font-size: 10.5px;
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.dash .week-day-num {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+}
+
+.dash .week-day.is-today .week-day-num {
+  color: var(--sync-soft-text);
+}
+
+.dash .week-day-marks {
+  display: flex;
+  gap: 3px;
+  min-height: 6px;
+}
+
+.dash .week-mark {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.dash .week-mark--overdue { background: var(--pill-overdue-text); }
+.dash .week-mark--due { background: var(--pill-due-text); }
+.dash .week-mark--study { background: var(--sync); }
+
+.dash .week-day-count {
+  font-size: 10.5px;
+  min-height: 14px;
+}
+
+/* ---------------------------------------------------------------- progress ring, mastery */
+
+.dash .progress-ring {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.dash .progress-ring svg {
+  position: absolute;
+  inset: 0;
+}
+
+.dash .progress-ring-track { stroke: var(--card-muted); }
+.dash .progress-ring-fill {
+  stroke: var(--go);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.4s ease;
+}
+
+.dash .progress-ring-text {
+  position: relative;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+}
+
+.dash .mastery-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 84px;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 34px;
+}
+
+.dash .mastery-name {
+  overflow-wrap: anywhere;
+  color: var(--ink-1);
+}
+
+.dash .mastery-word {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  text-align: right;
+}
+
+.dash .mastery-bar {
+  display: block;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--card-muted);
+  overflow: hidden;
+}
+
+.dash .mastery-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-3);
+}
+
+.dash .mastery-bar--shaky .mastery-bar-fill { background: var(--pill-due-text); }
+.dash .mastery-bar--solid .mastery-bar-fill { background: var(--go); }
+
+/* ---------------------------------------------------------------- Courses */
+
+.dash .course-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.dash .course-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  min-height: 36px;
+  padding: var(--sp-1) var(--sp-3);
+  text-align: left;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--card-line);
+  background: var(--card);
+  box-shadow: var(--elev-1);
+  color: var(--ink-1);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.dash .course-chip:hover {
+  border-color: var(--card-line-strong);
+}
+
+.dash .course-chip.is-active {
+  background: var(--sync);
+  border-color: var(--sync);
+  color: var(--on-sync);
+}
+
+.dash .course-chip-name {
+  overflow-wrap: anywhere;
+}
+
+.dash .course-chip-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--card-muted);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  display: inline-grid;
+  place-items: center;
+}
+
+.dash .course-chip-count.is-overdue {
+  background: var(--pill-overdue-bg);
+  color: var(--pill-overdue-text);
+}
+
+.dash .course-chip.is-active .course-chip-count {
+  background: var(--on-sync);
+  color: var(--sync);
+}
+
+.dash .course-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: start;
+}
+
+@container content (min-width: 760px) {
+  .dash .course-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash .course-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.dash .course-hero {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+}
+
+.dash .course-hero-text {
+  flex: 1;
+  min-width: 200px;
+}
+
+.dash .course-hero-text h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .course-hero-actions {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.dash .course-exams {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+/* A course's autopilot override (CourseHome). Its own names: Settings' `.mode-choice` grid
+ * (autofill.css) is a different control. */
+.dash .course-modes {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.dash .course-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-tile);
+  border: 1px solid var(--card-line);
+  background: var(--card);
+  color: var(--ink-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash .course-mode small {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.dash .course-mode.is-active {
+  border-color: var(--sync);
+  background: var(--sync-soft);
+  color: var(--sync-soft-text);
+}
+
+.dash .course-mode.is-active small {
+  color: var(--sync-soft-text);
+}
+
+/* ---------------------------------------------------------------- Calendar */
+
+.dash .cal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: start;
+}
+
+@container content (min-width: 900px) {
+  .dash .cal-layout {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .dash .cal-inspector {
+    position: sticky;
+    top: 0;
+  }
+}
+
+.dash .cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.dash .cal-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.dash .cal-title {
+  margin-left: var(--sp-2);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+}
+
+.dash .cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.dash .cal-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--card-line);
+  background: var(--card);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.dash .cal-legend-item.is-off {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.dash .cal-weekdays,
+.dash .cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.dash .cal-weekday {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  text-align: center;
+  font-weight: var(--fw-medium);
+}
+
+.dash .cal-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 92px;
+  padding: 6px;
+  border-radius: var(--r-tile);
+  border: 1px solid var(--card-line);
+  background: var(--card);
+  color: var(--ink-1);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.dash .cal-grid--week .cal-cell {
+  min-height: 240px;
+}
+
+.dash .cal-cell.is-outside {
+  background: var(--card-muted);
+  color: var(--ink-3);
+}
+
+.dash .cal-cell.is-today .cal-daynum {
+  background: var(--sync);
+  color: var(--on-sync);
+}
+
+.dash .cal-cell.is-selected {
+  border-color: var(--sync);
+  box-shadow: var(--focus-ring);
+}
+
+.dash .cal-daynum {
+  align-self: flex-start;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  display: inline-grid;
+  place-items: center;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.dash .cal-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dash .cal-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  padding: 1px 5px;
+  border-radius: 6px;
+  border-left: 3px solid transparent;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.dash .cal-pill.is-done {
+  text-decoration: line-through;
+}
+
+.dash .cal-pill-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.dash .cal-pill-time {
+  flex: none;
+  opacity: 0.8;
+}
+
+.dash .cal-more,
+.dash .cal-undated {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.dash .inspector-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.dash .inspector-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--card-line);
+}
+
+.dash .inspector-row:first-child {
+  border-top: 0;
+}
+
+.dash .inspector-row .course-dot {
+  margin-top: 6px;
+}
+
+.dash .inspector-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dash .inspector-title strong {
+  font-weight: var(--fw-medium);
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.dash .inspector-row.is-done .inspector-title strong {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.dash .inspector-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.dash .inspector-meta .af-link-btn {
+  font-size: var(--fs-xs);
+}
+
+.dash .inspector-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dash .inspector-actions {
+  grid-column: 2;
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.dash .inspector-actions:empty {
+  display: none;
+}
+
+/* Week cells are narrow: the time goes under the title, never beside it */
+.dash .cal-grid--week .cal-pill {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+/* ---------------------------------------------------------------- older pieces inside a Bento card */
+
+/* A row list inside a card is the card's own rows: no second border or surface */
+.dash .bento-card .row-list {
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.dash .bento-card .row-list > .af-row,
+.dash .bento-card .row-list > .row-block {
+  padding: var(--sp-3) 0;
+}
+
+.dash .bento-card .row-list > :first-child {
+  padding-top: 0;
+}
+
+.dash .bento-card .row-list > :last-child {
+  padding-bottom: 0;
+}
+
+/* An exam card inside Courses' "Exams & quizzes" card is a tile, not a second card */
+.dash .course-exams .study-exam {
+  background: var(--card-muted);
+  border-color: transparent;
+  border-radius: var(--r-tile);
+}
+
+/* ---------------------------------------------------------------- Settings */
+
+.dash .settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: stretch;
+}
+
+@container content (min-width: 820px) {
+  .dash .settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Half a page wide: the three ways the app goes stack, each with its description */
+.dash .settings-card .mode-choice {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dash .settings-card .af-row {
+  flex-wrap: wrap;
+}
+
+.dash .settings-card .af-row-label {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.dash .settings-advanced-body {
+  gap: var(--sp-5);
+}
+
+/* Updates & help (UpdatesHelpCard): the problem report the student reads before sending it */
+.dash .settings-report {
+  margin: 0 0 var(--sp-3);
+  max-height: 220px;
+  overflow: auto;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* School email under School & sign-in (SchoolSignInCard) */
+.dash .school-email {
+  margin-top: var(--sp-2);
+}
+
+.dash .school-email-head,
+.dash .school-email-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
+.dash .school-email-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
+.dash .school-email-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.dash .school-email-name {
+  min-width: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- My Voice */
+
+.dash .voice-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: stretch;
+}
+
+@container content (min-width: 820px) {
+  .dash .voice-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash .voice-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.dash .voice-test-actions {
+  margin-top: var(--sp-2);
+}
+
+/* ---------------------------------------------------------------- Stealth (layout only: the bookmark
+ * previews keep their own Chrome colours, set in StealthTab.tsx) */
+
+.dash .stealth-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bento-gap);
+  align-items: stretch;
+}
+
+@container content (min-width: 820px) {
+  .dash .stealth-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash .stealth-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.dash .stealth-page .bm-preview-grid {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.dash .stealth-shortcuts {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
+}

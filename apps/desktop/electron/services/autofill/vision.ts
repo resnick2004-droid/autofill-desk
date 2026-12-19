@@ -52,7 +52,7 @@ const ANSWER_STYLE_RULES: Record<AutoFillAnswerStyle, string> = {
     'Answer style "detailed": For short-answer / text inputs, still output only the exact concise value. For multi-line textareas or open-ended prompts, write a thorough, clear plain-text answer covering the key reasoning or steps.'
 }
 
-const SYSTEM_INSTRUCTION = `You are the vision engine of AutoFill Desk inside HUD Copilot. You examine a screenshot of a webpage on the user's primary display, determine the direct answer to every visible unanswered question or prompt on the page, and locate the exact on-screen input control to fill or click.
+export const SYSTEM_INSTRUCTION = `You are the vision engine of AutoFill Desk inside HUD Copilot. You examine a screenshot of a webpage on the user's primary display, determine the direct answer to every visible unanswered question or prompt on the page, and locate the exact on-screen input control to fill or click.
 
 You may also receive optional <reference_context> (study notes, source facts, formatting rules, or instructions from the user). Use it whenever relevant, but do NOT require it — if <reference_context> is empty, answer directly from the visible webpage content and general knowledge.
 

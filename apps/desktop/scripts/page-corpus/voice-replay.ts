@@ -1,5 +1,5 @@
 /**
- * Offline replay of zero-setup voice learning (portal/voice-learning.ts) on the PRIVATE real-page
+ * Offline replay of zero-setup voice learning (portal/writing/voice-learning.ts) on the PRIVATE real-page
  * corpus. Pages load with scripts stripped and every network request blocked (same approach as
  * replay.ts). Prints counts, titles and <= 60-char snippets only — never a full post.
  *
@@ -20,7 +20,7 @@ import {
   learnVoiceFromPortal,
   snippet,
   type VoicePageScan
-} from '../../electron/services/autofill/portal/voice-learning'
+} from '../../electron/services/autofill/portal/writing/voice-learning'
 
 const corpusDir = join(homedir(), 'Library', 'Application Support', '@copilot', 'desktop', 'page-corpus')
 

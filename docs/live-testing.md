@@ -25,9 +25,84 @@ Useful renderer calls (`script` runs in the desk window):
 - `window.autofillApi.runDailySweep()` — scan the portal and rebuild the checklist
 - `window.autofillApi.bulkUpdateMissionItems(ids, { selected: false })`
 - `window.autofillApi.updateMissionItem(id, { selected: true, completionMode: 'fill-and-review' })`
-- `window.autofillApi.runMission()` — returns immediately; watch the log
+- `window.autofillApi.runMission()` — returns immediately; watch the log. It runs the checked tasks
+  still to do: a finished task (ready for review, done, prepared) is left out.
+- `window.autofillApi.runMission({ itemIds: [id] })` — runs exactly that task again, finished or not
+  (the row's "Do it again")
 
-`POST /student/screenshot` captures the app. **Never call `/student/reset`** — it wipes real state.
+`POST /student/screenshot` captures the app (`target`: `desk` · `overlay` · `hud` · `browser` (the mock
+browser) · `portal-tab`). **Never call `/student/reset`** — it wipes real state.
+
+### Seeing the app's own browser tab (read only)
+
+```bash
+curl -s -X POST http://127.0.0.1:17923/student/screenshot -H 'Content-Type: application/json' \
+  -d '{"target":"portal-tab","outPath":"/tmp/…/tab.png"}'   # the page of the tab the last task worked in
+curl -s http://127.0.0.1:17923/browser/tab-fields         # the answer fields the app sees in that tab
+```
+
+- Both read the app-browser tab the last task worked in, else the app tab used most recently (404 when
+  the app browser has no tab on a web address; the student's own browser is not reachable this way).
+  The tab is not shown, not brought forward and not changed (`capturePage` with `stayHidden`).
+- `tab-fields` lists the controls the app's own last read stamped (`data-af-id`): per field its label,
+  kind, whether it is a rich-text box, the length of its text and its first 60 characters (never
+  more), whether the app wrote it, and for a rich-text box the counts of paragraphs, list items and
+  links and `rawMarkdown` (its text still shows `**`, `#`, `- `, `[..](..)` marks: the box got the raw
+  text instead of its formatting). `stamped: false` means the app has not read that page yet. A tab
+  held by a page pop-up answers 409 (nothing runs there until the student answers it).
+- In-page code: the page-script entry `tab-fields` (`page-scripts/src/browser/tab-fields.ts`). Dev
+  builds only, like the rest of the harness. Covered by `npm run test:transport` on a local page.
+- `curl -s http://127.0.0.1:17923/browser/tab-dialog` — a dialog the page has open over itself in
+  that same tab (`dialog.open`, its name) and what the probe made of every dialog element it saw:
+  role, declared modal or not, page outside hidden or not, page out of the pointer's reach or not,
+  shown or not, size. Read only; nothing is clicked.
+`POST /run-cengage` (an older scoped helper) runs **Review First** whatever mode it is sent, and when
+it is sent none: a harness run is an agent's run (`agentRunMode` in `portal/safety/persist-gate.ts`). Only
+the owner lifts that, by starting the app with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
+
+### Browser transport (app's own browser vs. the student's browser)
+
+```bash
+curl -s http://127.0.0.1:17923/browser/transport     # {"transport":"student-browser","portalHomeUrl":"…","signIn":{"state":"not-set-up","checking":false}}
+curl -s -X POST http://127.0.0.1:17923/browser/transport -H 'Content-Type: application/json' \
+  -d '{"transport":"app-browser"}'                    # or "student-browser" (default)
+curl -s -X POST http://127.0.0.1:17923/browser/transport -H 'Content-Type: application/json' \
+  -d '{"portalHomeUrl":"https://…"}'                  # the school portal's address: https only ("" clears it)
+curl -s http://127.0.0.1:17923/browser/sign-in        # last known signed-in state (no page opened)
+curl -s 'http://127.0.0.1:17923/browser/sign-in?check=1'  # check again: opens the portal home in a tab never shown
+curl -s -X POST http://127.0.0.1:17923/browser/sign-in -H 'Content-Type: application/json' \
+  -d '{}'                                             # visible sign-in window at the saved portal address
+curl -s -X POST http://127.0.0.1:17923/browser/sign-in -H 'Content-Type: application/json' \
+  -d '{"url":"https://…"}'                            # visible sign-in window at that address (https only)
+```
+
+- `browserTransport` and `portalHomeUrl` are saved in `config.json` and are also set from Settings →
+  General → *Your School* ("Use my own browser" / "Use AutoFill Desk's browser", the portal address,
+  "Sign in to your school"). `browserTransport` decides only calls that name no tab; a tab of the
+  app's browser always goes to the app's browser and a tab of the student's browser always to
+  AppleScript (`browser/transport.ts`). A sweep in the student's-browser mode may still fill
+  `portalHomeUrl` from the portal tab, as before.
+- Signed in or not (`signIn.state`: `not-set-up` · `signed-out` · `signed-in`) is decided from what
+  opening the portal home does, never from the site's markup: the page that settles on another
+  registrable site, carries a password field (shown or folded away), or is the same page a visitor
+  with no session gets at that address, is signed out (`browser/app-browser-start.ts`; the
+  visitor's page is read in a memory-only session, in a window never shown).
+- With the app's browser chosen, Daily Sweep, Run, Find/Map classes, a class check, a sources scan and
+  Quick-Fill's course lookup start from the most recently used app tab on the portal's site, else a
+  new tab never shown at `portalHomeUrl`. Signed out: nothing starts, the status bar says "Sign in to
+  your school to continue" with a **Sign in** button; the sign-in window is never opened by itself.
+- The sign-in window opens in the app's own session (`persist:portal`). The student signs in by hand;
+  the app never types, reads or stores a password. Every other app-browser window is never shown.
+  **An agent never signs in for the owner**: opening the window is fine, the signing in is the owner's.
+- A page pop-up (alert / confirm / prompt) in an app-browser tab shows on the status bar with the
+  page's site, its message and its buttons; work on that tab waits for the answer (5 min at most,
+  then the task is flagged). **Only the student's click answers it**: no harness endpoint answers a
+  pop-up, and `POST /student/ui` on the `overlay` target is refused (409) while one waits.
+- Local check of the app browser itself, no app and no outside site:
+  `npm run test:transport` (its own throwaway profile under the OS temp folder, two phases with a
+  restart in between). It includes a local portal and a local sign-in page on another origin
+  (signed out → the test posts its own local form → signed in), a start with no tab, a GET through
+  the session, and a `confirm()` answered only through the status bar's own handler.
 
 ## 3. Watch the run
 
@@ -66,6 +141,211 @@ npm run corpus:replay [-- <name filter>]
   you learn into a synthetic regression case instead.
 - Replay loads each page with scripts stripped and all network blocked, runs the app's own extractor
   and page-intent logic, and prints fields, to-do entries and the detected intent.
+- The serializer records what the live layout hid (`data-af-h`: display:none, visibility:hidden,
+  screen-reader-only, text with no box); replays restyle those so extraction sees what the student saw.
+
+### Course-first live check (read-only, through the app's own browser)
+
+What the real build gathers for an assignment today, on the live portal, with no model call and
+nothing written: the item's page is read in a tab that is never shown, then `gatherCourseFirst`
+runs with live fetch on and a throwaway snapshot store.
+
+```bash
+curl -s -X POST http://127.0.0.1:17923/bench/course-first -H 'Content-Type: application/json' \
+  -d '{"course":"ECON-320-351","courseUrl":"https://…","assignments":[{"id":"d_1","title":"…","url":"https://…","itemType":"Discussion","isDeliverable":false}]}'
+```
+
+- Needs the app's own browser chosen and signed in (Settings → Your School). `courseUrl` is used
+  when the course map is empty (no sweep yet).
+- **An item page on another site than the course is never opened** (a homework tool can start an
+  attempt on open); the case then reports the course tree only.
+- `"reader":"outline"` leaves the portal's connector out, so the generic outline reader
+  (`portal/course/outline-source.ts`) reads the course by opening each entry of its table of
+  contents: the way to run that reader on a portal that has a connector, and to set its outline
+  beside the connector's tree (each case carries `tree`: every unit's title with the titles of what
+  it holds). The same option on `POST /bench/course` (`"mode":"capture"`) saves that walk for the
+  eval. The product never leaves a connector out.
+- `"look":true` (no assignments needed) only reads the table of contents that reader would walk
+  and saves its entries to `<course>--outline-look.json`: nothing is clicked. **Do this first on a
+  portal the outline reader has not walked before**, and check that every entry is a unit of the
+  course before running a walk there.
+- Result per case: outcome, placement, what was packed (title, role, characters, whole or cut) and
+  what was left out and why — the same shape as an eval run's `course-first.json`, so the two can
+  be compared line by line. Written to `<app data>/benchmark/course-first-live/<course>.json`
+  (private, never committed). A first whole-course task on a scan-heavy course can take many
+  minutes: text recognition runs once per document.
+
+### What the course data says is due, and the shape of a portal answer (read-only)
+
+```bash
+curl -s http://127.0.0.1:17923/bench/due-list            # per mapped class: activities, dated, upcoming
+curl -s -X POST http://127.0.0.1:17923/bench/portal-get-shape -H 'Content-Type: application/json' \
+  -d '{"path":"/…"}'                                     # status, type, size, field names and list lengths
+```
+
+- `due-list` reads each mapped class's due list through its connector (no page opened, no model
+  call) and saves the activities with their due dates, the student's state of each (done, exempt,
+  open, unknown), whether it is still taken and whether the checklist would list it, to
+  `<app data>/benchmark/course-first-live/due-list.json`: the reference a sweep's checklist is
+  compared with. Where the portal keeps a second record of the student (own grade entries), the
+  log line `[Bench] … states against the student's own results` counts how the two agree.
+- `portal-get-shape` makes one GET on the portal's own site through the signed-in tab and returns
+  only the shape of the answer, never its values: for working out what a portal's data interface
+  offers before a connector reads it.
+
+### Canvas test bed (the open-source Canvas, run on this machine)
+
+A real Canvas with an invented course and a test student, for everything the Canvas work needs a
+signed-in student for. It is the software schools run, not their site: nothing here touches a real
+account. Free; needs about 15 GB of disk and 8 GB of memory while it runs.
+
+```bash
+bash apps/desktop/scripts/testbeds/canvas/setup.sh        # once, about an hour: Homebrew colima +
+                                                          # docker, Canvas's stable branch, built and
+                                                          # started at http://localhost:3000
+python3 apps/desktop/scripts/testbeds/canvas/seed.py      # once: the invented course, a test student
+                                                          # and classmate, the student's read token
+npm run testbed:canvas                                    # the app's Canvas reader against it, GET only
+```
+
+- Everything the instance needs (the clone, the throwaway admin password and tokens, the seed
+  result) lives in `~/canvas-lms-testbed/`, outside the repo. The seed and the probe refuse any
+  address that is not this machine.
+- The course ("HIST 210 Maritime Trade") holds what a reader has to cope with: a syllabus with
+  format rules, a module of twelve items, more than ten pages, PDF / DOCX / PPTX readings, an
+  unpublished module and assignment, a paper with a rubric, a graded discussion with a classmate's
+  entry, a quiz (never started), one piece of work already handed in and one overdue. A concluded
+  course from a past term sits beside it.
+- `npm run testbed:canvas` reads the course, single items and the due list with the test student's
+  token and prints one line per check (25 on 2026-12-12). It reads through the reader's own fetch
+  seam, not through the app's browser tab.
+- The seed is not repeatable on one instance (a second run makes a second course).
+- A fresh student, for a run that may start something (a quiz attempt cannot be taken back):
+  `python3 apps/desktop/scripts/testbeds/canvas/seed.py --add-student en --locale en`. The local
+  Canvas shows its pages in Arabic to a student with no language set: keep one of each.
+- **The app against it:** `bash apps/desktop/scripts/testbeds/canvas/app.sh` (first student) or
+  `CANVAS_TESTBED_STUDENT=en bash …/app.sh` starts a second AutoFill Desk on its own data folder
+  (`~/canvas-lms-testbed/app-data[-label]`), harness on port 17971, the app's own browser pointed
+  at the local Canvas and signed in as that student from Canvas's one-time session address
+  (`POST /testbed/open-local`; no password typed). The first-run flow starts by itself. Nothing of
+  the student's real app is read or changed, and submitting stays off as in any agent run. Stop
+  it with `kill $(lsof -ti tcp:17971 -sTCP:LISTEN)`.
+- **Canvas cases for the offline eval** (the course is invented, so nothing here is private):
+  1. the course as the reader saw it:
+     `CANVAS_TESTBED_SNAPSHOT_DIR=~/canvas-lms-testbed/snapshot npm run testbed:canvas`;
+  2. the task pages, saved read-only by the test-bed app: `POST /bench/course` on port 17971 with
+     `{"mode":"capture","course":"…","ai":false,"assignments":[{id,title,url,itemType,isDeliverable,handIn,handInFileTypes}]}`
+     (the ids, titles and addresses of its checklist items, and how each is handed in as the item
+     carries it — `"handIn":["text"]` for a typed-text assignment — so the capture judges the page
+     as the run does; the route takes an http address on this machine only in an app on its own
+     data folder). A typed-text page whose editor sits behind a control no word rule knows ("Start
+     Assignment" in the page's own language) needs `"ai":true`: the capture then asks the task
+     chooser for that control as the run does, clicks it only through the Review First gate, and
+     saves the editor state marked as the chooser's pick (docs/quality/process.md §0). With
+     `"ai":false` it logs "no compose / new-post control" and saves no editor state;
+  3. `python3 apps/desktop/scripts/testbeds/canvas/make-cases.py` copies both into the eval set
+     and writes each case's `case.json` and `expected.json` (the sheets are in that script);
+  4. once per new case: `npm run eval -- --case <id> --record`, then `npm run eval -- --case <id>`.
+  The quiz case has pages of its own: the test student with the open attempt (`s3`; a fresh one
+  needs `seed.py --add-student <label>` and the attempt opened through Canvas's API as test setup)
+  runs the app (`CANVAS_TESTBED_STUDENT=s3 …/app.sh`), and the capture is sent with
+  `"label":"quiz"` and the address of the question page (`…/quizzes/<id>/take`, a GET that shows
+  an open attempt and starts none). `make-cases.py` copies that capture to its own folder.
+- `curl -s http://127.0.0.1:17971/browser/tab-actions` lists the controls of the tab the last task
+  worked in with the click gate's verdict on each (effect, reason, whether Review First may click);
+  it works on port 17923 too. Nothing is clicked.
+- Stop it: `(cd ~/canvas-lms-testbed/canvas-lms && docker-compose stop); colima stop`. Start it
+  again: `colima start && (cd ~/canvas-lms-testbed/canvas-lms && docker-compose up -d web jobs)`.
+  Remove it for good: `colima delete; rm -rf ~/canvas-lms-testbed`.
+
+### Moodle test bed (the open-source Moodle, run on this machine)
+
+The same invented course on a real Moodle (5.0, the stable branch), for the Moodle work. It is the
+software schools run, not their site: nothing here touches a real account. Free; about 2 GB of
+disk. It runs in the same colima VM as the Canvas test bed and can run beside it.
+
+```bash
+bash apps/desktop/scripts/testbeds/moodle/setup.sh        # once, about ten minutes: Moodle and its
+                                                          # database in two containers, started at
+                                                          # http://localhost:8080 (this machine only)
+python3 apps/desktop/scripts/testbeds/moodle/seed.py      # the invented course and two students;
+                                                          # repeatable (a new run makes it again)
+npm run testbed:moodle                                    # the app's Moodle reader against it, GET only
+bash apps/desktop/scripts/testbeds/moodle/app.sh          # a second AutoFill Desk signed in as the
+                                                          # test student, harness on port 17972
+bash apps/desktop/scripts/testbeds/moodle/state.sh        # what Moodle has on record for the invented
+                                                          # students (hand-ins, attempts, posts, drafts)
+```
+
+- Everything the instance needs (the compose file, the throwaway passwords, the one-time sign-in
+  key, the seed result) lives in `~/moodle-testbed/`, outside the repo. No folder of this computer
+  is shared with the containers.
+- The course ("HIST 210 Maritime Trade", made by Moodle's own data generator, no page driven) holds
+  what a reader has to cope with: a syllabus page with format rules, lecture-note pages, PDF / DOCX /
+  PPTX files, a folder of two files, a note set into a week, a link to an outside site, typed-text
+  assignments (one handed in, one overdue and still open, one due soon), a paper handed in as a PDF
+  with a rubric and a handout, a hidden assignment, a forum with a due date and a classmate's
+  discussion, a quiz the student has finished and one never started. A course from a past term sits
+  beside it.
+- The test student has no usable password. `seed.py` puts a sign-in page of the test bed's own
+  (`testbed-login.php`) into the local Moodle: it signs an invented student in for the instance's
+  one-time key and refuses a site administrator. `app.sh` opens it once through
+  `POST /testbed/open-local`; the key is never printed.
+- `npm run testbed:moodle` signs the test student in through that page, reads the course, every
+  readable item and the due list through the reader's own fetch seam, and prints one line per check
+  (33 on 2026-12-12). With `MOODLE_TESTBED_SNAPSHOT_DIR=<folder>` it also saves every answer as a
+  course snapshot for an offline eval case.
+- **Moodle cases for the offline eval**, as for Canvas: (1) the snapshot,
+  `MOODLE_TESTBED_SNAPSHOT_DIR=~/moodle-testbed/snapshot npm run testbed:moodle`; (2) the task
+  pages, `POST /bench/course` on port 17972 with `"mode":"capture","ai":true` and the checklist
+  items' ids, titles, addresses and hand-in; (3)
+  `python3 apps/desktop/scripts/testbeds/moodle/make-cases.py` (the sheets are the Canvas script's:
+  same seed); (4) once per new case `npm run eval -- --case <id> --record`. For a course a
+  connector serves, a capture also runs the course-first lookup once through the recording browser
+  (read-only, no model), so the pages only that path reads are saved too.
+- `state.sh` is the check after any run of the app here: the record must equal what it was before
+  (nothing saved, sent or started).
+- Stop it: `(cd ~/moodle-testbed && docker-compose stop)`. Start it again: `colima start &&
+  (cd ~/moodle-testbed && docker-compose up -d)`. Remove it for good:
+  `(cd ~/moodle-testbed && docker-compose down -v); rm -rf ~/moodle-testbed`. Stop its app with
+  `kill $(lsof -ti tcp:17972 -sTCP:LISTEN)`.
+
+### Course grounding benchmark (whole course, offline)
+
+Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:
+
+```bash
+# 1. Capture (live, read-only, background tabs; ~4 min for 7 assignments). Run once per mode.
+curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: application/json' \
+  -d '{"mode":"capture","course":"ECON-320-351","ai":false,"assignments":[{"id":"d_1","title":"…","url":"https://…","itemType":"Discussion","isDeliverable":false}]}'
+# 2. Replay offline as often as you like (rules only: free and deterministic; "ai":true uses the ranker)
+curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: application/json' \
+  -d '{"mode":"replay","course":"ECON-320-351","ai":false}'
+```
+
+- `"label":"app-browser"` (capture and replay) saves to `<course>--<label>`: a second capture that
+  leaves the course's own capture — the one eval cases point at — untouched. Used to compare the
+  fallback lookup through two browsers: replay both with the same code and compare the sources.
+
+- Capture runs the app's own grounding through a recording browser and saves every page state (per
+  assignment run: LMS pages change with session state), every click result and every document fetch,
+  plus what live grounding gave the writer. Saved under
+  `~/Library/Application Support/@copilot/desktop/benchmark/course-capture/<course>/` — private, never
+  committed.
+- Replay runs the **current** grounding code in hidden windows on an isolated session whose requests
+  are answered only from the capture. Log lines `[Bench] PASS|WARN|FAIL <assignment> — reasons |
+  writer got: … | = live` and a JSON report in the capture folder. "not captured" = the new code
+  wanted a page the capture never saw (recapture to cover it).
+- Score rules (bench/grounding-batch.ts): FAIL = nothing reached the writer, a unit the prompt names
+  wasn't read, or the assignment's own page was used as material; WARN = only admin/overview pages,
+  or a whole-course prompt drawing on < 2 units.
+- Fidelity: rules-mode replay matched live on 7/7 ECON 320 assignments (2026-12-10). With AI ranking
+  the verdicts match but the exact pages can differ (the model's picks vary run to run).
+- `"judge":true` (with `"ai":true`) adds the grounding judge (portal/fallback/grounding-judge.ts): after the
+  lookup a model checks "is this enough for this prompt, what's missing, what should the writer get?",
+  may send the navigator for what's missing (≤ 2 rounds), and picks the writer's sources inside the
+  rule guard rails. Judged replays reuse the AI capture's pages first; the summary also counts
+  **noise** — to-do/list pages, thin pages and other assignments' prompts that reached the writer.
 
 ## 7. Report
 

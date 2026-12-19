@@ -15,19 +15,19 @@ import { join } from 'node:path'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { classifyAutosaveSignals } from '../../electron/services/autofill/browser/autosave-guard'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
-import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
-import { stripNonAnswerControls } from '../../electron/services/autofill/portal/non-answer-controls'
-import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliverable-engine'
+import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
+import { stripNonAnswerControls } from '../../electron/services/autofill/portal/safety/non-answer-controls'
+import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import {
   decideEmbeddedToolForScout,
   decideEmbeddedToolForSnapshot,
   describeEmbeddedFrames
-} from '../../electron/services/autofill/portal/embedded-frames'
-import { buildPortalScoutScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
+} from '../../electron/services/autofill/portal/fallback/embedded-frames'
+import { buildPortalScoutScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
 import type { PortalScoutSnapshot, UniversalActionMap } from '../../electron/services/autofill/portal/types'
-import { classifyControl, type ControlEffect } from '../../electron/services/autofill/portal/persist-gate'
-import { detectOpenWritingTask, findRevealControl } from '../../electron/services/autofill/portal/open-writing'
-import { extractStudentStepsFromPrompt, extractWritingPrompt, writingLengthTarget } from '../../electron/services/autofill/portal/writing-coverage'
+import { classifyControl, type ControlEffect } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { detectOpenWritingTask, findRevealControl } from '../../electron/services/autofill/portal/writing/open-writing'
+import { extractStudentStepsFromPrompt, extractWritingPrompt, writingLengthTarget } from '../../electron/services/autofill/portal/writing/writing-coverage'
 
 function missionItemsById(): Map<string, { itemType?: string }> {
   try {
@@ -128,6 +128,10 @@ async function main(): Promise<void> {
       const effects: Record<ControlEffect, number> = { persist: 0, reveal: 0, navigate: 0, unknown: 0 }
       for (const e of map.elements) effects[classifyControl(e).effect] += 1
       console.log(`  clicks: persist=${effects.persist} reveal=${effects.reveal} navigate=${effects.navigate} unknown=${effects.unknown}`)
+      // Controls held back by structure alone (their label would have let them through): a
+      // changing request to the page's own site. Watched so the rule's reach on real pages is known.
+      const byRequest = map.elements.filter((e) => e.sendsChange && classifyControl({ ...e, sendsChange: false }).effect !== 'persist')
+      if (byRequest.length) console.log(`  persist by a changing request alone: ${byRequest.length} — ${byRequest.map((e) => `[${e.role}] ${e.label.slice(0, 40)}`).join(' · ')}`)
       if (verbose) {
         for (const e of map.elements) {
           const c = classifyControl(e)
@@ -138,7 +142,7 @@ async function main(): Promise<void> {
       if (writing.isWriting) {
         const reveal = snap.fields.length === 0 ? findRevealControl(map.elements) : null
         console.log(`  writing task (${writing.kind}): ${snap.fields.length ? `${snap.fields.length} answer field(s) visible` : reveal ? `editor behind "${reveal.label}"` : 'no editor and no reveal control'}`)
-        // Requirement-extraction input (portal/writing-coverage.ts): the prompt only, never the thread list
+        // Requirement-extraction input (portal/writing/writing-coverage.ts): the prompt only, never the thread list
         const prompt = extractWritingPrompt(snap.documentText)
         const steps = extractStudentStepsFromPrompt(prompt)
         const length = writingLengthTarget(writing, [prompt])

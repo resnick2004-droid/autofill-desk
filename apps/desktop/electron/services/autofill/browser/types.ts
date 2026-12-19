@@ -36,14 +36,20 @@ export const DEFAULT_VISUAL: DomVisualConfig = {
  *  - Verifies every filled value / checked state by reading the DOM back after filling.
  */
 
-export type BrowserEngine = 'chromium' | 'safari'
+/**
+ * 'chromium' / 'safari': a tab of the student's own browser, driven through AppleScript
+ * (browser/transport-applescript.ts). 'app': a tab of the app's own browser — an Electron window on
+ * the app's persistent portal session (browser/transport-owned.ts). browser/transport.ts routes by it.
+ */
+export type BrowserEngine = 'chromium' | 'safari' | 'app'
 
 export interface BrowserTabTarget {
+  /** The browser's name; 'AutoFill Desk' for a tab of the app's own browser */
   appName: string
   engine: BrowserEngine
-  /** Chromium numeric window id (or Safari window index) */
+  /** Chromium numeric window id (or Safari window index; the BrowserWindow id for an 'app' tab) */
   windowId: string
-  /** Chromium numeric tab id (or Safari tab index) */
+  /** Chromium numeric tab id (or Safari tab index; the webContents id for an 'app' tab) */
   tabId: string
   url: string
   title: string
@@ -67,9 +73,18 @@ export interface DomFieldDescriptor {
   /** Set when this editable field was already submitted & marked INCORRECT by the platform (eligible for self-correction retry) */
   previousWrongValue?: string
   /**
+   * The control's accessible description: the text its `aria-describedby` / `aria-details` name
+   * (read even when hidden, e.g. a hover tooltip holding the expected answer form) plus a `title`
+   * that differs from the label. Also shown as `description="…"` at the field's marker in
+   * `documentText`. Bounded by DESCRIPTION_MAX_CHARS (browser/dom-extractor.ts).
+   */
+  description?: string
+  /**
    * Structural facts the extractor saw about the control (input type, autocomplete, visibility,
-   * labelled region). Used only to keep non-answer controls — search boxes, pagination, sign-in
-   * fields, hidden helper inputs — out of answer slots (portal/non-answer-controls.ts).
+   * labelled region, size of a multi-line box). Used to keep non-answer controls — search boxes,
+   * pagination, sign-in fields, hidden helper inputs — out of answer slots
+   * (portal/safety/non-answer-controls.ts), and to find the body of a written piece by structure
+   * (portal/writing/open-writing.ts).
    */
   signals?: DomFieldSignals
 }
@@ -86,6 +101,14 @@ export interface DomFieldSignals {
   inLoginForm?: boolean
   /** aria-label of the nearest labelled landmark/group around the control (e.g. "Pagination") */
   region?: string
+  /** An editable region (contenteditable): a rich-text editor, not a plain box */
+  richText?: boolean
+  /**
+   * Rendered size in square CSS pixels of a multi-line box (textarea, editable region, textbox
+   * widget); for the body of an editor's frame, the frame's size. Chooses the body of a written
+   * piece by structure (portal/writing/open-writing.ts `findWritingEditor`).
+   */
+  area?: number
 }
 
 export interface DomStepSubmitGroup {
@@ -101,6 +124,15 @@ export interface DomStepSubmitGroup {
   submissionState: 'unsubmitted' | 'submitted' | 'unknown'
   /** Parsed remaining submission attempts if shown on the question (null when not shown) */
   remainingAttempts: number | null
+  /**
+   * What the block's submit control acts on, from structure only (portal/safety/persist-gate.ts
+   * `ControlScope`): `question` when the page holds at least two disjoint blocks that each hold
+   * answer fields and carry their own submit control (so this block holds a strict subset of the
+   * page's answer fields); otherwise `page`. Absent (older snapshots): unknown.
+   */
+  scope?: 'question' | 'page'
+  /** The block's submit control belongs to a form that takes payment details (never clicked). */
+  paymentForm?: boolean
 }
 
 export interface DomFigureDescriptor {
@@ -111,11 +143,17 @@ export interface DomFigureDescriptor {
   mimeType?: 'image/jpeg' | 'image/png' | 'image/webp'
   /** Original image src URL for authenticated main-process fetch if canvas was CORS-tainted */
   srcUrl?: string
+  /**
+   * The image's accessible description: text named by `aria-describedby` / `aria-details` (hidden
+   * or not) and the rendered caption of the figure it alone illustrates. Also shown as
+   * `description="…"` at the figure's marker. Bounded by DESCRIPTION_MAX_CHARS.
+   */
+  description?: string
 }
 
 /**
  * One embedded frame (`<iframe>`/`<frame>`) found anywhere on the page — light DOM, inside (nested)
- * open shadow roots, or inside readable same-origin frames. See portal/embedded-frames.ts.
+ * open shadow roots, or inside readable same-origin frames. See portal/fallback/embedded-frames.ts.
  */
 export interface EmbeddedFrameInfo {
   /** Raw `src` attribute */
@@ -158,7 +196,7 @@ export type DomAnsweredControl = Pick<DomFieldDescriptor, 'kind' | 'label' | 'pl
 
 export interface DomPageSnapshot {
   target: BrowserTabTarget
-  /** Every embedded frame on the page (see portal/embedded-frames.ts); absent on older captures */
+  /** Every embedded frame on the page (see portal/fallback/embedded-frames.ts); absent on older captures */
   embeddedFrames?: EmbeddedFrameScan
   url: string
   title: string
@@ -172,13 +210,26 @@ export interface DomPageSnapshot {
   answeredControls?: DomAnsweredControl[]
   /** Per-question / per-part submit buttons detected on the page (e.g. WebAssign "Submit Answer", Pearson "Check Answer") */
   stepSubmitGroups?: DomStepSubmitGroup[]
+  /**
+   * The page's own instructions: rendered text of the main content outside every question block
+   * and outside navigation / banner / footer / complementary / search landmarks. Set only when the
+   * page has question blocks (per-question submit groups, or the field-holding branches of the fields'
+   * common container); bounded by PAGE_INSTRUCTIONS_MAX_CHARS (browser/dom-extractor.ts).
+   * dom-solver.ts carries it into every answer call as `<assignment_instructions>`.
+   */
+  pageInstructions?: string
   /** Whether a whole-assignment final submit button (e.g. "Submit Assignment", "Turn In") is visible */
   hasFinalSubmit?: boolean
   /** Whether the page contains an <input type="file"> upload control (presentation/paper dropbox) */
   hasFileUpload?: boolean
   /**
+   * Payment fields on the page (standard `autocomplete` payment tokens or card fields;
+   * page-scripts/src/shared/payment.ts). Never in `fields`, never typed into in any mode; the task is flagged.
+   */
+  paymentFieldCount?: number
+  /**
    * Set when self-tracking controls (to-do / "mark as done" / progress checkboxes) were removed from
-   * `fields` so nothing ever ticks them (see portal/self-tracking.ts). `todoChecklist` means the
+   * `fields` so nothing ever ticks them (see portal/safety/self-tracking.ts). `todoChecklist` means the
    * whole page is a to-do list — the work is what its entries describe, not a form.
    */
   selfTracking?: {
@@ -189,7 +240,7 @@ export interface DomPageSnapshot {
   }
   /**
    * Controls removed from `fields` because they are not answer slots (search, pagination, sort,
-   * hidden helper inputs, sign-in fields — see portal/non-answer-controls.ts).
+   * hidden helper inputs, sign-in fields — see portal/safety/non-answer-controls.ts).
    */
   nonAnswerControls?: Array<{ label: string; reason: string }>
 }
@@ -227,4 +278,15 @@ export interface DomSingleFillResult {
   id: string
   value: string
   reason?: string
+}
+
+/** How a new tab is opened (`openNewBrowserTab`). */
+export interface OpenTabOptions {
+  /**
+   * The tab is opened only to read (course material, a table of contents, an outside page). In the
+   * app's own browser it then cannot send a changing request to another site (reading-tabs.ts): a
+   * course entry that is the door to an outside tool cannot hand the student over. The student's
+   * own browser has no such control; there the option changes nothing.
+   */
+  readOnly?: boolean
 }

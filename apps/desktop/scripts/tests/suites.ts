@@ -16,6 +16,68 @@ import { suite as courseSpanSuite } from './course-span.test'
 import { suite as pageDialogSuite } from './page-dialog.test'
 import { suite as relevanceSuite } from './relevance.test'
 import { suite as autosaveGuardSuite } from './autosave-guard.test'
+import { suite as coverageRepairSuite } from './coverage-repair.test'
+import { suite as outsideResearchSuite } from './outside-research.test'
+import { suite as openResearchSuite } from './open-research.test'
+import { suite as groundingLookupSuite } from './grounding-lookup.test'
+import { suite as courseBenchSuite } from './course-bench.test'
+import { suite as groundingJudgeSuite } from './grounding-judge.test'
+import { suite as evalScoreSuite } from './eval-score.test'
+import { suite as evalTapSuite } from './eval-tap.test'
+import { suite as evalRunnerSuite } from './eval-runner.test'
+import { suite as portalFetchTabSuite } from './portal-fetch-tab.test'
+import { suite as outsidePageReaderSuite } from './outside-page-reader.test'
+import { suite as d2lConnectorSuite } from './d2l-connector.test'
+import { suite as canvasConnectorSuite } from './canvas-connector.test'
+import { suite as moodleConnectorSuite } from './moodle-connector.test'
+import { suite as evalCourseSnapshotSuite } from './eval-course-snapshot.test'
+import { suite as evalMessySuite } from './eval-messy.test'
+import { suite as pptxNotesSuite } from './pptx-notes.test'
+import { suite as courseFirstSuite } from './course-first.test'
+import { suite as documentReaderSuite } from './document-reader.test'
+import { suite as textRecognitionSuite } from './text-recognition.test'
+import { suite as groundingChecksSuite } from './grounding-checks.test'
+import { suite as markupSuite } from './markup.test'
+import { suite as courseSoFarSuite } from './course-so-far.test'
+import { suite as browserTransportSuite } from './browser-transport.test'
+import { suite as executionPolicySuite } from './execution-policy.test'
+import { suite as appBrowserStartSuite } from './app-browser-start.test'
+import { suite as accessibleDescriptionsSuite } from './accessible-descriptions.test'
+import { suite as editorLabelSuite } from './editor-label.test'
+import { suite as diagnosticsSuite } from './diagnostics.test'
+import { suite as stepScopeSuite } from './step-scope.test'
+import { suite as questionAskSuite } from './question-ask.test'
+import { suite as ariaWidgetsSuite } from './aria-widgets.test'
+import { suite as ocrResponsivenessSuite } from './ocr-responsiveness.test'
+import { suite as progressWhereSuite } from './progress-where.test'
+import { suite as ocrPagesParallelSuite } from './ocr-pages-parallel.test'
+import { suite as courseReadAheadSuite } from './course-read-ahead.test'
+import { suite as courseReadAgainSuite } from './course-read-again.test'
+import { suite as courseDueSuite } from './course-due.test'
+import { suite as firstRunSuite } from './first-run.test'
+import { suite as taskModesSuite } from './task-modes.test'
+import { suite as reviewRunSuite } from './review-run.test'
+import { suite as genericReaderSuite } from './generic-reader.test'
+import { suite as statedFormatSuite } from './stated-format.test'
+import { suite as savingPageTypingSuite } from './saving-page-typing.test'
+import { suite as changeRequestSuite } from './change-request.test'
+import { suite as saveWatchSuite } from './save-watch.test'
+import { suite as requestHubSuite } from './request-hub.test'
+import { suite as handInSuite } from './hand-in.test'
+import { suite as chooserItemActsSuite } from './chooser-item-acts.test'
+import { suite as courseOutlineSuite } from './course-outline.test'
+import { suite as pdfExportSuite } from './pdf-export.test'
+import { suite as externalAndEmailSweepSuite } from './external-and-email-sweep.test'
+import { suite as proseMetricsSuite } from './prose-metrics.test'
+import { suite as calendarAndRemindersSuite } from './calendar-and-reminders.test'
+import { suite as unifiedScheduleSuite } from './unified-schedule.test'
+import { suite as courseKnowledgeSuite } from './course-knowledge.test'
+import { suite as courseActivityPagesSuite } from './course-activity-pages.test'
+import { suite as studyPlannerSuite } from './study-planner.test'
+import { suite as learnerProfileSuite } from './learner-profile.test'
+import { suite as studyEngineSuite } from './study-engine.test'
+import { suite as studyServiceSuite } from './study-service.test'
+import { suite as studyRealCourseSuite } from './study-real-course.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -41,4 +103,66 @@ export const SUITES: TestSuite[] = [
   pageDialogSuite,
   relevanceSuite,
   autosaveGuardSuite,
+  coverageRepairSuite,
+  outsideResearchSuite,
+  openResearchSuite,
+  groundingLookupSuite,
+  courseBenchSuite,
+  groundingJudgeSuite,
+  evalScoreSuite,
+  evalTapSuite,
+  evalRunnerSuite,
+  portalFetchTabSuite,
+  outsidePageReaderSuite,
+  d2lConnectorSuite,
+  canvasConnectorSuite,
+  moodleConnectorSuite,
+  evalCourseSnapshotSuite,
+  evalMessySuite,
+  pptxNotesSuite,
+  courseFirstSuite,
+  documentReaderSuite,
+  textRecognitionSuite,
+  groundingChecksSuite,
+  markupSuite,
+  courseSoFarSuite,
+  browserTransportSuite,
+  executionPolicySuite,
+  appBrowserStartSuite,
+  accessibleDescriptionsSuite,
+  editorLabelSuite,
+  diagnosticsSuite,
+  stepScopeSuite,
+  questionAskSuite,
+  ariaWidgetsSuite,
+  ocrResponsivenessSuite,
+  ocrPagesParallelSuite,
+  courseReadAheadSuite,
+  courseReadAgainSuite,
+  progressWhereSuite,
+  courseDueSuite,
+  firstRunSuite,
+  taskModesSuite,
+  reviewRunSuite,
+  genericReaderSuite,
+  statedFormatSuite,
+  savingPageTypingSuite,
+  changeRequestSuite,
+  saveWatchSuite,
+  requestHubSuite,
+  handInSuite,
+  chooserItemActsSuite,
+  courseOutlineSuite,
+  pdfExportSuite,
+  externalAndEmailSweepSuite,
+  proseMetricsSuite,
+  calendarAndRemindersSuite,
+  unifiedScheduleSuite,
+  courseKnowledgeSuite,
+  courseActivityPagesSuite,
+  studyPlannerSuite,
+  learnerProfileSuite,
+  studyEngineSuite,
+  studyServiceSuite,
+  studyRealCourseSuite
 ]

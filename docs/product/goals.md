@@ -1,7 +1,7 @@
 # Product goals — what "done" means
 
 Owner-approved end goals for AutoFill Desk. Every feature, fix and test traces back to this page.
-Status of each capability: [capabilities.md](capabilities.md). Order of work: [../roadmap.md](../roadmap.md).
+Status of each capability: [capabilities.md](capabilities.md). Order of work: [../../PLAN.md](../../PLAN.md).
 How quality is measured: [../quality/process.md](../quality/process.md).
 
 ## 1. Premise
@@ -24,7 +24,7 @@ access to the same models, so **the product cannot win on model intelligence**. 
 
 **Success test (objective):** on a set of real tasks, the app's output is graded *at least as well*
 as the copy-paste baseline against the instructor's own rubric, and the student's total time (start →
-reviewed, ready to submit) is lower. Measured by the baseline benchmark ([roadmap](../roadmap.md) M3).
+reviewed, ready to submit) is lower. Measured by the baseline benchmark (`D-1` in [PLAN.md](../../PLAN.md)).
 Until measured, "better than a chatbot" is a hypothesis, not a claim.
 
 Student time includes **review time**: output that takes 20 minutes to check barely beats 30.
@@ -60,7 +60,7 @@ needs no new code, only a new task type does.
    A failure names the stage and the universal rule to fix, on any portal.
 
 When something fails on one site: name the pattern, fix it generically, add a synthetic regression
-case, prove it on the real page (AGENTS.md "Generalization rule").
+case, prove it on the real page ([engineering-patterns.md](../engineering-patterns.md) "Generalization rule").
 
 ## 5. Non-negotiables
 
@@ -69,14 +69,38 @@ course grounding, student picks Review First or submit, always-visible status, h
 "ready" when nothing was done). Out of scope: anything that conceals use in proctored/live exams,
 bypasses lockdown/proctoring, or defeats AI-detection or instructor monitoring.
 
-## 6. Known risks to the premise (owner to decide; tracked in the roadmap)
+### Standing owner rules (carried over from the pre-trim AGENTS.md)
+
+Stated by the owner on the dates shown. AGENTS.md was cut from 516 to 85 lines on 2026-12-17 and
+these were in no other live doc afterwards. Original wording: `git show 2b1a059:AGENTS.md`.
+
+- **References are pulled, never supplied** (2026-12-11). Class-specific material is found by the
+  app. The in-app *Refine* box is optional polish only, never how references get in.
+- **A rate limit pauses and resumes a task, never cancels it.**
+- **Real portals are the test bed.** Mock portals and synthetic fixtures are regression guards
+  only, not proof that a fix works. A fix is proven on the real pages, with read-only probes or
+  Review First runs.
+- **An instructor's statement about AI use is not a requirement** (2026-12-11). It does not change
+  what the app prepares; the student decides what to do with it. This does not widen the out-of-scope
+  line above: nothing that hides use or defeats detection is built.
+- **Course facts are found, not asked** (2026-12-11). Which group, board or question is the
+  student's is stated by the course, so the app and the eval sheets work it out. A fact the app
+  cannot work out is a context gap (bucket A) to fix generally, not a question for the owner.
+- **What the eval set must hold** (2026-12-11): expected sheets are drafted before a build is
+  judged against them and the owner confirms a sample; the click-navigation captures stay as the
+  fallback regression set; every case has a delivery check, not only a source list; the set spans
+  courses and platforms; package size is measured against the free key's real limits.
+- **A retry that succeeds by exhausting attempts is not an improvement.**
+- **Only the status bar is always-on-top.** Its X toggles it and never quits the app.
+
+## 6. Known risks to the premise (owner to decide; tracked in [PLAN.md](../../PLAN.md))
 
 - **Model gap:** students paying for a chatbot use frontier models; development uses free Gemini
-  Flash. Hard writing may show the gap. The benchmark (M3) measures it.
+  Flash. Hard writing may show the gap. The benchmark (`D-1`) measures it.
 - **Free-tier limits:** ~20 requests per model per day cannot cover a full week of work — a launch
   economics question, not a development blocker.
-- **One school tested:** universality is unproven until a second and third LMS (M5).
-- **macOS + Chrome only:** browser control is AppleScript; "any student" includes Windows (M6).
+- **One school tested:** universality is unproven until a second and third LMS run on a real school (PLAN.md live verification backlog; Canvas and Moodle pass on local testbeds only).
+- **macOS + Chrome only:** browser control is AppleScript; "any student" includes Windows (`G1`).
 - **Academic-integrity / terms-of-service exposure** of auto-submitting graded work: decide product
   positioning early (Review First as default).
 - **Sign-in variety:** SSO, MFA, expired sessions need one universal handler.

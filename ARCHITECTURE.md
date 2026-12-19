@@ -1,142 +1,70 @@
-# AutoFill Desk & Stealth HUD — Architecture Guide
+# ARCHITECTURE.md — Module Map
 
-> Agents: start with [AGENTS.md](AGENTS.md) (product rules, commands, gotchas) and
-> [docs/decisions.md](docs/decisions.md) (why). This file is the module map.
-
-> **Pre-Audit Revert Point:** `snapshot/pre-audit-2026-12-09` (commit `66ff8e5`).
-> Roll back at any time with: `git checkout snapshot/pre-audit-2026-12-09`
+> Root rules: [AGENTS.md](AGENTS.md). Current plan: [PLAN.md](PLAN.md). Detailed universal patterns & gotchas: [docs/engineering-patterns.md](docs/engineering-patterns.md).
+> **Revert tags (keep intact):** `snapshot/pre-audit-2026-12-09` (`66ff8e5`) · `snapshot/post-audit-2026-12-09`.
 
 ---
 
-## 1. Goals → pipeline → code
+## 1. Monorepo Layout
 
-Goals, task types and the quality bar: [docs/product/goals.md](docs/product/goals.md). Status per
-capability: [docs/product/capabilities.md](docs/product/capabilities.md). The app is one pipeline;
-each stage has a scorecard line ([docs/quality/process.md](docs/quality/process.md)). Code by stage
-(paths under `apps/desktop/electron/services/autofill/` unless noted):
+| Workspace | Role | Status |
+|---|---|---|
+| `apps/desktop` | **AutoFill Desk** — Electron + React + TypeScript (`electron-vite`) | **Active** |
+| `packages/shared` | Shared IPC channels & types (`@copilot/shared` resolves to `dist/` — run `npm run build:shared` after edits) | **Active** |
+| `apps/api` | Hono AI proxy + auth/billing scaffold | **Parked** until Stage 4 `G0` (`apps/api/README.md`) |
+| `apps/web`, `packages/db` | Future hosted storefront & DB schema | **Parked** |
+
+---
+
+## 2. AutoFill Pipeline → Modules
+
+Paths under `apps/desktop/electron/services/autofill/` unless noted. New code goes in its stage folder; new task types get a handler module, never a per-site branch.
 
 | Stage | Modules |
 |---|---|
-| **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course-discovery.ts`, `portal/mission-dedup.ts`, `portal/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
-| **Perceive & navigate** (read pages, move between them) | `browser/transport-applescript.ts`, `browser/dom-extractor.ts`, `portal/page-scripts.ts`, `portal/tab-matching.ts`, `portal/embedded-frames.ts` + `portal/embedded-tool-follow.ts` (tools inside frames/shadow roots) |
-| **Classify** (task type, lane, safety) | `portal/deliverable-engine.ts` (`classifyWorkLaneFromMetadata`, `detectDeliverablePage`), `portal/self-tracking.ts` |
-| **Ground** (spec, rubric, course material) | `portal/reactive-grounding.ts`, `portal/course-span.ts` (whole-course prompts: content vs. admin pages, picks spread across the term), `portal/relevance-ranker.ts` (AI picks what to open and what to send, by meaning; rules filter, failures keep rule order), `portal/ai-course-navigator.ts`, `portal/document-extractor.ts`, `portal/scanned-document-reader.ts`, `portal/course-context-store.ts`, `portal/spec-coverage.ts` (requirement list from the instructions), `portal/voice-learning.ts` (student's own past posts → voice) |
-| **Do** (answer, fill, build files) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts`, `browser/autosave-guard.ts` (pages that save as you type: answers prepared in a file, never typed), `browser/step-submit.ts`, `portal/deliverable-engine.ts` (generation + .pptx/.docx renderers), `portal/open-writing.ts` + `portal/writing-style.ts` + `portal/writing-coverage.ts` (open writing: reveal, style/voice, requirements), `voice-store.ts`, `voice-engine.ts` |
-| **Check** (verify before the student sees it) | `portal/output-integrity.ts`, `applyReferenceCheck()` in `portal/deliverable-engine.ts`, `portal/spec-coverage.ts` (coverage check), `quality/honest-status.ts`, `quality/scorecard.ts` + `quality/live-scorecard.ts` (per-task stage scorecard), `quality/case-file.ts` |
-| **Run & observe** | `controller.ts` (mission runner), `llm-router.ts`, `rate-limit.ts`, `flight-recorder.ts`, `dev-harness.ts` |
-| **Quality tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `page-corpus/` (capture + offline replay), `quality/` (case replay → scorecard, `npm run quality:replay`), `tests/` (suites registry), `bench-models.ts`, `mock-portal-server.ts`, `simulate-student.ts` |
-
-New code goes in the module for its stage; a new task type gets its own handler module, never a
-per-site branch.
-
----
-
-## 2. UX Simplicity Gate (Anti-Bloat Rules)
-
-Every new feature or UI change must pass all 3 checks:
-- **Zero surface sprawl:** Fits inside the 4-tab layout (`Workspace`, `Quick-Fill`, `Voice`, `Settings`) + floating Status Bar. Never add raw model names (keep `Turbo` / `Deep`) or unnecessary tabs/toggles.
-- **Removes manual friction:** Eliminates real student steps rather than introducing new settings to babysit.
-- **One-line clarity:** Every task's state (filled, submitted, deliverable ready, paused for rate limit, or needs review) is readable at a glance.
+| **Find** (sweep → checklist) | `portal-autopilot.ts`, `portal/course/course-discovery.ts`, `portal/course/course-due-list.ts`, `portal/mission/course-due.ts`, `portal/mission/mission-dedup.ts`, `portal/mission/upcoming.ts`, `portal/course/instructor-contacts.ts`, `portal/course/email-sweep.ts` (inbox page script: `page-scripts/src/course/email-inbox.ts`), `portal/deliver/calendar-export.ts`, `course-map-store.ts`, `campus-memory.ts`, `storage/mission-store.ts` |
+| **Perceive & Navigate** | `browser/transport.ts` (router) → `browser/transport-owned.ts` (app browser + `request-hub.ts` + `app-browser-start.ts` + `page-popup-relay.ts`) & `browser/transport-applescript.ts` (legacy macOS Chrome), `browser/dom-extractor.ts`, `browser/page-script-call.ts`, `portal/mission/page-scripts.ts`, `portal/fallback/tab-matching.ts`, `portal/fallback/embedded-frames.ts`, `portal/fallback/embedded-tool-follow.ts` |
+| **Classify & Safety** | `portal/deliver/deliverable-engine.ts` (lane/page classification), `portal/course/hand-in.ts`, `policy/execution-policy.ts` (single policy table for all 4 completion modes), `portal/safety/self-tracking.ts`, `portal/safety/persist-gate.ts`, `browser/autosave-guard.ts`, `browser/save-watch.ts`, `browser/typing-save-watch.ts`, `browser/page-dialog.ts`, `browser/reading-tabs.ts` |
+| **Ground** (context) | **Course-first:** `portal/course/course-source.ts`, `portal/course/connectors/` (`d2l.ts`, `canvas.ts`, `moodle.ts`, `moodle-pages.ts`, `shared-documents.ts`, `portal-addresses.ts`), `portal/course/outline-source.ts`, `portal/course/course-context.ts`, `portal/course/course-select.ts`, `portal/course/course-first-grounding.ts`, `portal/course/course-snapshot-store.ts`, `portal/course/student-share.ts`, `portal/course/portal-fetch-tab.ts`. **Documents & OCR:** `portal/documents/document-reader.ts`, `text-recognition.ts`, `page-picture.ts`, `page-picture-worker.ts`, `pdfjs-node.ts`, `outside-page-reader.ts`, `screen-page-reader.ts`, `document-extractor.ts`, `scanned-document-reader.ts`. **Fallback:** `portal/fallback/reactive-grounding.ts`, `relevance-ranker.ts`, `ai-course-navigator.ts`. **Missing prompt:** `portal/writing/question-ask.ts`. **Voice:** `portal/writing/voice-learning.ts` |
+| **Do** (solve, write, build) | `dom-solver.ts`, `calc-engine.ts`, `figure-loader.ts`, `vision.ts`, `browser/dom-writer.ts`, `browser/field-restore.ts`, `browser/step-submit.ts`, `format/markup.ts`, `format/markup-office.ts`, `portal/deliver/deliverable-engine.ts`, `pptx-builder.ts`, `pdf-exporter.ts`, `stated-format.ts`, `visual-renderer.ts`, `portal/writing/open-writing.ts`, `writing-style.ts`, `writing-coverage.ts`, `draft-refine.ts`, `voice-store.ts`, `voice-engine.ts` |
+| **Check** (verify) | `portal/deliver/output-integrity.ts`, `spec-coverage.ts`, `file-format-check.ts`, `format-faces.ts`, `portal/writing/prose-metrics.ts`, `quality/quality-grader.ts`, `quality/honest-status.ts`, `quality/scorecard.ts`, `quality/live-scorecard.ts`, `quality/case-file.ts` |
+| **Study & Course Brain** | `portal/study/course-knowledge-store.ts` (S1: structured, source-cited unit distillation, local BM25 retrieval, student notes) · `portal/study/study-planner.ts` + `study-timeline-store.ts` (S2: exams from the checklist, the syllabus's grading scheme and the student; plans counted back from each exam; missed days rebalanced) · `portal/study/learner-profile.ts` + `learner-profile-store.ts` (S3: kind of course from the Course Brain's entry kinds; spaced-repetition mastery `unseen / shaky / solid` that fades; what to study next; format mix per kind of course and per one-click adaptation) · `portal/study/study-engine.ts` + `study-export.ts` (S4: source-cited sessions built by rule from the Course Brain, weakest topic first; one-page weak-spot cheat sheet as `.pdf` and `.docx`) · `portal/study/study-grounding.ts` (S4: the student's pinned notes and starred entries join Automate's course material as a last, never-cited `student-notes` source) · `portal/study/study-service.ts` + `ipc/study-handlers.ts` (S5: what the Study tab asks for, answered from the local stores; contract in `packages/shared/src/study.ts`, bridge `window.studyApi`) · `storage/json-file.ts` (the one atomic JSON read/write the local stores share) |
+| **Orchestrate & Observe** | `controller.ts` (facade/state/IPC entry) + extracted controller runners under `controller/` (see §5), `progress-position.ts`, `llm-router.ts`, `rate-limit.ts`, `flight-recorder.ts`, `dev-harness.ts`, `deadline-notifier.ts` |
+| **Desktop UI** (`apps/desktop/src/autofill/`) | `AutoFillApp.tsx`, `constants.ts`, `components/`, `tabs/` (`HomeTab.tsx` around `TodayTab.tsx` [the to-do list's engine], `CoursesTab.tsx` + `tabs/courses/` + `tabs/study/` [Plan · Session · Guide & Cheat Sheet; `pending-answers.ts` holds a session's unsent answers], `CalendarTab.tsx`, `VoiceTab.tsx` [My Voice], `StealthTab.tsx` [sidecar], `SettingsTab.tsx`), `setup/` (first-run setup), `schedule-model.ts` + `useUnifiedSchedule.ts` (one read-only schedule for Home, Courses, Calendar), `design/tokens.css` + `design/bento.css` (UI v2: every main-window page, scoped to `.dash`), `progress-words.ts`, `study-words.ts`, `study.css` |
+| **Quality Tooling** (`apps/desktop/scripts/`) | `test-autofill.ts`, `tests/`, `eval/`, `quality/`, `page-corpus/`, `page-scripts/build.mjs`, `package-check/`, `testbeds/` (Canvas & Moodle), `mock-portal-server.ts`, `simulate-student.ts`, `bench-models.ts`, `bench-prose.ts` |
 
 ---
 
-## 3. Core Engineering Guardrails
+## 3. Browser Transports & Compiled Page Scripts
 
-- **Universal / Software-Wide Only:** Zero hardcoded LMS/courseware templates (no Cengage/WebAssign/Lamaku-only selectors or special-casing). Every DOM, navigation, and deliverable fix must work generically across portals.
-- **Zero Secret Leakage:** Never log, commit, or print API keys, `.env` values, or URL query session tokens (`UserPass`, etc.). Always redact URLs via `redactUrlForTrace()`.
-- **Always launch Electron dev mode with:** `env -u ELECTRON_RUN_AS_NODE npm run dev`
-- **Only the floating Status Bar stays always-on-top** (`layer=1001`); the main dashboard behaves like a normal movable desktop window.
+- **Transport routing (`browser/transport.ts`):** All browser calls go through the 13-op transport seam (`engine: 'app'` → `transport-owned.ts` Electron windows on `persist:portal`; otherwise → `transport-applescript.ts` legacy Chrome / mock browser). New installs default to the app-owned browser.
+- **Page scripts (`apps/desktop/page-scripts/src/`):** All in-page browser code is TypeScript compiled by `npm run build:page-scripts` (esbuild IIFE, ES2017, ASCII) into `browser/page-bundle.generated.ts` (checked in, verified by `npm run check:page-scripts`). Key areas: `entries/`, `field-extractor/`, `portal/`, `writer/`, `autosave/`, `course/`, `browser/`, `shared/` (`aria.ts`, `payment.ts`, `answer-post.ts`, `change-request.ts`, `chrome.ts`, `shown.ts`, `attributes.ts`). No new inline string scripts except one-line reads.
 
 ---
 
-## 4. Autonomous 3-Layer Verification Workflow
+## 4. Execution Policy & Verification Buckets
 
-Before committing any change, run the automated verification gate (0 external API calls, 0 live homework touched):
-
-```bash
-npm run test:autofill && npm run typecheck && npm run build:desktop
-```
-
-- **Layer 1 (Unit):** `calc-engine.ts` exact precision & injection defense, JSON truncation repair, URL redaction, semantic announcement deduplication, LLM router provider failover.
-- **Layer 2 (Mock Multi-Portal E2E):** Headless Electron runs production DOM scripts against [mock-portal-server.ts](apps/desktop/scripts/mock-portal-server.ts) (`npm run mock:portals` on `http://127.0.0.1:17930`) covering 4 archetypes from a clean `0%` reset (`POST /api/reset`) with a strict **Attempt-1-only Scorecard** (`GET /api/scorecard`):
-  1. `/portal/quant-hw` — Multi-part STEM homework, strict dirty-tracker, embedded chart, Answer Wall Part B unlock, per-question POST submit.
-  2. `/portal/single-page-quiz` — Timed 1-attempt quiz + header `"Grades"` decoy link guard.
-  3. `/portal/step-wizard` — 3-page wizard navigation (`Next Question` → `Finish & Submit`).
-  4. `/portal/project-dropbox` — Non-form presentation/paper file-upload portal + Dropbox `"Comments"` trap guard.
-- **Layer 3 (Workspace Build & Typecheck):** `tsc --noEmit` across `@copilot/shared`, `@copilot/desktop`, `@copilot/api`, `@copilot/web` + `electron-vite build`.
-
-### Product Design Testing vs. Output Quality Control (Bucket A / B / C / D)
-Always separate **product/wrapper mechanics** (Buckets A, C, D — tested at \$0 locally!) from **LLM reasoning strength** (Bucket B — tuned via 1-line model routing):
-- **Bucket A (`A-wrapper`):** Missing figure/table/context or clipped DOM payload → fix `dom-extractor.ts` / `figure-loader.ts`.
-- **Bucket B (`B-model`):** Clean context + figure delivered & submitted properly, yet model reasoned wrong → replay same payload on stronger model in `llm-router.ts`.
-- **Bucket C (`C-math-format`):** Right formula/logic, wrong mental math or rounding → enforce `calcExpr` in `calc-engine.ts`.
-- **Bucket D (`D-dom-submit`):** Model returned right answer, but browser fill/dirty-tracker/submit dropped it → fix `dom-writer.ts` / `step-submit.ts`.
-
-**Commands:**
-- Zero-cost Bucket A Wrapper Audit (0 API calls): `npm run bench:models`
-- Live Same-Payload Attempt-1 A/B Model Comparison: `BENCH_API_KEY="sk-or-v1-..." npm run bench:models -- --models openai/gpt-6.1-terra,google/gemini-4-neon,anthropic/claude-sonnet-5.5`
+- **Execution policy (`policy/execution-policy.ts`):** Single frozen boolean table for `Prepare Only`, `Review First`, `Step-by-Step`, and `Auto-Fill & Submit`. Enforced by `persist-gate.ts`, `autosave-guard.ts`, `save-watch.ts`, and the controller runners (`controller/`). Test builds always clamp submit modes to `Review First` unless the owner starts with `AUTOFILL_DEV_ALLOW_SUBMIT=1`.
+- **Failure buckets (always separate harness vs. model):**
+  - **A (`A-wrapper`):** Missing/clipped context, figure, or course material → fix extraction/grounding.
+  - **B (`B-model`):** Clean context delivered, weak reasoning/prose → test on stronger model (`npm run bench:models`).
+  - **C (`C-math-format`):** Right method, wrong arithmetic/rounding → enforce `calc-engine.ts`.
+  - **D (`D-dom-submit`):** Right answer, lost during fill/render/format/submit → fix `dom-writer.ts` / renderers.
 
 ---
 
-## 4b. Reactive Course Grounding (deliverables & open-ended work)
+## 5. Controller Modularization & Guardrails
 
-`portal/reactive-grounding.ts` → `gatherReactiveCourseContext()`, cache in `portal/course-context-store.ts`
-(`course-context.json`), consumed by `portal/deliverable-engine.ts`.
-
-1. **Triage (0 LLM calls):** decides whether the assignment needs course material and extracts search
-   cues (UI-chrome, date and toolbar phrases are filtered out). Stale/low-substance cache entries
-   (calendar stubs, viewer chrome, glyph noise) are pruned first.
-2. **Tier 1 (0 hops):** fetch files linked on the assignment page through the student's authenticated tab.
-3. **Tier 2 (temporary tab, bounded):** open the course index (Content/Modules/Syllabus); if module
-   entries are script-driven, click the most relevant TOC entries (syllabus, readings, cue matches;
-   max 4 clicks) and collect the links that appear; then extract up to 3 targets (deliverables). Each
-   target page is resolved to its underlying document (pdf.js `?file=`, `data-location`, embeds).
-4. **Documents:** text extracted locally (`document-extractor.ts`); PDFs without usable text (scanned, or
-   fonts with no Unicode map) go to `portal/scanned-document-reader.ts`, which has Gemini read the pages
-   and return paraphrased study notes (Gemini keys only, ≤3 per run). Unreadable material is reported
-   in the log, never cached as filler.
-5. **Outcome gate → AI navigator:** if the rule-based path read nothing, `portal/ai-course-navigator.ts`
-   gets ≤5 read-only steps on the course site (open/click/stop over an accessibility-label snapshot;
-   a safety gate removes submit/start-quiz/post/delete/off-site controls before the model sees them).
-   If still nothing, the log says so plainly and the draft relies on the assignment page.
-6. **Reference check:** before files are written, `applyReferenceCheck()` (deliverable-engine) keeps a
-   citation only if its title appears as a phrase, with an author nearby, in what the app actually read
-   (assignment page, course material, student text). Others leave the References and are listed in the
-   student's review steps ("look up and confirm these outside sources").
-7. **Refine (optional):** `refineDeliverableFromFeedback()` edits a finished deck from `.blueprint.json`.
-8. **Output-integrity check:** after files are written, `portal/output-integrity.ts` reads them back
-   and confirms every item the model wrote (headings, bullets, metric cards, steps, table cells,
-   speaker notes, references) is present in full — bucket **D** if dropped or cut. Prompt caps that
-   hid part of the assignment page or course material are bucket **A**. Saved as `.integrity.json`
-   beside the files and logged as `[Integrity] …`. Renderers never chop model text at fixed
-   character counts: `fitTextToBox()` shrinks the font to the box and only cuts at a word, which the
-   check then reports.
-
-All model calls added here (page reader, navigator) go through `withRateLimitPause()` in `rate-limit.ts`:
-a free-tier 429 pauses with a countdown and resumes; it never cancels the step. Use it for any new call.
-
-## 5. Before-Audit vs. After-Audit Structure
-
-### Before Audit (`snapshot/pre-audit-2026-12-09`)
-- **Total source lines:** `26,665` (`.ts`, `.tsx`, `.css`)
-- **Top 5 monoliths (16,629 lines = 62% of repo):**
-  - `apps/desktop/electron/services/autofill/controller.ts`: `5,120` lines
-  - `apps/desktop/src/autofill/AutoFillApp.tsx`: `3,533` lines
-  - `apps/desktop/electron/services/autofill/browser-dom.ts`: `2,767` lines
-  - `apps/desktop/src/autofill/autofill.css`: `2,763` lines
-  - `apps/desktop/electron/services/autofill/portal-autopilot.ts`: `2,446` lines
-
-### After Audit (`snapshot/post-audit-2026-12-09` on `refactor/modular-architecture`)
-| Before-Audit Monolith | Before | After | Extracted Modules |
-| :--- | ---: | ---: | :--- |
-| `browser-dom.ts` | 2,767 | **5** (barrel) | `browser/types.ts` (147), `browser/transport-applescript.ts` (711), `browser/dom-extractor.ts` (807), `browser/dom-writer.ts` (661), `browser/step-submit.ts` (482) |
-| `portal-autopilot.ts` | 2,446 | **755** | `portal/types.ts` (50), `portal/page-scripts.ts` (499), `portal/mission-dedup.ts` (367), `portal/course-discovery.ts` (711), `portal/calendar-export.ts` (81), `portal/deliverable-engine.ts` (591) |
-| `AutoFillApp.tsx` | 3,533 | **2,098** | `constants.ts` (296), `components/UiPrimitives.tsx` (80), `tabs/StealthTab.tsx` (194), `tabs/VoiceTab.tsx` (512), `tabs/SettingsTab.tsx` (773) |
-| `public/campus-lab/` | 604 (17 files) | **0** (deleted) | Superseded by `scripts/mock-portal-server.ts` (983 lines, 4-archetype local sandbox) |
-| New Core Capabilities | — | Added | `llm-router.ts` (242 — Gemini/OpenRouter/OpenAI/Claude + instant 429 failover), `storage/mission-store.ts` (51), `portal/deliverable-engine.ts` (591 — `.pptx`/`.docx`/Teleprompter script + Comments-trap guard) |
-
-**Remaining Next-Pass Modularization Targets:** Extract `portal/mission-runner.ts` from `controller.ts` (currently 5,167 lines) and `tabs/WorkspaceTab.tsx` from `AutoFillApp.tsx` (currently 2,098 lines) in a fresh chat.
-
-**Instant Rollback Commands:**
-- Pre-audit exact state: `git checkout snapshot/pre-audit-2026-12-09`
-- Post-audit verified state: `git checkout snapshot/post-audit-2026-12-09`
+- `controller.ts` (15-line entry) is the last link of one class split across six files under `controller/`.
+  The split is by file, not yet by dependency: each file's class extends the one before it
+  (`core` ← `bench-and-refine` ← `sweep-runner` ← `mission-runner` ← `quick-fill-runner`), all share
+  the state declared in `core.ts`, and three files are still over 2,000 lines. A runner that gets
+  real work next should be pulled out to take a narrow context object instead of `this`.
+  - `controller/helpers.ts` — pure utilities, error formatting, `StealthHudBridge`
+  - `controller/core.ts` — shared state, lifecycle, app-browser auth, grounding/writing helpers, mission & course-map CRUD
+  - `controller/bench-and-refine.ts` — grounding bench capture/replay, deliverable & writing refinement
+  - `controller/sweep-runner.ts` — portal discovery, class mapping, daily sweep
+  - `controller/mission-runner.ts` — autonomous multi-step mission execution
+  - `controller/quick-fill-runner.ts` — screen/DOM quick-fill & quick deliverables
+- **UX Simplicity Gate:** 6 flat tabs (`Home · Courses · Calendar · My Voice · Stealth · Settings`) + always-on-top Status Bar (`layer=1001`); zero raw model names; one-line task clarity.
+- **Sidecar boundary:** Stealth HUD (`tabs/StealthTab.tsx`, `StealthHudBridge`) is strictly isolated — see [docs/stealth.md](docs/stealth.md).

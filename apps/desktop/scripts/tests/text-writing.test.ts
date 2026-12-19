@@ -10,13 +10,13 @@ import type { BrowserWindow } from 'electron'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import { buildSingleFieldAsyncScript } from '../../electron/services/autofill/browser/dom-writer'
 import type { DomFieldDescriptor, DomPageSnapshot } from '../../electron/services/autofill/browser/types'
-import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliverable-engine'
+import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import {
   analyzeNonAnswerControls,
   classifyNonAnswerField,
   removeFieldMarker,
   stripNonAnswerControls
-} from '../../electron/services/autofill/portal/non-answer-controls'
+} from '../../electron/services/autofill/portal/safety/non-answer-controls'
 import {
   DRAFT_BODY_ID,
   DRAFT_SUBJECT_ID,
@@ -25,15 +25,21 @@ import {
   detectOpenWritingTask,
   findRevealControl,
   findWritingEditor,
+  openedWritingBox,
   restrictToWritingFields,
   revealWritingEditor,
   saveWritingDraft,
+  withoutLeftAloneBoxes,
   writingFilledNote,
-  writingNoEditorNote
-} from '../../electron/services/autofill/portal/open-writing'
-import { buildClickNavElementScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/page-scripts'
-import { classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/persist-gate'
-import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/self-tracking'
+  heldWritingBody,
+  writingBehindDialogNote,
+  writingBodyHeldNote,
+  writingNoEditorNote,
+  writingPageReady
+} from '../../electron/services/autofill/portal/writing/open-writing'
+import { buildClickNavElementScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
+import { agentRunMode, classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
 import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
 import { startMockPortalServer } from '../mock-portal-server'
 import type { TestSuite } from './suites'
@@ -108,6 +114,16 @@ function persistGateTable(): void {
   // The gate: Review First never clicks a persisting control; submit modes keep current behaviour.
   assert.equal(gateControlClick({ label: 'Post' }, 'fill-and-review').allowed, false)
   assert.equal(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').allowed, false)
+  // A run an agent starts through the dev harness is Review First: by default, and whatever it asks
+  // for, until the owner starts the app with the submit switch (hard limit 1).
+  assert.deepEqual(agentRunMode(undefined, false), { mode: 'fill-and-review', downgraded: false })
+  assert.deepEqual(agentRunMode('fill-and-submit', false), { mode: 'fill-and-review', downgraded: true })
+  assert.deepEqual(agentRunMode('submit-steps', false), { mode: 'fill-and-review', downgraded: true })
+  assert.deepEqual(agentRunMode('bogus' as never, true), { mode: 'fill-and-review', downgraded: false })
+  assert.deepEqual(agentRunMode('fill-and-submit', true), { mode: 'fill-and-submit', downgraded: false })
+  // Prepare Only submits nothing: never downgraded, never upgraded (execution-policy.test.ts has the rest)
+  assert.deepEqual(agentRunMode('prepare-only', false), { mode: 'prepare-only', downgraded: false })
+  assert.deepEqual(agentRunMode('prepare-only', true), { mode: 'prepare-only', downgraded: false })
   assert.equal(gateControlClick({ label: 'Save draft' }, 'fill-and-review').allowed, false)
   assert.equal(gateControlClick({ label: 'Post' }, 'fill-and-submit').allowed, true)
   assert.equal(gateControlClick({ label: 'Start a New Thread' }, 'fill-and-review').allowed, true)
@@ -198,7 +214,185 @@ function writingDetectionUnits(): void {
   assert.match(ctx, /discussion post/)
   assert.ok(!ctx.includes('[[INPUT'), 'field markers never reach the writing prompt')
   assert.match(writingNoEditorNote(detectOpenWritingTask({ title: 'Discussion' }), 'x', true), /couldn't find where to write the discussion post.*paste the draft/i)
+  // The place to write sits behind a dialog the page opened: the student is told to answer it; the app never does
+  const behind = writingBehindDialogNote(detectOpenWritingTask({ title: 'Discussion' }), 'Restore draft?', true)
+  assert.match(behind, /asking a question \(“Restore draft\?”\) before it shows where to write the discussion post/)
+  assert.match(behind, /Answer it in the tab.*paste the draft.*Nothing was posted/)
+  assert.doesNotMatch(writingBehindDialogNote(detectOpenWritingTask({ title: 'Discussion' }), '', false), /“|paste/)
+
+  // A place to write that already holds unsent text (live on the local Canvas, 2026-12-12: a second
+  // run reused the tab that held the first run's text and said it "couldn't find where to write").
+  // The body is chosen among all multi-line boxes, filled or not; a held body is never overwritten
+  // and no smaller box beside it takes the piece.
+  {
+    const piece = detectOpenWritingTask({ title: 'Week 1 Response', handIn: ['text'] })
+    assert.ok(piece.isWriting && piece.kind !== 'short-answer')
+    const box = (id: string, kind: 'textarea' | 'contenteditable', label: string, signals: Record<string, unknown>) =>
+      ({ id, kind, label, required: false, signals }) as unknown as DomFieldDescriptor
+    const editorHeld = { kind: 'contenteditable' as const, label: 'Rich Text Area', signals: { richText: true, area: 90000 } }
+    const comments = box('c1', 'textarea', 'Comments...', { area: 6000 })
+    // The editor holds text, the comments box is empty: the comments box is not the place to write
+    assert.deepEqual(heldWritingBody(piece, [comments], [editorHeld]), { held: true, rich: true })
+    assert.deepEqual(restrictToWritingFields(piece, [comments], { answered: [editorHeld] }), [])
+    assert.deepEqual(restrictToWritingFields(piece, [comments]).map((f) => f.id), ['c1'], 'unchanged when the caller knows of no filled box')
+    // Both hold text (nothing to fill at all)
+    assert.equal(heldWritingBody(piece, [], [editorHeld, { kind: 'textarea', label: 'Comments...', signals: { area: 6000 } }]).held, true)
+    // The comments box holds text, the editor is open and empty: the editor is still the body
+    const editorOpen = box('e1', 'contenteditable', 'Rich Text Area', { richText: true, area: 90000 })
+    assert.deepEqual(heldWritingBody(piece, [editorOpen], [{ kind: 'textarea', label: 'Comments...', signals: { area: 6000 } }]), { held: false, rich: false })
+    assert.deepEqual(restrictToWritingFields(piece, [editorOpen], { answered: [{ kind: 'textarea', label: 'Comments...', signals: { area: 6000 } }] }).map((f) => f.id), ['e1'])
+    // A plain box that holds text and nothing else: held, but not known to be an open editor
+    assert.deepEqual(heldWritingBody(piece, [], [{ kind: 'textarea', label: 'Antwort', signals: { area: 40000 } }]), { held: true, rich: false })
+    // Filled controls that are no place to write (a search box, a hidden mirror of the editor) hold nothing
+    assert.equal(heldWritingBody(piece, [editorOpen], [{ kind: 'text', label: 'Search', signals: {} }]).held, false)
+    assert.equal(heldWritingBody(piece, [], [{ kind: 'textarea', label: 'mirror', signals: { visuallyHidden: true } }]).held, false)
+    // Not a one-piece task: the rule says nothing
+    assert.equal(heldWritingBody(detectOpenWritingTask({ title: 'Quiz 3' }), [], [editorHeld]).held, false)
+    const heldNote = writingBodyHeldNote(piece, true)
+    assert.match(heldNote, /already holds text that was not sent, so it was left as it is\. The new draft is in a file.*Nothing was posted/)
+    assert.doesNotMatch(writingBodyHeldNote(piece, false), /draft/)
+  }
   assert.match(writingFilledNote(detectOpenWritingTask({ title: 'Discussion' }), 2, true), /nothing was posted/)
+}
+
+/** A one-piece writing page: the body is chosen by structure, and only the subject and the body are written. */
+function onePieceUnits(): void {
+  const response = detectOpenWritingTask({ title: 'Week 4', handIn: ['text'] })
+  const comments: DomFieldDescriptor = { id: 'c', kind: 'textarea', label: 'أضف تعليقًا', placeholder: 'أضف تعليقًا', signals: { area: 600 * 40 } }
+  const editor: DomFieldDescriptor = { id: 'e', kind: 'contenteditable', label: 'نص الإجابة', signals: { richText: true, area: 700 * 300 } }
+  const subject: DomFieldDescriptor = { id: 's', kind: 'text', label: 'Subject' }
+  const anon: DomFieldDescriptor = { id: 'k', kind: 'checkbox', label: 'نشر دون اسم' }
+  // The one rich-text editor is the body, whatever comes first and whatever the labels say
+  assert.equal(findWritingEditor([comments, editor])?.bodyId, 'e')
+  assert.deepEqual(findWritingEditor([comments, editor])?.fieldIds, ['e'], 'the comments box is not part of the piece')
+  assert.equal(findWritingEditor([{ ...comments, signals: { area: 900 * 900 } }, editor])?.bodyId, 'e', 'one rich editor wins over a bigger plain box')
+  // No rich editor: the largest shown box; several rich editors: the largest of them
+  const big: DomFieldDescriptor = { id: 'b', kind: 'textarea', label: 'Comments', signals: { area: 700 * 300 } }
+  assert.equal(findWritingEditor([comments, big])?.bodyId, 'b', 'the largest box, not the one whose label says "comment"')
+  assert.equal(findWritingEditor([{ ...editor, id: 'e1', signals: { richText: true, area: 100 } }, editor])?.bodyId, 'e')
+  // Same size: the label breaks the tie; no sizes known (older pages): label, then the first
+  const same = (id: string, label: string): DomFieldDescriptor => ({ id, kind: 'textarea', label, signals: { area: 5000 } })
+  assert.equal(findWritingEditor([same('x', 'Notes'), same('y', 'Your response')])?.bodyId, 'y')
+  assert.equal(findWritingEditor([same('x', 'ملاحظات'), same('y', 'ملاحظات')])?.bodyId, 'x')
+  assert.equal(findWritingEditor([{ id: 'p', kind: 'textarea', label: 'Notes' }, { id: 'q', kind: 'textarea', label: 'Message' }])?.bodyId, 'q')
+  assert.equal(findWritingEditor([{ ...big, signals: { area: 9e5, visuallyHidden: true } }, comments])?.bodyId, 'c', 'a hidden box is never the body')
+  // Only the subject and the body are offered; every other box stays as it is
+  assert.deepEqual(restrictToWritingFields(response, [comments, subject, editor, anon]).map((f) => f.id), ['s', 'e'])
+  assert.deepEqual(restrictToWritingFields(response, [comments, editor], { bodyWritten: true }), [], 'once the body is in, nothing more is written')
+  assert.deepEqual(restrictToWritingFields(response, [comments], { bodyWritten: true }), [], 'the box left alone is never taken for the body later')
+  // A short-answer set keeps its own rule: every text box, and choice questions when no editor
+  const short = detectOpenWritingTask({ title: 'Short answer set 2' })
+  assert.equal(short.kind, 'short-answer')
+  // Ready to write = the editor is on the page. A board's search box (labelled in any language), a
+  // sort list and a page number are no place to write: the editor still has to be opened.
+  const post = detectOpenWritingTask({ title: 'Week 1', handIn: ['post'] })
+  const search: DomFieldDescriptor = { id: 'q', kind: 'text', label: 'البحث في الإدخالات أو المؤلف', placeholder: 'البحث...' }
+  const sort: DomFieldDescriptor = { id: 'o', kind: 'select', label: 'فرز حسب' }
+  assert.equal(writingPageReady(post, [search]), false, 'a search box alone: the editor is still closed')
+  assert.equal(writingPageReady(post, [search, sort, anon]), false)
+  assert.equal(writingPageReady(post, [search, editor]), true)
+  assert.equal(writingPageReady(post, []), false)
+  assert.equal(writingPageReady(short, [search]), null, 'a set of questions keeps the caller\'s own rule')
+  assert.equal(writingPageReady(detectOpenWritingTask({ title: 'Week 2 Quiz', handIn: ['quiz'] }), [search]), null, 'not a writing task')
+  assert.deepEqual(restrictToWritingFields(short, [comments, editor, anon]).map((f) => f.id), ['c', 'e'])
+  // The writer never sees the box left alone
+  const snap = {
+    target: { appName: 't', engine: 'chromium', windowId: '1', tabId: '1', url: '', title: '' },
+    url: 'https://lms.example.edu/a/1',
+    title: 'Week 4',
+    documentText: 'Write 300 words. [[TEXTAREA id="c" placeholder="أضف تعليقًا"]] Answer: [[TEXTAREA id="e"]]',
+    fields: [comments, editor],
+    figures: [],
+    totalControlsOnPage: 2,
+    alreadyAnsweredCount: 0
+  } as DomPageSnapshot
+  const seen = withoutLeftAloneBoxes(snap, response, [editor])
+  assert.ok(!seen.documentText.includes('id="c"') && seen.documentText.includes('id="e"'), seen.documentText)
+  assert.equal(withoutLeftAloneBoxes(snap, short, [editor]), snap, 'a short-answer set sees every box')
+  assert.equal(withoutLeftAloneBoxes(snap, response, [comments, editor]), snap)
+}
+
+// A typed-text entry page, labels in Arabic: a placeholder-only comments box before the open
+// rich-text editor (generic markup invented for this test)
+const ONE_PIECE_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><title>الأسبوع 4</title></head><body>
+<main>
+  <h1>الأسبوع 4: الرد</h1>
+  <p>Write 300 to 400 words on the reading.</p>
+  <form id="f" onsubmit="event.preventDefault();window.__persisted='submit'">
+    <textarea id="cmt" rows="2" cols="40" placeholder="أضف تعليقًا"></textarea>
+    <div><span id="lbl">نص الإجابة</span>
+      <div id="ed" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="lbl" style="min-height:260px;width:640px;border:1px solid #888"></div>
+    </div>
+    <button type="submit">إرسال الواجب</button>
+  </form>
+</main><script>window.__persisted=''</script></body></html>`
+
+async function onePiecePageFlow(win: BrowserWindow): Promise<void> {
+  await load(win, ONE_PIECE_HTML)
+  const snap = await snapshotOf(win)
+  const cmt = snap.fields.find((f) => f.kind === 'textarea')
+  const ed = snap.fields.find((f) => f.kind === 'contenteditable')
+  assert.ok(cmt && ed, `both boxes read: ${snap.fields.map((f) => `${f.kind}:${f.label}`).join(', ')}`)
+  assert.equal(ed!.signals?.richText, true, 'the editable region is a rich-text editor')
+  assert.ok(!cmt!.signals?.richText)
+  assert.ok((ed!.signals?.area ?? 0) > (cmt!.signals?.area ?? 0), `sizes read: editor ${ed!.signals?.area}, box ${cmt!.signals?.area}`)
+  const task = detectOpenWritingTask({ title: 'الأسبوع 4', handIn: ['text'] })
+  const editor = findWritingEditor(snap.fields)
+  assert.equal(editor?.bodyId, ed!.id, 'the editor is the body, not the box before it')
+  assert.deepEqual(restrictToWritingFields(task, snap.fields).map((f) => f.id), [ed!.id])
+  assert.ok(!withoutLeftAloneBoxes(snap, task, [ed!]).documentText.includes(`id="${cmt!.id}"`))
+  const res = JSON.parse(
+    await win.webContents.executeJavaScript(buildSingleFieldAsyncScript({ id: ed!.id, action: 'fill', value: 'First paragraph.\n\nSecond paragraph.' }, INSTANT))
+  ) as { ok: boolean }
+  assert.ok(res.ok)
+  const state = JSON.parse(
+    await win.webContents.executeJavaScript(`JSON.stringify({ cmt: document.getElementById('cmt').value, ed: document.getElementById('ed').innerText, p: window.__persisted })`)
+  ) as { cmt: string; ed: string; p: string }
+  assert.equal(state.cmt, '', 'the comments box stays empty')
+  assert.match(state.ed, /First paragraph\.[\s\S]+Second paragraph\./)
+  assert.equal(state.p, '', 'nothing sent')
+}
+
+// The place to write sits behind a control whose label no word rule knows (Arabic "Start the
+// assignment"): the task chooser's click is judged by its outcome
+const CHOOSER_OPENS_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><title>الأسبوع 5</title></head><body>
+<main>
+  <h1>الأسبوع 5</h1>
+  <p>Write 300 to 400 words on the reading.</p>
+  <input type="search" aria-label="بحث">
+  <button type="button" id="go" onclick="document.getElementById('f').hidden=false">ابدأ الواجب</button>
+  <button type="button" id="noop" onclick="window.__clicked='noop'">طباعة</button>
+  <form id="f" hidden onsubmit="event.preventDefault();window.__persisted='submit'">
+    <div><span id="lbl">نص الإجابة</span>
+      <div id="ed" contenteditable="true" aria-labelledby="lbl" style="min-height:200px;width:600px"></div></div>
+    <button type="submit">إرسال الواجب</button>
+  </form>
+</main><script>window.__persisted='';window.__clicked=''</script></body></html>`
+
+async function chooserOpensEditorFlow(win: BrowserWindow): Promise<void> {
+  // Pure outcome check: more shown multi-line boxes than before
+  const box = (id: string, hidden = false): DomFieldDescriptor => ({ id, kind: 'textarea', label: 'x', signals: hidden ? { visuallyHidden: true } : {} })
+  assert.equal(openedWritingBox([], [box('a')]), true)
+  assert.equal(openedWritingBox([box('a')], [box('b')]), false, 'ids are given anew on every read: counted, not compared')
+  assert.equal(openedWritingBox([], [box('a', true)]), false, 'a box that is not shown opens nothing')
+  assert.equal(openedWritingBox(undefined, [{ id: 's', kind: 'text', label: 'x' }]), false, 'a one-line box is not a place to write a piece')
+
+  await load(win, CHOOSER_OPENS_HTML)
+  const before = await snapshotOf(win)
+  const map = await opsFor(win).captureActionMap()
+  assert.equal(findRevealControl(map!.elements), null, 'no word rule knows this control')
+  const go = map!.elements.find((e) => e.label === 'ابدأ الواجب')!
+  const noop = map!.elements.find((e) => e.label === 'طباعة')!
+  for (const el of [go, noop]) assert.equal(gateControlClick(el, 'fill-and-review').allowed, true, `${el.label} passes the click gate`)
+  // A click that opens nothing: the draft path stays
+  assert.ok(JSON.parse(await win.webContents.executeJavaScript(buildClickNavElementScript(noop.id))).ok)
+  assert.equal(openedWritingBox(before.fields, (await snapshotOf(win)).fields), false)
+  // The click that opens the place to write
+  assert.ok(JSON.parse(await win.webContents.executeJavaScript(buildClickNavElementScript(go.id))).ok)
+  const after = await snapshotOf(win)
+  assert.equal(openedWritingBox(before.fields, after.fields), true)
+  assert.equal(after.fields.find((f) => f.id === findWritingEditor(after.fields)?.bodyId)?.kind, 'contenteditable')
+  assert.equal(await win.webContents.executeJavaScript('window.__persisted'), '', 'nothing sent')
 }
 
 // ── Synthetic forum page: generic markup invented for this test ─────────────────────────────────
@@ -451,6 +645,29 @@ function writingScorecardUnits(): void {
   assert.match(line('classify').reason, /open-writing/, `classify: ${line('classify').reason}`)
   assert.doesNotMatch(line('classify').reason, /paper|file-deliverable/)
   assert.equal(line('ground').result, 'pass', `ground: ${line('ground').reason}`)
+  // Local Moodle 2026-12-12: a post kept off a page that saves while typing said "no files built"
+  // and "no written output" beside the file it had written
+  assert.match(line('render').reason, /1 file written \(Discussion post draft/, `render: ${line('render').reason}`)
+  assert.equal(line('render').result, 'n/a')
+  assert.doesNotMatch(line('write').reason, /no written output/, `write: ${line('write').reason}`)
+
+  // Same run: answers for a page's one text box, kept in a file, scored "file-deliverable, paper"
+  const held = scoreStages(
+    evidenceFromTaskRun({
+      title: 'Week 1 Response',
+      completionMode: 'fill-and-review',
+      events: [{ event: 'task_open' }, { event: 'answers_prepared', cause: 'autosave', answers: 1, writing: false }],
+      deliverable: { kind: 'paper', files: [{ label: 'Prepared answers (.txt)', kind: 'docx' }], humanSteps: [] },
+      finalStatus: 'flagged',
+      note: "This page saves answers as soon as they're typed, so the app didn't enter them.",
+      filledCount: 0,
+      totalFields: 1
+    })
+  )
+  const heldLine = (stage: string) => held.lines.find((l) => l.stage === stage)!
+  assert.doesNotMatch(heldLine('classify').reason, /paper|file-deliverable/, `classify: ${heldLine('classify').reason}`)
+  assert.match(heldLine('render').reason, /1 file written \(Prepared answers/, `render: ${heldLine('render').reason}`)
+  assert.equal(heldLine('render').result, 'n/a')
 }
 
 /**
@@ -525,9 +742,14 @@ export const suite: TestSuite = {
     persistGateTable()
     nonAnswerUnits()
     writingDetectionUnits()
+    onePieceUnits()
     writingScorecardUnits()
     const win = ctx.newWindow()
     const step = ctx.step ?? (() => undefined)
+    step('onePiecePageFlow')
+    await onePiecePageFlow(win)
+    step('chooserOpensEditorFlow')
+    await chooserOpensEditorFlow(win)
     step('answeredNonAnswerControlsFlow')
     await answeredNonAnswerControlsFlow(win)
     step('editorNeedsVisibleFlow')

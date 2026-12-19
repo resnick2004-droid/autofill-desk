@@ -28,15 +28,16 @@ import {
 } from './rate-limit'
 import { buildWritingVoiceBlock } from './voice-engine'
 import type { DiscoveryTarget, PortalScoutSnapshot, UniversalActionMap, UniversalTaskDecision } from './portal/types'
-import { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
-import { deduplicatePortalItems, parsePortalDueTimestamp } from './portal/mission-dedup'
+import { classifyWorkLaneFromMetadata } from './portal/deliver/deliverable-engine'
+import { deduplicatePortalItems, parsePortalDueTimestamp } from './portal/mission/mission-dedup'
+import { DEFAULT_COMPLETION_MODE, executionPolicy } from './policy/execution-policy'
 
 export * from './portal/types'
-export * from './portal/page-scripts'
-export * from './portal/mission-dedup'
-export * from './portal/course-discovery'
-export * from './portal/calendar-export'
-export { classifyWorkLaneFromMetadata } from './portal/deliverable-engine'
+export * from './portal/mission/page-scripts'
+export * from './portal/mission/mission-dedup'
+export * from './portal/course/course-discovery'
+export * from './portal/deliver/calendar-export'
+export { classifyWorkLaneFromMetadata } from './portal/deliver/deliverable-engine'
 
 const VALID_IMPORTANCE = new Set<PortalItemImportance>(['critical', 'high', 'standard', 'fyi'])
 const VALID_BUCKETS = new Set<PortalItemBucket>(['task', 'upcoming', 'action_needed', 'note'])
@@ -158,7 +159,7 @@ const PORTAL_PLAN_SCHEMA: Schema = {
   required: ['summary', 'items']
 }
 
-const PORTAL_SYSTEM_PROMPT = `You are the Portal Autopilot Triage Engine inside AutoFill Studio.
+export const PORTAL_SYSTEM_PROMPT = `You are the Portal Autopilot Triage Engine inside AutoFill Studio.
 You analyze ANY student page — a school/university LMS dashboard (Canvas, Blackboard, Brightspace/D2L), a student email inbox (Gmail, Outlook), OR an external homework/textbook platform (WebAssign, Pearson MyLab, VitalSource, McGraw Hill Connect, Gradescope) — and organize EVERY specific assignment, deadline, email, and announcement from top to bottom into a crystal-clear Mission Queue & Daily Briefing.
 
 CRITICAL TITLE, ROW-ACCURACY & FILTERING RULES:
@@ -444,7 +445,7 @@ export async function scoutPortalDashboard(params: {
           : 'note'
         // Student Choice First: always default every task to Review First ('fill-and-review')
         // so the app never auto-submits unless the student explicitly switches the task mode.
-        const completionMode: PortalCompletionMode = 'fill-and-review'
+        const completionMode: PortalCompletionMode = DEFAULT_COMPLETION_MODE
 
         const url = typeof item.url === 'string' && validUrls.has(item.url.trim()) ? item.url.trim() : ''
         const titleStr = String(item.title || 'Untitled item').trim()
@@ -516,7 +517,7 @@ export async function scoutPortalDashboard(params: {
           filledCount: 0,
           totalFields: 0,
           note: isStudentOnly
-            ? 'Student-only (proctored / in-person) — unchecked by default so Run Selected never touches it.'
+            ? 'Student-only (proctored / in-person) — unchecked by default, so the app leaves it alone.'
             : undefined,
           suggestedAction
         }
@@ -571,7 +572,7 @@ const DISCOVERY_SCHEMA: Schema = {
   required: ['targets']
 }
 
-const DISCOVERY_SYSTEM_INSTRUCTION =
+export const DISCOVERY_SYSTEM_INSTRUCTION =
   'You are a universal school portal discovery navigator. Return ONLY a JSON object with key "targets" (array of { "elementId": string, "reason": string }). Use exact E# IDs from <interactive_elements> and never invent IDs.'
 
 /**
@@ -707,8 +708,33 @@ const TASK_STEP_SCHEMA: Schema = {
   required: ['action', 'reason']
 }
 
-const TASK_STEP_SYSTEM_INSTRUCTION =
+export const TASK_STEP_SYSTEM_INSTRUCTION =
   'You are a universal interactive task step navigator. Return ONLY a JSON object with keys: "action" ("click" | "flag" | "done"), optional "elementId" (string, exact E# id when action is "click"), and "reason" (string).'
+
+/** How the chooser's prompt opens its stage rules when it is asked to open a writing editor (`goal`). */
+const OPEN_WRITING_EDITOR_STAGE = 'STAGE: This task is one written piece:'
+
+/**
+ * Whether a model request is the task chooser asked for the control that opens a writing editor
+ * (`decideUniversalTaskStep` with `goal: open-writing-editor`). Read from the request the chooser
+ * itself builds; the eval's stand-in uses it (eval/llm-tap.ts).
+ */
+export function isOpenWritingEditorStep(req: { systemInstruction?: string; promptText?: string }): boolean {
+  return req.systemInstruction === TASK_STEP_SYSTEM_INSTRUCTION && (req.promptText || '').includes(`\n${OPEN_WRITING_EDITOR_STAGE} `)
+}
+
+/** The element ids a chooser request offers (its `<interactive_elements>` block), in the order listed. */
+export function taskStepElementIds(promptText: string): string[] {
+  const start = promptText.indexOf('\n<interactive_elements>\n')
+  const end = promptText.indexOf('\n</interactive_elements>', start + 1)
+  if (start < 0 || end < 0) return []
+  const out: string[] = []
+  for (const line of promptText.slice(start + '\n<interactive_elements>\n'.length, end).split('\n')) {
+    const m = /^\[([^\]\s]+)\] \(/.exec(line)
+    if (m && !out.includes(m[1])) out.push(m[1])
+  }
+  return out
+}
 
 const WIZARD_NEXT_RE = /\b(next\s*(question|page|step|section)|continue|save\s*&\s*next)\b/i
 const WIZARD_EXCLUDE_RE = /\b(previous|back|grades)\b/i
@@ -725,8 +751,19 @@ export async function decideUniversalTaskStep(params: {
   actionMap: UniversalActionMap
   taskTitle: string
   completionMode: PortalCompletionMode
-  stage: 'before-solve' | 'after-solve'
+  /**
+   * `after-submit`: a control that hands the work in was just clicked (Fill and Submit only); the page
+   * may ask to confirm or finish that hand-in, in any language.
+   */
+  stage: 'before-solve' | 'after-solve' | 'after-submit'
   unansweredCount: number
+  /**
+   * What the click is for, when the caller knows it: `open-writing-editor` — the task is one written
+   * piece (`writingNoun`: "discussion post", "response"…) and no place to write is open yet. The
+   * chooser is then asked for the control that opens it; inputs already on the page (a board's
+   * search box) are not "questions already visible".
+   */
+  goal?: { kind: 'open-writing-editor'; writingNoun: string }
   signal: AbortSignal
   onRateLimitWait?: (remainingSec: number, waitIndex: number, maxWaits: number) => void
 }): Promise<UniversalTaskDecision> {
@@ -736,17 +773,23 @@ export async function decideUniversalTaskStep(params: {
   if (params.actionMap.elements.length === 0) {
     return { action: 'done', reason: 'No further navigation controls on page.' }
   }
+  // A mode that never hands work in has no after-submit step (before the mock: they never differ)
+  if (params.stage === 'after-submit' && !executionPolicy(params.completionMode).finalSubmit) {
+    return { action: 'done', reason: 'This mode never hands the work in.' }
+  }
   if (isMockSolverEnabled()) {
     return mockDecideUniversalTaskStep(params)
   }
 
   // Deterministic zero-cost fast-path 1 (before-solve): questions already visible on page
-  if (params.stage === 'before-solve' && params.unansweredCount > 0) {
+  if (params.stage === 'before-solve' && params.unansweredCount > 0 && !params.goal) {
     return { action: 'done', reason: 'Questions already visible on page.' }
   }
 
-  // Deterministic zero-cost fast-path 2 (after-solve in Review First): skip LLM if no wizard next button exists
-  if (params.stage === 'after-solve' && params.completionMode === 'fill-and-review') {
+  const policy = executionPolicy(params.completionMode)
+  // Deterministic zero-cost fast-path 2 (after-solve in a mode that never clicks a persisting control,
+  // i.e. Review First / Prepare Only): skip LLM if no wizard next button exists
+  if (params.stage === 'after-solve' && !policy.clickPersist) {
     const hasWizardNext = params.actionMap.elements.some((e) => {
       const label = (e.label || '').trim()
       return WIZARD_NEXT_RE.test(label) && !WIZARD_EXCLUDE_RE.test(label)
@@ -778,8 +821,22 @@ export async function decideUniversalTaskStep(params: {
     )
     .join('\n')
 
-  const modeRules =
-    params.stage === 'before-solve'
+  const modeRules = params.goal
+    ? [
+        `${OPEN_WRITING_EDITOR_STAGE} the student's own ${params.goal.writingNoun}. The page shows NO place to write it yet (no multi-line text box or rich-text editor is open).`,
+        `- Return action="click" with the ONE control that opens the place where the student writes their own ${params.goal.writingNoun} answering the page's main prompt (it may be labelled in any language).`,
+        '- Do NOT pick a control that replies to another student\'s entry, a search, sort, filter, subscribe, like, rate or settings control, a link that leaves this page, or anything that submits, posts or saves.',
+        '- If no control on the page opens such a place, return action="done".'
+      ]
+    : params.stage === 'after-submit'
+      ? [
+          "STAGE: The student's work on this task was just saved or sent with a control that hands work in. The page may now ask to finish or confirm handing in that same work (in any language).",
+          '- If the page asks to confirm handing in this same work, or still offers the one control that sends it for grading, return action="click" with that control.',
+          '- If the page asks the student to state or agree to something about the work first (that it is their own work, an honor pledge, an integrity statement), return action="flag" with a short reason: only the student agrees to that.',
+          '- If the page shows the work is handed in, or offers nothing that finishes handing it in, return action="done".',
+          '- NEVER click Cancel, Back, Edit, Remove, Delete, Reset, Clear, Logout, or anything that changes or withdraws the work.'
+        ]
+      : params.stage === 'before-solve'
       ? [
           'STAGE: Just opened this task page. Currently unanswered inputs visible: ' + params.unansweredCount,
           '- If unanswered questions are ALREADY visible (>0), return action="done" immediately so the solver fills them.',
@@ -789,9 +846,9 @@ export async function decideUniversalTaskStep(params: {
         ]
       : [
           `STAGE: Finished filling all visible questions on this screen. User completion mode: "${params.completionMode}".`,
-          params.completionMode === 'fill-and-review'
-            ? '- Mode is "fill-and-review": Do NOT click Submit/Turn In. ONLY click a non-submitting "Next Page" / "Next Question" button if there are clearly more unanswered pages, otherwise return action="done".'
-            : params.completionMode === 'submit-steps'
+          !policy.submitSteps
+            ? `- Mode is "${policy.mode}": Do NOT click Submit/Turn In. ONLY click a non-submitting "Next Page" / "Next Question" button if there are clearly more unanswered pages, otherwise return action="done".`
+            : !policy.finalSubmit
               ? '- Mode is "submit-steps": If there is a step-unlock or next-part button (e.g., "Submit Answer & Continue", "Check Answer", "Save & Continue", "Next Question", "Continue"), return action="click" on it. Do NOT click the FINAL whole-assignment "Submit Assignment" / "Turn In" button — return action="done" so the user reviews first.'
               : '- Mode is "fill-and-submit": Click the next-step button if more steps remain, OR click the final "Submit Assignment" / "Submit Quiz" / "Turn In" button if all questions are complete. If already submitted/complete, return action="done".',
           '- NEVER click Reset, Clear, Cancel, Delete, Back to Dashboard, or Logout.'

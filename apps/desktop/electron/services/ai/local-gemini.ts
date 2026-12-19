@@ -312,6 +312,11 @@ export class LocalGeminiProvider implements AiProvider {
         this.model.trim() || resolveModelForProvider('gemini', 'turbo', undefined, 'vision')
       return this.streamGemini(apiKey, model, params)
     }
+    if (provider === 'hosted-proxy' || provider === 'groq') {
+      throw new Error(
+        `${provider === 'groq' ? 'Groq' : 'AutoFill Cloud'} keys are supported for structured AutoFill tasks; add a direct vision provider key for live screen-capture streaming.`
+      )
+    }
     const model = resolveModelForProvider(provider, 'turbo', undefined, 'vision')
     if (provider === 'anthropic') {
       return this.streamAnthropic(apiKey, model, params)
@@ -327,7 +332,7 @@ export class LocalGeminiProvider implements AiProvider {
     }
     const { primary, backup } = this.resolveKeys()
     if (!primary) {
-      throw new Error('Missing API key — add one in Settings → General')
+      throw new Error('Missing API key — add one in Settings → Advanced')
     }
 
     let emittedAny = false

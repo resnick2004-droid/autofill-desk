@@ -1,5 +1,5 @@
 /**
- * Relevance by meaning (portal/relevance-ranker.ts): a cheap model re-orders and narrows the course
+ * Relevance by meaning (portal/fallback/relevance-ranker.ts): a cheap model re-orders and narrows the course
  * material the rules allowed — what to open and what to send to the writer. Fake rankers only:
  * zero network/API use. Covers the prompt, the answer parser, the fallback guarantees (no key,
  * failure, timeout, budget, unusable picks → rule order), the safety filter on table-of-contents
@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import {
   askRelevanceRanker,
+  composeAssignmentPackage,
   buildRelevancePrompt,
   courseOutlineFrom,
   MAX_RANKING_CALLS_PER_RUN,
@@ -20,8 +21,15 @@ import {
   spreadAcrossTerm,
   type RelevanceRanker,
   type RelevanceRequest
-} from '../../electron/services/autofill/portal/relevance-ranker'
-import type { CourseContextSnippet } from '../../electron/services/autofill/portal/course-context-store'
+} from '../../electron/services/autofill/portal/fallback/relevance-ranker'
+import type { CourseContextSnippet } from '../../electron/services/autofill/portal/course/course-context-store'
+import { isAdministrativeSource } from '../../electron/services/autofill/portal/course/course-span'
+import {
+  applyReferenceCheck,
+  courseMaterialCitations,
+  referencesRequired,
+  type DeliverableBlueprint
+} from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import type { TestSuite } from './suites'
 
 const snip = (id: string, title: string, sourceKind: CourseContextSnippet['sourceKind'], excerpt: string, fetchedAt = 1): CourseContextSnippet => ({
@@ -220,6 +228,70 @@ function spreadCases(): void {
   assert.deepEqual(packageCandidates(run12, true).map((s) => s.id), ['d1', 'd7', 'd12', 'd13'])
 }
 
+/**
+ * Live 2026-12-10 (ECON 320 final project deck): the ranking sent only the instructions, the deck cited
+ * outside sources, the reference check removed them, and the required References slide disappeared.
+ */
+function deckPackageAndReferencesCases(): void {
+  const instr = snip('i1', 'Final Project Instructions Google Doc', 'reading', 'Include a References slide listing all sources used in a standard citation format.', 9)
+  const guide = snip('i2', 'Week 16: Lecture Video and Project Guidelines', 'transcript', 'Project guidelines and workshop details.', 8)
+  const todo = snip('i3', 'Week 16 To-Do List', 'page', 'Finish the project. 0 of 4 items complete', 7)
+  const fx = snip('c12', 'Week 12: The Balance of Payments and Exchange Rates', 'slides', 'Exchange rates, a strong dollar and tourism demand. '.repeat(60), 3)
+  const mkt = snip('c7', 'Week 7: Market intervention', 'slides', 'Market structures, monopolistic competition, price controls. '.repeat(60), 2)
+  const env = snip('c13', 'Week 13: Environmental Impacts', 'slides', 'Open-access resources and waste capacity. '.repeat(60), 1)
+  const pool = [instr, guide, todo, fx, mkt, env]
+  const isFrame = (s: CourseContextSnippet): boolean => isAdministrativeSource(s)
+  assert.ok(isFrame(instr) && isFrame(todo) && !isFrame(fx), 'instructions/to-do frame the work; lectures are content')
+  const prompt = 'tourism business exchange rates market structure'
+  const weight = (s: CourseContextSnippet): number => prompt.split(' ').filter((w) => `${s.title} ${s.excerpt}`.toLowerCase().includes(w)).length
+  // The model ranked only the instruction sources (what happened live)
+  const pkg = composeAssignmentPackage([instr, guide, todo], pool, 4, isFrame, weight)
+  assert.equal(pkg.filter(isFrame).length, 2, 'at most 2 framing sources')
+  assert.ok(pkg.includes(fx) && pkg.includes(mkt), `course content added: ${pkg.map((s) => s.title).join(' | ')}`)
+  // Thin lecture pages leave the single-assignment choice once 3+ real sources exist
+  const shell1 = snip('s1', 'Week 1 Lecture Video and Slides: Introduction', 'slides', 'Watch the video. Open the slides.', 0)
+  const candidates = packageCandidates([...pool, shell1], false).map((s) => s.id)
+  assert.ok(!candidates.includes('s1') && candidates.includes('i1') && candidates.includes('i3'), candidates.join(','))
+  assert.ok(packageCandidates([instr, shell1], false).some((s) => s.id === 's1'), 'kept when nothing better exists')
+  // A model ranking that includes content keeps its order
+  assert.deepEqual(composeAssignmentPackage([instr, env, fx, mkt], pool, 4, isFrame, weight).map((s) => s.id), ['i1', 'c13', 'c12', 'c7'])
+  // No content saved at all → frame only
+  assert.deepEqual(composeAssignmentPackage([instr, todo], [instr, todo], 4, isFrame, weight).map((s) => s.id), ['i1', 'i3'])
+
+  assert.equal(referencesRequired('Include a References slide listing all sources used in a standard citation format.'), true)
+  assert.equal(referencesRequired('Cite your sources in APA style.'), true)
+  assert.equal(referencesRequired('Works Cited page required'), true)
+  assert.equal(referencesRequired('Present for 5 minutes. Include a mission statement.'), false)
+
+  const bp: DeliverableBlueprint = {
+    title: 'Malama Aina Ecotours',
+    subtitle: 'Tourism economics',
+    kind: 'presentation',
+    slides: [
+      { title: 'Market structure', bullets: ['Monopolistic competition in outdoor recreation; market intervention through permits'] },
+      { title: 'Exchange rate impacts', bullets: ['A strong dollar lowers foreign tourist demand; balance of payments effects'] }
+    ] as unknown as DeliverableBlueprint['slides'],
+    sections: [],
+    citations: ['Hawaii Tourism Authority. (2020). Strategic Plan 2020-2025.'],
+    humanStepsRemaining: []
+  }
+  const sources = pool.map((s) => ({ title: s.title, sourceKind: s.sourceKind }))
+  const required = applyReferenceCheck(bp, {
+    texts: ['Final project. Include a References slide listing all sources used in a standard citation format.'],
+    sourceTitles: sources.map((s) => s.title),
+    courseSources: sources,
+    courseName: 'ECON 320'
+  })
+  assert.deepEqual(required.citations, [
+    'Week 12: The Balance of Payments and Exchange Rates. Lecture slides, ECON 320.',
+    'Week 7: Market intervention. Lecture slides, ECON 320.'
+  ], 'cites only course material the deck draws on — not instructions, not the unused Week 13 deck')
+  assert.match(required.humanStepsRemaining[0], /Hawaii Tourism Authority/, 'the outside source still goes to the student to look up')
+  const notRequired = applyReferenceCheck(bp, { texts: ['Present your business idea.'], sourceTitles: [], courseSources: sources, courseName: 'ECON 320' })
+  assert.deepEqual(notRequired.citations, [], 'no reference list invented when none is asked for')
+  assert.deepEqual(courseMaterialCitations({ ...bp, slides: [] as unknown as DeliverableBlueprint['slides'] }, sources, 'ECON 320'), [], 'nothing cited that the work does not use')
+}
+
 function outlineCase(): void {
   assert.equal(courseOutlineFrom(SAVED.filter((s) => s.sourceKind !== 'syllabus')), '')
   const outline = courseOutlineFrom(SAVED)
@@ -239,6 +311,7 @@ export const suite: TestSuite = {
     await meaningCase()
     courseWidePackageCase()
     spreadCases()
+    deckPackageAndReferencesCases()
     outlineCase()
     console.log('  ✓ relevance: prompt + outline, parser, fallbacks (no key/429/timeout/budget/unusable/cancel), merge, safe TOC candidates, no-shared-words pick, whole-course package order')
   }

@@ -1,0 +1,113 @@
+/* AutoFill Desk UI v2 — Bento design tokens.
+ *
+ * Light canvas by default, white cards with soft elevation, one fixed indigo accent for workspace,
+ * selection and sync (there is no accent picker: emerald stays Start's alone), emerald for Start / Launch, amber pills for Due today and Quiz, coral pills for Overdue.
+ * Dark and System themes read the same names: every colour is `light-dark(light, dark)` and the
+ * theme only sets `color-scheme` (light · dark · light dark for System).
+ *
+ * Scoped to `.dash` (the main window), so the status bar and the Stealth overlay never read them.
+ * The older names (--surface-*, --text-* …) are bridged to these at the end of this file.
+ *
+ * Every text colour here meets 4.5:1 on the surface it sits on, light and dark.
+ */
+
+.dash {
+  color-scheme: light;
+
+  /* Surfaces */
+  --canvas: light-dark(#f6f7f9, #0f1115);
+  --card: light-dark(#ffffff, #181b22);
+  --card-muted: light-dark(#f1f3f6, #1f232c);
+  --card-line: light-dark(rgba(17, 24, 39, 0.07), rgba(255, 255, 255, 0.07));
+  --card-line-strong: light-dark(rgba(17, 24, 39, 0.14), rgba(255, 255, 255, 0.13));
+
+  /* Soft elevation: a tight contact shadow and a wide soft one (light-dark() takes colours only) */
+  --elev-1: 0 1px 2px light-dark(rgba(17, 24, 39, 0.04), rgba(0, 0, 0, 0.3)),
+    0 2px 8px light-dark(rgba(17, 24, 39, 0.04), rgba(0, 0, 0, 0.2));
+  --elev-2: 0 1px 3px light-dark(rgba(17, 24, 39, 0.06), rgba(0, 0, 0, 0.35)),
+    0 8px 24px light-dark(rgba(17, 24, 39, 0.08), rgba(0, 0, 0, 0.3));
+
+  /* Text */
+  --ink-1: light-dark(#111827, #eceef2);
+  --ink-2: light-dark(#4b5563, #aab1bf);
+  --ink-3: light-dark(#5f6775, #8b93a3);
+
+  /* Indigo: workspace, navigation, sync */
+  --sync: light-dark(#4f46e5, #5b54e8);
+  --sync-hover: light-dark(#4338ca, #6d67ee);
+  --on-sync: #ffffff;
+  --sync-text: light-dark(#4338ca, #a5b4fc);
+  --sync-soft: light-dark(#e0e7ff, #232554);
+  --sync-soft-text: light-dark(#3730a3, #c7d2fe);
+
+  /* Emerald: Start, Launch, Run */
+  --go: #047857;
+  --go-hover: light-dark(#065f46, #059669);
+  --on-go: #ffffff;
+  --go-soft: light-dark(#d1fae5, #0f3328);
+  --go-soft-text: light-dark(#065f46, #6ee7b7);
+
+  /* Pills */
+  --pill-due-bg: light-dark(#fef3c7, #3a2c0c); /* Due today · Quiz · Exam */
+  --pill-due-text: light-dark(#92400e, #fcd34d);
+  --pill-overdue-bg: light-dark(#fee4e2, #3d1a1a);
+  --pill-overdue-text: light-dark(#b42318, #fca5a5);
+  --pill-study-bg: var(--sync-soft); /* scheduled study block */
+  --pill-study-text: var(--sync-soft-text);
+  --pill-done-bg: var(--go-soft);
+  --pill-done-text: var(--go-soft-text);
+  --pill-neutral-bg: var(--card-muted);
+  --pill-neutral-text: var(--ink-2);
+
+  --focus-ring: 0 0 0 3px light-dark(rgba(79, 70, 229, 0.28), rgba(165, 180, 252, 0.35));
+
+  /* Bento geometry */
+  --r-card: 16px;
+  --r-tile: 12px;
+  --bento-gap: 16px;
+  --bento-pad: 20px;
+}
+
+.dash[data-theme='light'] {
+  color-scheme: light;
+}
+
+.dash[data-theme='dark'],
+.dash[data-theme='midnight'] {
+  color-scheme: dark;
+}
+
+/* Midnight keeps its deeper surfaces */
+.dash[data-theme='midnight'] {
+  --canvas: #07080c;
+  --card: #0e1016;
+  --card-muted: #161922;
+}
+
+/* System follows the computer */
+.dash[data-theme='system'] {
+  color-scheme: light dark;
+}
+
+/* Bridge: the older names in autofill.css read these tokens, so screens not yet rebuilt follow
+ * Light · Dark · System too. `.dash[data-theme]` comes after autofill.css's theme blocks at the
+ * same weight, so it wins over them. The older accent is the indigo too: one selection colour. */
+.dash[data-theme] {
+  --accent: var(--sync);
+  --on-accent: var(--on-sync);
+  --accent-text: var(--sync-text);
+  --surface-0: var(--canvas);
+  --surface-1: var(--card);
+  --surface-2: var(--card-muted);
+  --surface-3: light-dark(#e5e8ed, #2a2f3a);
+  --line: var(--card-line);
+  --line-strong: var(--card-line-strong);
+  --text-1: var(--ink-1);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --success: light-dark(#13703a, #5fd39a);
+  --warn: light-dark(#975606, #f2b04a);
+  --danger: light-dark(#bb2a2a, #f58a8a);
+  --shadow: var(--elev-1);
+  --accent-hover: var(--sync-hover);
+}

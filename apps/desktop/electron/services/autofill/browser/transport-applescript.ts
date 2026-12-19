@@ -1,13 +1,14 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
+import { isEvalMode } from '../eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
 import {
   buildClickNavElementScript,
   buildPortalScoutScript,
   buildUniversalActionMapScript
-} from '../portal/page-scripts'
+} from '../portal/mission/page-scripts'
 import type { PortalScoutSnapshot, UniversalActionMap } from '../portal/types'
-import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome } from './types'
+import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome, OpenTabOptions } from './types'
 import {
   buildUnsavedAppWorkScript,
   classifyFrozenTab,
@@ -20,6 +21,10 @@ import {
   tabKey,
   UnsavedAppWorkError
 } from './page-dialog'
+import { PAGE_NAVIGATION_STATE, PAGE_SCROLL_HYDRATE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
+import { isPortalHandOff } from '../portal/course/connectors/portal-addresses'
+import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
 
 const execFileAsync = promisify(execFile)
 
@@ -41,6 +46,8 @@ function escapeAppleScriptString(value: string): string {
 }
 
 async function runAppleScript(script: string, timeoutMs = 12_000): Promise<string> {
+  // eval seam (docs/quality/process.md §0): an offline eval run never drives the real browser
+  if (isEvalMode()) throw new Error('AppleScript is disabled during an offline eval run')
   const { stdout } = await execFileAsync('osascript', ['-e', script], {
     timeout: timeoutMs,
     maxBuffer: 32 * 1024 * 1024
@@ -272,7 +279,7 @@ export async function captureExternalPortalScout(
     // Quick scroll-bottom-and-back sync hydration pass for lazy lists
     await executeInLockedTab(
       target,
-      `(function(){var y=window.scrollY||0;var h=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);window.scrollTo(0,h);window.scrollTo(0,y);return '1';})()`
+      pageScriptCall(PAGE_SCROLL_HYDRATE)
     ).catch(() => undefined)
     const raw = await executeInLockedTab(target, buildPortalScoutScript())
     if (!raw) return null
@@ -497,33 +504,6 @@ end tell`
   }
 }
 
-const STOP_MATCH_WORDS = new Set([
-  'external',
-  'platform',
-  'site',
-  'course',
-  'page',
-  'portal',
-  'home',
-  'tab',
-  'homework',
-  'assignments',
-  'assignment',
-  'quizzes',
-  'content',
-  'module',
-  'modules',
-  'online',
-  'school',
-  'class',
-  'link',
-  'open',
-  'tool',
-  'login',
-  'email',
-  'inbox'
-])
-
 /**
  * Find an ALREADY-OPEN external tab in the user's browser matching a class's external destination
  * (e.g. if the student already has WebAssign / Cengage / Pearson / Gradescope / Outlook open in Chrome,
@@ -531,61 +511,10 @@ const STOP_MATCH_WORDS = new Set([
  */
 export async function findMatchingOpenBrowserTab(
   baseTarget: BrowserTabTarget,
-  hints: {
-    workUrl?: string
-    workLabel?: string
-    excludePortalDomain?: string
-  }
+  hints: OpenTabMatchHints
 ): Promise<BrowserTabTarget | null> {
   const tabs = await listBrowserWindowTabs(baseTarget.appName, baseTarget.engine, baseTarget.windowId)
-  if (tabs.length === 0) return null
-
-  const getHost = (u: string): string => {
-    try {
-      return new URL(u).hostname.replace(/^www\./, '').toLowerCase()
-    } catch {
-      return ''
-    }
-  }
-
-  const excluded = (hints.excludePortalDomain || '').toLowerCase()
-  const targetHost = hints.workUrl ? getHost(hints.workUrl) : ''
-  const keywords = (hints.workLabel || '')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 4 && !STOP_MATCH_WORDS.has(w))
-
-  // Never hijack an external platform launch with a stale logged-out, sign-in, or error tab
-  const isStaleAuthTab = (t: BrowserTabTarget): boolean =>
-    /\/(logout|logged[-_]?out|signout|sign[-_]?out|login|signin|sign[-_]?in|session[-_]?expired)\b/i.test(
-      t.url
-    ) || /\b(logout|logged out|signed out|sign in|log in|session expired)\b/i.test(t.title || '')
-
-  const usableTabs = tabs.filter((t) => !isStaleAuthTab(t))
-  if (usableTabs.length === 0) return null
-
-  // Prefer exact non-portal hostname match first
-  if (targetHost && targetHost !== excluded) {
-    const hostHit = usableTabs.find((t) => {
-      const h = getHost(t.url)
-      return h && (h === targetHost || h.endsWith(`.${targetHost}`) || targetHost.endsWith(`.${h}`))
-    })
-    if (hostHit) return hostHit
-  }
-
-  // Otherwise match by distinctive platform keywords from workLabel (e.g. "webassign", "cengage", "gradescope")
-  if (keywords.length > 0) {
-    const kwHit = usableTabs.find((t) => {
-      const h = getHost(t.url)
-      if (!h || (excluded && (h === excluded || h.endsWith(`.${excluded}`)))) return false
-      if (/^(chrome|about|edge|brave|arc):/i.test(t.url)) return false
-      const hay = `${h} ${t.url} ${t.title}`.toLowerCase()
-      return keywords.some((kw) => hay.includes(kw))
-    })
-    if (kwHit) return kwHit
-  }
-
-  return null
+  return matchOpenTab(tabs, hints)
 }
 
 async function waitForTabReady(
@@ -616,20 +545,7 @@ async function waitForTabReady(
     try {
       const stateRaw = await executeInLockedTab(
         target,
-        `(function(){
-  var bodyTxt = (document.body && document.body.innerText ? document.body.innerText : '').trim();
-  var hasAutoForm = !!document.querySelector('input[name="SAMLResponse"], input[name="id_token"], input[name="oauth_signature"], input[name="lti_message_type"]');
-  var hasBusy = !!document.querySelector('[aria-busy="true"], [role="progressbar"]');
-  var looksLoading = bodyTxt.length < 320 && /^(?:\\s*(?:loading|redirecting|launching|please wait|signing in|authenticating|one moment|connecting)[\\.…!\\s]*)+$/i.test(bodyTxt);
-  return JSON.stringify({
-    ready: document.readyState,
-    url: window.location.href,
-    title: document.title || '',
-    textLen: bodyTxt.length,
-    hasAutoForm: hasAutoForm,
-    isLoading: hasBusy && bodyTxt.length < 320 || looksLoading
-  });
-})()`
+        pageScriptCall(PAGE_NAVIGATION_STATE)
       )
       const parsed = JSON.parse(stateRaw) as {
         ready?: string
@@ -641,11 +557,12 @@ async function waitForTabReady(
       }
       const curUrl = parsed.url || ''
       const textLen = parsed.textLen ?? 0
+      // A hand-off on the way (sign-in or tool launch): a self-posting form (by its fields or its
+      // shape), a standard protocol's address, or a portal's own hand-off address (its connector's)
       const isIntermediateLti =
         Boolean(parsed.hasAutoForm) ||
-        /launchlti|lti\/launch|lti13|quicklink\.d2l|sso\/redirect|saml|\/wa-auth\/|\/oidc\/|\/oauth2?\/authorize|\/idp\/|\/auth\/callback/i.test(
-          curUrl
-        )
+        /launchlti|lti\/launch|lti13|sso\/redirect|saml|\/oidc\/|\/oauth2?\/authorize|\/idp\/|\/auth\/callback/i.test(curUrl) ||
+        isPortalHandOff(curUrl)
       if (
         parsed.ready === 'complete' &&
         curUrl &&
@@ -866,7 +783,9 @@ export async function openNewBrowserTab(
   baseTarget: BrowserTabTarget,
   url: string,
   signal: AbortSignal,
-  timeoutMs = 14_000
+  timeoutMs = 14_000,
+  // The student's own browser gives no control over a tab's requests: `readOnly` changes nothing here
+  _opts?: OpenTabOptions
 ): Promise<BrowserTabTarget | null> {
   if (isMockBrowserEnabled()) return mockBrowser.navigate(url, signal, timeoutMs)
   if (process.platform !== 'darwin' || signal.aborted) return null

@@ -1,0 +1,216 @@
+/**
+ * Study tab contract (PLAN.md S5): what the Study side of the app shows and what the student can
+ * do there. Plain data only, so it crosses the bridge as it is. The work behind it is in the
+ * desktop app (`electron/services/autofill/portal/study/`).
+ */
+
+export const STUDY_CHANNELS = {
+  OVERVIEW: 'study:overview',
+  ADD_EXAM: 'study:add-exam',
+  DISMISS_EXAM: 'study:dismiss-exam',
+  SET_DAILY_MINUTES: 'study:set-daily-minutes',
+  MARK_BLOCK: 'study:mark-block',
+  COURSE: 'study:course',
+  SESSION: 'study:session',
+  ANSWER: 'study:answer',
+  ADAPT: 'study:adapt',
+  GUIDE: 'study:guide',
+  EXPORT_SHEET: 'study:export-sheet',
+  SAVE_NOTE: 'study:save-note',
+  DELETE_NOTE: 'study:delete-note',
+  STAR: 'study:star'
+} as const
+
+export type StudyMasteryLevel = 'unseen' | 'shaky' | 'solid'
+/** How an answer went: not known, known with effort, known, known at once. */
+export type StudyRecall = 'again' | 'hard' | 'good' | 'easy'
+/** What the student can ask for in one click during a session. */
+export type StudyAdaptation = 'simpler' | 'example' | 'quiz-me' | 'shorter' | 'longer' | 'reset'
+export type StudyCourseType = 'quant' | 'seminar' | 'memorization' | 'mixed'
+export type StudyCardFormat = 'explain' | 'worked-example' | 'practice-problem' | 'flashcard' | 'compare-arguments' | 'quiz'
+export type StudyBlockKind = 'learn' | 'review' | 'final-review'
+/** Why a topic stands where it does in the order of study. */
+export type StudyTopicWhy = 'forgetting' | 'new' | 'due' | 'keep-fresh'
+
+export interface StudyBlockView {
+  id: string
+  /** "YYYY-MM-DD", the computer's own day. */
+  day: string
+  kind: StudyBlockKind
+  minutes: number
+  topicIds: string[]
+  topics: string[]
+  done: boolean
+  /** The day it was first planned for, when a missed day moved it. */
+  movedFrom?: string
+}
+
+export interface StudyPlanView {
+  /** The days left do not hold everything that was wanted. */
+  short: boolean
+  doneMinutes: number
+  totalMinutes: number
+  blocks: StudyBlockView[]
+}
+
+export interface StudyExamView {
+  id: string
+  course: string
+  title: string
+  /** Local date and time, "YYYY-MM-DDTHH:MM". */
+  at: string
+  kind: 'exam' | 'quiz'
+  /**
+   * Where it was found: the checklist, the course's own data (a course the app read that the
+   * checklist does not cover), the syllabus, or added by the student.
+   */
+  source: 'checklist' | 'course' | 'syllabus' | 'manual'
+  /**
+   * The checklist task it was found as (`PortalMissionItem.id`, this sweep's), when it came from
+   * the checklist. For one sitting of several, the lead part's task; the others match by title.
+   */
+  itemId?: string
+  /** Share of the course grade (0 to 1) when the syllabus gives it, and the row it came from. */
+  weight?: number
+  weightFrom?: string
+  /** Whole days until the exam's day (0: today). */
+  daysLeft: number
+  plan: StudyPlanView | null
+}
+
+export interface StudyOverview {
+  /** Today, "YYYY-MM-DD". */
+  today: string
+  /** Minutes a day the student means to study, all exams together. */
+  dailyMinutes: number
+  /** Soonest first. */
+  exams: StudyExamView[]
+  /** What to study today, across every exam. */
+  agenda: Array<{ examId: string; examTitle: string; course: string; block: StudyBlockView }>
+  /** Courses the checklist knows (for adding an exam by hand). */
+  courses: string[]
+  /** Why the last change was not made, in plain words. */
+  error?: string
+}
+
+export interface StudyExamInput {
+  course: string
+  title: string
+  /** "YYYY-MM-DDTHH:MM". */
+  at: string
+  /** Share of the grade in percent, when the student knows it. */
+  weightPercent?: number
+}
+
+export interface StudyTopicView {
+  id: string
+  title: string
+  level: StudyMasteryLevel
+  why: StudyTopicWhy
+  /** Things the app knows about it from the course's material. */
+  entries: number
+}
+
+export interface StudyNoteView {
+  id: string
+  title: string
+  body: string
+  topicId: string
+  topicTitle: string
+  /** Sent with this course's assignments in Automate. */
+  useInAssignments: boolean
+}
+
+export interface StudyCourseView {
+  course: string
+  courseType: StudyCourseType
+  /** The course's material has been read and there is something to study from. */
+  ready: boolean
+  /** Sources of the course the knowledge comes from. */
+  sourcesRead: number
+  /** In the order to study them. */
+  topics: StudyTopicView[]
+  summary: Record<StudyMasteryLevel, number>
+  notes: StudyNoteView[]
+  sessionMinutes: number
+  simpler: boolean
+}
+
+export interface StudyCardView {
+  id: string
+  topicId: string
+  topicTitle: string
+  format: StudyCardFormat
+  front: string
+  body?: string
+  back?: string
+  sides?: Array<{ title: string; text: string }>
+  /** Where the words come from: "Week 3 slides, p. 4". Never empty. */
+  sources: string[]
+  minutes: number
+  /** The thing of the course the card is made from, and whether the student starred it. */
+  entryId: string
+  starred: boolean
+}
+
+export interface StudySessionView {
+  course: string
+  courseType: StudyCourseType
+  depth: 'plain' | 'standard'
+  minutes: number
+  plannedMinutes: number
+  topics: Array<{ topicId: string; title: string; level: StudyMasteryLevel; why: StudyTopicWhy }>
+  cards: StudyCardView[]
+}
+
+export interface StudyGuideView {
+  course: string
+  title: string
+  /** Weakest topic first. */
+  sections: Array<{
+    topicId: string
+    heading: string
+    level: StudyMasteryLevel
+    lines: Array<{ label: string; text: string; note: boolean; tag: string }>
+  }>
+  sources: string[]
+  /** Lines a longer sheet would also hold. */
+  leftOut: number
+}
+
+export interface StudySheetFiles {
+  ok: boolean
+  pdfPath?: string
+  docxPath?: string
+  pages?: number
+  error?: string
+}
+
+export interface StudyNoteInput {
+  course: string
+  id?: string
+  title: string
+  body: string
+  /** The topic it belongs to; absent or "*": the whole course. */
+  topicId?: string
+  useInAssignments: boolean
+}
+
+export interface StudyBridgeApi {
+  overview: () => Promise<StudyOverview>
+  addExam: (input: StudyExamInput) => Promise<StudyOverview>
+  dismissExam: (examId: string) => Promise<StudyOverview>
+  setDailyMinutes: (minutes: number) => Promise<StudyOverview>
+  markBlock: (examId: string, blockId: string, done: boolean) => Promise<StudyOverview>
+  course: (course: string) => Promise<StudyCourseView>
+  session: (input: { course: string; examId?: string; minutes?: number }) => Promise<StudySessionView>
+  /** How the cards of one topic went in one sitting: counted as one answer, the weakest of them. */
+  answer: (input: { course: string; topicId: string; recalls: StudyRecall[] }) => Promise<StudyCourseView>
+  adapt: (input: { course: string; adaptation: StudyAdaptation }) => Promise<StudyCourseView>
+  guide: (input: { course: string; examId?: string }) => Promise<StudyGuideView>
+  exportSheet: (input: { course: string; examId?: string }) => Promise<StudySheetFiles>
+  saveNote: (input: StudyNoteInput) => Promise<StudyCourseView>
+  deleteNote: (input: { course: string; id: string }) => Promise<StudyCourseView>
+  /** A starred thing travels with this course's assignments in Automate, like a kept note. */
+  star: (input: { course: string; entryId: string; starred: boolean }) => Promise<{ starred: boolean }>
+}

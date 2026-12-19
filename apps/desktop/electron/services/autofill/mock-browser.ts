@@ -1,6 +1,6 @@
 import { app, BrowserWindow, screen } from 'electron'
 import type { BrowserTabTarget } from './browser/types'
-import { buildClickNavElementScript } from './portal/page-scripts'
+import { buildClickNavElementScript } from './portal/mission/page-scripts'
 
 /**
  * Dev-only embedded Chromium browser tab (`MOCK_BROWSER=1`).
@@ -13,8 +13,41 @@ export function isMockBrowserEnabled(): boolean {
   return process.env.MOCK_BROWSER === '1' && !app.isPackaged
 }
 
+/**
+ * eval seam (docs/quality/process.md §0): the offline eval runner may take over a click on a saved
+ * page whose effect was saved too (a reveal click that opened an editor: bench/course-capture.ts item
+ * acts). It loads the saved after-click state into this window and returns what was clicked; null =
+ * not handled (the ordinary scripted click runs on the inert saved page).
+ */
+export type MockClickInterceptor = (elementId: string) => Promise<{ label: string; url: string } | null>
+
 class MockBrowserController {
   private win: BrowserWindow | null = null
+  private session: Electron.Session | null = null
+  private clickInterceptor: MockClickInterceptor | null = null
+
+  /** eval seam: see MockClickInterceptor. Null (always, in the product) = no interception. */
+  setClickInterceptor(fn: MockClickInterceptor | null): void {
+    this.clickInterceptor = fn
+  }
+
+  /** eval seam: lets the interceptor handle a click first. Null when not handled or none is set. */
+  async interceptClick(elementId: string): Promise<{ label: string; url: string } | null> {
+    if (!this.clickInterceptor) return null
+    try {
+      return await this.clickInterceptor(elementId)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * eval seam (docs/quality/process.md §0): the offline eval runner gives the window a session that
+   * serves only the case's saved pages. Takes effect for the next window (call dispose() first).
+   */
+  setSession(ses: Electron.Session | null): void {
+    this.session = ses
+  }
 
   private ensure(): BrowserWindow {
     if (this.win && !this.win.isDestroyed()) return this.win
@@ -35,7 +68,8 @@ class MockBrowserController {
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: true
+        sandbox: true,
+        ...(this.session ? { session: this.session } : {})
       }
     })
     if (!headless) {
@@ -117,6 +151,17 @@ class MockBrowserController {
   }> {
     const win = this.ensure()
     const beforeUrl = win.webContents.getURL()
+    const taken = signal?.aborted ? null : await this.interceptClick(elementId)
+    if (taken) {
+      const t = this.getTarget()
+      return {
+        ok: true,
+        target: t ?? { appName: 'Mock Chromium', engine: 'chromium', windowId: '1', tabId: '1', url: taken.url, title: '' },
+        openedNewTab: false,
+        label: taken.label || undefined,
+        navigated: true
+      }
+    }
     let navHappened = false
     const onNav = (): void => {
       navHappened = true

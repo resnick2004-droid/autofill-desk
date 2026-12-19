@@ -1,0 +1,336 @@
+/* Study tab (PLAN.md S5). Built from the shared pieces in autofill.css; only what Study lays out
+ * differently is here, and every size and colour is one of that file's tokens.
+ *
+ * Loaded after autofill.css (main.tsx). A rule that changes a shared piece names that piece too
+ * (`.af-card.study-form`), so it holds whichever file the browser reads first. */
+
+.study-daily {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.page-back {
+  margin-bottom: var(--sp-1);
+}
+
+/* Text links are tall enough to hit (24px), and only as wide as their words */
+.page-back,
+.study-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 24px;
+  min-width: 24px;
+}
+
+/* ---------------------------------------------------------------- Exams */
+
+.study-exams {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--sp-3);
+}
+.af-card.study-exam {
+  min-width: 0;
+}
+.study-exam-top,
+.study-exam-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.study-countdown {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  color: var(--text-1);
+}
+.study-countdown.is-near {
+  color: var(--warn);
+}
+.study-exam-title {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+.study-exam-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.study-exam-plan .progress-track {
+  flex: 0 0 auto;
+}
+
+/* ---------------------------------------------------------------- Rows */
+
+.af-row.study-block {
+  padding: var(--sp-2) var(--sp-4);
+  min-height: 44px;
+}
+.row-list > .study-block + .study-block,
+.row-list > .study-note + .study-note {
+  border-top: 1px solid var(--line);
+}
+.af-row.study-block-check,
+.study-block-check {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-3);
+  min-width: 0;
+  flex: 1 1 auto;
+  cursor: pointer;
+}
+.study-block-check input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.study-block-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+.study-block-text small {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+.study-done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.study-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.study-day-head {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+  padding: 0 var(--sp-2);
+}
+.study-day-head.is-today {
+  color: var(--accent-text);
+}
+
+/* ---------------------------------------------------------------- Forms */
+
+.af-card.study-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  align-items: end;
+}
+.study-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.study-field .af-input,
+.study-field .af-select,
+.study-field .af-textarea {
+  width: 100%;
+  color: var(--text-1);
+}
+.study-field--wide,
+.study-form-foot {
+  grid-column: 1 / -1;
+}
+.study-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.study-form-foot:has(> :only-child) {
+  justify-content: flex-end;
+}
+
+/* ---------------------------------------------------------------- Session */
+
+.af-card.study-start {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.study-start-title {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-medium);
+}
+.study-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-sm);
+}
+.af-card.study-card {
+  padding: var(--sp-5);
+  gap: var(--sp-4);
+}
+.study-card-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.study-card-topic {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.study-star {
+  color: var(--text-2);
+}
+.study-star.is-on {
+  color: var(--accent-text);
+}
+.study-card-ask {
+  font-size: var(--fs-sm);
+  margin-bottom: calc(-1 * var(--sp-2));
+}
+.study-card-front {
+  font-size: var(--fs-xl);
+  line-height: 1.35;
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.study-card-body,
+.study-card-back p,
+.study-side p {
+  font-size: var(--fs-lg);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.study-card-back {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.study-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-3);
+}
+.study-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.study-card-source {
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.study-answer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+/* ---------------------------------------------------------------- Guide and notes */
+
+.af-card.study-guide {
+  gap: var(--sp-4);
+}
+.study-guide-topic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.study-guide-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.study-guide-head h3 {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  overflow-wrap: anywhere;
+}
+.study-guide-lines {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.study-tag {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.study-guide-sources {
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.af-row.study-note {
+  padding: var(--sp-3) var(--sp-4);
+  align-items: flex-start;
+}
+.study-note-body {
+  white-space: pre-wrap;
+  color: var(--text-1) !important;
+  font-size: var(--fs-sm) !important;
+}
+.study-note-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-1);
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+}
+
+/* ---------------------------------------------------------------- The line in Automate */
+
+.notice.study-prompt {
+  justify-content: flex-start;
+  color: var(--text-2);
+}
+.study-prompt > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 860px) {
+  .af-row.study-note {
+    flex-direction: column;
+  }
+  .study-note-side {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+  }
+  .af-card.study-card {
+    padding: var(--sp-4);
+  }
+  .study-card-front {
+    font-size: var(--fs-lg);
+  }
+}

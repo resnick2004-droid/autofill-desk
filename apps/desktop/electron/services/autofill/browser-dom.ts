@@ -1,5 +1,5 @@
 export * from './browser/types'
-export * from './browser/transport-applescript'
+export * from './browser/transport'
 export * from './browser/dom-extractor'
 export * from './browser/dom-writer'
 export * from './browser/step-submit'

@@ -6,6 +6,7 @@ import { HUD_WINDOW_HEIGHT, HUD_WINDOW_WIDTH, type PreferencesStore } from './st
 export class HudWindowManager {
   private win: BrowserWindow | null = null
   private isClickThroughLocked = false
+  private desiredVisible = true
   private dragInterval: ReturnType<typeof setInterval> | null = null
   private dragOffsetX = 0
   private dragOffsetY = 0
@@ -40,8 +41,10 @@ export class HudWindowManager {
     }
   }
 
-  create(): BrowserWindow {
+  create(initialVisible = true): BrowserWindow {
+    this.desiredVisible = initialVisible
     const initial = this.store.load()
+    this.isClickThroughLocked = Boolean(initial.locked)
 
     const win = new BrowserWindow({
       width: HUD_WINDOW_WIDTH,
@@ -80,13 +83,19 @@ export class HudWindowManager {
     // Ghost Mode: exclude HUD from screen shares (Zoom/Meet/Teams), OBS, and screenshots
     win.setContentProtection(true)
 
-    // Draggable by default without stealing focus; lockable via Cmd/Ctrl+Shift+M
-    win.setIgnoreMouseEvents(false)
+    // Draggable by default without stealing focus; lockable via Cmd/Ctrl+Shift+M (persisted)
+    if (this.isClickThroughLocked) {
+      win.setIgnoreMouseEvents(true, { forward: true })
+    } else {
+      win.setIgnoreMouseEvents(false)
+    }
 
     win.once('ready-to-show', () => {
       win.setPosition(initial.x, initial.y, false)
-      win.showInactive()
-      console.log('[HUD] Ready at:', JSON.stringify(win.getBounds()))
+      if (this.desiredVisible) {
+        this.raiseAndShow(win)
+      }
+      console.log('[HUD] Ready at:', JSON.stringify(win.getBounds()), `visible=${this.desiredVisible}`)
     })
 
     win.on('closed', () => {
@@ -138,14 +147,33 @@ export class HudWindowManager {
     return this.win.webContents
   }
 
+  private raiseAndShow(win: BrowserWindow): void {
+    this.clampToDisplays()
+    win.showInactive()
+    if (process.platform === 'darwin') {
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+      win.setAlwaysOnTop(false)
+      win.setAlwaysOnTop(true, 'screen-saver', 1)
+    } else {
+      win.setAlwaysOnTop(true, 'screen-saver')
+      win.setVisibleOnAllWorkspaces(true)
+    }
+    win.moveTop()
+  }
+
   setVisible(visible: boolean): void {
-    if (!this.win || this.win.isDestroyed()) return
-    if (visible) this.win.showInactive()
+    this.desiredVisible = visible
+    if (!this.win || this.win.isDestroyed()) {
+      if (visible) this.create(true)
+      return
+    }
+    if (visible) this.raiseAndShow(this.win)
     else this.win.hide()
   }
 
   toggleLock(): void {
     this.isClickThroughLocked = !this.isClickThroughLocked
+    this.store.update({ locked: this.isClickThroughLocked }, true)
     if (!this.win || this.win.isDestroyed()) return
 
     if (this.isClickThroughLocked) {

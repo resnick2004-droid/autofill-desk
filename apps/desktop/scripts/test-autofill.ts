@@ -39,22 +39,23 @@ import {
   fitTextToBox,
   readDeliverableIntegrityReport,
   shortenAtWordBoundary,
+  TITLE_MISMATCH_STEP_PREFIX,
   UNVERIFIED_SOURCES_STEP_PREFIX,
   verifyCitationsAgainstEvidence,
   writeDeliverableFiles
-} from '../electron/services/autofill/portal/deliverable-engine'
-import { isLowSubstanceSnippet, looksLikeGarbledText } from '../electron/services/autofill/portal/course-context-store'
-import { auditDeliverableFiles } from '../electron/services/autofill/portal/output-integrity'
-import { findReusableAssignmentTab, normalizeAssignmentAddress } from '../electron/services/autofill/portal/tab-matching'
-import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../electron/services/autofill/portal/self-tracking'
-import { looksLikeScannedPdfText } from '../electron/services/autofill/portal/scanned-document-reader'
+} from '../electron/services/autofill/portal/deliver/deliverable-engine'
+import { isLowSubstanceSnippet, looksLikeGarbledText } from '../electron/services/autofill/portal/course/course-context-store'
+import { auditDeliverableFiles } from '../electron/services/autofill/portal/deliver/output-integrity'
+import { findReusableAssignmentTab, normalizeAssignmentAddress } from '../electron/services/autofill/portal/fallback/tab-matching'
+import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../electron/services/autofill/portal/safety/self-tracking'
+import { looksLikeScannedPdfText } from '../electron/services/autofill/portal/documents/scanned-document-reader'
 import {
   isSafeNavigationItem,
   parseNavigatorDecision,
   runCourseNavigatorLoop,
   type NavItem,
   type NavigatorDecide
-} from '../electron/services/autofill/portal/ai-course-navigator'
+} from '../electron/services/autofill/portal/fallback/ai-course-navigator'
 import {
   extractTextFromBuffer,
   fetchPublicDocument,
@@ -62,19 +63,22 @@ import {
   toDirectDocumentUrl,
   looksLikeDocumentBytes,
   looksLikePlainTextDocument
-} from '../electron/services/autofill/portal/document-extractor'
+} from '../electron/services/autofill/portal/documents/document-extractor'
+import { CourseContextStore } from '../electron/services/autofill/portal/course/course-context-store'
 import {
   assessAssignmentContextNeed,
   isUiChromePhrase,
   pickLinkedInstructionDocs,
+  offNamedUnit,
   uncoveredNumberedCues,
   looksLikeViewerChrome,
   rankInPageNavEntries
-} from '../electron/services/autofill/portal/reactive-grounding'
-import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course-discovery'
+} from '../electron/services/autofill/portal/fallback/reactive-grounding'
+import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course/course-discovery'
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 import { SUITES } from './tests/suites'
+import { installPageScriptRecorder, pageParitySuites } from './tests/page-parity.test'
 
 async function runUnitTests(): Promise<void> {
   // 1) Exact chi-square 9-cell calculator precision
@@ -279,22 +283,32 @@ async function runUnitTests(): Promise<void> {
   assert.equal(deduped.length, 5, `Expected 5 unique real citations, got ${deduped.length}`)
 
   // 3b. Reference check (Lamaku run 7: the deck cited a made-up "SEWA (2025). Annual Report…").
-  // A citation stays in References only when its author AND title appear together in material the
-  // app actually read; anything else moves to the student's review steps. Synthetic evidence in
-  // several shapes (AI reading notes, syllabus list, video page, plain assignment page).
+  // A reference stays in References only when it matches a source that was SENT to the writer, by
+  // that source's own identity (its listed title, the head of its own text); a name found only in
+  // another source's body (a syllabus reading list, the assignment page) does not count. Anything
+  // else moves to the student's review steps. Synthetic sources in several shapes (a reading that
+  // opens with its reference line, a syllabus, a video page, research records).
   {
     const evidence = {
-      sourceTitles: ['ECON_WGSS 361 Syllabus Fall 2026', 'Economics, She Wrote - Barker & Feiner', 'Ecofeminsim Explained (26:28)', 'Week 3 Reading List'],
-      texts: [
-        // AI notes on a scanned reading start with its reference line
-        'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.\nCentral argument: mainstream economics ignores unpaid labor, women, development, workers, reports of annual informal cooperative activity in india and elsewhere.',
-        // syllabus notes listing required readings in a different style
+      texts: ['Final Project: use the World Bank Gender Data Portal and at least two course readings.'],
+      sourceTitles: [],
+      courseContextBlock: [
+        '<course_materials course="ECON 361">',
+        '[Source 1 | instructions] Final Project',
+        'Final Project: use the World Bank Gender Data Portal and at least two course readings.',
+        '',
+        '[Source 2 | syllabus] ECON_WGSS 361 Syllabus Fall 2026',
         'Course description: women in international economic development. Required readings: Kabeer, Naila — "Gender Equality and Women\'s Empowerment: A Critical Analysis of the Third Millennium Development Goal" (Gender & Development). Final project: research an international organization.',
-        // video page chrome around a real title + channel
+        '',
+        '[Source 3 | reading] Economics, She Wrote - Barker & Feiner',
+        '[[page 1]]',
+        'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.',
+        'Central argument: mainstream economics ignores unpaid labor, women, development, workers, reports of annual informal cooperative activity in india and elsewhere.',
+        '',
+        '[Source 4 | reading] Ecofeminsim Explained (26:28)',
         'Skip navigation 0:00 / 26:28 introduction Ecofeminism explained Isaias Hernandez 5.11K subscribers Subscribe',
-        // assignment page naming a specific source
-        'Final Project: use the World Bank Gender Data Portal and at least two course readings.'
-      ]
+        '</course_materials>'
+      ].join('\n')
     }
     const cites = [
       'Barker, D., & Feiner, S. F. (2009). Liberating Economics: Feminist Perspectives on Families, Work, and Globalization. University of Michigan Press.',
@@ -306,23 +320,33 @@ async function runUnitTests(): Promise<void> {
       'Sen, A. (1999). Development as Freedom. Oxford University Press.',
       'Barker, D. (2012). Globalization and Women Workers in India. Journal of Development Studies.'
     ]
-    const { verified, unverified } = verifyCitationsAgainstEvidence(cites, evidence)
-    for (const name of ['Barker, D., & Feiner', 'Lasky', 'Hernandez', 'Kabeer', 'World Bank']) {
+    const result = verifyCitationsAgainstEvidence(cites, evidence)
+    const { verified, unverified } = result
+    // The reading by its own head, the syllabus by its own title, the video page by its own head
+    for (const name of ['Barker, D., & Feiner', 'Lasky', 'Hernandez']) {
       assert.ok(verified.some((c) => c.startsWith(name)), `traced citation wrongly rejected: ${name} (unverified: ${unverified.join(' || ')})`)
     }
-    for (const name of ["Self-Employed", 'Sen,', 'Barker, D. (2012)']) {
-      assert.ok(unverified.some((c) => c.startsWith(name)), `untraceable citation wrongly kept: ${name} (verified: ${verified.join(' || ')})`)
+    // Named only inside the syllabus's reading list / on the assignment page: not a sent source
+    for (const name of ['Kabeer', 'World Bank', 'Self-Employed', 'Sen,']) {
+      assert.ok(result.noSentSource.some((c) => c.startsWith(name)), `${name} must match no sent source (verified: ${verified.join(' || ')})`)
     }
+    // A course author with a title the reading does not carry ("women … workers" are body words)
+    assert.deepEqual(result.titleMismatch, [{ citation: cites[7], source: 'Economics, She Wrote - Barker & Feiner' }])
     const checked = applyReferenceCheck(
       { title: 't', subtitle: 's', kind: 'presentation', slides: [], sections: [], citations: cites, humanStepsRemaining: ['Upload the file.'] },
       evidence
     )
     assert.equal(checked.citations.length, verified.length)
     assert.ok(checked.humanStepsRemaining[0].startsWith(UNVERIFIED_SOURCES_STEP_PREFIX) && /SEWA/.test(checked.humanStepsRemaining[0]), 'unconfirmed sources must be listed for the student')
-    assert.equal(checked.humanStepsRemaining.length, 2)
-    // Re-checking (e.g. after Refine) replaces the step instead of stacking a second copy
+    assert.ok(checked.humanStepsRemaining[1].startsWith(TITLE_MISMATCH_STEP_PREFIX) && /Barker, D\. \(2012\)/.test(checked.humanStepsRemaining[1]), 'a title mismatch is listed on its own')
+    assert.equal(checked.humanStepsRemaining.length, 3)
+    assert.deepEqual(checked.referenceCheck && { v: checked.referenceCheck.verified, m: checked.referenceCheck.titleMismatch.length, n: checked.referenceCheck.noSentSource.length }, { v: 3, m: 1, n: 4 })
+    // Re-checking (e.g. after Refine) replaces the steps instead of stacking a second copy, and keeps
+    // what the first check moved out listed and counted
     const again = applyReferenceCheck({ ...checked, citations: [...checked.citations, cites[6]] }, evidence)
     assert.equal(again.humanStepsRemaining.filter((s) => s.startsWith(UNVERIFIED_SOURCES_STEP_PREFIX)).length, 1)
+    assert.equal(again.humanStepsRemaining.filter((s) => s.startsWith(TITLE_MISMATCH_STEP_PREFIX)).length, 1)
+    assert.deepEqual(again.referenceCheck && { m: again.referenceCheck.titleMismatch.length, n: again.referenceCheck.noSentSource.length }, { m: 1, n: 4 })
   }
 
   // 3c. Output integrity (Lamaku run 7: statistic captions were chopped at 90 chars mid-citation,
@@ -360,7 +384,10 @@ async function runUnitTests(): Promise<void> {
         // Live loop: a two-column slide's callout ("Mission Statement") was silently dropped.
         { heading: 'Business Concept', layout: 'two-column' as const, leftHeading: 'Model & offerings', rightHeading: 'Advantages', bullets: ['Mission: educate visitors through low-impact guided walking tours.', 'Small-group tours across Honolulu.'], rightColumn: ['Revenue sharing with conservation groups.', 'Low fixed capital.'], callout: 'Bridging regenerative tourism with authentic cultural education.', calloutHeading: 'Mission Statement', speakerNotes: 'Concept notes.' },
         { heading: 'Feminist Ethics Grounds the Program', kicker: 'Key argument', layout: 'callout' as const, calloutHeading: 'Why social provisioning beats market-only development metrics for this case', callout: long(45, 'hero'), bullets: [long(12, 'support'), long(12, 'support')], speakerNotes: 'Callout notes.' },
-        { heading: 'Refined Program Blueprint', layout: 'bullets' as const, bullets: Array.from({ length: 6 }, () => long(22, 'point')), speakerNotes: 'Para one.\nPara two.' }
+        { heading: 'Refined Program Blueprint', layout: 'bullets' as const, bullets: Array.from({ length: 6 }, () => long(22, 'point')), speakerNotes: 'Para one.\nPara two.' },
+        // Live D1 re-run: a "bullets" slide the model gave a right column + column headings lost all of them.
+        { heading: 'Market Structure of Guided Tours', layout: 'bullets' as const, leftHeading: 'Market structure attributes', rightHeading: 'Differentiating factors', bullets: ['Differentiated products with cultural partners.', 'Many operators, low entry barriers.'], rightColumn: ['Access to local practitioners.', 'Downward-sloping demand with some pricing power.'], speakerNotes: 'Structure notes.' },
+        { heading: 'Why the Niche Holds', layout: 'callout' as const, callout: 'Differentiation, not price, keeps visitors loyal.', calloutHeading: 'Core claim', bullets: ['Repeat visitors cite the guides.'], rightColumn: ['Reviews mention cultural depth.'], speakerNotes: 'Niche notes.' }
       ]
     }
     const tempIntegrity = mkdtempSync(join(tmpdir(), 'af-integrity-test-'))
@@ -534,6 +561,30 @@ async function runUnitTests(): Promise<void> {
   assert.deepEqual(uncoveredNumberedCues(['Week 16', 'Tourism Economics'], ['Course Syllabus', 'Week 1 To-Do List', 'Week 2: Lecture Video and Slides']), ['Week 16'])
   assert.deepEqual(uncoveredNumberedCues(['Week 16'], ['Week 16: Lecture Video and Slides']), [])
   assert.deepEqual(uncoveredNumberedCues(['Week 1'], ['Week 16 slides']), ['Week 1'], '"Week 16" does not cover "Week 1"')
+
+  // The lookup by navigation gives the writer its chosen sources as they were saved, not cut to
+  // share a few thousand characters; and when the assignment names a unit, another unit's material
+  // is not offered by word match (docs/quality/benchmark.md "The fallback path's package").
+  {
+    const skip = offNamedUnit(['Module 10', 'Discussion Title'])
+    assert.equal(skip({ title: 'Week 6: Market Structure and Pricing' }), true, 'another unit, whatever it is counted in')
+    assert.equal(skip({ title: 'Week 10: Lecture Video and Slides' }), false, 'the named number')
+    assert.equal(skip({ title: 'Course Syllabus' }), false, 'no number: stays')
+    assert.equal(offNamedUnit(['Tourism Economics'])({ title: 'Week 6: Market Structure' }), false, 'no unit named: nothing is skipped')
+
+    const fbStore = new CourseContextStore({ filePath: null })
+    const para = (word: string, n: number): string => Array.from({ length: n }, (_, i) => `${word} harbour pricing sentence number ${i} about market structure.`).join(' ')
+    const deck = para('deck', 600) // about 36,000 characters
+    fbStore.upsertSnippet({ courseName: 'FB 101', title: 'Week 10: Market Structure and Pricing', sourceKind: 'slides', excerpt: deck })
+    fbStore.upsertSnippet({ courseName: 'FB 101', title: 'Week 6: Harbour Pricing', sourceKind: 'slides', excerpt: para('other', 200) })
+    const query = 'Module 10 discussion: market structure and harbour pricing'
+    const small = fbStore.retrieveRelevantContext('FB 101', query, 8500)
+    const whole = fbStore.retrieveRelevantContext('FB 101', query, 320_000, { skip })
+    assert.ok(small.block.length <= 8600 && !small.block.includes('sentence number 599'), 'the old room cut the deck')
+    assert.ok(whole.block.includes('deck harbour pricing sentence number 599'), 'saved and sent as read: the last sentence of the deck is there')
+    assert.ok(!whole.block.includes('other harbour pricing'), 'another unit\'s deck is not offered by word match')
+    assert.deepEqual(whole.sources.map((x) => x.title), ['Week 10: Market Structure and Pricing'])
+  }
   assert.deepEqual(uncoveredNumberedCues(['Chapter 4', 'Module 3'], ['Chapter 4 reading', 'module 3 overview']), [])
   for (const real of ['Week 16', 'Module 3', 'Tourism Economics', 'Unit 2 Reading']) {
     assert.ok(!isUiChromePhrase(real), `real cue wrongly rejected: "${real}"`)
@@ -1458,7 +1509,18 @@ async function runCourseNavigatorTests(): Promise<void> {
 // destroys the next suite's window ("Object has been destroyed" / ERR_FAILED). We exit explicitly.
 app.on('window-all-closed', () => {})
 
+// Opt-in (PAGE_PARITY=1): every page script compared with its baseline build on every page the
+// tests use, the mock portal and invented pages (tests/page-parity.test.ts). Before any window.
+const PAGE_PARITY = Boolean(process.env.PAGE_PARITY)
+if (PAGE_PARITY) installPageScriptRecorder()
+
 const SUITE_TIMEOUT_MS = 180_000
+
+// A test that makes files without its own folder writes into a throwaway root, never the student's
+// Documents (portal/deliver/deliverables-root.ts)
+const testDeliverablesRoot = mkdtempSync(join(tmpdir(), 'af-test-deliverables-'))
+process.env.AUTOFILL_DELIVERABLES_DIR = testDeliverablesRoot
+process.on('exit', () => rmSync(testDeliverablesRoot, { recursive: true, force: true }))
 
 app.whenReady().then(async () => {
   try {
@@ -1467,7 +1529,7 @@ app.whenReady().then(async () => {
     await runDomTests()
     await runCourseNavigatorTests()
     await runMockPortalE2ETests()
-    for (const suite of SUITES) {
+    for (const suite of PAGE_PARITY ? [...SUITES, ...pageParitySuites] : SUITES) {
       const windows: BrowserWindow[] = []
       // Watchdog: a suite that does not finish in time fails with its name and last step instead of
       // hanging the whole gate (a stuck page load / server close never resolves on its own).

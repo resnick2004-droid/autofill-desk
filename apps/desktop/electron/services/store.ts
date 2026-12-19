@@ -7,6 +7,7 @@ export interface SavedHudState {
   x: number
   y: number
   theme: BookmarkTheme
+  locked?: boolean
 }
 
 export const HUD_WINDOW_WIDTH = 152
@@ -40,22 +41,25 @@ export class PreferencesStore {
 
   clampToVirtualDesktop(x: number, y: number): { x: number; y: number } {
     const displays = screen.getAllDisplays()
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-
+    if (displays.length === 0) return { x: Math.round(x), y: Math.round(y) }
+    // Clamp to the nearest actual display rather than the outer bounding box so multi-monitor
+    // setups with mismatched resolutions never trap the bookmark in off-screen dead zones.
+    let best = { x: Math.round(x), y: Math.round(y), distSq: Infinity }
     for (const d of displays) {
-      minX = Math.min(minX, d.bounds.x)
-      minY = Math.min(minY, d.bounds.y)
-      maxX = Math.max(maxX, d.bounds.x + d.bounds.width - HUD_WINDOW_WIDTH)
-      maxY = Math.max(maxY, d.bounds.y + d.bounds.height - HUD_WINDOW_HEIGHT)
+      const minX = d.bounds.x
+      const minY = d.bounds.y
+      const maxX = Math.max(minX, d.bounds.x + d.bounds.width - HUD_WINDOW_WIDTH)
+      const maxY = Math.max(minY, d.bounds.y + d.bounds.height - HUD_WINDOW_HEIGHT)
+      const cx = Math.round(Math.min(maxX, Math.max(minX, x)))
+      const cy = Math.round(Math.min(maxY, Math.max(minY, y)))
+      const dx = cx - x
+      const dy = cy - y
+      const distSq = dx * dx + dy * dy
+      if (distSq < best.distSq) {
+        best = { x: cx, y: cy, distSq }
+      }
     }
-
-    return {
-      x: Math.round(Math.min(maxX, Math.max(minX, x))),
-      y: Math.round(Math.min(maxY, Math.max(minY, y)))
-    }
+    return { x: best.x, y: best.y }
   }
 
   load(): SavedHudState {
@@ -72,7 +76,8 @@ export class PreferencesStore {
         )
         const theme =
           parsed.theme && VALID_THEMES.includes(parsed.theme) ? parsed.theme : fallback.theme
-        this.state = { x: clamped.x, y: clamped.y, theme }
+        const locked = Boolean(parsed.locked)
+        this.state = { x: clamped.x, y: clamped.y, theme, locked }
         return this.state
       }
     } catch {
@@ -91,8 +96,9 @@ export class PreferencesStore {
     const clamped = this.clampToVirtualDesktop(nextX, nextY)
     const nextTheme =
       patch.theme && VALID_THEMES.includes(patch.theme) ? patch.theme : current.theme
+    const nextLocked = patch.locked !== undefined ? Boolean(patch.locked) : Boolean(current.locked)
 
-    this.state = { x: clamped.x, y: clamped.y, theme: nextTheme }
+    this.state = { x: clamped.x, y: clamped.y, theme: nextTheme, locked: nextLocked }
     if (persist) {
       this.persist()
     }

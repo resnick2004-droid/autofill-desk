@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { app, clipboard, screen } from 'electron'
 import {
   AUTOFILL_CHANNELS,
@@ -11,15 +14,26 @@ import {
 import { loadAppConfig } from './config/env'
 import { registerAutoFillIpcHandlers } from './ipc/autofill-handlers'
 import { registerIpcHandlers } from './ipc/handlers'
+import { registerStudyIpcHandlers } from './ipc/study-handlers'
+import { privateNamesOf, registerDiagnosticsIpcHandlers } from './ipc/diagnostics-handlers'
 import { createAiProvider, formatAiErrorMessage } from './services/ai'
 import { AuthService } from './services/auth'
 import { AutoFillConfigStore } from './services/autofill/config-store'
 import { AutoFillController } from './services/autofill/controller'
 import { startDevHarnessServer } from './services/autofill/dev-harness'
+import { isEvalMode } from './services/autofill/eval/eval-mode'
 import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
+import { CourseSnapshotStore } from './services/autofill/portal/course/course-snapshot-store'
+import { deliverablesRoot } from './services/autofill/portal/deliver/deliverables-root'
+import { configureSavedRecognition, shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
+import { safeSheetName } from './services/autofill/portal/study/study-export'
+import { StudyService } from './services/autofill/portal/study/study-service'
+import { pruneManagedStorage } from './services/autofill/storage/storage-hygiene'
+import { migrateLegacyUserDataIfNeeded } from './services/autofill/storage/userdata-migration'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
+import { installCrashGuard } from './services/crash-guard'
 import {
   registerGlobalShortcuts,
   unregisterGlobalShortcuts,
@@ -29,11 +43,35 @@ import {
 import { PreferencesStore } from './services/store'
 import { AppTrayManager } from './services/tray'
 import { HudWindowManager } from './services/window'
+import { runSelfCheck } from './self-check'
 
-// Isolated dev-only userData path for automated Simulated Student walkthroughs
-if (!app.isPackaged && process.env.AUTOFILL_DEV_USER_DATA) {
+// `--self-check` (electron/self-check.ts) works in a data folder of its own, made for the run and
+// removed after it: a packaged app's default folder is the student's, and the check reads and
+// writes nothing of theirs. Set before anything below opens a file.
+const SELF_CHECK = process.argv.includes('--self-check')
+const selfCheckDataDir = SELF_CHECK ? mkdtempSync(join(tmpdir(), 'autofill-self-check-')) : null
+if (selfCheckDataDir) {
+  app.setPath('userData', selfCheckDataDir)
+} else if (!app.isPackaged && process.env.AUTOFILL_DEV_USER_DATA) {
+  // Isolated dev-only userData path for automated Simulated Student walkthroughs
   app.setPath('userData', process.env.AUTOFILL_DEV_USER_DATA)
+} else if (app.isPackaged && !isEvalMode()) {
+  // Non-destructive one-time migration when upgrading from legacy HUD Copilot / @copilot/desktop
+  migrateLegacyUserDataIfNeeded(app.getPath('userData'))
 }
+
+// Scans recognised on this computer are kept (by file content and engine version) so a course's
+// readings are recognised once; AUTOFILL_OCR_CACHE_DIR, when set (the eval), is used instead
+configureSavedRecognition({ dir: join(app.getPath('userData'), 'ocr-results') })
+
+// Sanitized, secret-redacted crash logs (0o600 rotated) for uncaught errors in normal app runs
+const crashGuard =
+  !SELF_CHECK && !isEvalMode()
+    ? installCrashGuard({
+        logDir: join(app.getPath('userData'), 'crash-logs'),
+        appVersion: app.getVersion()
+      })
+    : null
 
 const config = loadAppConfig()
 const store = new PreferencesStore()
@@ -47,8 +85,10 @@ let devHarnessServer: ReturnType<typeof startDevHarnessServer> = null
 let shortcutHandlers: ShortcutHandlers | null = null
 
 function applyAppShortcuts(keybinds: KeybindMap): void {
-  if (!shortcutHandlers) return
-  registerGlobalShortcuts(shortcutHandlers, keybinds)
+  // eval seam (docs/quality/process.md §0): an offline eval run takes no global shortcut
+  if (!shortcutHandlers || isEvalMode()) return
+  const stealthActive = autofill.getOperatingMode() !== 'assignment'
+  registerGlobalShortcuts(shortcutHandlers, keybinds, { stealthActive })
   trayManager?.refresh()
 }
 
@@ -59,6 +99,7 @@ const autofill = new AutoFillController(
   (payload) => windowManager.send(IPC_CHANNELS.HUD_ACTIVITY, payload),
   (mode) => {
     windowManager.setVisible(mode === 'stealth' || mode === 'both')
+    applyAppShortcuts(autofill.getKeybinds())
     trayManager?.refresh()
   },
   (keybinds) => applyAppShortcuts(keybinds),
@@ -208,7 +249,8 @@ function copyLatestAnswer(): void {
 }
 
 // Single-instance lock & deep-link OAuth protocol handling (Windows/Linux)
-const gotSingleInstanceLock = app.requestSingleInstanceLock()
+// `--self-check` runs beside an open copy of the app and takes no lock
+const gotSingleInstanceLock = SELF_CHECK || app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
 }
@@ -230,6 +272,18 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin') {
     app.dock?.hide()
   }
+  if (SELF_CHECK) {
+    // Checks the parts shipped as files, prints the result and exits: no window, tray or shortcut
+    void runSelfCheck().then((code) => {
+      try {
+        if (selfCheckDataDir) rmSync(selfCheckDataDir, { recursive: true, force: true })
+      } catch {
+        // the system clears its temp folder
+      }
+      app.exit(code)
+    })
+    return
+  }
 
   app.setAsDefaultProtocolClient(config.protocolScheme)
   authService.loadSession()
@@ -242,11 +296,23 @@ app.whenReady().then(() => {
     getStealthBookmark: () => autofill.getStealthBookmark(),
     onThemeChanged: () => autofill.notifyStealthStateChanged()
   })
-  windowManager.create()
+  // eval seam (docs/quality/process.md §0): an offline eval run shows no window (no HUD, tray or
+  // desk); it is driven only through the dev harness
+  const evalRun = isEvalMode()
+  const initialMode = autofill.getOperatingMode()
+  if (!evalRun) windowManager.create(initialMode !== 'assignment')
 
   shortcutHandlers = {
-    onCapture: () => void triggerScreenCapture(),
-    onToggleDecoy: () => windowManager.send(IPC_CHANNELS.AI_TOGGLE_HIDE),
+    onCapture: () => {
+      if (autofill.getOperatingMode() === 'assignment') return
+      void triggerScreenCapture()
+    },
+    onToggleDecoy: () => {
+      // Abort any in-flight Quick Answer stream so it never breaks disguise seconds later
+      abortActiveStream()
+      windowManager.send(IPC_CHANNELS.HUD_ACTIVITY, { text: null })
+      windowManager.send(IPC_CHANNELS.AI_TOGGLE_HIDE)
+    },
     onCopy: () => copyLatestAnswer(),
     onScroll: (direction) => windowManager.send(IPC_CHANNELS.HUD_NAV_MOVE, direction),
     onCycleTheme: () => windowManager.send(IPC_CHANNELS.HUD_CYCLE_THEME),
@@ -264,6 +330,23 @@ app.whenReady().then(() => {
 
   // Main Dashboard + Assignment Mode + Stealth Mode orchestration
   registerAutoFillIpcHandlers(autofill, assignmentOverlay)
+  // Study reads what the app already saved (the courses Automate worked on, the to-do list) and
+  // writes only its own local files; cheat sheets go beside the other files the app makes
+  registerStudyIpcHandlers(
+    new StudyService({
+      baseDir: app.getPath('userData'),
+      snapshots: new CourseSnapshotStore(app.getPath('userData')),
+      checklist: () => autofill.getState().mission?.items ?? [],
+      sheetsDir: (course) => join(deliverablesRoot(), 'Study', safeSheetName(course))
+    })
+  )
+  // Updates & help: the update check (only once a release address is set) and a problem report
+  // the student reads, saves and sends themselves
+  registerDiagnosticsIpcHandlers({
+    crashLogDir: join(app.getPath('userData'), 'crash-logs'),
+    logs: () => autofill.getState().logs,
+    privateNames: () => privateNamesOf(autofill.getState())
+  })
   autofill.init()
   devHarnessServer = startDevHarnessServer({
     autofill,
@@ -273,13 +356,6 @@ app.whenReady().then(() => {
     triggerStealthCapture: triggerScreenCapture
   })
   applyAppShortcuts(autofill.getKeybinds())
-  const initialMode = autofill.getOperatingMode()
-  if (initialMode === 'assignment') {
-    // Keep Stealth bookmark hidden until user selects Stealth or Both
-    setTimeout(() => {
-      if (autofill.getOperatingMode() === 'assignment') windowManager.setVisible(false)
-    }, 350)
-  }
 
   trayManager = new AppTrayManager({
     getMode: () => autofill.getOperatingMode(),
@@ -300,9 +376,17 @@ app.whenReady().then(() => {
     onToggleListening: () => autofill.setListening(!autofill.isListening()),
     onQuit: () => app.quit()
   })
-  trayManager.init()
-
-  autofillWindow.show()
+  if (!evalRun) {
+    trayManager.init()
+    autofillWindow.show()
+    setTimeout(() => {
+      try {
+        pruneManagedStorage({ userDataDir: app.getPath('userData') })
+      } catch {
+        // Non-fatal storage hygiene pass
+      }
+    }, 15_000).unref()
+  }
 
   const clampWindow = (): void => windowManager.clampToDisplays()
   screen.on('display-metrics-changed', clampWindow)
@@ -310,7 +394,7 @@ app.whenReady().then(() => {
   screen.on('display-removed', clampWindow)
 
   if (config.mode === 'local' && !autofill.getResolvedApiKeys().primary) {
-    console.warn('[HUD] No API key configured yet. Add one in Settings → General before capturing.')
+    console.warn('[HUD] No API key configured yet. Add one in Settings → Advanced before capturing.')
   }
 })
 
@@ -320,9 +404,11 @@ app.on('will-quit', () => {
   abortActiveStream()
   mockBrowser.dispose()
   autofill.dispose()
+  void shutdownTextRecognition()
   devHarnessServer?.close()
   trayManager?.dispose()
   unregisterGlobalShortcuts()
+  crashGuard?.uninstall()
 })
 
 // macOS: clicking the dock icon (shown while AutoFill Desk is open) brings the window back

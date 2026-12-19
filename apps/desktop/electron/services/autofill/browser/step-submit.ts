@@ -1,4 +1,4 @@
-import { buildClickNavElementScript, buildStepNavigationScript } from '../portal/page-scripts'
+import { buildClickNavElementScript, buildStepNavigationScript } from '../portal/mission/page-scripts'
 import type { PortalStepActionOutcome } from '../portal/types'
 import {
   DEFAULT_VISUAL,
@@ -15,8 +15,11 @@ import {
   type DomVisualConfig
 } from './types'
 import { buildExtractorScript } from './dom-extractor'
-import { stripSelfTrackingControls } from '../portal/self-tracking'
-import { stripNonAnswerControls } from '../portal/non-answer-controls'
+import { PAGE_QUESTION_SUBMIT_CLICK, PAGE_QUESTION_SUBMIT_PROBE } from './page-bundle.generated'
+import { pageScriptCall } from './page-script-call'
+import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
+import { stripSelfTrackingControls } from '../portal/safety/self-tracking'
+import { stripNonAnswerControls } from '../portal/safety/non-answer-controls'
 import {
   buildFillerScript,
   buildSingleFieldAnimateStartScript,
@@ -25,20 +28,28 @@ import {
 import {
   classifyAppleScriptError,
   detectActiveBrowserTab,
-  executeInLockedTab
-} from './transport-applescript'
+  detectActiveExternalBrowserTab,
+  executeInLockedTab,
+  getActiveBrowserTransport
+} from './transport'
+import { isEvalMode } from '../eval/eval-mode'
 
 export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
   if (process.platform !== 'darwin') {
     return { ok: false, reason: 'unsupported-platform', message: 'Direct DOM bridge is macOS-only.' }
   }
 
-  const target = await detectActiveBrowserTab()
+  let target = await detectActiveBrowserTab()
+  // In default `app-browser` mode, `"Fill this page"` should also work cleanly on whatever page
+  // the student has open in Chrome/Safari/Arc/Brave/Edge if no app-browser tab is active.
+  if (!target && getActiveBrowserTransport() === 'app-browser' && !isEvalMode() && !isMockBrowserEnabled()) {
+    target = await detectActiveExternalBrowserTab()
+  }
   if (!target) {
     return {
       ok: false,
       reason: 'no-browser',
-      message: 'No active Chrome/Safari/Edge/Brave/Arc window detected.'
+      message: 'No active browser tab detected — open an assignment page in Chrome, Safari, or AutoFill Desk first.'
     }
   }
 
@@ -73,8 +84,10 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
       answeredControls?: DomAnsweredControl[]
       embeddedFrames?: DomPageSnapshot['embeddedFrames']
       stepSubmitGroups?: DomStepSubmitGroup[]
+      pageInstructions?: string
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
+      paymentFieldCount?: number
     }
 
     return {
@@ -91,8 +104,10 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
         answeredControls: Array.isArray(parsed.answeredControls) ? parsed.answeredControls : [],
         embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
         stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
+        ...(typeof parsed.pageInstructions === 'string' && parsed.pageInstructions.trim() ? { pageInstructions: parsed.pageInstructions } : {}),
         hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
-        hasFileUpload: Boolean(parsed.hasFileUpload)
+        hasFileUpload: Boolean(parsed.hasFileUpload),
+        paymentFieldCount: Number(parsed.paymentFieldCount) || 0
       }))
     }
   } catch (error) {
@@ -117,8 +132,10 @@ export async function recaptureBrowserDomSnapshot(
       answeredControls?: DomAnsweredControl[]
       embeddedFrames?: DomPageSnapshot['embeddedFrames']
       stepSubmitGroups?: DomStepSubmitGroup[]
+      pageInstructions?: string
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
+      paymentFieldCount?: number
     }
     return stripSelfTrackingControls(stripNonAnswerControls({
       target,
@@ -132,8 +149,10 @@ export async function recaptureBrowserDomSnapshot(
       answeredControls: Array.isArray(parsed.answeredControls) ? parsed.answeredControls : [],
       embeddedFrames: parsed.embeddedFrames && Array.isArray(parsed.embeddedFrames.frames) ? parsed.embeddedFrames : undefined,
       stepSubmitGroups: Array.isArray(parsed.stepSubmitGroups) ? parsed.stepSubmitGroups : [],
+      ...(typeof parsed.pageInstructions === 'string' && parsed.pageInstructions.trim() ? { pageInstructions: parsed.pageInstructions } : {}),
       hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
-      hasFileUpload: Boolean(parsed.hasFileUpload)
+      hasFileUpload: Boolean(parsed.hasFileUpload),
+      paymentFieldCount: Number(parsed.paymentFieldCount) || 0
     }))
   } catch {
     return null
@@ -205,6 +224,12 @@ export async function clickBrowserNavElement(
     return { ok: false, navigated: false, url: target.url, reason: 'Unavailable' }
   }
   const prevUrl = target.url
+  // eval seam (docs/quality/process.md §0): in the dev mock browser an offline eval run may replay a
+  // saved after-click state for this click (mock-browser.ts MockClickInterceptor); never in the product
+  if (isMockBrowserEnabled()) {
+    const taken = await mockBrowser.interceptClick(elementId)
+    if (taken) return { ok: true, label: taken.label || undefined, navigated: true, url: taken.url }
+  }
   try {
     const raw = await executeInLockedTab(target, buildClickNavElementScript(elementId))
     const parsed = raw
@@ -268,6 +293,24 @@ export async function runBrowserStepNavigation(
 }
 
 /**
+ * The click of a question block's own submit control (`[data-af-qsubmit="<group>"]`, searched
+ * through open shadow roots and same-origin frames): outlines it, focuses and clicks it once.
+ * In-page code: page-scripts/src/submit/question-submit.ts. Only `clickBrowserQuestionSubmit` runs it.
+ */
+function buildQuestionSubmitClickScript(groupId: string): string {
+  return pageScriptCall(PAGE_QUESTION_SUBMIT_CLICK, { gid: groupId })
+}
+
+/**
+ * The page state read while a question submit is answered (ready state, address, controls, text
+ * length, whether the stamped control is still there, a busy page). Reads only. The group id is
+ * matched with its double quotes removed, as the string script did.
+ */
+function buildQuestionSubmitProbeScript(groupId: string): string {
+  return pageScriptCall(PAGE_QUESTION_SUBMIT_PROBE, { gid: groupId.replace(/"/g, '') })
+}
+
+/**
  * Click a tagged per-question / per-part submit button (`[data-af-qsubmit="Q#"]`, e.g. WebAssign
  * "Submit Answer", Pearson "Check Answer", McGraw Hill "Submit Part") and wait cleanly for
  * EITHER a full-page form POST reload OR an in-place AJAX DOM update (e.g. answer-wall Part B reveal).
@@ -280,51 +323,7 @@ export async function clickBrowserQuestionSubmit(
   if (process.platform !== 'darwin' || signal.aborted) {
     return { ok: false, updatedDom: false, target }
   }
-  const safeGroup = JSON.stringify(groupId)
-  const clickScript = `(function(){
-  var gid = ${safeGroup};
-  function findBtn(root){
-    if(!root || !root.querySelector) return null;
-    var hit = root.querySelector('[data-af-qsubmit="' + gid + '"]');
-    if(hit) return hit;
-    var all = root.querySelectorAll('*');
-    for(var i = 0; i < all.length; i++){
-      if(all[i].shadowRoot){
-        var sh = findBtn(all[i].shadowRoot);
-        if(sh) return sh;
-      }
-      if(all[i].tagName === 'IFRAME'){
-        try {
-          if(all[i].contentDocument){
-            var fh = findBtn(all[i].contentDocument);
-            if(fh) return fh;
-          }
-        } catch(e){}
-      }
-    }
-    return null;
-  }
-  var btn = findBtn(document);
-  if(!btn || btn.disabled) return JSON.stringify({ ok: false });
-  var beforeInputs = document.querySelectorAll('input, textarea, select, [contenteditable="true"]').length;
-  var beforeTextLen = document.body && document.body.innerText ? document.body.innerText.length : 0;
-  var tagOnTopDoc = Boolean(document.querySelector('[data-af-qsubmit="' + gid + '"]'));
-  var label = String(btn.innerText || btn.value || btn.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
-  try { btn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(e){}
-  var prevOutline = btn.style.outline;
-  btn.style.outline = '3px solid #3ecf8e';
-  setTimeout(function(){ try { btn.style.outline = prevOutline; } catch(e){} }, 550);
-  btn.focus && btn.focus();
-  btn.click();
-  return JSON.stringify({
-    ok: true,
-    label: label.slice(0, 80),
-    beforeInputs: beforeInputs,
-    beforeTextLen: beforeTextLen,
-    beforeUrl: window.location.href,
-    tagOnTopDoc: tagOnTopDoc
-  });
-})();`
+  const clickScript = buildQuestionSubmitClickScript(groupId)
 
   let clicked: {
     ok?: boolean
@@ -369,25 +368,7 @@ export async function clickBrowserQuestionSubmit(
     if (signal.aborted) break
 
     try {
-      const probeRaw = await executeInLockedTab(
-        target,
-        `(function(){
-          var btn = document.querySelector('[data-af-qsubmit="${groupId.replace(/"/g, '')}"]');
-          var btnTxt = btn ? String(btn.innerText || btn.value || '').toLowerCase() : '';
-          var busyText = /submitting|saving|grading|loading|please wait/.test(btnTxt);
-          var busyAttr = Boolean(btn && (btn.disabled || btn.getAttribute('aria-busy') === 'true'));
-          var spinner = Boolean(document.querySelector('[aria-busy="true"], .loading:not([hidden]), .spinner:not([hidden]), [class*="submitting" i]'));
-          return JSON.stringify({
-            ready: document.readyState,
-            url: window.location.href,
-            title: document.title || '',
-            inputs: document.querySelectorAll('input, textarea, select, [contenteditable="true"]').length,
-            textLen: document.body && document.body.innerText ? document.body.innerText.length : 0,
-            hasTag: Boolean(btn),
-            isBusy: busyText || busyAttr || spinner
-          });
-        })()`
-      )
+      const probeRaw = await executeInLockedTab(target, buildQuestionSubmitProbeScript(groupId))
       const p = JSON.parse(probeRaw) as {
         ready?: string
         url?: string

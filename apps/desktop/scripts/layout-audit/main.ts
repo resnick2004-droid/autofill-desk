@@ -1,0 +1,188 @@
+/**
+ * Layout audit (UI v2): the app's six tabs (Home, Courses with Study's plan, session and guide
+ * inside it, Calendar, My Voice, Stealth, Settings) and the first-run setup, drawn in a hidden
+ * Chromium window at each width a student's window can have, in Light, Dark and System (with the
+ * computer set to dark, so System's own colours are measured), screen by screen, and measured
+ * (page-checks.ts).
+ * Run by `npm run audit:layout` (scripts/layout-audit/run.mjs builds the page first).
+ *
+ *   node scripts/layout-audit/run.mjs [--shots <folder>]
+ *
+ * Exit code 0 when no screen has a problem. With --shots a picture of every screen is saved.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { app, BrowserWindow, nativeTheme } from 'electron'
+import { pageChecks, type LayoutProblem } from './page-checks'
+import type { AuditVariant } from './fixture'
+
+const WIDTHS = [720, 780, 860, 980, 1200]
+/** system: the app follows the computer, which the audit sets to dark (Light is the light side) */
+const THEMES = ['dark', 'light', 'system']
+const HEIGHT = 820
+
+/** click: a page button by its words · nav: a tab · press: the first element a selector finds · expect: words that must be on the page */
+type Step = { click: string } | { nav: string } | { press: string } | { expect: string }
+interface Screen {
+  name: string
+  variant: AuditVariant
+  steps: Step[]
+}
+
+const COURSES: Step = { nav: 'Courses' }
+/** The Calendar inspector's heading for the day `n` days from today, as MissionCalendar writes it */
+const dayHeading = (n: number): string => {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + n).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
+}
+const SESSION: Step[] = [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }, { click: 'Start session' }]
+const SCREENS: Screen[] = [
+  { name: 'home', variant: 'full', steps: [{ expect: 'Today’s Study Plan' }, { expect: 'Problem Set 5' }] },
+  { name: 'home-nothing-due', variant: 'empty', steps: [] },
+  // The list's other views (TodayTab's Alerts and Done)
+  { name: 'home-alerts', variant: 'full', steps: [{ click: 'Alerts' }] },
+  { name: 'home-done', variant: 'full', steps: [{ click: 'Done' }, { expect: 'Problem Set 4' }] },
+  // Start on today's study block opens that exam's session in Courses
+  { name: 'home-study-start', variant: 'full', steps: [{ press: '.home-side .study-start' }, { expect: '← Courses' }, { expect: 'Start session' }] },
+  { name: 'courses', variant: 'full', steps: [COURSES, { expect: 'Modules & mastery' }, { expect: 'Upcoming work' }] },
+  { name: 'courses-completed', variant: 'full', steps: [COURSES, { click: 'Show completed' }, { expect: 'Problem Set 4' }] },
+  { name: 'courses-add-exam', variant: 'full', steps: [COURSES, { click: 'Add an exam' }] },
+  { name: 'courses-classes', variant: 'full', steps: [COURSES, { click: 'Your classes' }, { expect: 'Find my classes again' }] },
+  { name: 'courses-empty', variant: 'empty', steps: [COURSES] },
+  { name: 'calendar', variant: 'full', steps: [{ nav: 'Calendar' }, { expect: 'Problem Set 5' }] },
+  // A day on Home's week strip opens the Calendar on that day
+  { name: 'home-week-day', variant: 'full', steps: [{ press: '.week-strip .week-day:nth-child(3)' }, { expect: dayHeading(2) }] },
+  { name: 'calendar-week', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }] },
+  // Start on a study block in the Selected Day Inspector opens its session too
+  { name: 'calendar-study-start', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-inspector .study-start' }, { expect: '← Courses' }] },
+  { name: 'plan', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }] },
+  { name: 'session-start', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] },
+  { name: 'session-read-card', variant: 'full', steps: SESSION },
+  { name: 'session-example-card', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }] },
+  { name: 'session-question', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }] },
+  { name: 'session-answer', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }] },
+  { name: 'session-done', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }] },
+  { name: 'guide', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Save one-page cheat sheet' }] },
+  { name: 'guide-note-form', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Add a note' }] },
+  { name: 'course-not-read', variant: 'unread', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] },
+  { name: 'voice', variant: 'full', steps: [{ nav: 'My Voice' }, { expect: 'Quick prompts' }, { expect: 'Notes for every class' }] },
+  { name: 'stealth', variant: 'full', steps: [{ nav: 'Stealth' }, { expect: 'Live Preview' }, { expect: 'Quick Controls' }] },
+  { name: 'settings', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'Automation defaults' }, { expect: 'Notifications & privacy' }] },
+  { name: 'settings-help', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'Updates & help' }, { expect: 'Version 1.1.0 is out.' }, { click: 'Make a report' }, { expect: 'Save as file' }] },
+  { name: 'settings-advanced', variant: 'full', steps: [{ nav: 'Settings' }, { press: '.advanced-toggle' }, { expect: 'Engine key' }, { expect: 'Ways around your portal' }] },
+  // AutoFill Desk's own browser, signed out: Sign in is the main action (Reconnect once signed in)
+  { name: 'settings-signed-out', variant: 'signed-out', steps: [{ nav: 'Settings' }, { expect: 'Sign in to your school' }] },
+  { name: 'first-run', variant: 'first-run', steps: [{ expect: 'Set up AutoFill Desk' }] }
+]
+
+const navScript = (label: string): string => `(() => {
+  const hit = [...document.querySelectorAll('.dash-nav-item')].find((b) => (b.textContent || '').trim().startsWith(${JSON.stringify(label)}))
+  if (!hit) return false
+  hit.click()
+  return true
+})()`
+
+const pressScript = (selector: string): string => `(() => {
+  const hit = document.querySelector(${JSON.stringify(selector)})
+  if (!hit || hit.disabled) return false
+  hit.click()
+  return true
+})()`
+
+const expectScript = (words: string): string => `(document.querySelector('.dash-content')?.textContent || '').includes(${JSON.stringify(words)})`
+
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** Clicks the first button whose words start with `label`, or the exam card that names it. */
+const clickScript = (label: string): string => `(() => {
+  const want = ${JSON.stringify(label)}
+  const buttons = [...document.querySelectorAll('.dash-page button')]
+  let hit = buttons.find((b) => (b.textContent || '').trim().startsWith(want) && !b.disabled)
+  if (!hit) {
+    const card = [...document.querySelectorAll('.study-exam')].find((c) => (c.textContent || '').includes(want))
+    hit = card ? card.querySelector('button') : null
+  }
+  if (!hit) return false
+  hit.click()
+  return true
+})()`
+
+async function audit(): Promise<number> {
+  const shotsAt = process.argv.indexOf('--shots')
+  const shots = shotsAt > 0 ? process.argv[shotsAt + 1] : ''
+  if (shots) mkdirSync(shots, { recursive: true })
+  const win = new BrowserWindow({ show: false, width: 1200, height: HEIGHT, useContentSize: true, webPreferences: { offscreen: true, sandbox: true, contextIsolation: false } })
+  await win.loadFile(join(__dirname, 'study.html'))
+  const run = <T>(script: string): Promise<T> => win.webContents.executeJavaScript(script, true) as Promise<T>
+  const failures: Array<{ where: string; problems: LayoutProblem[] }> = []
+  let drawn = 0
+  for (const theme of THEMES) {
+    nativeTheme.themeSource = theme === 'system' ? 'dark' : 'system'
+    for (const width of WIDTHS) {
+      win.setContentSize(width, HEIGHT)
+      await pause(60)
+      for (const screen of SCREENS) {
+        const where = `${screen.name} · ${width}px · ${theme}`
+        await run(`window.__audit.mount(${JSON.stringify(theme)}, ${JSON.stringify(screen.variant)})`)
+        await pause(160)
+        let lost = ''
+        for (const step of screen.steps) {
+          const ok =
+            'click' in step ? await run<boolean>(clickScript(step.click))
+            : 'nav' in step ? await run<boolean>(navScript(step.nav))
+            : 'press' in step ? await run<boolean>(pressScript(step.press))
+            : await run<boolean>(expectScript(step.expect))
+          if (!ok) {
+            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : `"${step.expect}" is not on the page`
+            break
+          }
+          await pause(90)
+        }
+        if (lost) {
+          failures.push({ where, problems: [{ check: 'overflow', what: 'walk', detail: lost }] })
+          continue
+        }
+        const inner = await run<number>('window.innerWidth')
+        const problems = await run<LayoutProblem[]>(`(${pageChecks.toString()})()`)
+        if (inner !== width) problems.push({ check: 'overflow', what: 'window', detail: `asked for ${width}px, drawn at ${inner}px` })
+        drawn++
+        if (problems.length > 0) failures.push({ where, problems })
+        if (shots) {
+          // The whole page, not only what fits in the window
+          const tall = await run<number>("Math.max(document.querySelector('.dash-content').scrollHeight + 40, 600)")
+          win.setContentSize(width, Math.min(4000, tall))
+          await pause(120)
+          writeFileSync(join(shots, `${screen.name}-${width}-${theme}.png`), (await win.webContents.capturePage()).toPNG())
+          win.setContentSize(width, HEIGHT)
+          await pause(40)
+        }
+      }
+    }
+  }
+  win.destroy()
+  console.log(`Layout audit: ${drawn} screens drawn (${SCREENS.length} screens × ${WIDTHS.join('/')} px × ${THEMES.join('/')}; System drawn with the computer dark).`)
+  if (failures.length === 0) {
+    console.log('No overflow, no clipped text, no control too small or overlapping, every text readable against its background.')
+    return 0
+  }
+  for (const f of failures) {
+    console.log(`\n✗ ${f.where}`)
+    for (const p of f.problems.slice(0, 8)) console.log(`    ${p.check}: ${p.what} — ${p.detail}`)
+    if (f.problems.length > 8) console.log(`    … and ${f.problems.length - 8} more`)
+  }
+  console.log(`\n${failures.length} of ${drawn} screens have problems.`)
+  return 1
+}
+
+// A window that is never shown still counts as open: closing it must not end the run early
+app.on('window-all-closed', () => undefined)
+app
+  .whenReady()
+  .then(audit)
+  .then(
+    (code) => app.exit(code),
+    (err) => {
+      console.error(err)
+      app.exit(2)
+    }
+  )

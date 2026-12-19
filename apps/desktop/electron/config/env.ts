@@ -23,7 +23,9 @@ export function loadAppConfig(): AppConfig {
     resolve(__dirname, '../../../../.env')
   ]
 
-  const skipEnvOverride = !app.isPackaged && process.env.MOCK_SOLVER === '1'
+  // eval seam (docs/quality/process.md §0): an offline eval run (AUTOFILL_EVAL=1) never loads .env
+  // keys; it uses the placeholder key the eval command passes.
+  const skipEnvOverride = !app.isPackaged && (process.env.MOCK_SOLVER === '1' || process.env.AUTOFILL_EVAL === '1')
   if (!skipEnvOverride) {
     for (const envPath of candidates) {
       if (existsSync(envPath)) {

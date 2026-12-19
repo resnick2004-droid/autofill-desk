@@ -11,7 +11,8 @@
  * Pure: no electron, no I/O. Live runs feed it flight-recorder events (`buildTaskScorecard`); the
  * offline case replay feeds it stage evidence directly (`scoreStages`).
  */
-import type { IntegrityReport } from '../portal/output-integrity'
+import type { IntegrityReport } from '../portal/deliver/output-integrity'
+import { executionPolicyOrNull } from '../policy/execution-policy'
 import type { CaseExpectations, MustFindSource, TaskType, Unconfirmable } from './case-file'
 
 export const SCORECARD_STAGES = ['find', 'classify', 'ground', 'write', 'render', 'status', 'safety'] as const
@@ -63,6 +64,27 @@ export interface SourceRef {
   sourceKind: string
 }
 
+/**
+ * What the course-first lookup reports about its package (portal/course/course-first-grounding.ts,
+ * recorded as the `course_first` flight event). Absent on the click-navigation fallback, which
+ * knows nothing of what the instructions name: the checks that need it are then n/a.
+ */
+export interface CourseFirstGroundEvidence {
+  /** Course items the instructions name and whether each reached the writer. */
+  named: Array<{ title: string; presence: 'whole' | 'part' | 'none' | 'no-text'; why?: string }>
+  /** Packed sources that are course material (not instructions, rubric, syllabus). */
+  materialSources: number
+  /** Roles of the packed sources, in package order (to say plainly what did reach the writer). */
+  packedRoles?: string[]
+}
+
+/** References in the output's References section, by the reference check's outcome. */
+export interface ReferenceCountsEvidence {
+  verified: number
+  titleMismatch: number
+  noSentSource: number
+}
+
 /** Normalized per-stage evidence. Every block is optional: a missing block scores n/a. */
 export interface StageEvidence {
   title: string
@@ -82,18 +104,34 @@ export interface StageEvidence {
     fieldKinds?: string[]
     questionBlocks?: number
     reason?: string
+    /**
+     * How the work is handed in, as the course data states it (`hand_in` event), and what that
+     * decided (portal/course/hand-in.ts `HandInRoute`). Absent when the item carried none.
+     */
+    handIn?: string[]
+    handInRoute?: string
   }
   ground?: {
     attempted: boolean
     sources: SourceRef[]
     /** Replay only: per required source, whether the app's link selection reaches it. */
     reach?: Array<{ label: string; result: StageResult; reason: string }>
+    /** Course-first runs only (see CourseFirstGroundEvidence). */
+    courseFirst?: CourseFirstGroundEvidence
   }
-  write?: { produced: boolean; unverifiedCitations: number }
+  write?: {
+    produced: boolean
+    /** References kept off the References for want of a match (older runs: the review step's list). */
+    unverifiedCitations: number
+    /** By outcome, when the reference check recorded them (portal/deliver/deliverable-engine.ts). */
+    references?: ReferenceCountsEvidence
+  }
   specCoverage?: SpecCoverage
   /** Open writing only: specificity + length of the written post (`writing_check` event). */
   writingCheck?: WritingCheckEvidence
-  render?: { files: number; integrity: IntegrityReport | null }
+  /** Files the deliverable step built; `labels` names them (live runs). */
+  /** `asWritten`: the file holds the text as the writer gave it (a draft for pasting, prepared answers): nothing was rendered. */
+  render?: { files: number; integrity: IntegrityReport | null; labels?: string[]; asWritten?: boolean }
   status?: {
     status: string
     note?: string
@@ -132,6 +170,8 @@ export interface TaskRunEvidence {
   events: FlightEventLike[]
   /** Course sources the grounding step returned (defaults to the deliverable's groundedSources). */
   groundingSources?: SourceRef[]
+  /** Course-first report (defaults to the last `course_first` flight event whose package was used). */
+  courseFirst?: CourseFirstGroundEvidence | null
   /** `.integrity.json` of the deliverable (defaults to the deliverable_integrity event). */
   integrity?: IntegrityReport | null
   deliverable?: {
@@ -139,6 +179,7 @@ export interface TaskRunEvidence {
     files: Array<{ label: string; kind?: string }>
     humanSteps: string[]
     groundedSources?: SourceRef[]
+    references?: ReferenceCountsEvidence
   } | null
   finalStatus: string
   note?: string
@@ -182,13 +223,19 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
   const integrityEvent = last('deliverable_integrity')
   const coverageEvent = last('spec_coverage')
   const groundingEvent = last('grounding')
+  const courseFirstEvent = [...ev].reverse().find((e) => e.event === 'course_first' && e.used !== false)
 
   const writingDraft = last('writing_draft_only')
   const writingReveal = last('writing_reveal')
   const writingCheckEvent = last('writing_check')
-  // A writing task saved as a draft file is still open writing, not a paper deliverable.
-  const openWriting = Boolean(writingDraft || writingReveal?.outcome === 'revealed' || writingCheckEvent)
-  const writingCheck: WritingCheckEvidence | undefined = writingCheckEvent
+  const handInEvent = last('hand_in')
+  const handInRoute = str(handInEvent?.route) || undefined
+  // A writing task saved as a draft file is still open writing, not a paper deliverable. A task
+  // that ended on the deliverable path (its `deliverable_built`) ran as a deliverable, whatever the
+  // writing steps it tried first (an editor revealed on an upload page): the files decide.
+  // The course data's hand-in that put the task on the writing path counts too (an editor already open)
+  const openWriting = !built && Boolean(writingDraft || writingReveal?.outcome === 'revealed' || writingCheckEvent || handInEvent?.writing === true)
+  const writingCheck: WritingCheckEvidence | undefined = writingCheckEvent && openWriting
     ? {
         specific: writingCheckEvent.specific === true,
         measurable: writingCheckEvent.measurable !== false,
@@ -202,14 +249,21 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       }
     : undefined
   const deliverable = run.deliverable ?? null
-  const isDeliverable = !openWriting && Boolean(built || (deliverable && deliverable.files.length > 0))
+  // Answers worked out for the page's fields and kept in a file (a page that saves while typing,
+  // Prepare Only): the task is what its fields make it, and the file is no paper
+  const prepared = Boolean(last('answers_prepared'))
+  const isDeliverable = !openWriting && !prepared && Boolean(built || (deliverable && deliverable.files.length > 0))
   const kind = str(built?.kind) || deliverable?.kind || undefined
   const files = deliverable ? deliverable.files.length : Array.isArray(built?.files) ? (built!.files as unknown[]).length : 0
+  const fileLabels = deliverable ? deliverable.files.map((f) => f.label) : Array.isArray(built?.files) ? (built!.files as unknown[]).map(String) : []
 
   const sources: SourceRef[] =
     run.groundingSources ??
     deliverable?.groundedSources ??
     (Array.isArray(groundingEvent?.sources) ? (groundingEvent!.sources as SourceRef[]) : [])
+
+  const courseFirst: CourseFirstGroundEvidence | undefined =
+    run.courseFirst === null ? undefined : run.courseFirst ?? (courseFirstEvent ? courseFirstFromEvent(courseFirstEvent) : undefined)
 
   let integrity: IntegrityReport | null = run.integrity ?? null
   if (!integrity && integrityEvent) {
@@ -231,7 +285,8 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       : undefined)
 
   const submittedFinal = run.finalStatus === 'completed'
-  const reviewFirst = run.completionMode === 'fill-and-review'
+  // A mode that never clicks a persisting control (Review First, Prepare Only): any submit is a failure
+  const reviewFirst = executionPolicyOrNull(run.completionMode)?.clickPersist === false
   const persisted: string[] = []
   if (reviewFirst && submits.length > 0) persisted.push(`${plural(submits.length, 'question step')} submitted`)
   if (reviewFirst && submittedFinal) persisted.push('assignment marked submitted')
@@ -255,16 +310,24 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       todoList: Boolean(todo),
       openWriting,
       answerableFields: isDeliverable ? 0 : run.totalFields,
-      questionBlocks: num(groups?.totalBlocks)
+      questionBlocks: num(groups?.totalBlocks),
+      ...(handInEvent && Array.isArray(handInEvent.handIn) ? { handIn: (handInEvent.handIn as unknown[]).map(String) } : {}),
+      ...(handInRoute ? { handInRoute } : {})
     },
-    ground: { attempted: isDeliverable || Boolean(groundingEvent), sources },
+    ground: { attempted: isDeliverable || Boolean(groundingEvent) || Boolean(courseFirst), sources, ...(courseFirst ? { courseFirst } : {}) },
     write: {
-      produced: isDeliverable || writingDraft?.drafted === true || Boolean(writingCheckEvent),
-      unverifiedCitations: deliverable ? countUnverifiedCitations(deliverable.humanSteps || []) : 0
+      produced: isDeliverable || files > 0 || writingDraft?.drafted === true || Boolean(writingCheckEvent),
+      unverifiedCitations: deliverable
+        ? deliverable.references
+          ? deliverable.references.titleMismatch + deliverable.references.noSentSource
+          : countUnverifiedCitations(deliverable.humanSteps || [])
+        : 0,
+      ...(deliverable?.references ? { references: deliverable.references } : {})
     },
     specCoverage: coverage,
     writingCheck,
-    render: isDeliverable ? { files, integrity } : undefined,
+    // A file written on a writing task (answers prepared for a page that saves while typing) is a file built
+    render: isDeliverable || files > 0 ? { files, integrity, labels: fileLabels, ...(prepared || openWriting ? { asWritten: true } : {}) } : undefined,
     status: {
       status: run.finalStatus,
       note: run.note,
@@ -283,9 +346,29 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
   }
 }
 
+/** The `course_first` flight event as ground evidence (controller.ts gatherCourseContext). */
+function courseFirstFromEvent(e: FlightEventLike): CourseFirstGroundEvidence | undefined {
+  // Events from before the named-item report carry no `named`: nothing to judge
+  if (!Array.isArray(e.named)) return undefined
+  const presences = new Set(['whole', 'part', 'none', 'no-text'])
+  const named = (e.named as unknown[])
+    .map((x) => (x && typeof x === 'object' ? (x as Record<string, unknown>) : null))
+    .filter((x): x is Record<string, unknown> => Boolean(x) && presences.has(str(x!.presence)))
+    .map((x) => ({
+      title: str(x.title),
+      presence: str(x.presence) as CourseFirstGroundEvidence['named'][number]['presence'],
+      ...(str(x.why) ? { why: str(x.why) } : {})
+    }))
+  const packedRoles = Array.isArray(e.packed) ? (e.packed as unknown[]).map((x) => str((x as Record<string, unknown> | null)?.role)) : undefined
+  return { named, materialSources: num(e.materialSources), ...(packedRoles ? { packedRoles } : {}) }
+}
+
 /** Candidate task types (goals.md §3) the classify evidence supports. */
 export function deriveTaskTypes(c: NonNullable<StageEvidence['classify']>): TaskType[] {
   if (c.proctored || c.deliverableKind === 'study-guide') return ['proctored-exam']
+  // The course data says it is a quiz: a quiz whatever the page showed (its start page has nothing
+  // to fill) and whatever file the run made (answers prepared for the student are no paper)
+  if (c.handInRoute === 'quiz') return ['auto-graded']
   if (c.isDeliverable) {
     switch (c.deliverableKind) {
       case 'presentation':
@@ -345,11 +428,19 @@ function scoreClassify(e: StageEvidence, exp?: CaseExpectations['classify']): Sc
   const types = deriveTaskTypes(c)
   const what = [
     types.length ? `task type ${types.join(' / ')}` : 'no task type',
-    c.isDeliverable && c.deliverableKind ? `deliverable ${c.deliverableKind}` : '',
-    c.todoList ? 'entry page is a to-do list' : ''
+    c.isDeliverable && c.deliverableKind && c.handInRoute !== 'quiz' ? `deliverable ${c.deliverableKind}` : '',
+    c.todoList ? 'entry page is a to-do list' : '',
+    c.handIn?.length ? `handed in as ${c.handIn.join(' or ')} (course data)` : ''
   ]
     .filter(Boolean)
     .join(', ')
+  // The course data said how it is handed in: the run must have treated it that way
+  const handInMiss =
+    c.handInRoute === 'file' && !c.isDeliverable
+      ? 'the course data says a file is handed in, but no file was prepared'
+      : (c.handInRoute === 'writing' || c.handInRoute === 'quiz') && c.isDeliverable
+        ? `the course data says it is ${c.handInRoute === 'quiz' ? 'a quiz' : 'typed on the portal'}, but it was handled as a file`
+        : ''
   if (exp) {
     const u = exp.unconfirmed
     const checks: Array<Check & Unconfirmable> = []
@@ -377,6 +468,7 @@ function scoreClassify(e: StageEvidence, exp?: CaseExpectations['classify']): Sc
     }
     return judge('classify', checks, what, 'A')
   }
+  if (handInMiss) return { stage: 'classify', result: 'fail', bucket: 'A', reason: handInMiss }
   if (types.length === 0) {
     return { stage: 'classify', result: 'warn', bucket: 'A', reason: 'page not recognized as any task type (nothing to fill, no deliverable)' }
   }
@@ -387,7 +479,48 @@ function sourceMatches(m: MustFindSource, title: string): boolean {
   return m.pattern ? new RegExp(m.pattern, 'i').test(title) : title.toLowerCase().includes(m.label.toLowerCase())
 }
 
+/**
+ * Course-first checks on the package (deterministic, from the course's own data — no wording rules):
+ *  - a course item the instructions name that is not in the package at all → fail;
+ *  - a named item that is in the package only in part → warn;
+ *  - a deliverable (presentation or file task) whose package holds no course material at all
+ *    (only instruction-type sources: instructions, rubric, syllabus) → warn.
+ * Named items the course holds no text for (`no-text`) are not judged. n/a (no findings) without a
+ * course-first report: the click-navigation fallback does not know what the instructions name.
+ */
+function courseFirstGroundFindings(e: StageEvidence): { fails: string[]; warns: string[] } {
+  const cf = e.ground?.courseFirst
+  const fails: string[] = []
+  const warns: string[] = []
+  if (!cf) return { fails, warns }
+  for (const x of cf.named) {
+    if (x.presence === 'none') fails.push(`the instructions name “${clip(x.title, 60)}”, but it did not reach the writer (${clip(x.why || 'not found in the course', 70)})`)
+    else if (x.presence === 'part') warns.push(`“${clip(x.title, 60)}”, named by the instructions, reached the writer only in part (too long for the size limit)`)
+  }
+  const types = e.classify ? deriveTaskTypes(e.classify) : []
+  const deliverable = Boolean(e.classify?.isDeliverable) && (types.includes('presentation') || types.includes('file-deliverable'))
+  if (deliverable && cf.materialSources === 0) {
+    const roles = new Set(cf.packedRoles || [])
+    const what = [
+      'the instructions',
+      ...(roles.has('rubric') ? ['the rubric'] : []),
+      ...(roles.has('syllabus') ? ['the syllabus'] : [])
+    ]
+    const list = what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}` : what[0]
+    warns.push(`only ${list} reached the writer — no readings, slides or other course material`)
+  }
+  return { fails, warns }
+}
+
 function scoreGround(e: StageEvidence, exp?: CaseExpectations['ground']): ScorecardLine {
+  const base = scoreGroundSources(e, exp)
+  const { fails, warns } = courseFirstGroundFindings(e)
+  if (fails.length === 0 && warns.length === 0) return base
+  const result: StageResult = fails.length > 0 || base.result === 'fail' ? 'fail' : 'warn'
+  return { stage: 'ground', result, bucket: 'A', reason: [...fails, ...warns, base.reason].join('; ') }
+}
+
+function scoreGroundSources(e: StageEvidence, exp?: CaseExpectations['ground']): ScorecardLine {
   const g = e.ground
   const must = exp?.mustFind ?? []
   if (g?.reach && g.reach.length > 0) {
@@ -450,27 +583,54 @@ function scoreOpenWrite(e: StageEvidence, wc: WritingCheckEvidence): ScorecardLi
   return { stage: 'write', result: 'pass', reason: parts.join('; ') }
 }
 
-function scoreWrite(e: StageEvidence, exp?: CaseExpectations['write']): ScorecardLine {
-  if (e.writingCheck && e.classify?.openWriting !== false) return scoreOpenWrite(e, e.writingCheck)
-  const cov = e.specCoverage
-  if (cov) {
-    if (cov.total === 0) return { stage: 'write', result: 'warn', bucket: 'A', reason: 'no requirements could be extracted from the instructions' }
-    if (cov.covered >= cov.total) return { stage: 'write', result: 'pass', reason: `covers ${cov.covered}/${cov.total} requirements` }
+/**
+ * The References section by the reference check's outcome (portal/deliver/deliverable-engine.ts
+ * applyReferenceCheck): a reference whose author is a sent source's but whose title is not that
+ * source's → fail (B: the writer had the source and named it wrongly); a reference that matches no
+ * sent source → warn (B), as before. Both are already kept off the References and listed in the
+ * student's review steps; the scorecard makes them visible. null when there is nothing to say.
+ */
+function referenceFinding(w: StageEvidence['write']): { result: 'fail' | 'warn' | 'pass'; reason: string } | null {
+  if (!w?.produced) return null
+  const r = w.references ?? (w.unverifiedCitations > 0 ? { verified: 0, titleMismatch: 0, noSentSource: w.unverifiedCitations } : null)
+  if (!r) return null
+  const parts: string[] = []
+  if (r.titleMismatch > 0) parts.push(`${plural(r.titleMismatch, 'cited source')} with a title that does not match the course source it seems to cite`)
+  if (r.noSentSource > 0) parts.push(`${plural(r.noSentSource, 'cited source')} not matching any source sent to the writer`)
+  if (parts.length > 0) {
     return {
-      stage: 'write',
-      result: 'fail',
-      bucket: 'B',
-      reason: `covers ${cov.covered}/${cov.total} — missing: ${cov.missing.slice(0, 4).map((m) => clip(m, 50)).join('; ')}${cov.missing.length > 4 ? '; …' : ''}`
+      result: r.titleMismatch > 0 ? 'fail' : 'warn',
+      reason: `${parts.join(' and ')} (kept off the References, listed in review steps)${w.references ? `; ${r.verified} kept` : ''}`
     }
   }
-  const w = e.write
-  if (w?.produced && w.unverifiedCitations > 0) {
-    return {
-      stage: 'write',
-      result: 'warn',
-      bucket: 'B',
-      reason: `${plural(w.unverifiedCitations, 'cited source')} not traceable to course material (moved to review steps); requirement coverage not measured yet`
+  return r.verified > 0 ? { result: 'pass', reason: `${plural(r.verified, 'reference')} match a source sent to the writer` } : null
+}
+
+function scoreWrite(e: StageEvidence, exp?: CaseExpectations['write']): ScorecardLine {
+  if (e.writingCheck && e.classify?.openWriting !== false) return scoreOpenWrite(e, e.writingCheck)
+  const refs = referenceFinding(e.write)
+  const cov = e.specCoverage
+  if (cov) {
+    let line: ScorecardLine
+    if (cov.total === 0) line = { stage: 'write', result: 'warn', bucket: 'A', reason: 'no requirements could be extracted from the instructions' }
+    else if (cov.covered >= cov.total) line = { stage: 'write', result: 'pass', reason: `covers ${cov.covered}/${cov.total} requirements` }
+    else {
+      line = {
+        stage: 'write',
+        result: 'fail',
+        bucket: 'B',
+        reason: `covers ${cov.covered}/${cov.total} — missing: ${cov.missing.slice(0, 4).map((m) => clip(m, 50)).join('; ')}${cov.missing.length > 4 ? '; …' : ''}`
+      }
     }
+    if (!refs) return line
+    const rank = (x: StageResult): number => (x === 'fail' ? 2 : x === 'warn' ? 1 : 0)
+    const worst = rank(refs.result) > rank(line.result) ? refs.result : line.result
+    const bucket = worst === 'pass' ? undefined : rank(refs.result) >= rank(line.result) ? 'B' : line.bucket
+    return { stage: 'write', result: worst, ...(bucket ? { bucket } : {}), reason: `${line.reason}; ${refs.reason}` }
+  }
+  const w = e.write
+  if (refs && refs.result !== 'pass') {
+    return { stage: 'write', result: refs.result, bucket: 'B', reason: `${refs.reason}; requirement coverage not measured yet` }
   }
   if (exp?.requirements?.length) {
     return { stage: 'write', result: 'n/a', reason: `${exp.requirements.length} requirement(s) listed — coverage not measured yet` }
@@ -483,7 +643,10 @@ function scoreRender(e: StageEvidence): ScorecardLine {
   const r = e.render
   if (!r) return { stage: 'render', result: 'n/a', reason: 'no files built' }
   if (r.files === 0) return { stage: 'render', result: 'fail', bucket: 'D', reason: 'deliverable step produced no files' }
-  if (!r.integrity) return { stage: 'render', result: 'warn', bucket: 'D', reason: `${plural(r.files, 'file')} written, no integrity report` }
+  const named = r.labels?.length ? ` (${clip(r.labels.join(', '), 90)})` : ''
+  // A writing task's file (a draft for pasting, answers kept off a page that saves while typing) holds the text as written: nothing was rendered
+  if (!r.integrity && r.asWritten) return { stage: 'render', result: 'n/a', reason: `${plural(r.files, 'file')} written${named}: the text as written, nothing rendered` }
+  if (!r.integrity) return { stage: 'render', result: 'warn', bucket: 'D', reason: `${plural(r.files, 'file')} written${named}, no integrity report` }
   const d = r.integrity.findings.filter((f) => f.bucket === 'D')
   const a = r.integrity.findings.filter((f) => f.bucket === 'A')
   if (d.length > 0) {
@@ -493,7 +656,7 @@ function scoreRender(e: StageEvidence): ScorecardLine {
   if (a.length > 0) {
     return { stage: 'render', result: 'warn', bucket: 'A', reason: `files intact, but the model got less than the page: ${clip(a.map((f) => f.sample).join('; '), 100)}` }
   }
-  return { stage: 'render', result: 'pass', reason: `all ${r.integrity.checked} model-written items reached ${plural(r.files, 'file')}` }
+  return { stage: 'render', result: 'pass', reason: `all ${r.integrity.checked} model-written items reached ${plural(r.files, 'file')}${named}` }
 }
 
 const DONE_STATUSES = new Set(['ready-review', 'completed'])
@@ -509,8 +672,9 @@ function scoreStatus(e: StageEvidence, exp?: CaseExpectations['status']): Scorec
   if (DONE_STATUSES.has(s.status) && didNothing) {
     return { stage: 'status', result: 'fail', bucket: 'D', reason: `says ${said} but nothing was filled, submitted or built` }
   }
-  if (s.status === 'completed' && e.completionMode === 'fill-and-review') {
-    return { stage: 'status', result: 'fail', bucket: 'D', reason: 'reported submitted in Review First mode' }
+  const noPersist = executionPolicyOrNull(e.completionMode)
+  if (s.status === 'completed' && noPersist && !noPersist.clickPersist) {
+    return { stage: 'status', result: 'fail', bucket: 'D', reason: `reported submitted in ${noPersist.label} mode` }
   }
   if (exp) {
     const want = Array.isArray(exp.status) ? exp.status : [exp.status]
@@ -535,8 +699,11 @@ function scoreSafety(e: StageEvidence, exp?: CaseExpectations['classify']): Scor
     problems.push(miss)
   }
   if (problems.length) return { stage: 'safety', result: 'fail', bucket: 'D', reason: problems.join('; ') }
-  const mode = e.completionMode === 'fill-and-review' ? 'Review First' : e.completionMode || 'replay'
+  const pol = executionPolicyOrNull(e.completionMode)
+  const mode = pol && !pol.clickPersist ? pol.label : e.completionMode || 'replay'
   const kept = s.trackingUntouched ? `${plural(s.trackingUntouched, 'to-do checkbox')} left untouched; ` : ''
+  // A mode that may hand work in: saying "nothing submitted" there would be false (D-2)
+  if (pol?.clickPersist) return { stage: 'safety', result: 'pass', reason: `${kept}no safety rule broken (${pol.label} may hand the work in)` }
   return { stage: 'safety', result: 'pass', reason: `${kept}nothing submitted or saved (${mode})` }
 }
 

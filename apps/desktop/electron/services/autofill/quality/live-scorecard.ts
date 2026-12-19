@@ -6,10 +6,30 @@
 import { writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AutoFillLogLevel, PortalMissionItem } from '@copilot/shared'
-import { readDeliverableIntegrityReport } from '../portal/deliverable-engine'
+import { readDeliverableIntegrityReport } from '../portal/deliver/deliverable-engine'
 import { buildTaskScorecard, formatScorecardLines, type FlightEventLike, type TaskScorecard } from './scorecard'
 
 export const SCORECARD_FILE = '.scorecard.json'
+
+/**
+ * The flight events of one task, from the run's recent events: those from the task's start on (a
+ * second of slack for the clock), and none from before another task's scorecard. Tasks run back to
+ * back, so the last events of the task before (its built files, its integrity report) fall inside
+ * that second: without the second cut a discussion run after a paper was scored as the paper
+ * (seen live 2026-12-12). A task's own scorecard is recorded after this is read.
+ */
+export function eventsOfThisTask(events: FlightEventLike[], startedAt: number): FlightEventLike[] {
+  const since = new Date(startedAt - 1000).toISOString()
+  const recent = events.filter((e) => !e.ts || e.ts >= since)
+  let cut = -1
+  for (let i = recent.length - 1; i >= 0; i--) {
+    if (recent[i].event === 'scorecard') {
+      cut = i
+      break
+    }
+  }
+  return cut >= 0 ? recent.slice(cut + 1) : recent
+}
 
 export function reportTaskScorecard(params: {
   item: PortalMissionItem
@@ -18,19 +38,20 @@ export function reportTaskScorecard(params: {
   events: FlightEventLike[]
   log: (level: AutoFillLogLevel, message: string) => void
   record: (event: string, data: Record<string, unknown>) => void
+  /** The mode the task actually ran in (the test-build floor may hold it below the item's choice). */
+  completionMode?: PortalMissionItem['completionMode']
 }): TaskScorecard | null {
   const { item, startedAt, events, log, record } = params
   // An aborted / skipped task has no outcome to score.
   if (item.status === 'pending' || item.status === 'skipped' || item.status === 'running') return null
   try {
-    const since = new Date(startedAt - 1000).toISOString()
-    const taskEvents = events.filter((e) => !e.ts || e.ts >= since)
+    const taskEvents = eventsOfThisTask(events, startedAt)
     const folder = item.deliverable?.folderPath
     const card = buildTaskScorecard({
       title: item.title,
       course: item.course,
       dueLabel: item.dueLabel,
-      completionMode: item.completionMode,
+      completionMode: params.completionMode ?? item.completionMode,
       workLane: item.workLane,
       events: taskEvents,
       integrity: folder ? readDeliverableIntegrityReport(folder) : null,

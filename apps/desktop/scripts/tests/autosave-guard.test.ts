@@ -12,17 +12,25 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import {
-  AUTOSAVE_PAGE_POLICY,
   autosaveHoldNote,
   buildAutosaveProbeScript,
   classifyAutosaveSignals,
   parseAutosaveVerdict,
-  savePreparedAnswers
+  prepareOnlyNote,
+  preparedHoldNote,
+  savePreparedAnswers,
+  preparedAnswerText
 } from '../../electron/services/autofill/browser/autosave-guard'
+import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
 import type { TestSuite } from './suites'
 
 function pureCases(): void {
-  assert.equal(AUTOSAVE_PAGE_POLICY, 'prepare-only', 'test phase: autosaving pages are never typed into')
+  // The autosave rule is a gate of the execution policy (no hardcoded constant). Prepare Only, Review
+  // First and Step-by-Step never type into a page that saves as you type; Fill and Submit does (D-2).
+  for (const m of ['prepare-only', 'fill-and-review', 'submit-steps'] as const) {
+    assert.equal(executionPolicy(m).typeIntoAutosavingPage, false, `${m}: autosaving pages are not typed into`)
+  }
+  assert.equal(executionPolicy('fill-and-submit').typeIntoAutosavingPage, true, 'Fill and Submit types into an autosaving page')
 
   const positives: Array<[string, Parameters<typeof classifyAutosaveSignals>[0]]> = [
     ['homework platform autosave manager', { scripts: ['if (window.HW) { var m = new HW.Assignment.AutosaveManager(assignment, { delay: 10000 }); }'], text: '' }],
@@ -58,6 +66,24 @@ function pureCases(): void {
   assert.match(autosaveHoldNote(5, false), /saves answers as soon as they're typed.*didn't enter anything.*5 answers/)
   assert.match(autosaveHoldNote(1, false), /1 answer in a file/)
   assert.match(autosaveHoldNote(2, true), /the draft/)
+  // Prepare Only takes the same path on every fillable page, with its own plain note
+  assert.match(prepareOnlyNote(3, false), /^Prepare Only: nothing was entered on the page\. The app prepared 3 answers in a file/)
+  assert.match(prepareOnlyNote(0, true), /prepared the draft in a file/)
+  assert.equal(preparedHoldNote('autosave', 4, false), autosaveHoldNote(4, false))
+  assert.equal(preparedHoldNote('prepare-only', 4, false), prepareOnlyNote(4, false))
+  // A choice goes into the file as the option's text, never as the app's own option id
+  const opts = [
+    { id: 'af_3_0', label: 'Demand shifts  left' },
+    { id: 'af_3_1', label: 'Supply shifts right' }
+  ]
+  assert.equal(preparedAnswerText('af_3_0', opts), 'Demand shifts left')
+  assert.equal(preparedAnswerText('af_3_0, af_3_1', opts), 'Demand shifts left; Supply shifts right')
+  assert.equal(preparedAnswerText('42.5', opts), '42.5')
+  assert.equal(preparedAnswerText('af_3_0, something else', opts), 'af_3_0, something else')
+  assert.equal(preparedAnswerText('typed answer', undefined), 'typed answer')
+  // A checkbox the app would have ticked has no text of its own: the file says what to do
+  assert.equal(preparedAnswerText('', undefined, 'checkbox'), 'Tick this box')
+  assert.equal(preparedAnswerText('', undefined, 'text'), '')
 }
 
 function fileCase(): void {

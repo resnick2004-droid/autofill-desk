@@ -34,7 +34,7 @@ export function formatAiErrorMessage(error: unknown): string {
     lower.includes('401') ||
     lower.includes('403')
   ) {
-    return 'Add or check your API key in Settings → General'
+    return 'Add or check your API key in Settings → Advanced'
   }
   if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
     return 'Rate limit — retry shortly'
