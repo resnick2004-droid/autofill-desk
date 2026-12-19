@@ -1531,16 +1531,25 @@ app.whenReady().then(async () => {
     await runMockPortalE2ETests()
     for (const suite of PAGE_PARITY ? [...SUITES, ...pageParitySuites] : SUITES) {
       const windows: BrowserWindow[] = []
-      // Watchdog: a suite that does not finish in time fails with its name and last step instead of
-      // hanging the whole gate (a stuck page load / server close never resolves on its own).
+      // Watchdog: a suite stuck on one step fails with its name and that step instead of hanging the
+      // whole gate (a stuck page load / server close never resolves on its own). The time counts
+      // from the last step begun, not from the suite's start: it finds a hang, not a slow computer
+      // (on a busy computer the scanned-readings suite, which reads well over 100 pages, ran past
+      // 180 s in all).
       let lastStep = 'start'
       let timer: NodeJS.Timeout | undefined
+      let stuck: (err: Error) => void = () => {}
       const watchdog = new Promise<never>((_, reject) => {
+        stuck = reject
+      })
+      const arm = (): void => {
+        clearTimeout(timer)
         timer = setTimeout(
-          () => reject(new Error(`suite "${suite.name}" did not finish within ${SUITE_TIMEOUT_MS / 1000}s (last step: ${lastStep})`)),
+          () => stuck(new Error(`suite "${suite.name}" did not move past step "${lastStep}" within ${SUITE_TIMEOUT_MS / 1000}s`)),
           SUITE_TIMEOUT_MS
         )
-      })
+      }
+      arm()
       try {
         await Promise.race([
           suite.run({
@@ -1551,6 +1560,7 @@ app.whenReady().then(async () => {
             },
             step: (name) => {
               lastStep = name
+              arm()
             }
           }),
           watchdog

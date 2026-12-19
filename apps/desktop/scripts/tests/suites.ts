@@ -82,7 +82,7 @@ import { suite as studyRealCourseSuite } from './study-real-course.test'
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
   newWindow: () => BrowserWindow
-  /** Names the step about to run; a hung suite's failure message reports the last one. */
+  /** Names the step about to run and restarts the hang watchdog; a hung suite's failure names the last one. */
   step?: (name: string) => void
 }
 
