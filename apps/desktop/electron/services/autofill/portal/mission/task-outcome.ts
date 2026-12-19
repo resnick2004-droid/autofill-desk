@@ -71,6 +71,8 @@ export interface TaskOutcomeFacts {
   /** The mode the run used for this task */
   ranAs: PortalCompletionMode
   heldBack: boolean
+  /** heldBack because the submit mode was not confirmed at Start (not the test-build floor) */
+  notConfirmed?: boolean
   filled: number
   total: number
   prepared: number
@@ -196,6 +198,7 @@ export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts
   return {
     ranAs: facts.ranAs,
     ...(facts.heldBack ? { heldBack: true } : {}),
+    ...(facts.heldBack && facts.notConfirmed ? { notConfirmed: true } : {}),
     filled: Math.max(0, facts.filled),
     total: Math.max(0, facts.total),
     prepared: Math.max(0, facts.prepared),

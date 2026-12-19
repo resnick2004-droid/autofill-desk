@@ -16,7 +16,7 @@ import { reportTaskScorecard } from '../quality/live-scorecard'
 import { classifyLmsFamilyFromUrl, type EngagementObstacleType, type EngagementResolutionStrategy } from '../quality/engagement-log'
 import { gateAnswer, gateFinalSubmit, logGateDecision, setGateContext } from '../portal/safety/action-gate'
 import { assessmentFromPage, assessmentLine, mergeAssessment } from '../portal/mission/graded-assessment'
-import { modeSubmits, resolveSubmitMode, UNCONFIRMED_SUBMIT_NOTE } from '../portal/mission/submit-approval'
+import { modeSubmits, planRunModes, UNCONFIRMED_SUBMIT_NOTE } from '../portal/mission/submit-approval'
 import { gateQuestionSubmit, gateTaskActionClick, testBuildRunMode } from '../portal/safety/persist-gate'
 import { buildTaskResult, deliverableReadyNote, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from '../portal/mission/task-outcome'
 import { waitUntilSignedIn } from '../portal/mission/run-control'
@@ -98,13 +98,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     // The student's confirm comes with the request (portal/mission/submit-approval.ts): a task on a
     // submit mode that it does not name runs as Review First, whoever started the run
     const confirmedIds = new Set(opts?.confirmedSubmitIds ?? [])
-    const runModes = new Map(
-      queue.map((q) => {
-        const approved = resolveSubmitMode(q.completionMode, q.id, confirmedIds)
-        const floor = testBuildRunMode(approved.mode, { isPackaged: app.isPackaged, env: process.env })
-        return [q.id, { ...floor, unconfirmed: approved.unconfirmed }] as const
-      })
-    )
+    const runModes = planRunModes(queue, confirmedIds, (mode) => testBuildRunMode(mode, { isPackaged: app.isPackaged, env: process.env }))
 
     const settings = this.store.getSettings()
     const run = new AbortController()
@@ -894,9 +888,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 handIn: item.handIn,
                 handInFileTypes: item.handInFileTypes
               })
-              // A timed or one-attempt page the course data had not labelled: the student chose the mode
+              // A timed page the course data had not labelled: the student chose the mode
               // without being told, so a submit mode stops here rather than start an attempt (portal/mission/graded-assessment.ts)
-              const pageAssessment = assessmentFromPage({ title: snapshot.title, documentText: snapshot.documentText, proctored: deliv.isProctoredExam })
+              const pageAssessment = assessmentFromPage({ title: snapshot.title, documentText: snapshot.documentText, hasTimerElement: snapshot.hasTimer, proctored: deliv.isProctoredExam })
               const labelled = Boolean(item.assessment)
               if (pageAssessment) item.assessment = mergeAssessment(item.assessment ?? null, pageAssessment) ?? undefined
               if (pageAssessment && !labelled && !pageAssessment.proctored && modeSubmits(policy.mode)) {
@@ -1848,12 +1842,13 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 break
               }
               const nextEl = postMap.elements.find((e) => e.id === nextDecision.elementId)
-              const nextGate = gateTaskActionClick(nextEl, policy.mode, { stage: 'after-solve' })
-              if (nextDecision.action === 'click' && nextDecision.elementId && !nextGate.allowed) {
+              // Only a click asks the gate: a 'done' or 'wait' step would otherwise log a refusal for no action
+              const nextGate = nextDecision.action === 'click' && nextDecision.elementId ? gateTaskActionClick(nextEl, policy.mode, { stage: 'after-solve' }) : null
+              if (nextGate && !nextGate.allowed) {
                 this.log('warn', `[Autopilot] ${nextGate.reason}`)
                 if (nextGate.finalSubmitLeft) finalSubmitLeft = true
                 this.flightRecorder.record('click_blocked', { stage: 'after-solve', label: (nextEl?.label || '').slice(0, 60), effect: nextGate.effect })
-              } else if (nextDecision.action === 'click' && nextDecision.elementId) {
+              } else if (nextGate && nextDecision.elementId) {
                 const clk = await clickBrowserNavElement(activeTab, nextDecision.elementId, taskSignal, nextGate.ticket!)
                 if (clk.ok) {
                   activeTab = { ...activeTab, url: clk.url }
@@ -2110,11 +2105,16 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             item.note = item.note ? `${TEST_BUILD_DOWNGRADE_NOTE} ${item.note}` : TEST_BUILD_DOWNGRADE_NOTE
             this.broadcastMission()
           }
+          // The end-of-task notes replace the one set at the start, so the reason is put back in front
+          if (runMode.unconfirmed && !(item.note || '').startsWith(UNCONFIRMED_SUBMIT_NOTE)) {
+            item.note = item.note ? `${UNCONFIRMED_SUBMIT_NOTE} ${item.note}` : UNCONFIRMED_SUBMIT_NOTE
+            this.broadcastMission()
+          }
           // The task's result block (polish plan C6): only a task that ran to an end has one
           if (taskRanToAnEnd(item.status)) {
             item.result = buildTaskResult(
               item,
-              { ...outcome, ...this.taskChecks.get(item.id), ranAs: policy.mode, heldBack: runMode.downgraded, filled: taskFilled, total: taskTotal },
+              { ...outcome, ...this.taskChecks.get(item.id), ranAs: policy.mode, heldBack: runMode.downgraded || runMode.unconfirmed, notConfirmed: runMode.unconfirmed && !runMode.downgraded, filled: taskFilled, total: taskTotal },
               Date.now()
             )
             this.broadcastMission()

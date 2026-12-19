@@ -36,7 +36,7 @@ export interface ScreenRect {
 }
 
 export interface DriverRunOptions {
-  /** From the portal action gate (`gateScreenField` / `gateScreenInput`); without a live one nothing is typed. */
+  /** From the portal action gate (`gateScreenField` / `gateScreenInput`); without an issued one nothing is typed. */
   ticket: GateTicket
   steps: FillStep[]
   /** Primary screen rect in the same coordinate space as the steps (for the corner failsafe) */

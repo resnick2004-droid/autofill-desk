@@ -4,7 +4,7 @@ import type { PortalMissionItem } from '@copilot/shared'
 import { submitConfirmWords } from '../task-view-model'
 
 /**
- * The one plain confirmation of Fill and Submit (polish plan C7): asked when a run that submits is
+ * The one plain confirmation of a mode that presses Submit for the student (Fill and Submit, or Step-by-Step's per-question submit; polish plan C7): asked when such a run is
  * started, naming how many tasks and which, never per answer. In a test build it says that nothing
  * is sent (the gate runs them as Review First; this only reports it).
  */
@@ -41,7 +41,7 @@ export function ModeConfirm({
             <li key={t.id}>
               {t.title}
               {t.course ? <span className="af-muted"> · {t.course}</span> : null}
-              {t.assessment ? <span className="af-muted"> · graded {t.assessment.kind === 'test' ? 'test' : 'quiz'}</span> : null}
+              {t.assessment ? <span className="af-muted"> · graded quiz or test</span> : null}
             </li>
           ))}
         </ul>

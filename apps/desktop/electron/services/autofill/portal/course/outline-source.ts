@@ -40,6 +40,7 @@ import {
   type MaterialPageRead
 } from '../fallback/reactive-grounding'
 import { buildPortalScoutScript } from '../mission/page-scripts'
+import { actWithTicket, gateReadingWalkControl } from '../safety/persist-gate'
 import type { PortalScoutSnapshot } from '../types'
 import type { CourseActivityKind, CourseItemContent, CourseLink, CourseNode, CourseNodeKind, CourseSource, CourseSourceContext, CourseTree, DocumentText } from './course-source'
 
@@ -573,10 +574,18 @@ export function createOutlineSource(deps: {
       // An entry that says it is open already is not clicked: a click would fold it. Nor is one
       // that is a link to an address: a click would leave the page
       if (at.entry.expanded !== true && !at.entry.navigates && clicks < OUTLINE_LIMITS.maxClicks) {
+        // Read-only walk gate. The outline reader lists an entry only by structure (an item of a list of
+        // at least three, outside any bar of commands, keeping no state: page-scripts/src/course/outline.ts),
+        // which is what places it as a disclosure; the label rules still refuse a saving word first
+        const gate = gateReadingWalkControl({ label: unit.ref.text, role: 'treeitem', evidence: 'disclosure' }, { path: 'grounding', stage: 'course-outline' })
+        if (!gate.allowed) {
+          log('warn', gate.reason)
+          return true
+        }
         clicks++
         let result = ''
         try {
-          result = String((await browser.act(tab, buildCourseOutlineOpenScript({ group: at.group, index: at.index, text: unit.ref.text }))) || '')
+          result = String((await actWithTicket(gate.ticket, () => browser.act(tab, buildCourseOutlineOpenScript({ group: at.group, index: at.index, text: unit.ref.text })))) || '')
         } catch {
           result = ''
         }

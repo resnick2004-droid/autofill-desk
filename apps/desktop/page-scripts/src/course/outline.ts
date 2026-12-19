@@ -375,6 +375,18 @@ function collectGroups(): FoundGroup[] {
   })
 }
 
+/**
+ * The elements the outline reader lists as table-of-contents entries (the same structural rule: an
+ * item of a list of at least three, outside any bar of commands or banner, keeping no state). The
+ * table-of-contents click of the course reading asks it whether a script-driven entry is one.
+ */
+export function outlineEntryElements(): Element[] {
+  const out: Element[] = []
+  const groups = collectGroups()
+  for (let i = 0; i < groups.length; i++) for (let k = 0; k < groups[i].entries.length; k++) out.push(groups[i].entries[k].el)
+  return out
+}
+
 /** Fills each entry's `links`: the links shown in what it opens, not those of an entry nested in it. */
 function readEntryLinks(group: FoundGroup): void {
   const regions: Array<Element | null> = group.entries.map(function (e) {

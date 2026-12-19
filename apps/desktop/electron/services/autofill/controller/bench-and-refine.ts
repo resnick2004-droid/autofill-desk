@@ -24,7 +24,7 @@ import { openEditorByChooserForCapture } from '../bench/item-act-chooser'
 import { runGroundingCase, type GroundingCaseResult } from '../bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from '../bench/replay-session'
 import { deliverablesRoot } from '../portal/deliver/deliverables-root'
-import { classifyControl, gateControlClick, navControlDescription } from '../portal/safety/persist-gate'
+import { classifyControl, gateControlClick, navControlDescription, previewControlClick } from '../portal/safety/persist-gate'
 import { isAbortLikeError } from '../portal/mission/run-control'
 import { detectOpenWritingTask, findWritingEditor, revealWritingEditor } from '../portal/writing/open-writing'
 import { type AutoFillState, type PortalDeliverableSummary, type PortalMissionPlan, type RefineDeliverableInput, type RefineDeliverableResult, type RefineWritingDraftInput, type RefineWritingDraftResult, type UndoRefineDeliverableResult, type WritingVoiceTestResult } from '@copilot/shared'
@@ -580,7 +580,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
           click: async (id) => {
             const el = lastMap?.elements.find((e) => e.id === id)
             const desc = navControlDescription(el)
-            if (!el || classifyControl(desc).effect !== 'reveal' || !gateControlClick(desc, 'fill-and-review').allowed) {
+            if (!el || classifyControl(desc).effect !== 'reveal' || !previewControlClick(desc, 'fill-and-review').allowed) {
               gateStop = true
               return { ok: false }
             }

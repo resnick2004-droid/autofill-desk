@@ -88,6 +88,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
       pageInstructions?: string
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
+      hasTimer?: boolean
       paymentFieldCount?: number
     }
 
@@ -108,6 +109,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
         ...(typeof parsed.pageInstructions === 'string' && parsed.pageInstructions.trim() ? { pageInstructions: parsed.pageInstructions } : {}),
         hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
         hasFileUpload: Boolean(parsed.hasFileUpload),
+        ...(parsed.hasTimer ? { hasTimer: true } : {}),
         paymentFieldCount: Number(parsed.paymentFieldCount) || 0
       }))
     }
@@ -136,6 +138,7 @@ export async function recaptureBrowserDomSnapshot(
       pageInstructions?: string
       hasFinalSubmit?: boolean
       hasFileUpload?: boolean
+      hasTimer?: boolean
       paymentFieldCount?: number
     }
     return stripSelfTrackingControls(stripNonAnswerControls({
@@ -153,6 +156,7 @@ export async function recaptureBrowserDomSnapshot(
       ...(typeof parsed.pageInstructions === 'string' && parsed.pageInstructions.trim() ? { pageInstructions: parsed.pageInstructions } : {}),
       hasFinalSubmit: Boolean(parsed.hasFinalSubmit),
       hasFileUpload: Boolean(parsed.hasFileUpload),
+        ...(parsed.hasTimer ? { hasTimer: true } : {}),
       paymentFieldCount: Number(parsed.paymentFieldCount) || 0
     }))
   } catch {

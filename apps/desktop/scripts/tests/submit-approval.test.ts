@@ -1,14 +1,13 @@
 /**
- * Owner's answer (2026-12-19, Hand-ins and tests): "We need a way for a user to make this choice
+ * Owner's answer (2026-12-19): "We need a way for a user to make this choice
  * themselves, we don't want to auto submit files for anything regardless of the importance of the
  * assignment, they should have the ability to determine if they want to auto submit, or review."
  * The student picks per task; picking auto-submit and confirming at Start is the approval; the main
  * process enforces it (ipc/autofill-handlers.ts PORTAL_RUN_MISSION and the retry that uses it).
  */
 import assert from 'node:assert/strict'
-import { DEFAULT_COMPLETION_MODE } from '../../electron/services/autofill/policy/execution-policy'
-import { modeSubmits, parseRunMissionRequest, resolveSubmitMode } from '../../electron/services/autofill/portal/mission/submit-approval'
-import { agentRunMode } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { modeSubmits, parseRunMissionRequest, planRunModes, resolveSubmitMode } from '../../electron/services/autofill/portal/mission/submit-approval'
+import { agentRunMode, testBuildRunMode } from '../../electron/services/autofill/portal/safety/persist-gate'
 
 let passed = 0
 function test(name: string, fn: () => void): void {
@@ -19,8 +18,29 @@ function test(name: string, fn: () => void): void {
 
 console.log('submit-approval.test.ts')
 
-test('a new task starts on Review First', () => {
-  assert.equal(DEFAULT_COMPLETION_MODE, 'fill-and-review')
+test('the run modes runMission uses: unconfirmed submit modes run as Review First, then the test-build floor', () => {
+  const queue = [
+    { id: 'a', completionMode: 'fill-and-submit' as const },
+    { id: 'b', completionMode: 'submit-steps' as const },
+    { id: 'c', completionMode: 'fill-and-review' as const },
+    { id: 'd', completionMode: 'prepare-only' as const }
+  ]
+  const packaged = planRunModes(queue, new Set(['a']), (m) => testBuildRunMode(m, { isPackaged: true, env: {} }))
+  assert.deepEqual(
+    [...packaged].map(([id, m]) => [id, m.mode, m.unconfirmed, m.downgraded]),
+    [
+      ['a', 'fill-and-submit', false, false],
+      ['b', 'fill-and-review', true, false],
+      ['c', 'fill-and-review', false, false],
+      ['d', 'prepare-only', false, false]
+    ]
+  )
+  // In a test build the floor lowers even the confirmed one, and says it was the floor, not a missing confirm
+  const testBuild = planRunModes(queue, new Set(['a']), (m) => testBuildRunMode(m, { isPackaged: false, env: { DEV_HARNESS: '1' } }))
+  assert.deepEqual(testBuild.get('a'), { mode: 'fill-and-review', downgraded: true, unconfirmed: false })
+  // A queue that names no confirmation at all (a retry, a stale window) submits nothing
+  const none = planRunModes(queue, new Set(), (m) => testBuildRunMode(m, { isPackaged: true, env: {} }))
+  assert.equal([...none.values()].some((m) => modeSubmits(m.mode)), false)
 })
 
 test('a task on a submit mode runs as Review First unless the student confirmed that task', () => {

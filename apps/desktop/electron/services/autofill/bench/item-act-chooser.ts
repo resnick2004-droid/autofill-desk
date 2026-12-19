@@ -7,15 +7,15 @@
  * the click gate, and counts the click only if a place to write appeared (`openedWritingBox`).
  *
  * The capture asks the same chooser with the same goal (`openWritingEditorGoal`) and judges the click
- * the same way (`waitForOpenedWritingBox`). The click passes the same gate as the product's in Review
- * First (`gateControlClick(…, 'fill-and-review')`), and a control the gate classes as persisting is
+ * the same way (`waitForOpenedWritingBox`). The pick is checked against the same rules as the product's
+ * in Review First (`previewControlClick`; the click operation passes the gate itself), and a control the gate classes as persisting is
  * never clicked, whatever the mode would allow. The control must also be one the page can describe
  * (its visible label), since the replay finds the saved state by that label.
  *
  * Pure apart from the operations it is given; no portal named, no label words.
  */
 import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
-import { classifyControl, gateControlClick, navControlDescription } from '../portal/safety/persist-gate'
+import { classifyControl, navControlDescription, previewControlClick } from '../portal/safety/persist-gate'
 import type { UniversalActionMap, UniversalTaskDecision } from '../portal/types'
 import { openWritingEditorGoal, waitForOpenedWritingBox, type OpenWritingTask } from '../portal/writing/open-writing'
 import type { ItemActControl } from './course-capture'
@@ -74,7 +74,7 @@ export async function openEditorByChooserForCapture(ops: ChooserOpenOps): Promis
   if (!el || classifyControl(desc).effect === 'persist') {
     return { outcome: 'gate-stop', reason: 'the task chooser picked a control that saves or changes something — nothing clicked' }
   }
-  const gate = gateControlClick(desc, 'fill-and-review')
+  const gate = previewControlClick(desc, 'fill-and-review')
   if (!gate.allowed) return { outcome: 'gate-stop', reason: gate.reason }
   const control = await ops.describe(decision.elementId)
   if (!control || !control.label) return { outcome: 'gate-stop', reason: 'the picked control has no readable label — nothing clicked' }

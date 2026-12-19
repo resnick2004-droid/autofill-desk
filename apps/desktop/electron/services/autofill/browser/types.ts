@@ -222,6 +222,8 @@ export interface DomPageSnapshot {
   hasFinalSubmit?: boolean
   /** Whether the page contains an <input type="file"> upload control (presentation/paper dropbox) */
   hasFileUpload?: boolean
+  /** The page has an element with role="timer" (a running countdown: a timed assessment). */
+  hasTimer?: boolean
   /**
    * Payment fields on the page (standard `autocomplete` payment tokens or card fields;
    * page-scripts/src/shared/payment.ts). Never in `fields`, never typed into in any mode; the task is flagged.

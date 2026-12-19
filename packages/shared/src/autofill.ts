@@ -338,6 +338,8 @@ export interface PortalTaskResult {
   ranAs: PortalCompletionMode
   /** The test-build floor held the task below the student's choice (`completionMode`) */
   heldBack?: boolean
+  /** With heldBack: the student had not confirmed the submit mode for this run (not the test-build floor) */
+  notConfirmed?: boolean
   /** Answers typed into the page */
   filled: number
   /** Questions the page asked (0 when the task had no form) */
@@ -706,18 +708,18 @@ export interface PortalMissionItem {
    * before choosing how far the app goes (portal/mission/graded-assessment.ts). Advice only.
    */
   assessment?: PortalAssessmentLabel
-  /** The course's own rule on AI tools, as written, shown beside the task; never blocks (portal/course/ai-use-rule.ts). */
+  /** The course's own rule on AI tools, as written, kept on the task (no screen reads it yet); never blocks (portal/course/ai-use-rule.ts). */
   aiUseRule?: string
 }
 
 export interface PortalAssessmentLabel {
-  kind: 'quiz' | 'test'
+  kind: 'quiz'
   proctored: boolean
   /** Why it was labelled */
   signals: PortalAssessmentSignal[]
 }
 
-export type PortalAssessmentSignal = 'course-data-quiz' | 'exam-title' | 'timer' | 'one-attempt' | 'proctoring-tool'
+export type PortalAssessmentSignal = 'course-data-quiz' | 'timer' | 'proctoring-tool'
 
 /** One decision of the portal action gate (action-log.ts), as the service layer returns it. */
 export interface AutoFillActionLogEntry {

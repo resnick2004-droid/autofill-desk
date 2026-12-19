@@ -22,7 +22,7 @@ import { redactUrlForTrace } from './flight-recorder'
 import { getEvalStatus, startEvalRun, type EvalRunRequest } from './eval/runner'
 import { evalIsolationProblem } from './eval/eval-mode'
 import { isMockBrowserEnabled, mockBrowser } from './mock-browser'
-import { agentRunMode, classifyControl, gateControlClick, navControlDescription } from './portal/safety/persist-gate'
+import { agentRunMode, classifyControl, navControlDescription, previewControlClick } from './portal/safety/persist-gate'
 import { isTestBuild } from './policy/execution-policy'
 import type { AssignmentOverlayManager } from './overlay-window'
 import type { AutoFillWindowManager } from './window'
@@ -465,7 +465,7 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
               ...(el.evidence ? { evidence: el.evidence } : {}),
               effect: c.effect,
               reason: c.reason,
-              reviewFirstMayClick: gateControlClick(d, 'fill-and-review').allowed
+              reviewFirstMayClick: previewControlClick(d, 'fill-and-review').allowed
             }
           })
         })

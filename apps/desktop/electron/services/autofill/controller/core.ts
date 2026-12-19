@@ -56,7 +56,7 @@ import { solveDomSnapshot } from '../dom-solver'
 import { FlightRecorder } from '../flight-recorder'
 import { configureActionLog, readActionLog, type ActionLogEntry, type ActionLogQuery } from '../action-log'
 import { assessmentFromCourseData } from '../portal/mission/graded-assessment'
-import { extractAiUseRule } from '../portal/course/ai-use-rule'
+import { extractAiUseRuleFromPackage } from '../portal/course/ai-use-rule'
 import { isInputAutomationSupported } from '../input-driver'
 import type { AssignmentOverlayManager } from '../overlay-window'
 import { exportIcsCalendarInvite } from '../portal-autopilot'
@@ -919,8 +919,9 @@ export abstract class ControllerCore {
     const cf = await this.courseFirstFor(args)
     if (cf) {
       // The course's own rule on AI tools goes beside the task; it never changes what the run does
-      const aiRule = extractAiUseRule(cf.block)
-      const listed = this.mission?.items.find((i) => i.title === args.assignmentTitle)
+      const aiRule = extractAiUseRuleFromPackage(cf.block)
+      // The task being run, by id: two courses can list the same title
+      const listed = this.mission?.items.find((i) => i.id === this.mission?.currentItemId)
       if (listed && aiRule && listed.aiUseRule !== aiRule) {
         listed.aiUseRule = aiRule
         this.broadcastMission()

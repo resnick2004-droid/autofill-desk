@@ -23,6 +23,7 @@ import {
   toDirectDocumentUrl
 } from '../documents/document-extractor'
 import { buildPortalScoutScript } from '../mission/page-scripts'
+import { actWithTicket, gateReadingWalkControl } from '../safety/persist-gate'
 import { isSharedDocumentLink, SHARED_DOCUMENT_LINK_SOURCES } from '../course/connectors/shared-documents'
 import { isPortalReminderAddress, isPortalStoredFile } from '../course/connectors/portal-addresses'
 import { looksLikeScannedPdfText, type ScannedDocumentReader } from '../documents/scanned-document-reader'
@@ -1188,6 +1189,10 @@ export interface InPageNavEntry {
   text: string
   context: string
   selected: boolean
+  /** The entry's own aria-expanded state; absent when the page declares none. */
+  expanded?: boolean
+  /** Listed by the course outline reader's structural rule (an item of a table of contents). */
+  toc?: boolean
 }
 
 /**
@@ -1319,9 +1324,19 @@ async function expandInPageNavigation(params: {
     const pick = ranked[0]
     clicked.add(pick.text.toLowerCase())
 
+    // Read-only walk gate (portal/safety/persist-gate.ts): an entry that declares aria-expanded, or that the
+    // outline reader's structural rule lists as a table-of-contents item, is a disclosure; any other script-driven entry the classifier cannot place is left alone
+    const tocGate = gateReadingWalkControl(
+      { label: pick.text, context: pick.context, role: 'treeitem', ...(pick.expanded !== undefined || pick.toc ? { evidence: 'disclosure' as const } : {}) },
+      { path: 'grounding', stage: 'table-of-contents' }
+    )
+    if (!tocGate.allowed) {
+      onLog?.('warn', `[Grounding] ${tocGate.reason}`)
+      continue
+    }
     let clickResult = ''
     try {
-      clickResult = (await browser.act(tab, buildClickInPageNavEntryScript(pick.text))) || ''
+      clickResult = (await actWithTicket(tocGate.ticket, () => browser.act(tab, buildClickInPageNavEntryScript(pick.text)))) || ''
     } catch {
       clickResult = ''
     }

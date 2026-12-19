@@ -108,10 +108,16 @@ export function readActionLog(query: ActionLogQuery = {}): ActionLogEntry[] {
   const file = filePath()
   if (file && existsSync(file)) {
     try {
-      all = readFileSync(file, 'utf8')
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as ActionLogEntry)
+      // A line cut short by a crash is skipped; the lines around it are still read
+      all = []
+      for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        if (!line) continue
+        try {
+          all.push(JSON.parse(line) as ActionLogEntry)
+        } catch {
+          // torn line
+        }
+      }
     } catch {
       all = memory
     }

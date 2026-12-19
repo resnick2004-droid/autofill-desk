@@ -1,7 +1,9 @@
 /**
  * Who may let a task submit: the student, once, when they start the run.
  *
- * Owner's rule (2026-12-19): the student picks per task between review and auto-submit (Step-by-Step,
+ * The owner's ask (2026-12-19): "we don't want to auto submit files for anything regardless of the
+ * importance of the assignment, they should have the ability to determine if they want to auto
+ * submit, or review." So the student picks per task between review and auto-submit (Step-by-Step,
  * Fill and Submit); a new task starts on Review First unless the student set their own default; the
  * app never picks auto-submit itself, whatever the importance. Picking auto-submit and confirming
  * the one question at Start is the approval — no separate list.
@@ -40,6 +42,24 @@ export function resolveSubmitMode(
 ): RunModeDecision {
   if (!modeSubmits(asked)) return { mode: asked, unconfirmed: false }
   return confirmed.has(taskId) ? { mode: asked, unconfirmed: false } : { mode: DEFAULT_COMPLETION_MODE, unconfirmed: true }
+}
+
+/**
+ * The mode each queued task runs in: its own, unless it is a submit mode the student did not
+ * confirm (Review First), and then the caller's floor (the test build's) on top. runMission builds
+ * its run modes only here.
+ */
+export function planRunModes(
+  queue: ReadonlyArray<{ id: string; completionMode: PortalCompletionMode }>,
+  confirmed: ReadonlySet<string>,
+  floor: (mode: PortalCompletionMode) => { mode: PortalCompletionMode; downgraded: boolean }
+): Map<string, { mode: PortalCompletionMode; downgraded: boolean; unconfirmed: boolean }> {
+  return new Map(
+    queue.map((q) => {
+      const approved = resolveSubmitMode(q.completionMode, q.id, confirmed)
+      return [q.id, { ...floor(approved.mode), unconfirmed: approved.unconfirmed }] as const
+    })
+  )
 }
 
 /** What a task says when its submit mode ran as Review First for want of the student's confirmation. */

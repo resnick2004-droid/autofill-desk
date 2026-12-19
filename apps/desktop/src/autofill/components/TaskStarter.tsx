@@ -5,7 +5,7 @@ import { laneOf } from '../today-model'
 import { sendsOnRun } from '../task-view-model'
 import { ModeConfirm } from './ModeConfirm'
 
-/** A task Start would submit: Fill and Submit on a page the app fills (the one that asks first). */
+/** A task Start would send for the student (Fill and Submit, or Step-by-Step) on a page the app fills: the one that asks first. */
 export const startSubmits = (item: PortalMissionItem): boolean => sendsOnRun(item.completionMode) && laneOf(item) === 'fillable'
 
 /**

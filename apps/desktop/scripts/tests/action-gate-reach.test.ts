@@ -1,13 +1,16 @@
 /**
- * The reach guard (owner, 2026-12-19: "add a test that fails when a new path reaches the transport
- * without the gate"). Two facts, scanned over every product file in electron/services/autofill:
+ * The reach guard: a test that fails when a new path reaches the transport without the gate (the
+ * task's goal). Four facts, scanned over every product file in electron/services/autofill:
  *
  *  1. A call to a page-touching helper (click, type, submit, screen input) passes a gate ticket as an
- *     argument and sits in a file that imports the gate. The helpers themselves throw without a live
- *     ticket (action-gate.test.ts); this fails the build before that happens at run time.
+ *     argument and sits in a file that imports the gate. The helpers themselves throw without an
+ *     issued ticket (action-gate.test.ts); this fails the build before that happens at run time.
  *  2. A page-touching script (a click, a fill, a step navigation) is run through `executeInLockedTab`
  *     only from the helper modules that take a ticket — never from a new path of its own.
- *  3. Only the two gate modules make tickets.
+ *  3. The course-reading scripts that click (outline entry, table-of-contents entry, the AI
+ *     navigator's expander) are built only inside `actWithTicket(…)`, which needs the read-only walk
+ *     gate's ticket.
+ *  4. Only the two gate modules make tickets.
  *
  * The scanner is proven able to fail: it is run on a made-up file that skips the gate.
  */
@@ -17,9 +20,11 @@ import path from 'node:path'
 
 const root = path.resolve(__dirname, '../../electron/services/autofill')
 
-/** Helpers that touch the page, and the zero-based index of the argument holding the ticket's presence. */
+/** Helpers that touch the page; each call must pass a gate ticket. */
 const GUARDED = ['clickBrowserNavElement', 'clickAndFollowNewTab', 'clickBrowserQuestionSubmit', 'runBrowserStepNavigation', 'applyBrowserDomAnswerAnimated', 'applyBrowserDomAnswers', 'runFillSteps']
 /** Builders of scripts that click or type; only the ticketed helper modules may run them. */
+/** Builders of the course reading's clicking scripts; each is built inside `actWithTicket(`. */
+const READING_CLICK_SCRIPTS = ['buildNavigatorClickScript', 'buildClickInPageNavEntryScript', 'buildCourseOutlineOpenScript']
 const MUTATING_SCRIPTS = ['buildClickNavElementScript', 'buildStepNavigationScript', 'buildQuestionSubmitClickScript', 'buildFillerScript', 'buildSingleFieldAnimateStartScript', 'buildSingleFieldAsyncScript']
 /** The modules that define the guarded helpers (and the transports that run their scripts). */
 const HELPER_MODULES = new Set(['browser/step-submit.ts', 'browser/dom-writer.ts', 'browser/transport.ts', 'browser/transport-applescript.ts', 'browser/transport-owned.ts', 'input-driver.ts', 'browser-dom.ts', 'mock-browser.ts', 'portal/mission/page-scripts.ts'])
@@ -58,8 +63,15 @@ export function scan(rel: string, src: string): string[] {
       }
     }
     for (const name of MUTATING_SCRIPTS) {
-      if (new RegExp(`(?<![\\w.])${name}\\s*\\(`).test(code) && !/^\s*import/m.test(name)) {
+      if (new RegExp(`(?<![\\w.])${name}\\s*\\(`).test(code)) {
         problems.push(`${rel}: runs ${name}, a script that clicks or types, outside the ticketed helpers`)
+      }
+    }
+    for (const name of READING_CLICK_SCRIPTS) {
+      const re = new RegExp(`(?<![\\w.])${name}\\s*\\(`, 'g')
+      for (let m = re.exec(code); m; m = re.exec(code)) {
+        if (/function\s*$/.test(code.slice(Math.max(0, m.index - 20), m.index))) continue
+        if (!/actWithTicket\([^;]*$/.test(code.slice(Math.max(0, m.index - 200), m.index))) problems.push(`${rel}: ${name}(…) is built outside actWithTicket(…)`)
       }
     }
   }
@@ -91,6 +103,8 @@ test('the scanner fails on a new path that skips the gate', () => {
   assert.deepEqual(scan('controller/new-path.ts', gated), [])
   assert.equal(scan('controller/new-path.ts', `await executeInLockedTab(tab, buildClickNavElementScript(id))`).length, 1)
   assert.equal(scan('controller/new-path.ts', `const t = issueTicket('click', 'fill-and-submit')`).length, 1)
+  assert.deepEqual(scan('portal/course/new-reader.ts', `await browser.act(tab, buildCourseOutlineOpenScript(args))`), ['portal/course/new-reader.ts: buildCourseOutlineOpenScript(…) is built outside actWithTicket(…)'])
+  assert.deepEqual(scan('portal/course/new-reader.ts', `await actWithTicket(gate.ticket, () => browser.act(tab, buildCourseOutlineOpenScript(args)))`), [])
 })
 
 console.log(`PASS (${passed} checks)`)

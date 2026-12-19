@@ -463,7 +463,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
   const startButton = startButtonOf(selectedRunnable.length, stillToDo)
   // Filter-safe unchecked count is derived from visibleTasks inside renderList()
   const setsToSubmit = (i: PortalMissionItem): boolean => sendsOnRun(i.completionMode) && laneOf(i) === 'fillable'
-  // Start on one row: the shared starter (Fill and Submit asks first, as Start does)
+  // Start on one row: the shared starter (a mode that submits asks first, as Start does)
   const starter = useTaskStarter(state.submitOff)
   const redoTask = (i: PortalMissionItem): void => {
     if (setsToSubmit(i)) setRedoConfirm(i)
@@ -1153,7 +1153,7 @@ export function TodayTab(props: TodayTabProps): React.JSX.Element {
           <div className="run-bar">
             <div className="list-tools">
               <span className="run-bar-copy">
-                {startCountWords(selectedRunnable.length, stillToDo, toDoCounts.waiting)} · {sendSentence(willSubmit.length, state.submitOff)}
+                {startCountWords(selectedRunnable.length, stillToDo, toDoCounts.waiting)} · {sendSentence(willSubmit.length, state.submitOff, willSubmit.filter((i) => i.completionMode === 'submit-steps').length)}
               </span>
               <button
                 type="button"

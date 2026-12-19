@@ -38,6 +38,7 @@ export function extractFields(args: FieldExtractorArgs): string {
     pageInstructions: pageInstructions || undefined,
     hasFinalSubmit: groups.hasFinalSubmit,
     hasFileUpload: Boolean(document.querySelector('input[type="file"]')),
+    hasTimer: Boolean(document.querySelector('[role="timer"]')),
     paymentFieldCount: ctx.paymentFieldCount,
     embeddedFrames: (function () {
       try {

@@ -4,6 +4,7 @@
  * scouting cannot see. `inPageNavEntries` lists them (reads only); `inPageNavClick` clicks the first
  * whose text is the one asked for (anchors first, tree items as a fallback).
  */
+import { outlineEntryElements } from '../course/outline'
 import { collectShadowRoots } from './roots'
 
 const ENTRY_SELECTOR = 'a[href^="javascript" i], a[href="#"], a:not([href])[onclick], [role="treeitem"]'
@@ -12,6 +13,10 @@ interface InPageNavEntry {
   text: string
   context: string
   selected: boolean
+  /** The entry's own aria-expanded state; absent when it declares none (then it is not known to be a disclosure). */
+  expanded?: boolean
+  /** The course outline reader's structural rule lists this entry (course/outline.ts): an item of a table of contents, not a loose script-driven control. */
+  toc?: boolean
 }
 
 function cleanInline(s: unknown): string {
@@ -30,6 +35,7 @@ function isHidden(el: any): boolean {
 
 export function inPageNavEntries(): string {
   const roots = collectShadowRoots()
+  const toc = outlineEntryElements()
   const out: InPageNavEntry[] = []
   const seen: Record<string, number> = {}
   roots.forEach(function (root) {
@@ -71,7 +77,11 @@ export function inPageNavEntries(): string {
             .trim()
             .slice(0, 220)
         : ''
-      out.push({ text: text, context: ctx, selected: selected })
+      const exp = el.getAttribute('aria-expanded') || (holder && holder.getAttribute ? holder.getAttribute('aria-expanded') : null)
+      const entry: InPageNavEntry = { text: text, context: ctx, selected: selected }
+      if (exp === 'true' || exp === 'false') entry.expanded = exp === 'true'
+      if (toc.indexOf(el) >= 0) entry.toc = true
+      out.push(entry)
     })
   })
   return JSON.stringify(out.slice(0, 200))

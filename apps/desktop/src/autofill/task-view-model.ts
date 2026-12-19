@@ -224,10 +224,13 @@ export function resultCheckLinesOf(item: PortalMissionItem): string[] {
   return lines
 }
 
-/** When the test-build floor held a task below the student's choice: what happened instead */
+/** When a task ran below the student's choice (the test-build floor, or no confirmation at Start): what happened instead */
 export function heldBackLine(item: PortalMissionItem): string | null {
   const r = item.result
   if (!r?.heldBack) return null
+  if (r.notConfirmed) {
+    return `You chose ${modeLabel(item.completionMode)}, but submitting was not confirmed for this run, so it ran as ${modeLabel(r.ranAs)}: nothing was sent. Start it again and confirm to let the app submit.`
+  }
   return `You chose ${modeLabel(item.completionMode)}. Submitting is off in test builds, so it ran as ${modeLabel(r.ranAs)}: nothing was sent.`
 }
 
@@ -252,33 +255,51 @@ export function sourcesLine(item: PortalMissionItem): string {
 // ---------------------------------------------------------------- the mode control
 
 /**
- * The tasks a Start would submit: checked, fill-in, set to Fill and Submit. In a test build none
- * really is (`submitOff`); the list still names them, so the sentence can say so.
+ * The tasks a Start would send for the student: checked, fill-in, set to Fill and Submit (the whole
+ * hand-in) or Step-by-Step (each question's own submit). In a test build none really is
+ * (`submitOff`); the list still names them, so the sentence can say so.
  */
 export function tasksSetToSubmit(items: PortalMissionItem[], lane: (i: PortalMissionItem) => string): PortalMissionItem[] {
   return items.filter((i) => i.selected && Boolean(i.url) && sendsOnRun(i.completionMode) && lane(i) === 'fillable')
 }
 
-/** Today's footer: whether anything will be sent, in plain words */
-export function sendSentence(setToSubmit: number, submitOff: boolean): string {
+/** Today's footer: whether anything will be sent, in plain words. `stepByStep` of the `setToSubmit` only press each question's own submit. */
+export function sendSentence(setToSubmit: number, submitOff: boolean, stepByStep = 0): string {
   if (setToSubmit === 0) return 'Nothing will be submitted'
   if (submitOff) return `Nothing will be submitted (test build: Fill and Submit runs as Review First)`
-  return `${plural(setToSubmit, 'task')} will be submitted for you`
+  const whole = setToSubmit - stepByStep
+  const parts: string[] = []
+  if (whole > 0) parts.push(`${plural(whole, 'task')} will be submitted for you`)
+  if (stepByStep > 0) parts.push(`${plural(stepByStep, 'task')} will check each answer with the page's own submit`)
+  return parts.join(' · ')
 }
 
-/** The one confirmation at Start, when a run would submit */
-/** A mode that presses Submit (or a question's submit) on the student's behalf: asked about at Start, enforced again by the main process. */
+/** A mode that presses Submit (the whole hand-in, or a question's own submit) on the student's behalf: asked about at Start, enforced again by the main process. */
 export const sendsOnRun = (mode: PortalMissionItem['completionMode']): boolean => mode === 'fill-and-submit' || mode === 'submit-steps'
 
-export function submitConfirmWords(tasks: Array<Pick<PortalMissionItem, 'title'> & { assessment?: PortalMissionItem['assessment'] }>, submitOff: boolean): { title: string; body: string; confirm: string } {
+/** The one confirmation at Start, when a run would send something for the student */
+export function submitConfirmWords(
+  tasks: Array<Pick<PortalMissionItem, 'title'> & { assessment?: PortalMissionItem['assessment']; completionMode?: PortalMissionItem['completionMode'] }>,
+  submitOff: boolean
+): { title: string; body: string; confirm: string } {
   const n = tasks.length
+  const onlySteps = tasks.every((t) => t.completionMode === 'submit-steps')
+  const someSteps = tasks.some((t) => t.completionMode === 'submit-steps')
+  const quiz = tasks.some((t) => t.assessment) ? ' A graded quiz or test may use up its attempt.' : ''
+  if (onlySteps) {
+    return {
+      title: n === 1 ? 'Check each answer with the page?' : `Check each answer on these ${n} tasks?`,
+      body: submitOff
+        ? "The app fills each question and presses that question's own Submit. This is a test build, so nothing is sent: they run as Review First."
+        : `The app fills each question and presses that question's own Submit, which can use up an attempt. You hand in the whole task yourself.${quiz}`,
+      confirm: n === 1 ? 'Start' : `Start ${n}`
+    }
+  }
   return {
     title: n === 1 ? 'Submit this task for you?' : `Submit these ${n} tasks for you?`,
     body: submitOff
       ? 'The app fills them in and presses Submit, without asking again. This is a test build, so nothing is sent: they run as Review First.'
-      : `The app fills them in and presses Submit, without asking again. Your other tasks wait for you.${
-          tasks.some((t) => t.assessment) ? ' A graded quiz or test may use up its attempt.' : ''
-        }`,
+      : `The app fills them in and presses Submit, without asking again.${someSteps ? " Step-by-Step tasks only press each question's own Submit." : ''} Your other tasks wait for you.${quiz}`,
     confirm: n === 1 ? 'Start and submit it' : `Start and submit ${n}`
   }
 }

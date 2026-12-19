@@ -24,7 +24,7 @@ import type { PortalCompletionMode } from '@copilot/shared'
 import { DEFAULT_COMPLETION_MODE, executionPolicy, isPortalCompletionMode, isTestBuild } from '../../policy/execution-policy'
 import type { DomStepSubmitGroup } from '../../browser/types'
 import type { UniversalNavElement } from '../types'
-import { gateScreenInput, issueTicket, logGateDecision, type GateAction, type GateContext, type GateTicket, type InputGateDecision } from './action-gate'
+import { gateScreenInput, issueTicket, logGateDecision, requireTicket, type GateAction, type GateContext, type GateTicket, type InputGateDecision } from './action-gate'
 
 export type ControlEffect = 'persist' | 'reveal' | 'navigate' | 'unknown'
 
@@ -368,6 +368,16 @@ export function gateControlClick(c: ControlDescription, mode: PortalCompletionMo
 }
 
 /**
+ * The same decision without the log line, the persist report or a ticket: for a caller that only
+ * needs to know whether a click would pass (a candidate list, a pre-check before the click that
+ * asks the gate for real). A click itself always goes through `gateControlClick`.
+ */
+export function previewControlClick(c: ControlDescription, mode: PortalCompletionMode): Pick<ClickGateDecision, 'allowed' | 'effect' | 'reason'> {
+  const { allowed, effect, reason } = decideClick(c, mode, 'click', c.id, undefined, false)
+  return { allowed, effect, reason }
+}
+
+/**
  * The click of a question block's own submit control (the extractor's step-submit group): decided
  * as any click, then bound to the block (`groupId`) so the ticket cannot submit another one.
  */
@@ -384,19 +394,21 @@ function decideClick(
   mode: PortalCompletionMode,
   action: Extract<GateAction, 'click' | 'question-submit'>,
   target: string | undefined,
-  ctx?: Partial<GateContext>
+  ctx?: Partial<GateContext>,
+  record = true
 ): ClickGateDecision {
   const policy = executionPolicy(mode)
   const cls = classifyControl(c)
   const name = String(c.label || '').trim().slice(0, 60)
   const finish = (d: ClickGateDecision): ClickGateDecision => {
+    if (!record) return d
     logGateDecision(action, mode, d.allowed, d.reason, { label: name, effect: d.effect, ctx })
     if (d.allowed) return { ...d, ticket: issueTicket(action, mode, target) }
     return d
   }
   const block = (reason: string, finalSubmitLeft?: boolean): ClickGateDecision => {
     const blocked: ClickGateDecision = { allowed: false, effect: cls.effect, reason, ...(finalSubmitLeft ? { finalSubmitLeft } : {}) }
-    if (cls.effect === 'persist') reportGateDecision(c, blocked)
+    if (cls.effect === 'persist' && record) reportGateDecision(c, blocked)
     return finish(blocked)
   }
   if (cls.payment && !policy.makePayments) {
@@ -419,7 +431,7 @@ function decideClick(
     return block(`${policy.label}: not clicking "${name}" — ${cls.reason}; nothing on the page is touched.`)
   }
   const decision: ClickGateDecision = { allowed: true, effect: cls.effect, reason: cls.reason }
-  if (cls.effect === 'persist') reportGateDecision(c, decision)
+  if (cls.effect === 'persist' && record) reportGateDecision(c, decision)
   return finish(decision)
 }
 
@@ -447,6 +459,25 @@ export function gateScreenField(label: string, mode: PortalCompletionMode, ctx?:
 export function gateReadingWalkClick(el: UniversalNavElement | null | undefined, ctx?: Partial<GateContext>): ClickGateDecision {
   if (!el) return refuseUnlisted('prepare-only', ctx)
   return gateControlClick(navControlDescription(el), 'prepare-only', ctx)
+}
+
+/**
+ * A read-only walk click on a control described by its structure rather than by a listed element
+ * (the course reading: an outline entry, a table-of-contents entry, the AI navigator's pick).
+ * Held to the strictest mode like every reading walk.
+ */
+export function gateReadingWalkControl(c: ControlDescription, ctx?: Partial<GateContext>): ClickGateDecision {
+  return gateControlClick(c, 'prepare-only', ctx)
+}
+
+/**
+ * Runs a script that clicks in the page (a course-reading click that has no element id to ticket)
+ * only with the ticket the read-only walk gate issued for it; the reach test requires every such
+ * script to be built inside this call.
+ */
+export function actWithTicket<T>(ticket: GateTicket | undefined, act: () => T): T {
+  requireTicket(ticket, 'click')
+  return act()
 }
 
 /** The same walk opening an address a page links: a link target that changes state (sign-out, a quiz start) is not opened. */

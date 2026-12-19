@@ -4,7 +4,7 @@
  *
  * Why tickets: the browser helpers that touch a page (browser/step-submit.ts, the tab-following
  * click in browser/transport.ts, the screen driver in input-driver.ts) take a `GateTicket` and
- * refuse to act without a live one. Only this module (and `gateControlClick` in persist-gate.ts,
+ * refuse to act without an issued one. Only this module (and `gateControlClick` in persist-gate.ts,
  * which classifies controls and calls `issueTicket`) can make a ticket, so a path that never asked
  * the gate cannot reach the page: it fails at runtime, and `action-gate-reach.test.ts` fails at
  * test time on a new file that calls a page-touching helper without importing the gate.

@@ -9,7 +9,7 @@ import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
 import { withRateLimitPause } from '../../rate-limit'
 import { redactUrlForTrace } from '../../flight-recorder'
 import type { PortalScoutLink } from '../types'
-import { classifyControl } from '../safety/persist-gate'
+import { actWithTicket, classifyControl, gateReadingWalkAddress, gateReadingWalkControl } from '../safety/persist-gate'
 import { PAGE_NAVIGATOR_CLICK, PAGE_NAVIGATOR_SNAPSHOT } from '../../browser/page-bundle.generated'
 import { pageScriptCall } from '../../browser/page-script-call'
 
@@ -254,11 +254,27 @@ export async function runCourseNavigatorLoop(
     }
     clicked.push(it.label)
     onLog?.('info', `[Grounding] AI navigator step ${step}: ${it.href ? 'open' : 'expand'} "${it.label}"`)
+    // Course reading is a read-only walk: the same gate as the sweep's, so a pick the classifier
+    // cannot place (or one that saves, posts or starts an attempt) is not clicked, and the decision is logged
     if (it.href) {
+      const addr = gateReadingWalkAddress(it.href, { path: 'grounding', stage: 'navigator' })
+      if (!addr.allowed) {
+        onLog?.('warn', `[Grounding] ${addr.reason}`)
+        continue
+      }
       const ok = await browser.navigate(it.href)
       if (!ok) break
     } else {
-      const res = await (browser.act ?? browser.execute)(buildNavigatorClickScript(it.n)).catch(() => '')
+      const gate = gateReadingWalkControl(
+        // An expander declares its own state (aria-expanded, or a <details> summary): that is what places it as a disclosure
+        { label: it.label, context: it.context, role: it.kind === 'tab' ? 'tab' : 'button', ...(it.kind === 'expander' || it.expanded ? { evidence: 'disclosure' as const } : {}) },
+        { path: 'grounding', stage: 'navigator' }
+      )
+      if (!gate.allowed) {
+        onLog?.('warn', `[Grounding] ${gate.reason}`)
+        continue
+      }
+      const res = await actWithTicket(gate.ticket, () => (browser.act ?? browser.execute)(buildNavigatorClickScript(it.n))).catch(() => '')
       if (!String(res).includes('clicked')) continue
       await (browser.wait ?? waitMs)(settleMs, signal)
     }

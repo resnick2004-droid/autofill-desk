@@ -1,11 +1,11 @@
 /**
- * The portal action gate (owner, 2026-12-19: "every path that can click, type or submit passes one
- * gate that also writes the action log"; "block controls the classifier cannot place in Prepare Only
- * and Review First"). Each page-touching helper refuses to act without a ticket the gate issued, and
+ * The portal action gate: every path that can click, type or submit passes one gate that also
+ * writes the action log, and controls the classifier cannot place are blocked in Prepare Only and
+ * Review First. Each page-touching helper refuses to act without a ticket the gate issued, and
  * every decision, allowed or refused, lands in the action log with no page text or session token.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configureActionLog, parseActionLogQuery, readActionLog } from '../../electron/services/autofill/action-log'
@@ -17,7 +17,7 @@ import {
   requireTicket,
   setGateContext
 } from '../../electron/services/autofill/portal/safety/action-gate'
-import { gateControlClick, gateQuestionSubmit, gateScreenField, gateTaskActionClick } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { gateControlClick, gateQuestionSubmit, gateScreenField, gateTaskActionClick, previewControlClick } from '../../electron/services/autofill/portal/safety/persist-gate'
 import { clickAndFollowNewTab } from '../../electron/services/autofill/browser/transport'
 import { applyBrowserDomAnswerAnimated, applyBrowserDomAnswers, clickBrowserNavElement, clickBrowserQuestionSubmit, runBrowserStepNavigation } from '../../electron/services/autofill/browser/step-submit'
 import { runFillSteps } from '../../electron/services/autofill/input-driver'
@@ -130,6 +130,26 @@ async function main(): Promise<void> {
     assert.equal(readActionLog({ taskId: 'task-7', limit: 1 }).length, 1)
     assert.deepEqual(parseActionLogQuery({ taskId: 5, outcome: 'maybe', limit: 'x' }), {})
     assert.deepEqual(parseActionLogQuery({ taskId: 't', outcome: 'refused', limit: 3 }), { taskId: 't', outcome: 'refused', limit: 3 })
+  })
+
+  await test('a line cut short by a crash does not hide the rest of the saved log', () => {
+    const before = readActionLog({ limit: 500 }).length
+    appendFileSync(join(dir, 'actions.jsonl'), '{"ts":"2026-12-19T00:00:00.000Z","action":"cl')
+    appendFileSync(join(dir, 'actions.jsonl'), '\n')
+    gateFinalSubmit('fill-and-review')
+    // An app restart empties the in-memory tail, so the saved file is all there is to read
+    configureActionLog(dir)
+    const after = readActionLog({ limit: 500 })
+    assert.equal(after.length, before + 1, 'the entries around the torn line are still read')
+    assert.equal(after[0].action, 'final-submit')
+  })
+
+  await test('a pre-check with previewControlClick leaves no line in the log and issues no ticket', () => {
+    const before = readActionLog({ limit: 500 }).length
+    const verdict = previewControlClick({ id: 'E2', label: 'Submit Assignment', role: 'button', type: 'submit' }, 'fill-and-review')
+    assert.equal(verdict.allowed, false)
+    assert.equal(readActionLog({ limit: 500 }).length, before)
+    assert.equal('ticket' in verdict, false)
   })
 
   rmSync(dir, { recursive: true, force: true })
