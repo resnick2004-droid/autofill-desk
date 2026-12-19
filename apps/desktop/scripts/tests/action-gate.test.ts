@@ -163,6 +163,9 @@ async function main(): Promise<void> {
     assert.equal(gateReadingWalkAddress('https://lms.example.edu/logout').allowed, false, 'a link that changes state is not opened')
     assert.equal(previewControlClick({ label: '', role: 'link', tag: 'a' }, 'fill-and-review').allowed, false, 'a script-driven link with no address and no label is not placed')
     assert.equal(previewControlClick({ label: '', role: 'link', tag: 'a', href: 'https://lms.example.edu/course/12' }, 'fill-and-review').allowed, true, 'an unlabelled link to a web address only navigates')
+    // Email sweep: a message row is described with its own address, so a row that signs out is not opened
+    assert.equal(gateReadingWalkControl({ label: '', role: 'row', href: 'https://mail.example.edu/logout', evidence: 'disclosure' }).allowed, false, 'a message row whose address signs out is not opened')
+    assert.equal(gateReadingWalkControl({ label: '', role: 'row', href: 'https://mail.example.edu/thread/9', evidence: 'disclosure' }).allowed, true)
     assert.throws(() => actWithTicket(undefined, () => 'clicked'), GateRefusedError)
   })
 
