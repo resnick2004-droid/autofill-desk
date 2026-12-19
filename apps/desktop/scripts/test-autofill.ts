@@ -78,6 +78,7 @@ import { isLoginWallSnapshot } from '../electron/services/autofill/portal/course
 import { buildStepNavigationScript, mergeMissionPlans } from '../electron/services/autofill/portal-autopilot'
 import { startMockPortalServer } from './mock-portal-server'
 import { SUITES } from './tests/suites'
+import { parseSuiteFilter, selectSuites } from './tests/select-suites'
 import { installPageScriptRecorder, pageParitySuites } from './tests/page-parity.test'
 
 async function runUnitTests(): Promise<void> {
@@ -1524,12 +1525,17 @@ process.on('exit', () => rmSync(testDeliverablesRoot, { recursive: true, force: 
 
 app.whenReady().then(async () => {
   try {
-    await runUnitTests()
-    await runLlmRouterTests()
-    await runDomTests()
-    await runCourseNavigatorTests()
-    await runMockPortalE2ETests()
-    for (const suite of PAGE_PARITY ? [...SUITES, ...pageParitySuites] : SUITES) {
+    // AUTOFILL_TEST_SUITES names suites to run alone (see tests/select-suites.ts). The fixed sections
+    // below are not suites, so a named run skips them; the full run (the gate) runs everything.
+    const onlySuites = parseSuiteFilter(process.env.AUTOFILL_TEST_SUITES)
+    if (onlySuites === null) {
+      await runUnitTests()
+      await runLlmRouterTests()
+      await runDomTests()
+      await runCourseNavigatorTests()
+      await runMockPortalE2ETests()
+    }
+    for (const suite of selectSuites(PAGE_PARITY ? [...SUITES, ...pageParitySuites] : SUITES, onlySuites)) {
       const windows: BrowserWindow[] = []
       // Watchdog: a suite stuck on one step fails with its name and that step instead of hanging the
       // whole gate (a stuck page load / server close never resolves on its own). The time counts
