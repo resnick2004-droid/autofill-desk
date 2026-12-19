@@ -18,7 +18,10 @@ export const STUDY_CHANNELS = {
   EXPORT_SHEET: 'study:export-sheet',
   SAVE_NOTE: 'study:save-note',
   DELETE_NOTE: 'study:delete-note',
-  STAR: 'study:star'
+  STAR: 'study:star',
+  PRACTICE: 'study:practice',
+  PRACTICE_QUIZ: 'study:practice-quiz',
+  PRACTICE_ANSWER: 'study:practice-answer'
 } as const
 
 export type StudyMasteryLevel = 'unseen' | 'shaky' | 'solid'
@@ -196,6 +199,83 @@ export interface StudyNoteInput {
   useInAssignments: boolean
 }
 
+export type StudyPracticeFormat = 'multiple-choice' | 'true-false' | 'numeric' | 'short-answer' | 'recall'
+
+/** One practice question as the student sees it before answering: no answer, no quote. */
+export interface StudyQuestionView {
+  id: string
+  unitTitle: string
+  conceptTitle: string
+  format: StudyPracticeFormat
+  stem: string
+  choices?: string[]
+  /** `rules`: a card made straight from the course pages, not a question the model wrote. */
+  madeBy: 'model' | 'rules'
+  why: 'forgotten' | 'new' | 'due' | 'refresh'
+}
+
+export interface StudyConceptMasteryView {
+  conceptId: string
+  title: string
+  unitTitle: string
+  level: StudyMasteryLevel
+  /** 0 to 1: the chance it is remembered now. */
+  retrievability: number
+}
+
+export interface StudyPracticeUnitView {
+  unitId: string
+  title: string
+  questions: number
+  /** Questions of this unit that came from the model and passed every check. */
+  checked: number
+  /** Questions the model wrote that were dropped because their quote was not in the course pages. */
+  droppedNoAnchor: number
+  droppedOther: number
+  /** Why the student sees rule-made cards here, in plain words; absent when the questions stand alone. */
+  note?: string
+}
+
+export interface StudyPracticeCourseView {
+  course: string
+  concepts: StudyConceptMasteryView[]
+  units: StudyPracticeUnitView[]
+  /** What the student's later recall says about the formats, once there is enough of it. */
+  formats: Array<{ format: StudyPracticeFormat; recalls: number; weight: number }>
+}
+
+export interface StudyPracticeQuizView {
+  course: string
+  examId?: string
+  title: string
+  questions: StudyQuestionView[]
+  /** Notes the units gave (few checked questions, no model yet). */
+  notes: string[]
+}
+
+export interface StudyAnswerInput {
+  course: string
+  itemId: string
+  /** The choice, true/false, number or written answer. */
+  response: string
+  /** For a written answer the model cannot grade: how it went, said by the student. */
+  selfRating?: StudyRecall
+}
+
+export interface StudyAnswerResult {
+  /** null: a written answer waiting for the student's own rating. */
+  correct: boolean | null
+  needsSelfRating: boolean
+  answer: string
+  explanation: string
+  /** What the course says, with the words quoted from it. */
+  cite: { sourceTitle: string; page?: number; quote: string }
+  feedback?: string
+  concept?: StudyConceptMasteryView
+  /** After a miss: one more question on the same concept. */
+  followUp?: StudyQuestionView
+}
+
 export interface StudyBridgeApi {
   overview: () => Promise<StudyOverview>
   addExam: (input: StudyExamInput) => Promise<StudyOverview>
@@ -213,4 +293,8 @@ export interface StudyBridgeApi {
   deleteNote: (input: { course: string; id: string }) => Promise<StudyCourseView>
   /** A starred thing travels with this course's assignments in Automate, like a kept note. */
   star: (input: { course: string; entryId: string; starred: boolean }) => Promise<{ starred: boolean }>
+  practice: (input: { course: string }) => Promise<StudyPracticeCourseView>
+  /** A practice quiz for an upcoming test (its concepts, in its format), or for the course when no test is named. */
+  practiceQuiz: (input: { course: string; examId?: string; size?: number }) => Promise<StudyPracticeQuizView>
+  practiceAnswer: (input: StudyAnswerInput) => Promise<StudyAnswerResult>
 }

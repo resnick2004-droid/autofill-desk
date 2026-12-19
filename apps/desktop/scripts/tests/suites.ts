@@ -81,6 +81,7 @@ import { suite as studyPlannerSuite } from './study-planner.test'
 import { suite as learnerProfileSuite } from './learner-profile.test'
 import { suite as studyEngineSuite } from './study-engine.test'
 import { suite as studyServiceSuite } from './study-service.test'
+import { suite as studyPracticeSuite } from './study-practice.test'
 import { suite as studyRealCourseSuite } from './study-real-course.test'
 
 export interface SuiteContext {
@@ -172,5 +173,6 @@ export const SUITES: TestSuite[] = [
   learnerProfileSuite,
   studyEngineSuite,
   studyServiceSuite,
+  studyPracticeSuite,
   studyRealCourseSuite
 ]

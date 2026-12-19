@@ -175,7 +175,7 @@ function shown(title: string, text: string): { front: string; body?: string } {
   return start && text.toLowerCase().startsWith(start) ? { front: text } : { front: title, body: text }
 }
 
-function cardOf(format: StudyFormat, topicId: string, entries: KnowledgeEntry[], depth: 'plain' | 'standard'): StudyCard | null {
+export function cardOf(format: StudyFormat, topicId: string, entries: KnowledgeEntry[], depth: 'plain' | 'standard'): StudyCard | null {
   const e = entries[0]
   if (!e) return null
   const base = { id: `${e.id}:${format}`, topicId, format, entryIds: [e.id], citations: e.citations.slice(0, 2), minutes: CARD_MINUTES[format] }

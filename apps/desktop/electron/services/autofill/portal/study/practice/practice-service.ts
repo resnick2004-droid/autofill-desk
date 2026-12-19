@@ -1,0 +1,235 @@
+/**
+ * Practice for the Study service: units of questions written once per unit (and test format), checked
+ * answers, FSRS scheduling, mastery per concept, graded results from the portal, and a practice quiz for
+ * each upcoming test. It reads the Course Model and writes only `<baseDir>/study/practice/`.
+ *
+ * The model is asked only between runs and only through the callers' own getters (`writer`, `grader`), the
+ * same ones that keep the student's key out of this file. With none, every unit shows rule-made cards and
+ * says why. No `electron` import.
+ */
+import type { StudyAnswerInput, StudyAnswerResult, StudyConceptMasteryView, StudyPracticeCourseView, StudyPracticeQuizView, StudyQuestionView, StudyRecall } from '@copilot/shared'
+import type { CourseModel } from '../../course-model/course-model'
+import type { CourseKnowledgeIndex } from '../../course-model/concept-types'
+import { passageAround } from '../../course-model/concept-distill'
+import { topicsOfCourse } from '../study-engine'
+import { masteryByConcept, masteryOfConcept } from './concept-mastery'
+import { PracticeStore, type CoursePractice } from './practice-store'
+import { applyGradedResults, buildQuiz, checkResponse, formatEffects, recordAnswer, FORMAT_MIN_SAMPLES, QUIZ_SIZE, type QuizPick } from './practice-session'
+import type { PracticeItem, UnitPractice } from './practice-types'
+import type { PracticeWriterFn, WrittenGraderFn } from './question-writer'
+import { practiceForUnit, unitWithoutModel, type UnitInput } from './unit-practice'
+
+export interface PracticeServiceDeps {
+  baseDir: string
+  model: CourseModel
+  writer?: () => PracticeWriterFn | undefined
+  grader?: () => WrittenGraderFn | undefined
+  now?: () => number
+}
+
+/** Exams whose practice is written ahead, in the background: those this many days away or nearer. */
+export const WARM_WITHIN_DAYS = 21
+
+const RATINGS: readonly StudyRecall[] = ['again', 'hard', 'good', 'easy']
+
+export class PracticeService {
+  private readonly store: PracticeStore
+  /** One change to a course's practice at a time (two at once would each save over the other). */
+  private readonly queues = new Map<string, Promise<unknown>>()
+
+  constructor(private readonly deps: PracticeServiceDeps) {
+    this.store = new PracticeStore(deps.baseDir)
+  }
+
+  private now(): number {
+    return this.deps.now ? this.deps.now() : Date.now()
+  }
+
+  private serial<T>(course: string, work: () => Promise<T>): Promise<T> {
+    const key = course.trim().toLowerCase()
+    const run = (this.queues.get(key) ?? Promise.resolve()).then(work)
+    this.queues.set(key, run.catch(() => undefined))
+    return run
+  }
+
+  private inputs(index: CourseKnowledgeIndex, unitKey: string, unitTitle: string, testAbout: string, sources: UnitInput['sourceTexts']): UnitInput {
+    return { index, unitKey, unitTitle, sourceTexts: sources, testAbout }
+  }
+
+  private sourceTexts(course: string): Map<string, ReturnType<CourseModel['learnableSources']>[number]> {
+    return new Map(this.deps.model.learnableSources(course).map((s) => [s.sourceId, s]))
+  }
+
+  /**
+   * The units' practice, writing what is missing when the model is set up. A unit the model could not be
+   * reached for shows rule-made cards now and is asked again next time. Graded results are counted first.
+   */
+  private ensure(course: string, unitKeys: readonly string[] | null, testAbout: string, useModel: boolean): Promise<{ index: CourseKnowledgeIndex; units: UnitPractice[] } | null> {
+    return this.serial(course, async () => {
+      const index = this.deps.model.concepts.load(course)
+      if (!index) return null
+      const now = this.now()
+      let data = this.counted(course, index, this.store.load(course))
+      const sources = this.sourceTexts(course)
+      const write = useModel ? this.deps.writer?.() : undefined
+      const units: UnitPractice[] = []
+      let changed = false
+      for (const t of topicsOfCourse(index)) {
+        if (unitKeys && !unitKeys.includes(t.id)) continue
+        const u = this.inputs(index, t.id, t.title, testAbout, sources)
+        const kept = data.units[t.id]
+        let made: UnitPractice
+        if (write) {
+          try {
+            made = await practiceForUnit(u, write, kept, now)
+          } catch {
+            made = kept && kept.asked ? kept : unitWithoutModel(u, now)
+          }
+        } else {
+          made = kept?.asked ? kept : unitWithoutModel(u, now)
+        }
+        // What a unit shows without the model is kept too, so its cards can be answered; the model's answer replaces it
+        if (made !== kept && (made.asked || !kept || kept.hash !== made.hash)) {
+          data = { ...data, units: { ...data.units, [t.id]: made } }
+          changed = true
+        }
+        units.push(made)
+      }
+      if (changed) this.store.save(course, data)
+      return { index, units }
+    })
+  }
+
+  /** Graded results not yet counted move mastery once; saved when anything moved. */
+  private counted(course: string, index: CourseKnowledgeIndex, data: CoursePractice): CoursePractice {
+    const results = index.results ?? []
+    if (results.length === 0) return data
+    const linkConcepts = (key: string): readonly string[] => index.links?.find((l) => l.key === key)?.conceptIds ?? []
+    const applied = applyGradedResults(data, results, linkConcepts, this.now())
+    if (applied.moved > 0) this.store.save(course, applied.data)
+    return applied.data
+  }
+
+  private titleOfConcept(index: CourseKnowledgeIndex, id: string): { title: string; unit: string } {
+    const e = index.entries.find((x) => x.id === id)
+    return { title: e?.title ?? id, unit: e?.unitTitle ?? '' }
+  }
+
+  private conceptView(index: CourseKnowledgeIndex, data: CoursePractice, id: string): StudyConceptMasteryView {
+    const m = masteryOfConcept(id, Object.values(data.cards), this.now())
+    const t = this.titleOfConcept(index, id)
+    return { conceptId: id, title: t.title, unitTitle: t.unit, level: m.level, retrievability: m.retrievability }
+  }
+
+  private questionView(index: CourseKnowledgeIndex, item: PracticeItem, unitTitle: string, why: QuizPick['why']): StudyQuestionView {
+    return { id: item.id, unitTitle, conceptTitle: this.titleOfConcept(index, item.conceptId).title, format: item.format, stem: item.stem, ...(item.choices ? { choices: item.choices } : {}), madeBy: item.madeBy, why }
+  }
+
+  /** What the student has: mastery of every concept, what each unit's practice came to, and which formats suit them. */
+  async practice(course: string): Promise<StudyPracticeCourseView> {
+    const got = await this.ensure(course, null, '', false)
+    if (!got) return { course, concepts: [], units: [], formats: [] }
+    const data = this.store.load(course)
+    const cards = Object.values(data.cards)
+    const ids = [...new Set(got.units.flatMap((u) => u.items.map((i) => i.conceptId)))]
+    return {
+      course: got.index.courseName,
+      concepts: masteryByConcept(ids, cards, this.now()).map((m) => ({ ...this.conceptView(got.index, data, m.conceptId), retrievability: m.retrievability, level: m.level })),
+      units: got.units.map((u) => ({
+        unitId: u.unitKey,
+        title: u.unitTitle,
+        questions: u.items.length,
+        checked: u.items.filter((i) => i.madeBy === 'model').length,
+        droppedNoAnchor: u.droppedNoAnchor,
+        droppedOther: u.droppedOther,
+        ...(u.note ? { note: u.note } : {})
+      })),
+      formats: formatEffects(data.log)
+        .filter((e) => e.recalls >= FORMAT_MIN_SAMPLES)
+        .map((e) => ({ format: e.format, recalls: e.recalls, weight: Math.round(e.weight * 100) / 100 }))
+    }
+  }
+
+  /**
+   * A quiz for a test: the unit topics the exam's plan covers (the whole course when it has none), written in the
+   * test's own format when the model is set up. The exam's concepts come from its Course Model link.
+   */
+  async quiz(input: { course: string; exam?: { id: string; title: string; unitKeys: readonly string[] }; size?: number }): Promise<StudyPracticeQuizView> {
+    const link = input.exam ? this.deps.model.linkFor(input.course, `exam:${input.exam.id}`) : null
+    const testAbout = input.exam ? [input.exam.title, link?.about ?? ''].filter(Boolean).join('. ') : ''
+    const got = await this.ensure(input.course, input.exam && input.exam.unitKeys.length > 0 ? input.exam.unitKeys : null, testAbout, true)
+    if (!got) return { course: input.course, ...(input.exam ? { examId: input.exam.id } : {}), title: input.exam ? `${input.exam.title}: practice` : 'Practice', questions: [], notes: [] }
+    const data = this.store.load(input.course)
+    const items = got.units.flatMap((u) => u.items)
+    const picks = buildQuiz({ items, data, conceptIds: link?.conceptIds ?? [], nowMs: this.now(), size: Math.min(30, Math.max(3, Math.round(input.size ?? QUIZ_SIZE))) })
+    // A test whose concepts hold no question yet is practised on its units' questions instead
+    const chosen = picks.length > 0 || !link?.conceptIds.length ? picks : buildQuiz({ items, data, conceptIds: [], nowMs: this.now(), size: input.size })
+    const unitOf = new Map(got.units.flatMap((u) => u.items.map((i) => [i.id, u.unitTitle] as const)))
+    return {
+      course: got.index.courseName,
+      ...(input.exam ? { examId: input.exam.id } : {}),
+      title: input.exam ? `${input.exam.title}: practice` : `${got.index.courseName}: practice`,
+      questions: chosen.map((p) => this.questionView(got.index, p.item, unitOf.get(p.item.id) ?? '', p.why)),
+      notes: [...new Set(got.units.filter((u) => u.items.some((i) => chosen.some((c) => c.item.id === i.id))).flatMap((u) => (u.note ? [u.note] : [])))]
+    }
+  }
+
+  /** Practice for exams about to happen is written ahead, without the student waiting (the caller does not await it). */
+  warm(course: string, exams: ReadonlyArray<{ id: string; title: string; unitKeys: readonly string[] }>): void {
+    for (const exam of exams) void this.quiz({ course, exam }).catch(() => undefined)
+  }
+
+  private findItem(course: string, itemId: string): { item: PracticeItem; unit: UnitPractice } | null {
+    const data = this.store.load(course)
+    for (const unit of Object.values(data.units)) {
+      const item = unit.items.find((i) => i.id === itemId)
+      if (item) return { item, unit }
+    }
+    return null
+  }
+
+  /**
+   * Checks one answer and moves the question's card. A written answer is graded by the model against
+   * the passage it is quoted from; with no model, or when it cannot be reached, the student rates it
+   * themself (`needsSelfRating`) and nothing is recorded until they do. A miss gets the explanation, the
+   * quote, and one more question on the same concept.
+   */
+  async answer(input: StudyAnswerInput): Promise<StudyAnswerResult> {
+    const found = this.findItem(input.course, input.itemId)
+    const index = this.deps.model.concepts.load(input.course)
+    if (!found || !index) return { correct: false, needsSelfRating: false, answer: '', explanation: 'That question is no longer there.', cite: { sourceTitle: '', quote: '' } }
+    const { item } = found
+    const cite = { sourceTitle: item.sourceTitle, ...(item.page ? { page: item.page } : {}), quote: item.anchor }
+    const shown = { answer: item.answer, explanation: item.explanation || item.anchor, cite }
+    let correct = checkResponse(item, input.response)
+    let feedback: string | undefined
+    const rated = RATINGS.find((r) => r === input.selfRating)
+    if (correct === null) {
+      if (rated) correct = rated !== 'again'
+      else {
+        const grader = this.deps.grader?.()
+        const source = this.deps.model.learnableSources(input.course).find((s) => s.sourceId === item.sourceId)
+        const grade = grader && source ? await grader(item, input.response, passageAround(source.text, item.anchor, 600) || item.anchor).catch(() => null) : null
+        if (!grade) return { correct: null, needsSelfRating: true, ...shown }
+        correct = grade.correct
+        feedback = grade.feedback || undefined
+      }
+    }
+    const right = correct
+    const data = await this.serial(input.course, async () => {
+      const next = recordAnswer(this.store.load(input.course), item, right, rated, this.now())
+      this.store.save(input.course, next)
+      return next
+    })
+    const followUp = right ? undefined : this.followUpFor(index, data, item)
+    return { correct: right, needsSelfRating: false, ...shown, ...(feedback ? { feedback } : {}), concept: this.conceptView(index, data, item.conceptId), ...(followUp ? { followUp } : {}) }
+  }
+
+  /** Another question on the concept just missed, one the student has not answered yet when there is one. */
+  private followUpFor(index: CourseKnowledgeIndex, data: CoursePractice, missed: PracticeItem): StudyQuestionView | undefined {
+    const answered = new Set(data.log.map((l) => l.itemId))
+    const same = Object.values(data.units).flatMap((u) => u.items.filter((i) => i.conceptId === missed.conceptId && i.id !== missed.id).map((item) => ({ item, unit: u.unitTitle })))
+    const next = same.find((x) => !answered.has(x.item.id)) ?? same[0]
+    return next ? this.questionView(index, next.item, next.unit, 'forgotten') : undefined
+  }
+}

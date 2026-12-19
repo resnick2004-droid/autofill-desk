@@ -80,6 +80,21 @@ export function studyRequestHandlers(study: StudyService): Record<string, StudyR
       return study.deleteNote({ course: text(f.course, 200), id: text(f.id, 200) })
     },
 
+    [STUDY_CHANNELS.PRACTICE]: (raw: unknown) => study.practice(text(fields(raw).course, 200)),
+
+    [STUDY_CHANNELS.PRACTICE_QUIZ]: (raw: unknown) => {
+      const f = fields(raw)
+      const examId = optional(f.examId, 500)
+      const size = numberOf(f.size)
+      return study.practiceQuiz({ course: text(f.course, 200), ...(examId ? { examId } : {}), ...(size !== undefined ? { size } : {}) })
+    },
+
+    [STUDY_CHANNELS.PRACTICE_ANSWER]: (raw: unknown) => {
+      const f = fields(raw)
+      const selfRating = RECALLS.find((r) => r === f.selfRating)
+      return study.practiceAnswer({ course: text(f.course, 200), itemId: text(f.itemId, 200), response: text(f.response, 2000), ...(selfRating ? { selfRating } : {}) })
+    },
+
     [STUDY_CHANNELS.STAR]: (raw: unknown) => {
       const f = fields(raw)
       return study.star({ course: text(f.course, 200), entryId: text(f.entryId, 200), starred: f.starred === true })
