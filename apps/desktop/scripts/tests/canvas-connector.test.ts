@@ -582,7 +582,7 @@ async function dueCases(tree: CourseTree): Promise<void> {
 
   // Through the reader: one more GET of the assignment list, nothing that marks or starts anything
   const routes = fullRoutes()
-  routes[`${API}/assignments?include[]=submission&${P1}`] = {
+  routes[`${API}/assignments?include[]=submission&include[]=submission_comments&${P1}`] = {
     status: 200,
     body: [
       { id: 301, due_at: '2027-02-01T05:59:00Z', submission: { workflow_state: 'submitted', submitted_at: '2027-01-30T01:00:00Z' } },
@@ -596,7 +596,7 @@ async function dueCases(tree: CourseTree): Promise<void> {
   assert.equal(due!.find((d) => d.id === 'assignment:301')?.done, true)
   assert.equal(due!.find((d) => d.id === 'assignment:302')?.done, false)
   assert.ok(due!.every((d) => d.dueAt), 'only dated activities are listed')
-  assert.deepEqual(fetch.requested, [`${API}/assignments?include[]=submission&${P1}`], 'with a tree in hand: one request')
+  assert.deepEqual(fetch.requested, [`${API}/assignments?include[]=submission&include[]=submission_comments&${P1}`], 'with a tree in hand: one request')
   assertReadOnly(fetch.requested)
 
   // The list not available (turned off, signed out): dates only, no state, no failure

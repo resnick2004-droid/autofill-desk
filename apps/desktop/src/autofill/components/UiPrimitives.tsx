@@ -371,6 +371,17 @@ export function MasteryBar({ level }: { level: 'unseen' | 'shaky' | 'solid' }): 
   )
 }
 
+/** A bar filled to `value` of 1 (a unit's progress, a test's readiness); the colour follows how far it is. */
+export function ShareBar({ value, label }: { value: number; label: string }): React.JSX.Element {
+  const share = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
+  const level = share >= 0.75 ? 'solid' : share >= 0.4 ? 'shaky' : 'unseen'
+  return (
+    <span className={`mastery-bar mastery-bar--${level}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-label={label}>
+      <span className="mastery-bar-fill" style={{ width: `${Math.max(share * 100, 3)}%` }} />
+    </span>
+  )
+}
+
 /**
  * The portal status pill at the bottom left of every tab: whether the school portal is being read,
  * the app is working, something needs attention, or when it was last checked. Clicking it opens

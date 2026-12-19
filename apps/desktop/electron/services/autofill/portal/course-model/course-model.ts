@@ -105,23 +105,31 @@ export class CourseModel {
    * Keeps the grades the portal's course data gave (`CourseDueItem.result`), by the key of the task's link.
    * Returns the ones not seen before: those are what Study moves mastery with, once each.
    */
-  recordResults(courseName: string, items: ReadonlyArray<{ id: string; title: string; result?: { earned: number; possible: number; gradedAt?: string } }>): GradedResult[] {
+  recordResults(courseName: string, items: ReadonlyArray<{ id: string; title: string; result?: { earned: number; possible: number; gradedAt?: string; feedback?: string } }>): GradedResult[] {
     const graded = items.filter((i) => i.result && i.result.possible > 0)
     if (graded.length === 0) return []
     const index = this.concepts.loadOrCreate(courseName)
     const have = new Map((index.results ?? []).map((r) => [r.key, r]))
     const fresh: GradedResult[] = []
+    let commented = false
     for (const i of graded) {
       const r = i.result!
       const key = `node:${i.id}`
       const prior = have.get(key)
       // The same grade read again is not news; a changed one (a regrade) is
-      if (prior && prior.earned === r.earned && prior.possible === r.possible) continue
-      const next: GradedResult = { key, title: i.title, earned: r.earned, possible: r.possible, gradedAt: r.gradedAt ?? new Date().toISOString() }
+      if (prior && prior.earned === r.earned && prior.possible === r.possible) {
+        // A comment that came later belongs on the grade already kept; the grade itself is not news
+        if (r.feedback && r.feedback !== prior.feedback) {
+          have.set(key, { ...prior, feedback: r.feedback })
+          commented = true
+        }
+        continue
+      }
+      const next: GradedResult = { key, title: i.title, earned: r.earned, possible: r.possible, gradedAt: r.gradedAt ?? new Date().toISOString(), ...(r.feedback ? { feedback: r.feedback } : {}) }
       have.set(key, next)
       fresh.push(next)
     }
-    if (fresh.length > 0) {
+    if (fresh.length > 0 || commented) {
       index.results = [...have.values()]
       this.concepts.save(index)
     }

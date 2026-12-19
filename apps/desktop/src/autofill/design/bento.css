@@ -722,50 +722,6 @@
   color: var(--sync);
 }
 
-.dash .course-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--bento-gap);
-  align-items: start;
-}
-
-@container content (min-width: 760px) {
-  .dash .course-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .dash .course-span {
-    grid-column: 1 / -1;
-  }
-}
-
-.dash .course-hero {
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--sp-4);
-}
-
-.dash .course-hero-text {
-  flex: 1;
-  min-width: 200px;
-}
-
-.dash .course-hero-text h2 {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-bold);
-  color: var(--ink-1);
-  overflow-wrap: anywhere;
-}
-
-.dash .course-hero-actions {
-  display: flex;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-}
-
 .dash .course-exams {
   display: grid;
   gap: var(--sp-3);
@@ -901,8 +857,17 @@
   min-width: 0;
 }
 
+/* Week: one row per day, so each entry has room for its kind, title and time */
+.dash .cal-grid--week {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .dash .cal-grid--week .cal-cell {
-  min-height: 240px;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-3);
+  min-height: 56px;
 }
 
 .dash .cal-cell.is-outside {
@@ -920,10 +885,22 @@
   box-shadow: var(--focus-ring);
 }
 
+.dash .cal-daylabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.dash .cal-dayname {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  font-weight: var(--fw-medium);
+}
+
 .dash .cal-daynum {
   align-self: flex-start;
-  min-width: 22px;
-  height: 22px;
+  min-width: 24px;
+  height: 24px;
   padding: 0 4px;
   border-radius: var(--r-pill);
   display: inline-grid;
@@ -944,12 +921,26 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  width: 100%;
   min-width: 0;
-  padding: 1px 5px;
+  min-height: 24px;
+  padding: 2px 5px;
   border-radius: 6px;
+  border: 0;
   border-left: 3px solid transparent;
   font-size: 11px;
   line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash .cal-pill:hover {
+  filter: brightness(0.96);
+}
+
+.dash .cal-pill-kind {
+  flex: none;
+  font-weight: var(--fw-bold);
 }
 
 .dash .cal-pill.is-done {
@@ -1044,11 +1035,16 @@
   display: none;
 }
 
-/* Week cells are narrow: the time goes under the title, never beside it */
+/* Week rows are wide: the kind, title and time sit on one line and wrap only when they must */
 .dash .cal-grid--week .cal-pill {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
+  font-size: var(--fs-sm);
+  justify-content: flex-start;
+  gap: var(--sp-2);
+}
+
+.dash .cal-grid--week .cal-pill-text {
+  flex: 1;
+  -webkit-line-clamp: 3;
 }
 
 /* ---------------------------------------------------------------- older pieces inside a Bento card */

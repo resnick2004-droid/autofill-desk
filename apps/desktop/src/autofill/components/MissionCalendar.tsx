@@ -1,10 +1,11 @@
 /**
- * The Calendar tab's month / week grid and its Selected Day Inspector (UI v2).
+ * The Calendar tab's month and week views and its Selected Day Inspector (UI v3).
  *
- * Every entry comes from the one schedule (schedule-model.ts): assignments, quizzes, exams and
- * study blocks, each as the same pill it is on Home. The inspector lists the chosen day with one
- * action per entry: Start a task (through the shared starter), or Start a study block (its
- * session in Courses).
+ * Every entry comes from the one schedule (schedule-model.ts): homework (assignments, quizzes,
+ * exams) and practice blocks, each as the same pill it is on Home. A pill opens what it is: a
+ * practice block opens its practice session, homework opens the Homework page. The inspector lists
+ * the chosen day with one action per entry: Start homework (through the shared starter, which asks
+ * before anything is handed in) or Practise.
  */
 import { useEffect, useMemo, useState } from 'react'
 import type React from 'react'
@@ -17,7 +18,7 @@ import { Chip, Pill, Segmented } from './UiPrimitives'
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 
-const KIND_WORDS: Record<ScheduleEntry['kind'], string> = { assignment: 'Assignment', quiz: 'Quiz', exam: 'Exam', study: 'Study' }
+const KIND_WORDS: Record<ScheduleEntry['kind'], string> = { assignment: 'Homework', quiz: 'Quiz', exam: 'Exam', study: 'Practice' }
 
 export interface MissionCalendarProps {
   schedule: UnifiedSchedule
@@ -26,6 +27,8 @@ export interface MissionCalendarProps {
   busy: boolean
   onStartTask: (entry: ScheduleEntry) => void
   onStartStudy: (entry: ScheduleEntry) => void
+  /** A homework pill was pressed: show the task on the Homework page. */
+  onOpenTask: (entry: ScheduleEntry) => void
   onOpenCourse: (course: string) => void
   onOpenFolder: (folderPath: string) => void
   /** The day to open on and select (local "YYYY-MM-DD"), e.g. a day clicked on Home's week strip; today when absent */
@@ -38,7 +41,7 @@ function dayFromKey(key: string | null | undefined): Date | null {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null
 }
 
-export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, onStartStudy, onOpenCourse, onOpenFolder, initialDay }: MissionCalendarProps): React.JSX.Element {
+export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, onStartStudy, onOpenTask, onOpenCourse, onOpenFolder, initialDay }: MissionCalendarProps): React.JSX.Element {
   // Today rolls over at midnight with the window left open: the clock is read again each minute
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -70,7 +73,8 @@ export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, on
     const last = cells[6]?.date
     if (!first || !last) return ''
     const a = first.toLocaleDateString([], { month: 'short', day: 'numeric' })
-    const b = last.toLocaleDateString([], first.getMonth() === last.getMonth() ? { day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
+    // Day and year alone would read "2026 (day: 19)" in some languages: the month always goes with the day
+    const b = last.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
     return `${a} – ${b}`
   })()
 
@@ -129,44 +133,73 @@ export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, on
           </div>
         )}
 
-        <div className="cal-weekdays" role="row">
-          {WEEKDAYS.map((d) => (
-            <div key={d} className="cal-weekday" role="columnheader">
-              {d}
-            </div>
-          ))}
-        </div>
+        {rangeMode === 'month' && (
+          <div className="cal-weekdays" role="row">
+            {WEEKDAYS.map((d) => (
+              <div key={d} className="cal-weekday" role="columnheader">
+                {d}
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className={`cal-grid ${rangeMode === 'week' ? 'cal-grid--week' : ''}`} role="grid">
           {cells.map((cell) => {
-            const max = rangeMode === 'week' ? 8 : 3
+            const max = rangeMode === 'week' ? 12 : 3
             const shown = cell.entries.slice(0, max)
             const extra = cell.entries.length - shown.length
+            const dayName = cell.date.toLocaleDateString([], { weekday: 'short' })
             return (
-              <button
+              // The cell selects its day for a click on empty space; each pill inside is its own button
+              <div
                 key={cell.key}
-                type="button"
                 role="gridcell"
+                tabIndex={0}
                 aria-selected={selected?.key === cell.key}
+                aria-label={cell.date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}
                 className={['cal-cell', !cell.isCurrentMonth && rangeMode === 'month' ? 'is-outside' : '', cell.isToday ? 'is-today' : '', selected?.key === cell.key ? 'is-selected' : '']
                   .filter(Boolean)
                   .join(' ')}
                 onClick={() => setSelectedKey(cell.key)}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault()
+                    setSelectedKey(cell.key)
+                  }
+                }}
               >
-                <span className="cal-daynum">{cell.dayOfMonth}</span>
+                <span className="cal-daylabel">
+                  {rangeMode === 'week' && <span className="cal-dayname">{dayName}</span>}
+                  <span className="cal-daynum">{cell.dayOfMonth}</span>
+                </span>
                 <span className="cal-pills">
                   {shown.map((e) => {
                     const tone = scheduleCellTone(e)
+                    const practice = e.kind === 'study'
                     return (
-                      <span key={e.key} className={`cal-pill pill--${tone} ${e.done ? 'is-done' : ''}`} style={{ borderLeftColor: e.courseColor }} title={`${KIND_WORDS[e.kind]} · ${e.course} · ${e.title}`}>
-                        <span className="cal-pill-text">{e.kind === 'study' ? `Study: ${e.title}` : e.title}</span>
+                      <button
+                        key={e.key}
+                        type="button"
+                        className={`cal-pill pill--${tone} ${practice ? 'cal-pill--practice' : 'cal-pill--homework'} ${e.done ? 'is-done' : ''}`}
+                        style={{ borderLeftColor: e.courseColor }}
+                        title={`${KIND_WORDS[e.kind]} · ${e.course} · ${e.title}`}
+                        aria-label={`${practice ? 'Practise' : 'Open'}: ${KIND_WORDS[e.kind]}, ${e.title}, ${e.course}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          setSelectedKey(cell.key)
+                          if (practice) onStartStudy(e)
+                          else onOpenTask(e)
+                        }}
+                      >
+                        {rangeMode === 'week' && <span className="cal-pill-kind">{KIND_WORDS[e.kind]}</span>}
+                        <span className="cal-pill-text">{practice ? `${rangeMode === 'month' ? 'Practise: ' : ''}${e.topics?.join(', ') || e.title}` : e.title}</span>
                         {rangeMode === 'week' && entryTime(e) && <span className="cal-pill-time">{entryTime(e)}</span>}
-                      </span>
+                      </button>
                     )
                   })}
                   {extra > 0 && <span className="cal-more">+{extra} more</span>}
                 </span>
-              </button>
+              </div>
             )
           })}
         </div>
@@ -220,7 +253,7 @@ function InspectorRow({
       <span className="course-dot" style={{ background: e.courseColor }} />
       <div className="inspector-main">
         <div className="inspector-title">
-          <strong>{e.kind === 'study' && e.block ? `${BLOCK_WORDS[e.block.kind]}: ${e.topics?.join(', ') || e.title}` : e.title}</strong>
+          <strong>{e.kind === 'study' && e.block ? `Practise · ${BLOCK_WORDS[e.block.kind]}: ${e.topics?.join(', ') || e.title}` : e.title}</strong>
         </div>
         <div className="inspector-meta">
           <button type="button" className="af-link-btn" onClick={() => onOpenCourse(e.course)}>
@@ -241,12 +274,12 @@ function InspectorRow({
           </button>
         )}
         {e.kind === 'study' && !e.done && (
-          <button type="button" className="af-btn af-btn--sm af-btn--go study-start" onClick={() => onStartStudy(e)}>
-            Start
+          <button type="button" className="af-btn af-btn--sm study-start" onClick={() => onStartStudy(e)}>
+            Practise
           </button>
         )}
         {e.kind !== 'study' && runnable && (
-          <button type="button" className={`af-btn af-btn--sm ${e.done ? '' : 'af-btn--go'}`} disabled={busy} onClick={() => onStartTask(e)}>
+          <button type="button" className="af-btn af-btn--sm" disabled={busy} onClick={() => onStartTask(e)}>
             {e.done ? 'Do it again' : 'Start'}
           </button>
         )}

@@ -688,6 +688,7 @@ export default function AutoFillApp(): React.JSX.Element {
             submitOff={state.submitOff}
             busy={busy || portalScanning || mission?.status === 'running' || mission?.status === 'paused'}
             openStudy={openStudy}
+            openTask={() => { setTodayView('list'); setTab('homework') }}
             openCourse={(course) => openCourses({ course })}
             initialDay={calendarDay}
           />

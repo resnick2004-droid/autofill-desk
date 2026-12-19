@@ -35,7 +35,10 @@ const dayHeading = (n: number): string => {
   const now = new Date()
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + n).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
 }
-const SESSION: Step[] = [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }, { click: 'Start session' }]
+// Practise on the Next test card opens the test's practice session; the plan is under All tests and quizzes
+const TESTS: Step = { press: '.more-ways > summary' }
+const PLAN: Step[] = [COURSES, TESTS, { click: 'Midterm exam 2' }]
+const SESSION: Step[] = [COURSES, { click: 'Practise' }, { click: 'Start session' }]
 const SCREENS: Screen[] = [
   { name: 'home', variant: 'full', steps: [{ expect: 'Today’s Study Plan' }, { expect: 'Problem Set 5' }] },
   { name: 'home-nothing-due', variant: 'empty', steps: [] },
@@ -52,27 +55,34 @@ const SCREENS: Screen[] = [
   { name: 'home-done', variant: 'full', steps: [{ click: 'Done' }, { expect: 'Problem Set 4' }] },
   // Start on today's study block opens that exam's session in Courses
   { name: 'home-study-start', variant: 'full', steps: [{ press: '.home-side .study-start' }, { expect: '← Courses' }, { expect: 'Start session' }] },
-  { name: 'courses', variant: 'full', steps: [COURSES, { expect: 'Modules & mastery' }, { expect: 'Upcoming work' }] },
-  { name: 'courses-completed', variant: 'full', steps: [COURSES, { click: 'Show completed' }, { expect: 'Problem Set 4' }] },
-  { name: 'courses-add-exam', variant: 'full', steps: [COURSES, { click: 'Add an exam' }] },
+  // A course: its header and tabs, units by week, the next test with Practise, the AI rule; then Grades and feedback
+  { name: 'courses', variant: 'full', steps: [COURSES, { expect: 'Units by week' }, { expect: 'Next test' }, { expect: 'What the course says about AI' }] },
+  { name: 'courses-grades', variant: 'full', steps: [COURSES, { click: 'Grades and feedback' }, { expect: 'Used in your practice' }, { expect: 'Your graph labels are clear' }] },
+  { name: 'courses-more', variant: 'full', steps: [COURSES, TESTS, { press: '.more-ways:nth-child(2) > summary' }] },
+  { name: 'courses-add-exam', variant: 'full', steps: [COURSES, TESTS, { click: 'Add a test' }] },
+  { name: 'courses-unread', variant: 'unread', steps: [COURSES, { expect: 'No files read yet' }] },
   { name: 'courses-classes', variant: 'full', steps: [COURSES, { click: 'Your classes' }, { expect: 'Find my classes again' }] },
   { name: 'courses-empty', variant: 'empty', steps: [COURSES] },
   { name: 'calendar', variant: 'full', steps: [{ nav: 'Calendar' }, { expect: 'Problem Set 5' }] },
   // A day on Home's week strip opens the Calendar on that day
   { name: 'home-week-day', variant: 'full', steps: [{ press: '.week-strip .week-day:nth-child(3)' }, { expect: dayHeading(2) }] },
-  { name: 'calendar-week', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }] },
+  { name: 'calendar-week', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }, { expect: 'Practice' }, { expect: 'Problem Set 5' }] },
+  // A pill opens what it is: practice opens its session, homework the Homework page (month and week)
+  { name: 'calendar-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-pill--practice' }, { expect: '← Courses' }] },
+  { name: 'calendar-week-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }, { press: '.cal-pill--practice' }, { expect: '← Courses' }] },
+  { name: 'calendar-pill-homework', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-pill--homework' }, { expect: 'Homework' }] },
   // Start on a study block in the Selected Day Inspector opens its session too
   { name: 'calendar-study-start', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-inspector .study-start' }, { expect: '← Courses' }] },
-  { name: 'plan', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }] },
-  { name: 'session-start', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] },
+  { name: 'plan', variant: 'full', steps: PLAN },
+  { name: 'session-start', variant: 'full', steps: [COURSES, { click: 'Practise' }] },
   { name: 'session-read-card', variant: 'full', steps: SESSION },
   { name: 'session-example-card', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }] },
   { name: 'session-question', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }] },
   { name: 'session-answer', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }] },
   { name: 'session-done', variant: 'full', steps: [...SESSION, { click: 'Makes sense' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Show answer' }, { click: 'Knew it' }, { click: 'Makes sense' }, { click: 'Show answer' }, { click: 'Knew it' }] },
-  { name: 'guide', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Save one-page cheat sheet' }] },
-  { name: 'guide-note-form', variant: 'full', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Guide & Cheat Sheet' }, { click: 'Add a note' }] },
-  { name: 'course-not-read', variant: 'unread', steps: [COURSES, { click: 'Midterm exam 2' }, { click: 'Session' }] },
+  { name: 'guide', variant: 'full', steps: [COURSES, { click: 'Study guide' }, { click: 'Save one-page cheat sheet' }] },
+  { name: 'guide-note-form', variant: 'full', steps: [COURSES, { click: 'Study guide' }, { click: 'Add a note' }] },
+  { name: 'course-not-read', variant: 'unread', steps: [COURSES, { click: 'Practise' }] },
   { name: 'voice', variant: 'full', steps: [{ nav: 'My Voice' }, { expect: 'Quick prompts' }, { expect: 'Notes for every class' }] },
   { name: 'stealth', variant: 'full', steps: [{ nav: 'Stealth' }, { expect: 'Live Preview' }, { expect: 'Quick Controls' }] },
   { name: 'settings', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'New homework starts on' }, { expect: 'Notifications & privacy' }] },

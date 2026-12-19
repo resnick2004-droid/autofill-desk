@@ -7,14 +7,14 @@
  * same ones that keep the student's key out of this file. With none, every unit shows rule-made cards and
  * says why. No `electron` import.
  */
-import type { StudyAnswerInput, StudyAnswerResult, StudyConceptMasteryView, StudyPracticeCourseView, StudyPracticeQuizView, StudyQuestionView, StudyRecall } from '@copilot/shared'
+import type { StudyMasteryLevel, StudyAnswerInput, StudyAnswerResult, StudyConceptMasteryView, StudyPracticeCourseView, StudyPracticeQuizView, StudyQuestionView, StudyRecall } from '@copilot/shared'
 import type { CourseModel } from '../../course-model/course-model'
 import type { CourseKnowledgeIndex } from '../../course-model/concept-types'
 import { passageAround } from '../../course-model/concept-distill'
 import { topicsOfCourse } from '../study-engine'
 import { masteryByConcept, masteryOfConcept } from './concept-mastery'
 import { PracticeStore, type CoursePractice } from './practice-store'
-import { applyGradedResults, buildQuiz, checkResponse, formatEffects, recordAnswer, FORMAT_MIN_SAMPLES, QUIZ_SIZE, type QuizPick } from './practice-session'
+import { applyGradedResults, buildQuiz, gradeKey, checkResponse, formatEffects, recordAnswer, FORMAT_MIN_SAMPLES, QUIZ_SIZE, type QuizPick } from './practice-session'
 import type { PracticeItem, UnitPractice } from './practice-types'
 import type { PracticeWriterFn, WrittenGraderFn } from './question-writer'
 import { practiceForUnit, unitWithoutModel, type UnitInput } from './unit-practice'
@@ -108,6 +108,23 @@ export class PracticeService {
     const applied = applyGradedResults(data, results, linkConcepts, this.now())
     if (applied.moved > 0) this.store.save(course, applied.data)
     return applied.data
+  }
+
+  /**
+   * How well each concept is known and which graded results moved mastery, for Courses. Counts the grades not
+   * yet counted first, like every other reading of practice; it writes no question and asks no model.
+   */
+  standing(course: string): { levelOf: (conceptId: string) => StudyMasteryLevel; fedResultKeys: Set<string> } {
+    const index = this.deps.model.concepts.load(course)
+    if (!index) return { levelOf: () => 'unseen', fedResultKeys: new Set() }
+    const data = this.counted(course, index, this.store.load(course))
+    const cards = Object.values(data.cards)
+    const now = this.now()
+    const applied = new Set(data.applied)
+    return {
+      levelOf: (id) => masteryOfConcept(id, cards, now).level,
+      fedResultKeys: new Set((index.results ?? []).filter((r) => applied.has(gradeKey(r))).map((r) => r.key))
+    }
   }
 
   private titleOfConcept(index: CourseKnowledgeIndex, id: string): { title: string; unit: string } {

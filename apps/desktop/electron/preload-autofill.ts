@@ -140,7 +140,8 @@ const studyApi: StudyBridgeApi = {
   star: (input) => ipcRenderer.invoke(STUDY_CHANNELS.STAR, input),
   practice: (input) => ipcRenderer.invoke(STUDY_CHANNELS.PRACTICE, input),
   practiceQuiz: (input) => ipcRenderer.invoke(STUDY_CHANNELS.PRACTICE_QUIZ, input),
-  practiceAnswer: (input) => ipcRenderer.invoke(STUDY_CHANNELS.PRACTICE_ANSWER, input)
+  practiceAnswer: (input) => ipcRenderer.invoke(STUDY_CHANNELS.PRACTICE_ANSWER, input),
+  coursePage: (course) => ipcRenderer.invoke(STUDY_CHANNELS.COURSE_PAGE, course)
 }
 
 contextBridge.exposeInMainWorld('autofillApi', autofillApi)

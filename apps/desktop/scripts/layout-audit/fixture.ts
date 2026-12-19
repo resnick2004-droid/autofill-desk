@@ -4,7 +4,7 @@
  * Nothing here is real coursework.
  */
 import { DEFAULT_KEYBINDS } from '@copilot/shared'
-import type { AutoFillState, PortalMissionItem, PortalMissionPlan, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview } from '@copilot/shared'
+import type { AutoFillState, CoursePageView, PortalMissionItem, PortalMissionPlan, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview } from '@copilot/shared'
 
 /** full: every list at its fullest · empty: nothing due · unread: a course the app has not read ·
  * signed-out: AutoFill Desk's own browser, signed out of the school · first-run: a new install */
@@ -103,6 +103,48 @@ function guide(): StudyGuideView {
   }
 }
 
+const COMMENT =
+  'Your graph labels are clear and the midpoint method is right. Next time state what an elasticity of -1.22 means for the seller’s revenue in one sentence, and say which side of the tax bears more of it and why.'
+const AI_RULE = 'Generative AI tools may be used to brainstorm and to check your grammar, but every answer you hand in must be your own work and you must name any tool you used in a note at the end of the file. Using a tool to write or solve a graded item is not allowed.'
+
+/** A course with long names, every unit filled, a test, a rule and grades with and without a comment. */
+function coursePage(variant: AuditVariant, name: string): CoursePageView {
+  if (variant === 'unread' || name !== COURSE) {
+    return { course: name, code: name.split(/\s/)[0], name, portal: 'learn.example.edu', filesRead: 0, ready: false, units: [], nextTest: null, rule: null, grades: [] }
+  }
+  const levels = [1, 0.5, 0, 0.25, 0.9, 0] as const
+  return {
+    course: COURSE,
+    code: 'ECON 210',
+    name: 'Principles of Microeconomics (Section 351, Spring)',
+    portal: 'learn.example.edu',
+    filesRead: 14,
+    ready: true,
+    units: UNITS.map((title, i) => ({
+      id: `m${i + 1}`,
+      title,
+      files: [
+        { id: `f${i}a`, title: `Week ${i + 1} lecture slides — ${title.split(':')[1]?.trim() ?? title}.pptx`, read: i < 4 },
+        { id: `f${i}b`, title: `Reading ${i + 1}: Mankiw, Principles of Economics, Chapter ${i + 4}.pdf`, read: i < 3 }
+      ],
+      work: [
+        { key: `node:a${i}`, title: `Problem Set ${i + 1}: ${title.split(':')[1]?.trim() ?? title} (Cengage MindTap, 24 questions)`, kind: 'assignment' as const, dueAt: `${day(i * 7 - 5)}T23:59`, ...(i < 2 ? { score: { earned: 18 - i, possible: 20 } } : {}) },
+        ...(i % 2 === 0 ? [{ key: `node:q${i}`, title: `Week ${i + 1} quiz`, kind: 'quiz' as const, dueAt: `${day(i * 7 - 3)}T23:59` }] : [])
+      ],
+      concepts: 7,
+      mastery: { solid: Math.round(levels[i] * 7), shaky: 0, unseen: 7 - Math.round(levels[i] * 7) },
+      progress: levels[i]
+    })),
+    nextTest: { examId: 'e1', title: 'Midterm exam 2 (Units 1–6, in person, bring a calculator)', at: `${day(7)}T10:00`, daysLeft: 7, readiness: 0.41, units: UNITS.slice(0, 3) },
+    rule: { text: AI_RULE, foundIn: 'ECON 210 Syllabus Spring (final).pdf', page: 4 },
+    grades: [
+      { key: 'node:a0', title: 'Problem Set 1: Supply and Demand (Cengage MindTap, 24 questions)', earned: 18, possible: 20, gradedAt: `${day(-12)}T09:00:00.000Z`, feedback: COMMENT, fedPractice: true },
+      { key: 'node:a1', title: 'Problem Set 2: Elasticity and Its Applications to Tax Incidence', earned: 17, possible: 20, gradedAt: `${day(-5)}T09:00:00.000Z`, fedPractice: true },
+      { key: 'node:q0', title: 'Week 1 quiz', earned: 7.5, possible: 10, gradedAt: `${day(-3)}T09:00:00.000Z`, feedback: 'Review the difference between a movement along the curve and a shift of it.', fedPractice: false }
+    ]
+  }
+}
+
 export function makeFakeStudyApi(variant: AuditVariant): StudyBridgeApi {
   let o = overview(variant)
   let c = course(variant)
@@ -128,7 +170,8 @@ export function makeFakeStudyApi(variant: AuditVariant): StudyBridgeApi {
     exportSheet: async () => ({ ok: true, pdfPath: `/Users/student/Documents/AutoFill Deliverables/Study/${COURSE}/${COURSE} — Midterm exam 2 cheat sheet.pdf`, docxPath: `/Users/student/Documents/AutoFill Deliverables/Study/${COURSE}/${COURSE} — Midterm exam 2 cheat sheet.docx`, pages: 1 }),
     saveNote: async (n) => (c = { ...c, notes: [...c.notes.filter((x) => x.id !== n.id), { id: n.id || `n${c.notes.length + 1}`, title: n.title || n.body.slice(0, 40), body: n.body, topicId: n.topicId || '*', topicTitle: '', useInAssignments: n.useInAssignments }] }),
     deleteNote: async (n) => (c = { ...c, notes: c.notes.filter((x) => x.id !== n.id) }),
-    star: async (s) => ({ starred: s.starred })
+    star: async (s) => ({ starred: s.starred }),
+    coursePage: async (name) => coursePage(variant, name)
   }
 }
 

@@ -57,7 +57,7 @@ export const ratingOfGrade = (r: Pick<GradedResult, 'earned' | 'possible'>): Stu
   return share >= GRADE_GOOD ? 'good' : share >= GRADE_HARD ? 'hard' : 'again'
 }
 
-const gradeKey = (r: GradedResult): string => `${r.key}|${r.earned}/${r.possible}`
+export const gradeKey = (r: GradedResult): string => `${r.key}|${r.earned}/${r.possible}`
 
 /**
  * Moves mastery with the grades not yet counted. `conceptsOf` gives the concepts the graded work covered

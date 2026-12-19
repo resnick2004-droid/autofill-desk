@@ -25,7 +25,15 @@ export function pageChecks(): LayoutProblem[] {
   if (content.scrollWidth > content.clientWidth + 1) problems.push({ check: 'overflow', what: 'content column', detail: `${content.scrollWidth}px in ${content.clientWidth}px` })
   const bounds = content.getBoundingClientRect()
   const pad = parseFloat(getComputedStyle(content).paddingRight) || 0
+  // Inside a closed <details> only its summary is on screen: the rest keeps stale boxes the student cannot see
+  const foldedAway = (el: Element): boolean => {
+    for (let d = el.closest('details'); d; d = d.parentElement?.closest('details') ?? null) {
+      if (!d.open && el.closest('summary')?.parentElement !== d) return true
+    }
+    return false
+  }
   const visible = (el: Element): boolean => {
+    if (foldedAway(el)) return false
     const r = el.getBoundingClientRect()
     const cs = getComputedStyle(el)
     return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'

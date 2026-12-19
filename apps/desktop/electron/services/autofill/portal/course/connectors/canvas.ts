@@ -20,7 +20,7 @@
  *   GET /api/v1/courses/{c}?include[]=syllabus_body                        → the syllabus body
  *   GET /courses/{c}/files/{f}/download?download_frd=1&preview=1           → one file's bytes
  *   listDue:
- *   GET /api/v1/courses/{c}/assignments?include[]=submission               → the student's own state of each (handed in, excused, locked)
+ *   GET /api/v1/courses/{c}/assignments?include[]=submission&include[]=submission_comments → the student's own state of each (handed in, excused, locked) and the instructor's comments on it
  *
  * Read-only, also for module progress: `preview=1` makes Canvas serve a file without recording it as
  * viewed (files_controller `send_stored_file`: no `context_module_action(:read)` when `preview` is
@@ -119,6 +119,17 @@ export interface CanvasSubmission {
   /** Points the instructor gave, once graded. */
   score?: number | null
   graded_at?: string | null
+  /** The student's own id, to tell the instructor's comments from the student's (present with the comments). */
+  user_id?: number | string | null
+  /** Present only when asked for (`include[]=submission_comments`). */
+  submission_comments?: CanvasSubmissionComment[] | null
+}
+
+/** A comment on a hand-in: the instructor's feedback, or the student's own reply. */
+export interface CanvasSubmissionComment {
+  author_id?: number | string | null
+  comment?: string | null
+  created_at?: string | null
 }
 
 export interface CanvasAssignment {
@@ -882,6 +893,18 @@ const timeOf = (iso: string | null | undefined): number => {
   return Number.isFinite(t) ? t : NaN
 }
 
+const MAX_FEEDBACK_CHARS = 600
+
+/** The newest comment on a hand-in that someone other than the student wrote (the instructor's feedback), or ''. */
+export function instructorComment(sub: CanvasSubmission): string {
+  const own = sub.user_id === null || sub.user_id === undefined ? '' : String(sub.user_id)
+  const theirs = (sub.submission_comments ?? [])
+    .filter((c) => c && typeof c.comment === 'string' && c.comment.trim() && own !== '' && String(c.author_id ?? '') !== own)
+    .sort((a, b) => (timeOf(b.created_at) || 0) - (timeOf(a.created_at) || 0))
+  const text = (theirs[0]?.comment ?? '').replace(/\s+/g, ' ').trim()
+  return text.length > MAX_FEEDBACK_CHARS ? `${text.slice(0, MAX_FEEDBACK_CHARS).trimEnd()}…` : text
+}
+
 /**
  * Lays the student's own state over the tree's activities, from the assignment list read with
  * `include[]=submission` (Canvas keeps a graded discussion and a quiz as assignments too, so one
@@ -920,7 +943,8 @@ export function applyCanvasSubmissions(
     }
     if (sub && sub.excused !== true && str(sub.workflow_state) === 'graded' && typeof sub.score === 'number' && Number.isFinite(sub.score) && sub.score >= 0 && typeof a.points_possible === 'number' && a.points_possible > 0) {
       const gradedAt = timeOf(sub.graded_at)
-      out.result = { earned: sub.score, possible: a.points_possible, ...(Number.isFinite(gradedAt) ? { gradedAt: new Date(gradedAt).toISOString() } : {}) }
+      const feedback = instructorComment(sub)
+      out.result = { earned: sub.score, possible: a.points_possible, ...(Number.isFinite(gradedAt) ? { gradedAt: new Date(gradedAt).toISOString() } : {}), ...(feedback ? { feedback } : {}) }
     }
     const opens = timeOf(a.unlock_at)
     if (Number.isFinite(opens) && opens > now) out.hidden = true
@@ -949,7 +973,7 @@ async function listDue(course: { name: string; courseUrl: string }, ctx: CourseS
     const tree = given ?? (await listCourse(course, ctx))
     if (!tree || ctx.signal.aborted) return null
     const activities = dueItemsFromTree(tree, { includeUndated: true })
-    const assignments = await readPaged<CanvasAssignment>(`${apiBase(where.origin, where.courseId)}/assignments?include[]=submission`, 'assignments with the student’s hand-ins', r)
+    const assignments = await readPaged<CanvasAssignment>(`${apiBase(where.origin, where.courseId)}/assignments?include[]=submission&include[]=submission_comments`, 'assignments with the student’s hand-ins', r)
     if (ctx.signal.aborted) return null
     if (!assignments.length) return activities.filter((i) => i.dueAt) // no information: dates only
     const { items, joined } = applyCanvasSubmissions(activities, assignments)
