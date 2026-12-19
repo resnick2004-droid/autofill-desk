@@ -4,12 +4,13 @@
  * folders; the PDF is printed by the test's own hidden Electron window and read back with the
  * app's document reader. Zero network/API use.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readDocument } from '../../electron/services/autofill/portal/documents/document-reader'
-import { CourseKnowledgeStore, type CourseKnowledgeIndex, type KnowledgeEntry, type KnowledgeItemKind } from '../../electron/services/autofill/portal/study/course-knowledge-store'
+import { type CourseKnowledgeIndex, type KnowledgeEntry, type KnowledgeItemKind } from '../../electron/services/autofill/portal/course-model/concept-types'
 import { adaptCourse, courseProfileOf, emptyProfile, recordAnswer, type CourseProfile, type LearnerProfile } from '../../electron/services/autofill/portal/study/learner-profile'
 import {
   buildCheatSheet,
@@ -370,7 +371,7 @@ async function groundingCases(dir: string): Promise<void> {
   assert.equal(studyNotesFor(quantIndex(), assignment), null, 'what the app distilled by itself is not sent')
   assert.equal(withStudyNotes(block, null), block)
 
-  const store = new CourseKnowledgeStore(dir)
+  const store = new CourseModel(dir).concepts
   await store.indexSource('ECON 210', {
     sourceId: 'file:u2',
     title: 'Unit 2 slides',
@@ -424,7 +425,7 @@ async function groundingCases(dir: string): Promise<void> {
 
   // A course just begun (too few texts to say which words are common): short everyday words in
   // both the note and the assignment carry nothing; one long word in common is needed
-  const small = new CourseKnowledgeStore(join(dir, 'small-brain'))
+  const small = new CourseModel(join(dir, 'small-brain')).concepts
   small.upsertStudentNote('HIST 101', { title: 'Essay tip', body: 'Make sure that your essay ends with what this week said about trade.', unitTitle: 'Week 2' })
   small.upsertStudentNote('HIST 101', { title: 'Sources', body: 'Primary sources from the archive count double in the bibliography.', unitTitle: 'Week 3' })
   const everyday = studyNotesFor(small.load('HIST 101'), { title: 'Lab safety form', instructions: 'Read this page and make sure that your name is on the form with your section. Sign it this week.' })
@@ -434,7 +435,7 @@ async function groundingCases(dir: string): Promise<void> {
 
   // A word found in every unit of a course tells nothing about one assignment; a unit's own
   // subject does, however often that unit says it
-  const spread = new CourseKnowledgeStore(join(dir, 'spread-brain'))
+  const spread = new CourseModel(join(dir, 'spread-brain')).concepts
   const weeks: Array<[string, string]> = [
     ['Week 1', 'Mitosis splits one nucleus into two identical nuclei.'],
     ['Week 2', 'Osmosis moves water across a membrane toward the saltier side.'],
@@ -451,7 +452,7 @@ async function groundingCases(dir: string): Promise<void> {
   assert.ok(osmosis.text.includes('saltier side') && !osmosis.text.includes('Mitosis'))
 
   // Writing with no spaces between words is cut into words by the computer's own language tables
-  const ja = new CourseKnowledgeStore(join(dir, 'ja-brain'))
+  const ja = new CourseModel(join(dir, 'ja-brain')).concepts
   ja.upsertStudentNote('経済学入門', { title: '先生のコメント', body: '需要の価格弾力性は必ず符号を書くこと。', unitTitle: '第2週' })
   ja.upsertStudentNote('経済学入門', { title: '費用', body: '固定費用は短期では変わらない。', unitTitle: '第3週' })
   const jaNotes = studyNotesFor(ja.load('経済学入門'), { title: '課題3', instructions: '各市場について需要の価格弾力性を計算し、その符号を説明しなさい。' })
@@ -485,7 +486,7 @@ async function groundingCases(dir: string): Promise<void> {
     else if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => (k === 'Html' ? undefined : walk(x)))
   }
   walk(toc)
-  const synStore = new CourseKnowledgeStore(join(dir, 'syn-brain'))
+  const synStore = new CourseModel(join(dir, 'syn-brain')).concepts
   for (const n of synCase.studentNotes) synStore.upsertStudentNote(synCase.course, n)
   const syn = studyNotesFor(synStore.load(synCase.course), { title: synCase.title, instructions: courseText.filter((t) => t.length > 80).join('\n') })!
   assert.equal(syn.notes, 2, syn.text)

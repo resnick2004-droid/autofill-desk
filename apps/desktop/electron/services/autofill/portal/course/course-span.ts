@@ -15,7 +15,7 @@
  * (lecture/slides/reading…) and administrative words are the same on every LMS.
  */
 
-import type { CourseContextSnippet, CourseContextSourceKind } from './course-context-store'
+import type { CourseContextSnippet, CourseContextSourceKind } from '../course-model/source-store'
 import type { PortalScoutLink } from '../types'
 import { isPortalReminderAddress, isPortalStoredFile } from './connectors/portal-addresses'
 import { STUDENT_NOTES_SOURCE_KIND } from './course-source'

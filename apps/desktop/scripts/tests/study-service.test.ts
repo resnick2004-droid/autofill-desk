@@ -4,15 +4,16 @@
  * answers, the guide, the cheat sheet files and the student's notes come out. No window, no
  * network, no model.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { STUDY_CHANNELS } from '@copilot/shared'
 import { studyRequestHandlers } from '../../electron/ipc/study-handlers'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
+import { courseKeyOf } from '../../electron/services/autofill/portal/course-model/tree-store'
+import type { TreeStore } from '../../electron/services/autofill/portal/course-model/tree-store'
 import type { CourseTree } from '../../electron/services/autofill/portal/course/course-source'
-import { CourseKnowledgeStore } from '../../electron/services/autofill/portal/study/course-knowledge-store'
 import { studyNotesFor } from '../../electron/services/autofill/portal/study/study-grounding'
 import type { ExamChecklistItem } from '../../electron/services/autofill/portal/study/study-planner'
 import { StudyService, STUDY_DAILY_MINUTES_MAX, STUDY_DAILY_MINUTES_MIN } from '../../electron/services/autofill/portal/study/study-service'
@@ -67,7 +68,7 @@ const UNITS: Array<{ id: string; title: string; file: string; text: string[] }> 
 
 const SYLLABUS = ['ECON 210 — Principles of Microeconomics', '', 'Grading', 'Homework 30%', 'Midterm exam 30%', 'Final exam 40%'].join('\n')
 
-function saveCourse(snapshots: CourseSnapshotStore): void {
+function saveCourse(snapshots: TreeStore): void {
   const tree: CourseTree = {
     version: 1,
     sourceId: 'd2l',
@@ -94,7 +95,8 @@ const item = (p: Partial<ExamChecklistItem> & Pick<ExamChecklistItem, 'id' | 'ti
 
 async function serviceCases(dir: string): Promise<void> {
   mkdirSync(dir, { recursive: true })
-  const snapshots = new CourseSnapshotStore(dir)
+  const model = new CourseModel(dir)
+  const snapshots = model.tree
   saveCourse(snapshots)
   let now = NOW
   let items: ExamChecklistItem[] = [
@@ -103,9 +105,10 @@ async function serviceCases(dir: string): Promise<void> {
     item({ id: 'i3', title: 'Sketchbook check', course: 'ART 100', dueAt: localAt(NOW + 3 * DAY) })
   ]
   const sheets = join(dir, 'sheets')
-  const make = (): StudyService => new StudyService({ baseDir: dir, snapshots, checklist: () => items, sheetsDir: (course) => join(sheets, course), now: () => now, renderPdf: async () => null })
+  const make = (): StudyService => new StudyService({ baseDir: dir, model, checklist: () => items, sheetsDir: (course) => join(sheets, course), now: () => now, renderPdf: async () => null })
   const study = make()
-  const brain = new CourseKnowledgeStore(dir)
+  const brain = model.concepts
+  const brainFile = (course: string): string => join(dir, 'course-model', courseKeyOf(course), 'model.json')
 
   // ── exams and the plan ──────────────────────────────────────────────────────────────────────
   const first = await study.overview()
@@ -120,8 +123,8 @@ async function serviceCases(dir: string): Promise<void> {
   const planned = new Set(exam.plan!.blocks.flatMap((b) => b.topics))
   for (const u of UNITS) assert.ok(planned.has(u.title), `the plan names "${u.title}"`)
   assert.ok(exam.plan!.blocks.every((b) => b.day >= first.today && b.day <= exam.at.slice(0, 10)))
-  assert.ok(existsSync(brain.filePath('ECON 210')))
-  assert.ok(!existsSync(brain.filePath('ART 100')), 'a course the app never read gets no file')
+  assert.ok(existsSync(brainFile('ECON 210')))
+  assert.ok(!existsSync(brainFile('ART 100')), 'a course the app never read gets no file')
 
   const block = exam.plan!.blocks[0]
   const marked = await study.markBlock(exam.id, block.id, true)
@@ -252,34 +255,32 @@ async function serviceCases(dir: string): Promise<void> {
   assert.equal((await make().overview()).exams.length, 2)
 }
 
-/** A saved-course store that counts how often a saved document is opened. */
-class CountingSnapshots extends CourseSnapshotStore {
-  itemReads = 0
-  override loadItem(...args: Parameters<CourseSnapshotStore['loadItem']>): ReturnType<CourseSnapshotStore['loadItem']> {
-    this.itemReads += 1
-    return super.loadItem(...args)
-  }
-}
-
 /** Requests that arrive together (the app's shell and the Study tab both ask when the tab opens). */
 async function togetherCases(dir: string): Promise<void> {
   mkdirSync(dir, { recursive: true })
-  const snapshots = new CountingSnapshots(dir)
+  const model = new CourseModel(dir)
+  const snapshots = model.tree
+  const reads = { itemReads: 0 }
+  const realLoadItem = model.tree.loadItem.bind(model.tree)
+  model.tree.loadItem = (...args) => {
+    reads.itemReads += 1
+    return realLoadItem(...args)
+  }
   saveCourse(snapshots)
   const items: ExamChecklistItem[] = [item({ id: 'i1', title: 'Midterm exam', dueAt: localAt(NOW + 10 * DAY) })]
-  const make = (): StudyService => new StudyService({ baseDir: dir, snapshots, checklist: () => items, sheetsDir: (course) => join(dir, 'sheets', course), now: () => NOW, renderPdf: async () => null })
+  const make = (): StudyService => new StudyService({ baseDir: dir, model, checklist: () => items, sheetsDir: (course) => join(dir, 'sheets', course), now: () => NOW, renderPdf: async () => null })
 
   // Two askers of one course share one look through its saved material
   await make().course('ECON 210')
-  const alone = snapshots.itemReads
+  const alone = reads.itemReads
   assert.ok(alone > 0)
   const study = make()
-  snapshots.itemReads = 0
+  reads.itemReads = 0
   const [a, b] = await Promise.all([study.course('ECON 210'), study.course('ECON 210')])
-  assert.equal(snapshots.itemReads, alone, 'the course was looked through once, not twice')
+  assert.equal(reads.itemReads, alone, 'the course was looked through once, not twice')
   assert.deepEqual(a.topics, b.topics)
   await study.course('ECON 210')
-  assert.equal(snapshots.itemReads, alone, 'and not again a moment later')
+  assert.equal(reads.itemReads, alone, 'and not again a moment later')
 
   // A change made while the list is being brought up to date is not saved over by it
   const exam = (await study.overview()).exams[0]

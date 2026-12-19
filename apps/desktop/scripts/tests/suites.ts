@@ -72,6 +72,9 @@ import { suite as proseMetricsSuite } from './prose-metrics.test'
 import { suite as calendarAndRemindersSuite } from './calendar-and-reminders.test'
 import { suite as unifiedScheduleSuite } from './unified-schedule.test'
 import { suite as courseKnowledgeSuite } from './course-knowledge.test'
+import { suite as courseModelSuite } from './course-model.test'
+import { suite as courseModelDistillSuite } from './course-model-distill.test'
+import { suite as courseModelMigrationSuite } from './course-model-migration.test'
 import { suite as courseActivityPagesSuite } from './course-activity-pages.test'
 import { suite as studyPlannerSuite } from './study-planner.test'
 import { suite as learnerProfileSuite } from './learner-profile.test'
@@ -159,6 +162,9 @@ export const SUITES: TestSuite[] = [
   calendarAndRemindersSuite,
   unifiedScheduleSuite,
   courseKnowledgeSuite,
+  courseModelSuite,
+  courseModelMigrationSuite,
+  courseModelDistillSuite,
   courseActivityPagesSuite,
   studyPlannerSuite,
   learnerProfileSuite,

@@ -50,8 +50,8 @@ import {
   selectForAssignment
 } from './course-select'
 import { isDocumentAddress } from '../documents/document-extractor'
-import type { CourseSnapshotStore } from './course-snapshot-store'
-import { looksLikeGarbledText, looksLikeViewerChrome } from './course-context-store'
+import type { TreeStore } from '../course-model/tree-store'
+import { looksLikeGarbledText, looksLikeViewerChrome } from '../course-model/source-store'
 import {
   addressedLines,
   findPeopleLists,
@@ -448,7 +448,7 @@ export async function gatherCourseFirstContext(p: {
   assignment: AssignmentRef
   sources: CourseSource[]
   ctx: CourseSourceContext
-  store: CourseSnapshotStore
+  store: TreeStore
   readOutside?: OutsidePageReader
   now?: () => number
   budgetChars?: number
@@ -458,6 +458,12 @@ export async function gatherCourseFirstContext(p: {
    * the missing-question decision reads, so that decision is the same with or without it.
    */
   studentQuestion?: string
+  /**
+   * Which documents of this tree hold the concepts the task covers, best first (the Course Model,
+   * portal/course-model/course-model.ts `coveredNodeIds`). They are picked as the unit's material is. Absent, or
+   * an empty answer, or a failure: the selection is exactly what it is without a model.
+   */
+  covers?: (tree: CourseTree) => Promise<string[]> | string[]
   /** Where the read is, for the student's progress line. Reported only: nothing read changes with it. */
   onProgress?: (where: CourseReadProgress) => void
 }): Promise<CourseFirstResult | null> {
@@ -691,7 +697,15 @@ async function gather(
     }
     return item
   }
-  let selection = selectForAssignment(tree, p.assignment)
+  let coveredNodeIds: string[] = []
+  try {
+    coveredNodeIds = (await p.covers?.(tree)) ?? []
+  } catch (e) {
+    log('warn', `the course model could not say what the task covers (${errText(e)}); selecting by the course's own structure`)
+  }
+  if (coveredNodeIds.length > 0) log('info', `the course model says ${coveredNodeIds.length} document(s) hold the concepts this task covers`)
+  const assignmentRef: AssignmentRef = coveredNodeIds.length > 0 ? { ...p.assignment, coveredNodeIds } : p.assignment
+  let selection = selectForAssignment(tree, assignmentRef)
   /** What a selection will read: its content picks, then (course-level only) the course so far. */
   const contentNodesOf = (s: CourseSelection): Array<CourseNode | undefined> => s.picks.filter((x) => x.part !== 'description').map((x) => byId.get(x.nodeId))
   const soFarPlanOf = (s: CourseSelection, mayStart: number): { nodes: Array<CourseNode | undefined>; mayStart: number } =>
@@ -713,7 +727,7 @@ async function gather(
       if (item?.doc && !qualityProblem(item.doc)) texts.push(item.doc.text)
     }
     if (texts.length > 0) {
-      selection = selectForAssignment(tree, { ...p.assignment, instructionsText: texts.join('\n\n') })
+      selection = selectForAssignment(tree, { ...assignmentRef, instructionsText: texts.join('\n\n') })
       log('info', `read the assignment’s own instruction document(s) (${texts.length}) and selected again with what they name`)
     }
   }

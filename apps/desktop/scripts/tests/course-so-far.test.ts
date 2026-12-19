@@ -5,6 +5,7 @@
  * An invented course listed newest first, readings listed twice, a paper between the units, a
  * workshop week that teaches nothing readable, a project outside the sequence. Zero network.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -23,7 +24,6 @@ import { NAME_WORKS_MAX, activityHandoutOf, bracketListsIn, nameWrittenIn, selec
 import { isDocumentAddress } from '../../electron/services/autofill/portal/documents/document-extractor'
 import { createOutsidePageReader } from '../../electron/services/autofill/portal/documents/outside-page-reader'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import type { TestSuite } from './suites'
 
 const ORIGIN = 'https://lms.example.edu'
@@ -271,7 +271,7 @@ async function packCases(dir: string): Promise<void> {
   const run = async (sub: string, a: AssignmentRef, budgetChars?: number) => {
     const read: string[] = []
     const logs: string[] = []
-    const r = await gatherCourseFirstContext({ course, assignment: a, sources: [fakeSource(docs, read)], ctx: ctx(logs), store: new CourseSnapshotStore(join(dir, sub)), ...(budgetChars ? { budgetChars } : {}) })
+    const r = await gatherCourseFirstContext({ course, assignment: a, sources: [fakeSource(docs, read)], ctx: ctx(logs), store: new CourseModel(join(dir, sub)).tree, ...(budgetChars ? { budgetChars } : {}) })
     assert.ok(r, 'a result')
     return { r, read, logs, material: r.packed.filter((s) => s.role === 'course-material').map((s) => s.title) }
   }
@@ -366,7 +366,7 @@ async function topicTierCases(dir: string): Promise<void> {
   const a = ref({ title: 'Final Project Presentation', url: `${ORIGIN}/dropbox/view?db=90&ou=777`, pageText: 'Build a framework from the ethics of this course: harm and duty.' })
   const share = selectForAssignment(tree(), a).courseSoFar.topicShare ?? {}
   assert.ok(share['file:long'] > share['file:slides'] && share['file:slides'] * 2 >= share['file:long'], `one tier, the long reading a little higher: ${JSON.stringify(share)}`)
-  const r = await gatherCourseFirstContext({ course: { name: COURSE, courseUrl: COURSE_URL }, assignment: a, sources: [fakeSource(docs, read, tree)], ctx: ctx(logs), store: new CourseSnapshotStore(join(dir, 'tiers')), budgetChars: 44_000 })
+  const r = await gatherCourseFirstContext({ course: { name: COURSE, courseUrl: COURSE_URL }, assignment: a, sources: [fakeSource(docs, read, tree)], ctx: ctx(logs), store: new CourseModel(join(dir, 'tiers')).tree, budgetChars: 44_000 })
   assert.ok(r, 'a result')
   const material = r.packed.filter((s) => s.role === 'course-material').map((s) => s.title)
   assert.equal(material[0], 'Module 1 Lecture Slides - Ethics and Harm', `the shorter work of the top tier first: ${material.join(' | ')}`)
@@ -443,7 +443,7 @@ async function linkedDocumentCases(dir: string): Promise<void> {
     listCourse: async () => weeklyPagesCourse(),
     readItem: async (_t, node) => (docs[node.id] ? { nodeId: node.id, doc: docs[node.id] } : null)
   }
-  const store = new CourseSnapshotStore(join(dir, 'linked'))
+  const store = new CourseModel(join(dir, 'linked')).tree
   const failing = new Set<string>([DECK(2)])
   const run = async () => {
     const asked: Array<{ href: string; documentOnly: boolean }> = []

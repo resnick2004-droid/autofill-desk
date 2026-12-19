@@ -28,9 +28,10 @@ import type {
   StudySessionView,
   StudySheetFiles
 } from '@copilot/shared'
-import type { CourseSnapshotStore } from '../course/course-snapshot-store'
+import type { CourseModel } from '../course-model/course-model'
 import { SYLLABUS_TITLE_RE } from '../course/course-select'
-import { CourseKnowledgeStore, type CourseKnowledgeIndex, type KnowledgeCitation } from './course-knowledge-store'
+import { type CourseKnowledgeIndex, type KnowledgeCitation, type ModelDistillerFn } from '../course-model/concept-types'
+import type { ConceptStore } from '../course-model/concept-store'
 import { adaptCourse, courseProfileOf, courseTypeOf, masterySummary, recordAnswer, studyQueue, MAX_SESSION_MINUTES, MIN_SESSION_MINUTES } from './learner-profile'
 import { LearnerProfileStore } from './learner-profile-store'
 import { buildCheatSheet, buildStudySession, entriesOfTopic, noteTopicId, sourceTagOf, topicsOfCourse, WHOLE_COURSE_TOPIC, type CheatSheet } from './study-engine'
@@ -56,8 +57,14 @@ import { StudyTimelineStore } from './study-timeline-store'
 export interface StudyServiceDeps {
   /** The app's data folder. */
   baseDir: string
-  /** Courses the app read and saved (portal/course/course-snapshot-store.ts). */
-  snapshots: CourseSnapshotStore
+  /** The Course Model: the courses the app read and saved, and what is known of them. */
+  model: CourseModel
+  /**
+   * The model that writes a course's concepts, when the student has set one up (a key). Asked once per
+   * source, in the background after the rule-based pass, so Study never waits on it
+   * (portal/course-model/model-distiller.ts). Absent: the rule-based concepts stay.
+   */
+  distiller?: () => ModelDistillerFn | undefined
   /** The checklist's items as they are now. */
   checklist: () => readonly ExamChecklistItem[]
   /** The folder a course's cheat sheets are written to. */
@@ -82,18 +89,20 @@ const citeOf = (c: KnowledgeCitation): string => `${c.sourceTitle}${c.page ? `, 
 export class StudyService {
   private readonly timeline: StudyTimelineStore
   private readonly profiles: LearnerProfileStore
-  private readonly knowledge: CourseKnowledgeStore
+  private readonly knowledge: ConceptStore
   /** Per course: when its saved material was last looked through, and which read of the course that was. */
   private readonly brainReadAt = new Map<string, { at: number; treeReadAt: number }>()
   /** Per course: the look through its saved material that is under way (two askers share it). */
   private readonly brainReading = new Map<string, Promise<void>>()
+  /** Courses the model is writing the concepts of now. */
+  private readonly distilling = new Set<string>()
   /** Changes to the timeline, one after the other (two at once would each save over the other). */
   private timelineQueue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly deps: StudyServiceDeps) {
     this.timeline = new StudyTimelineStore(deps.baseDir)
     this.profiles = new LearnerProfileStore(deps.baseDir)
-    this.knowledge = new CourseKnowledgeStore(deps.baseDir)
+    this.knowledge = deps.model.concepts
   }
 
   private now(): number {
@@ -106,11 +115,11 @@ export class StudyService {
   private syllabi(courses: readonly string[]): Record<string, string> {
     const out: Record<string, string> = {}
     for (const course of courses) {
-      const tree = this.deps.snapshots.loadTree(course)
+      const tree = this.deps.model.tree.loadTree(course)
       if (!tree) continue
       const found = tree.nodes.filter((n) => (n.kind === 'file' || n.kind === 'other') && !n.hidden && (SYLLABUS_TITLE_RE.test(n.title) || SYLLABUS_TITLE_RE.test(n.fileName || '')))
       for (const node of found) {
-        const text = this.deps.snapshots.loadItem(course, node.id)?.doc.text
+        const text = this.deps.model.tree.loadItem(course, node.id)?.doc.text
         if (text && text.trim()) {
           out[course] = text
           break
@@ -142,7 +151,7 @@ export class StudyService {
     const before = this.timeline.load(now)
     const changed = change ? change(before) : before
     // Every course the app read counts, not only the last sweep's (study-courses.ts)
-    const trees = this.deps.snapshots.listTrees()
+    const trees = this.deps.model.tree.listTrees()
     const courseItems = courseDataItems(trees, items, now)
     const courses = studyCourseNames([items.map((i) => i.course), courseItems.map((i) => i.course), changed.exams.map((e) => e.course), changed.manual.map((e) => e.course), trees.map((t) => t.courseName)])
     for (const course of courses) await this.brain(course)
@@ -176,7 +185,7 @@ export class StudyService {
       }
     })
     const agenda = agendaFor(t, today).map(({ plan, block }) => ({ examId: plan.examId, examTitle: plan.title, course: plan.course, block: this.blockView(plan, block) }))
-    const courses = studyCourseNames([this.deps.checklist().map((i) => i.course), t.exams.map((e) => e.course), this.deps.snapshots.listTrees().map((tree) => tree.courseName)])
+    const courses = studyCourseNames([this.deps.checklist().map((i) => i.course), t.exams.map((e) => e.course), this.deps.model.tree.listTrees().map((tree) => tree.courseName)])
     return { today, dailyMinutes: t.dailyMinutes, exams, agenda, courses, ...(error ? { error } : {}) }
   }
 
@@ -234,13 +243,13 @@ export class StudyService {
     if (reading) await reading
     else {
       // A course the app never read has nothing saved: no empty file is made for it
-      const treeReadAt = this.deps.snapshots.loadTree(course)?.readAt ?? 0
+      const treeReadAt = this.deps.model.tree.loadTree(course)?.readAt ?? 0
       const last = this.brainReadAt.get(key)
       const now = this.now()
       // Looked through again when the course was read again, and now and then for sources read since
       if (treeReadAt > 0 && (!last || last.treeReadAt !== treeReadAt || now - last.at > BRAIN_REFRESH_MS || now < last.at)) {
-        const work = this.knowledge
-          .ingestFromCourseSnapshot(this.deps.snapshots, course)
+        const work = this.deps.model
+          .refresh(course)
           .then(
             () => undefined,
             () => undefined // what was distilled before is still there
@@ -251,9 +260,22 @@ export class StudyService {
           })
         this.brainReading.set(key, work)
         await work
+        this.distillInBackground(course)
       }
     }
     return this.knowledge.load(course)
+  }
+
+  /** The model writes the course's concepts once per source, after the rules have given the student something to study. */
+  private distillInBackground(course: string): void {
+    const key = course.trim().toLowerCase()
+    const distiller = this.deps.distiller?.()
+    if (!distiller || this.distilling.has(key)) return
+    this.distilling.add(key)
+    void this.deps.model
+      .refresh(course, { modelDistiller: distiller })
+      .catch(() => undefined)
+      .finally(() => this.distilling.delete(key))
   }
 
   private courseView(course: string, index: CourseKnowledgeIndex | null): StudyCourseView {

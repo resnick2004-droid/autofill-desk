@@ -1209,6 +1209,12 @@ export function selectForAssignment(tree: CourseTree, a: AssignmentRef): CourseS
     }
   }
 
+  // ── what the Course Model says the task covers: the documents that hold its concepts, wherever they sit
+  for (const id of a.coveredNodeIds ?? []) {
+    const n = t.byId.get(id)
+    if (n && n.kind === 'file') add(n, 'unit-material', 'content', 'Holds concepts the task covers (the course’s concepts and objectives).')
+  }
+
   // ── the course so far (offered, not picked: the packer decides, course-first-grounding.ts)
   const courseSoFar = courseSoFarFor(t, placed, unitChain, (n) => pickable(n) && !taken.has(`${n.id}\u0000content`))
   const courseLevel = !scope && unitRefs.length === 0

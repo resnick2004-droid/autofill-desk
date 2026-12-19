@@ -43,6 +43,8 @@ export const PROTECTED_USER_DATA_ENTRIES = [
   'campus-memory.json',
   'portal-mission.json',
   'course-context.json',
+  'course-model',
+  'course-model-legacy',
   'hud-state.json',
   'session.enc',
   'Documents'

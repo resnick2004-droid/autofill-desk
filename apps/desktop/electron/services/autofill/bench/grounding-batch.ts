@@ -7,7 +7,7 @@
 import { buildExtractorScript } from '../browser/dom-extractor'
 import type { BrowserTabTarget } from '../browser/types'
 import { isAdministrativeSource, isThinLectureShell, unitNumberOf } from '../portal/course/course-span'
-import type { CourseContextStore } from '../portal/course/course-context-store'
+import type { SourceStore } from '../portal/course-model/source-store'
 import type { AiCourseNavigator } from '../portal/fallback/ai-course-navigator'
 import type { GroundingJudge } from '../portal/fallback/grounding-judge'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
@@ -128,7 +128,7 @@ export async function runGroundingCase(params: {
   assignment: CapturedAssignment
   course: string
   courseUrl: string
-  store: CourseContextStore
+  store: SourceStore
   signal: AbortSignal
   relevanceRanker?: RelevanceRanker
   aiNavigator?: AiCourseNavigator

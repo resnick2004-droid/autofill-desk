@@ -3,6 +3,7 @@
  * judge's choice, bench noise scoring, and a full offline run over a synthetic course where the rule
  * lookup only reaches a to-do list and the judge sends the navigator for the lecture two folders deep.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ import { CourseCaptureStore, createReplayBrowser, type ReplayMiss } from '../../
 import { noiseOf, runGroundingCase } from '../../electron/services/autofill/bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from '../../electron/services/autofill/bench/replay-session'
 import { runCourseNavigatorLoop, type AiCourseNavigator, type NavigatorDecision } from '../../electron/services/autofill/portal/fallback/ai-course-navigator'
-import { CourseContextStore, type CourseContextSnippet } from '../../electron/services/autofill/portal/course/course-context-store'
+import { type CourseContextSnippet } from '../../electron/services/autofill/portal/course-model/source-store'
 import {
   applyJudgeGuardRails,
   buildJudgePrompt,
@@ -152,7 +153,7 @@ export const suite: TestSuite = {
           assignment: store.index.assignments[0],
           course: 'ECON 101',
           courseUrl: `${base}/home`,
-          store: new CourseContextStore({ filePath: null }),
+          store: new CourseModel(null).sources,
           signal: new AbortController().signal,
           aiNavigator,
           groundingJudge,
@@ -202,7 +203,7 @@ export const suite: TestSuite = {
           assignment: reflect,
           course: 'ECON 101',
           courseUrl: `${base}/home`,
-          store: new CourseContextStore({ filePath: null }),
+          store: new CourseModel(null).sources,
           signal: new AbortController().signal,
           aiNavigator,
           groundingJudge: stubborn

@@ -407,6 +407,13 @@ export interface AssignmentRef {
    * Selection runs a second time with it, so material named inside such a document is found.
    */
   instructionsText?: string
+  /**
+   * Documents of the course whose concepts the task covers, best first: what the Course Model's links
+   * and concepts say it is about (portal/course-model/course-model.ts `coverageOf`). Picked as the unit's
+   * material is, after it. Absent or empty when the model knows nothing of the task: selection is then
+   * exactly what it was without a model.
+   */
+  coveredNodeIds?: string[]
   /** Every link of the assignment's own page; one marked `chrome` (a menu, the page's footer, an editor's bar) is never an outside source. */
   pageLinks?: Array<CourseLink & { chrome?: boolean }>
   isDeliverable: boolean

@@ -11,7 +11,7 @@
  */
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { courseSnapshotKey } from './course-snapshot-store'
+import { courseKeyOf } from '../course-model/tree-store'
 
 export interface InstructorContact {
   email: string
@@ -184,7 +184,7 @@ interface PersistedContactsFile {
 }
 
 /**
- * Scans all cached course snapshots + `course-context.json` + previously persisted contacts
+ * Scans all cached course snapshots + saved course sources + previously persisted contacts
  * to produce the complete professor/TA contact book for every mapped course.
  */
 export function harvestInstructorContactsForCourses(params: {
@@ -232,11 +232,11 @@ export function harvestInstructorContactsForCourses(params: {
     /* ignore corrupt cache */
   }
 
-  // 2. Scan cached course snapshots (`course-snapshots/<key>/tree.json` + `items/*.json`)
-  const snapshotsRoot = join(userDataDir, 'course-snapshots')
+  // 2. Scan cached course snapshots (`course-model/<key>/tree.json` + `items/*.json`)
+  const snapshotsRoot = join(userDataDir, 'course-model')
   for (const courseName of courseNames) {
     ensure(courseName)
-    const key = courseSnapshotKey(courseName)
+    const key = courseKeyOf(courseName)
     const courseDir = join(snapshotsRoot, key)
     if (!existsSync(courseDir)) continue
 
@@ -283,29 +283,16 @@ export function harvestInstructorContactsForCourses(params: {
     }
   }
 
-  // 3. Scan `course-context.json` snippets (captures syllabi read via fallback navigation)
+  // 3. Scan saved source snippets (`course-model/<key>/sources.json`; syllabi read via fallback navigation)
   try {
-    const ctxPath = join(userDataDir, 'course-context.json')
-    if (existsSync(ctxPath)) {
-      const parsed = JSON.parse(readFileSync(ctxPath, 'utf8')) as {
-        courses?: Record<
-          string,
-          {
-            courseName?: string
-            snippets?: Array<{ title?: string; excerpt?: string }>
-          }
-        >
+    for (const courseName of courseNames) {
+      const srcPath = join(snapshotsRoot, courseKeyOf(courseName), 'sources.json')
+      if (!existsSync(srcPath)) continue
+      const parsed = JSON.parse(readFileSync(srcPath, 'utf8')) as {
+        snippets?: Array<{ title?: string; excerpt?: string }>
       }
-      if (parsed?.courses && typeof parsed.courses === 'object') {
-        for (const entry of Object.values(parsed.courses)) {
-          const matchedName =
-            courseNames.find((cn) => courseSnapshotKey(cn) === courseSnapshotKey(entry.courseName || '')) ||
-            entry.courseName
-          if (!matchedName) continue
-          for (const sn of entry.snippets || []) {
-            if (sn?.excerpt) ingest(matchedName, sn.excerpt, sn.title)
-          }
-        }
+      for (const sn of parsed?.snippets || []) {
+        if (sn?.excerpt) ingest(courseName, sn.excerpt, sn.title)
       }
     }
   } catch {

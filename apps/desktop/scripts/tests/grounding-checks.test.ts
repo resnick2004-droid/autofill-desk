@@ -8,13 +8,13 @@
  *     that source's own identity; its outcomes are counted (verified / title mismatch / no sent source).
  * Invented course, names and titles only; a temp folder for the store; zero network/API use.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { AssignmentRef, CourseNode, CourseSource, CourseSourceContext, CourseTree, DocumentText } from '../../electron/services/autofill/portal/course/course-source'
 import { selectForAssignment } from '../../electron/services/autofill/portal/course/course-select'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
 import {
   applyReferenceCheck,
@@ -146,7 +146,7 @@ async function gatherNamedCases(dir: string): Promise<void> {
       assignment,
       sources: [fakeSource({ ...base, 'file:harbour': doc(HARBOUR_TEXT) }, tree)],
       ctx: ctx(),
-      store: new CourseSnapshotStore(join(dir, 'whole')),
+      store: new CourseModel(join(dir, 'whole')).tree,
       now: () => T0 + 1000,
       readOutside: async () => ({ title: 'Tide Data Portal', text: 'Tide heights at three invented ports, 2010–2025, in metres.', how: 'text' })
     })
@@ -162,7 +162,7 @@ async function gatherNamedCases(dir: string): Promise<void> {
       assignment,
       sources: [fakeSource({ ...base, 'file:harbour': doc('', { quality: 'scanned', imagePages: 4 }) }, tree)],
       ctx: ctx(),
-      store: new CourseSnapshotStore(join(dir, 'none')),
+      store: new CourseModel(join(dir, 'none')).tree,
       now: () => T0 + 1000,
       readOutside: async () => null
     })
@@ -184,7 +184,7 @@ async function gatherNamedCases(dir: string): Promise<void> {
       assignment,
       sources: [fakeSource({ ...base, 'file:harbour': doc(long) }, tree)],
       ctx: ctx(),
-      store: new CourseSnapshotStore(join(dir, 'part')),
+      store: new CourseModel(join(dir, 'part')).tree,
       now: () => T0 + 1000,
       budgetChars: 9_000
     })
@@ -200,7 +200,7 @@ async function gatherNamedCases(dir: string): Promise<void> {
       assignment,
       sources: [fakeSource(base, () => tree({ withMaterial: false }))],
       ctx: ctx(),
-      store: new CourseSnapshotStore(join(dir, 'bare')),
+      store: new CourseModel(join(dir, 'bare')).tree,
       now: () => T0 + 1000
     })
     assert.ok(r)

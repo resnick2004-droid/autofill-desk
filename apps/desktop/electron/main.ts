@@ -24,12 +24,12 @@ import { startDevHarnessServer } from './services/autofill/dev-harness'
 import { isEvalMode } from './services/autofill/eval/eval-mode'
 import { mockBrowser } from './services/autofill/mock-browser'
 import { AssignmentOverlayManager } from './services/autofill/overlay-window'
-import { CourseSnapshotStore } from './services/autofill/portal/course/course-snapshot-store'
 import { deliverablesRoot } from './services/autofill/portal/deliver/deliverables-root'
 import { configureSavedRecognition, shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
 import { safeSheetName } from './services/autofill/portal/study/study-export'
 import { StudyService } from './services/autofill/portal/study/study-service'
 import { pruneManagedStorage } from './services/autofill/storage/storage-hygiene'
+import { pruneCourseReads } from './services/autofill/portal/course-model/read-hygiene'
 import { migrateLegacyUserDataIfNeeded } from './services/autofill/storage/userdata-migration'
 import { AutoFillWindowManager } from './services/autofill/window'
 import { capturePrimaryScreenJpegBase64 } from './services/capture'
@@ -335,7 +335,8 @@ app.whenReady().then(() => {
   registerStudyIpcHandlers(
     new StudyService({
       baseDir: app.getPath('userData'),
-      snapshots: new CourseSnapshotStore(app.getPath('userData')),
+      model: autofill.getCourseModel(),
+      distiller: () => autofill.courseDistiller(),
       checklist: () => autofill.getState().mission?.items ?? [],
       sheetsDir: (course) => join(deliverablesRoot(), 'Study', safeSheetName(course))
     })
@@ -382,6 +383,7 @@ app.whenReady().then(() => {
     setTimeout(() => {
       try {
         pruneManagedStorage({ userDataDir: app.getPath('userData') })
+        pruneCourseReads({ userDataDir: app.getPath('userData') })
       } catch {
         // Non-fatal storage hygiene pass
       }

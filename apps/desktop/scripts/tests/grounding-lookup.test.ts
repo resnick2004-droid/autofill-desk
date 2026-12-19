@@ -7,7 +7,7 @@
  * yet was never re-read. Synthetic data, no network.
  */
 import assert from 'node:assert/strict'
-import type { CourseContextSnippet, CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
+import type { CourseContextSnippet, SourceStore } from '../../electron/services/autofill/portal/course-model/source-store'
 import {
   assessAssignmentContextNeed,
   coveringTitles,
@@ -57,7 +57,7 @@ export const suite: TestSuite = {
 
     // The saved shell is re-opened for the missing unit; other saved pages are still skipped
     const saved = new Map([shell, rich].map((s) => [s.sourceUrl, s]))
-    const store = { findBySourceUrl: (_c: string, url: string) => saved.get(url) ?? null } as unknown as CourseContextStore
+    const store = { findBySourceUrl: (_c: string, url: string) => saved.get(url) ?? null } as unknown as SourceStore
     const links = [
       { text: 'Unit 6: Lecture Video and Slides', href: 'https://lms.example.edu/content/unit6', context: '' },
       { text: 'Unit 7: Predator-prey dynamics', href: 'https://lms.example.edu/content/unit7', context: '' }
@@ -116,7 +116,7 @@ export const suite: TestSuite = {
       { text: 'Week 6: What is an Example of Product Differentiation?', href: 'https://lms.example.edu/content/view/335', context: '' },
       { text: 'Week 6: Lecture Video and Slides', href: 'https://lms.example.edu/content/view/337', context: '' }
     ]
-    const emptyStore = { findBySourceUrl: () => null } as unknown as CourseContextStore
+    const emptyStore = { findBySourceUrl: () => null } as unknown as SourceStore
     const picked = selectCueMatchingLinks(tree as never, ['Week 6', 'Product Differentiation'], 'Week 6: What is an Example of Product Differentiation? (Discussion)', 'https://lms.example.edu/disc/topic/6', 'ECON 320', emptyStore, 2)
     assert.deepEqual(picked.map((t) => t.link.text), ['Week 6: Lecture Video and Slides'], 'own entry skipped')
 

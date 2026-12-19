@@ -15,7 +15,7 @@
  *    open newly arrived professor emails.
  *  - Clean merge & zero bloat: merges deadline extensions and clarifications into existing
  *    checklist items (no duplicate rows), adds unposted emailed tasks, and saves emailed
- *    rubrics/handouts into `CourseContextStore` for automatic course grounding.
+ *    rubrics/handouts into `SourceStore` for automatic course grounding.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -42,7 +42,7 @@ import {
 } from '../../browser/transport'
 import type { BrowserTabTarget } from '../../browser/types'
 import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
-import type { CourseContextStore } from './course-context-store'
+import type { SourceStore } from '../course-model/source-store'
 import {
   extractCourseCodeTokens,
   type CourseContactBook
@@ -709,14 +709,14 @@ function inferWorkLaneFromEmailItem(item: ExtractedEmailNewItem): 'fillable' | '
 /**
  * Pure merge helper: applies extracted email updates (deadline extensions / clarifications) onto
  * matching existing checklist items (zero duplicates!), appends genuinely new emailed tasks, and
- * persists emailed rubrics/syllabus notes into CourseContextStore if provided.
+ * persists emailed rubrics/syllabus notes into SourceStore if provided.
  */
 export function applyEmailSweepToMission(params: {
   mission: PortalMissionPlan
   extraction: EmailExtractionResult
   emailUrl: string
   defaultCompletionMode: PortalCompletionMode
-  courseContext?: Pick<CourseContextStore, 'upsertSnippet'>
+  courseContext?: Pick<SourceStore, 'upsertSnippet'>
 }): {
   mission: PortalMissionPlan
   addedTasks: number
@@ -804,7 +804,7 @@ export function applyEmailSweepToMission(params: {
     addedTasks++
   }
 
-  // 3. Save emailed rubrics / clarifications / handouts into CourseContextStore for automatic grounding
+  // 3. Save emailed rubrics / clarifications / handouts into SourceStore for automatic grounding
   if (params.courseContext) {
     for (const note of params.extraction.courseNotes) {
       const content = (note.content || '').trim()
@@ -812,7 +812,7 @@ export function applyEmailSweepToMission(params: {
       const excerpt = note.url
         ? `${content}\n\nLinked resource from professor email: ${note.url}`
         : content
-      // Pad with concise header so CourseContextStore's substance check accepts concise professor rubric emails
+      // Pad with concise header so SourceStore's substance check accepts concise professor rubric emails
       const fullExcerpt =
         excerpt.length >= 260
           ? excerpt

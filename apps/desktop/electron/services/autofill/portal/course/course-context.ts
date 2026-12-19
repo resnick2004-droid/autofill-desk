@@ -19,8 +19,9 @@ import { d2lCourseSource } from './connectors/d2l'
 import { moodleCourseSource } from './connectors/moodle'
 import { gatherCourseFirstContext } from './course-first-grounding'
 import { createOutlineSource } from './outline-source'
-import type { CourseSnapshotStore } from './course-snapshot-store'
-import type { CourseFirstResult, CourseLink, CourseReadProgress, CourseSource, CourseSourceContext, PortalFetch } from './course-source'
+import type { CourseModel } from '../course-model/course-model'
+import type { TreeStore } from '../course-model/tree-store'
+import type { CourseFirstResult, CourseLink, CourseReadProgress, CourseSource, CourseSourceContext, CourseTree, PortalFetch } from './course-source'
 import { toDirectDocumentUrl } from '../documents/document-extractor'
 import { readDocument } from '../documents/document-reader'
 import type { GroundingBrowser } from '../fallback/grounding-browser'
@@ -60,7 +61,13 @@ export const OUTSIDE_PAGE_TEXT_SCRIPT = pageScriptCall(PAGE_OUTSIDE_PAGE_TEXT)
 export const ACCOUNT_MENU_TEXT_SCRIPT = pageScriptCall(PAGE_ACCOUNT_MENU_TEXT)
 
 export interface CourseContextDeps {
-  store: CourseSnapshotStore
+  store: TreeStore
+  /**
+   * The Course Model: what it knows of the course says which documents hold the concepts the task
+   * covers (never what those concepts say: only the documents are read and sent). Absent: selection
+   * by the course's own structure alone.
+   */
+  model?: CourseModel
   /** Where pages are opened and read: the student's browser, or saved pages in an offline run. */
   browser: GroundingBrowser
   /** Answers every connector request instead of the tab (offline runs). */
@@ -287,6 +294,7 @@ export async function gatherCourseFirst(req: CourseContextRequest, deps: CourseC
       sources: [...(connectorCanFetch ? COURSE_SOURCES : []), ...(outline ? [outline] : [])],
       ctx: { fetch: fetch ?? NO_CONNECTOR_FETCH, readDocument, signal: req.signal, onLog: (lvl, msg) => log?.(lvl, `[Course] ${msg}`) },
       store: deps.store,
+      ...(deps.model ? { covers: (tree: CourseTree) => deps.model!.coveredNodeIds(tree.courseName || req.courseName, { title: req.assignmentTitle, instructions: req.pageText }) } : {}),
       readOutside,
       ...(req.studentQuestion ? { studentQuestion: req.studentQuestion } : {}),
       ...(deps.onProgress ? { onProgress: deps.onProgress } : {})

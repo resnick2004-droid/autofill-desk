@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { basename, join } from 'path'
-import { app } from 'electron'
+import { basename } from 'path'
 import { extractTextFromFile } from '../documents/document-extractor'
-import { orderCourseSpanSnippets } from './course-span'
-import { isPortalReminderAddress, isPortalStoredFile } from './connectors/portal-addresses'
+import { orderCourseSpanSnippets } from '../course/course-span'
+import { isPortalReminderAddress, isPortalStoredFile } from '../course/connectors/portal-addresses'
+import type { CourseFiles } from './course-files'
+import { courseKeyOf } from './tree-store'
 
 export type CourseContextSourceKind =
   | 'rubric'
@@ -12,6 +12,13 @@ export type CourseContextSourceKind =
   | 'syllabus'
   | 'local-file'
   | 'transcript'
+
+/**
+ * Where a source came from, so a later change of stance on automated access needs no rebuild: the
+ * model keeps the same sources whether the student's own signed-in session read them, the school's
+ * calendar feed carried them, or the student added the file.
+ */
+export type CourseSourceOrigin = 'session' | 'email' | 'student-file' | 'outside'
 
 export interface CourseContextSnippet {
   id: string
@@ -24,6 +31,8 @@ export interface CourseContextSnippet {
   excerpt: string
   keywords: string[]
   fetchedAt: number
+  /** Absent on a source saved before origins were kept: read through the student's session. */
+  origin?: CourseSourceOrigin
 }
 
 /** LMS calendar / event / submission-folder URLs: reminders and dropboxes, never reading material. */
@@ -103,6 +112,7 @@ export interface UpsertCourseSnippetInput {
   excerpt: string
   keywords?: string[]
   fetchedAt?: number
+  origin?: CourseSourceOrigin
 }
 
 export interface RetrieveContextOptions {
@@ -112,6 +122,12 @@ export interface RetrieveContextOptions {
   requireLexicalMatch?: boolean
   /** Saved sources that are not offered at all (e.g. material of a unit other than the one the assignment names) */
   skip?: (snippet: CourseContextSnippet) => boolean
+  /**
+   * Score added to a source the course's concepts say the task covers (course-model.ts `coverageOf`):
+   * which sources to read comes from what the task is about, not only from the words it shares.
+   * It never lets a source in alone when `requireLexicalMatch` is set.
+   */
+  boost?: (snippet: CourseContextSnippet) => number
 }
 
 export interface RetrievedCourseContext {
@@ -119,12 +135,17 @@ export interface RetrievedCourseContext {
   sources: Array<{ title: string; sourceKind: string }>
 }
 
-interface CourseContextFile {
+interface SourcesFile {
   version: 1
   snippets: CourseContextSnippet[]
 }
 
-const MAX_SNIPPETS_PER_COURSE = 25
+/**
+ * Sources kept per course outside its tree. It was 25 when the store was one file for every course
+ * and retrieval was word matching; sources are now a file of their own per course, found through the
+ * course's concepts first, so a whole term fits.
+ */
+const MAX_SOURCES_PER_COURSE = 120
 /**
  * The most of one source that is saved: the document readers' own limit (reactive-grounding.ts reads
  * up to 60,000 characters of a document), so a deck or reading is saved as it was read, not cut a
@@ -363,67 +384,38 @@ function truncateCleanly(text: string, limit: number): string {
 }
 
 /**
- * Lazy per-course local grounding store (`course-context.json`).
- * Persists only materials pulled on-demand for specific assignments (rubrics, readings,
- * slides, transcripts, or user-dropped local files) — never populated by bulk crawling.
+ * The course's sources read outside its tree (`<courseKey>/sources.json`): pages the click lookup read,
+ * emailed rubrics, and files the student added. Lazy and per course: only material pulled on demand
+ * for a specific assignment, never populated by bulk crawling.
  */
-export class CourseContextStore {
-  private data: CourseContextFile | null = null
+export class SourceStore {
+  constructor(private readonly files: CourseFiles) {}
 
-  /**
-   * `filePath: null` keeps everything in memory (benchmark replays must never touch the student's
-   * saved course material); omitted = the app's `course-context.json`.
-   */
-  constructor(private readonly options: { filePath?: string | null } = {}) {}
-
-  private getFilePath(): string | null {
-    if (this.options.filePath !== undefined) return this.options.filePath
-    return join(app.getPath('userData'), 'course-context.json')
+  private fileOf(folder: string): string {
+    return `${folder}/sources.json`
   }
 
-  private load(): CourseContextFile {
-    if (this.data) return this.data
-    try {
-      const filePath = this.getFilePath()
-      if (!filePath) {
-        this.data = { version: 1, snippets: [] }
-        return this.data
-      }
-      if (existsSync(filePath)) {
-        const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<CourseContextFile>
-        if (parsed && Array.isArray(parsed.snippets)) {
-          this.data = {
-            version: 1,
-            snippets: parsed.snippets.filter(
-              (s) =>
-                s &&
-                typeof s.id === 'string' &&
-                typeof s.courseKey === 'string' &&
-                typeof s.title === 'string' &&
-                typeof s.excerpt === 'string'
-            )
-          }
-          return this.data
-        }
-      }
-    } catch (error) {
-      console.warn('[CourseContext] Unreadable course-context.json, starting fresh:', error)
-    }
-    this.data = { version: 1, snippets: [] }
-    return this.data
+  private loadFolder(folder: string): CourseContextSnippet[] {
+    const parsed = this.files.read(this.fileOf(folder)) as Partial<SourcesFile> | null
+    if (!parsed || !Array.isArray(parsed.snippets)) return []
+    return parsed.snippets.filter(
+      (s) =>
+        s && typeof s.id === 'string' && typeof s.courseKey === 'string' && typeof s.title === 'string' && typeof s.excerpt === 'string'
+    )
   }
 
-  private persist(): void {
-    if (!this.data) return
-    const filePath = this.getFilePath()
-    if (!filePath) return
-    const tmpPath = `${filePath}.tmp`
-    try {
-      writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode: 0o600 })
-      renameSync(tmpPath, filePath)
-    } catch (error) {
-      console.error('[CourseContext] Failed to persist course-context.json:', error)
+  private saveFolder(folder: string, snippets: CourseContextSnippet[]): void {
+    if (snippets.length === 0) {
+      this.files.remove(this.fileOf(folder))
+      return
     }
+    const file: SourcesFile = { version: 1, snippets }
+    if (!this.files.write(this.fileOf(folder), file)) console.error('[CourseModel] Failed to save the course sources')
+  }
+
+  /** Folders of the courses that are this course, or a short code of it, or its longer name. */
+  private foldersFor(courseKey: string): string[] {
+    return this.files.list('').filter((folder) => courseKeysMatch(folder.replace(/-/g, ' '), courseKey))
   }
 
   normalizeCourseKey(courseName: string): string {
@@ -431,9 +423,10 @@ export class CourseContextStore {
   }
 
   upsertSnippet(input: UpsertCourseSnippetInput): CourseContextSnippet {
-    const file = this.load()
     const courseName = (input.courseName || 'General').trim().slice(0, 80) || 'General'
     const courseKey = normalizeCourseKey(courseName) || 'general'
+    const folder = courseKeyOf(courseName)
+    const snippets = this.loadFolder(folder)
     const title = (input.title || 'Course Material').trim().slice(0, 140) || 'Course Material'
     const sourceKind: CourseContextSourceKind = VALID_SOURCE_KINDS.has(input.sourceKind)
       ? input.sourceKind
@@ -443,6 +436,7 @@ export class CourseContextStore {
     const excerpt = input.excerpt.trim().slice(0, MAX_EXCERPT_CHARS)
     const fetchedAt = typeof input.fetchedAt === 'number' ? input.fetchedAt : Date.now()
     const keywords = extractTopKeywords(title, excerpt, input.keywords)
+    const origin: CourseSourceOrigin = input.origin ?? (sourceKind === 'local-file' ? 'student-file' : 'session')
 
     const targetIdentity = sourceUrl
       ? `url:${normalizeDedupUrl(sourceUrl)}`
@@ -450,8 +444,7 @@ export class CourseContextStore {
         ? `path:${localPath}`
         : `title:${normalizeDedupTitle(title)}`
 
-    const existing = file.snippets.find((s) => {
-      if (s.courseKey !== courseKey) return false
+    const existing = snippets.find((s) => {
       const existingIdentity = s.sourceUrl
         ? `url:${normalizeDedupUrl(s.sourceUrl)}`
         : s.localPath
@@ -469,7 +462,8 @@ export class CourseContextStore {
       existing.excerpt = excerpt
       existing.keywords = keywords
       existing.fetchedAt = fetchedAt
-      this.persist()
+      existing.origin = origin
+      this.saveFolder(folder, snippets)
       return { ...existing, keywords: [...existing.keywords] }
     }
 
@@ -483,26 +477,26 @@ export class CourseContextStore {
       localPath,
       excerpt,
       keywords,
-      fetchedAt
+      fetchedAt,
+      origin
     }
 
-    file.snippets.push(created)
+    snippets.push(created)
 
-    // Enforce per-course cap (25 snippets): evict oldest non-rubric/non-local-file entries first
-    const courseSnippets = file.snippets.filter((s) => s.courseKey === courseKey)
-    if (courseSnippets.length > MAX_SNIPPETS_PER_COURSE) {
-      const sortedForEviction = [...courseSnippets].sort((a, b) => {
+    // Per-course cap: evict the oldest sources first, never a rubric or a file the student added
+    let kept = snippets
+    if (snippets.length > MAX_SOURCES_PER_COURSE) {
+      const sortedForEviction = [...snippets].sort((a, b) => {
         const aProtected = a.sourceKind === 'rubric' || a.sourceKind === 'local-file' ? 1 : 0
         const bProtected = b.sourceKind === 'rubric' || b.sourceKind === 'local-file' ? 1 : 0
         if (aProtected !== bProtected) return aProtected - bProtected
         return a.fetchedAt - b.fetchedAt
       })
-      const removeCount = courseSnippets.length - MAX_SNIPPETS_PER_COURSE
-      const evictIds = new Set(sortedForEviction.slice(0, removeCount).map((s) => s.id))
-      file.snippets = file.snippets.filter((s) => !evictIds.has(s.id))
+      const evictIds = new Set(sortedForEviction.slice(0, snippets.length - MAX_SOURCES_PER_COURSE).map((s) => s.id))
+      kept = snippets.filter((s) => !evictIds.has(s.id))
     }
 
-    this.persist()
+    this.saveFolder(folder, kept)
     return { ...created, keywords: [...created.keywords] }
   }
 
@@ -528,22 +522,17 @@ export class CourseContextStore {
   listForCourse(courseName: string): CourseContextSnippet[] {
     const key = normalizeCourseKey(courseName)
     if (!key) return []
-    return this.load()
-      .snippets.filter((s) => courseKeysMatch(s.courseKey, key))
+    return this.foldersFor(key)
+      .flatMap((folder) => this.loadFolder(folder))
+      .filter((s) => courseKeysMatch(s.courseKey, key))
       .sort((a, b) => b.fetchedAt - a.fetchedAt)
       .map((s) => ({ ...s, keywords: [...s.keywords] }))
   }
 
   findBySourceUrl(courseName: string, sourceUrl: string): CourseContextSnippet | undefined {
-    const key = normalizeCourseKey(courseName)
     const normUrl = normalizeDedupUrl(sourceUrl)
-    if (!key || !normUrl) return undefined
-    const found = this.load().snippets.find(
-      (s) =>
-        courseKeysMatch(s.courseKey, key) &&
-        s.sourceUrl &&
-        normalizeDedupUrl(s.sourceUrl) === normUrl
-    )
+    if (!normUrl) return undefined
+    const found = this.listForCourse(courseName).find((s) => s.sourceUrl && normalizeDedupUrl(s.sourceUrl) === normUrl)
     return found ? { ...found, keywords: [...found.keywords] } : undefined
   }
 
@@ -551,28 +540,33 @@ export class CourseContextStore {
   pruneLowSubstanceSnippets(courseName: string): number {
     const key = normalizeCourseKey(courseName)
     if (!key) return 0
-    const file = this.load()
-    const before = file.snippets.length
-    file.snippets = file.snippets.filter(
-      (s) => !(courseKeysMatch(s.courseKey, key) && isLowSubstanceSnippet(s))
-    )
-    const removed = before - file.snippets.length
-    if (removed > 0) this.persist()
+    let removed = 0
+    for (const folder of this.foldersFor(key)) {
+      const all = this.loadFolder(folder)
+      const kept = all.filter((s) => !(courseKeysMatch(s.courseKey, key) && isLowSubstanceSnippet(s)))
+      if (kept.length !== all.length) {
+        removed += all.length - kept.length
+        this.saveFolder(folder, kept)
+      }
+    }
     return removed
   }
 
   removeSnippet(id: string): boolean {
-    const file = this.load()
-    const before = file.snippets.length
-    file.snippets = file.snippets.filter((s) => s.id !== id)
-    if (file.snippets.length === before) return false
-    this.persist()
-    return true
+    for (const folder of this.files.list('')) {
+      const all = this.loadFolder(folder)
+      const kept = all.filter((s) => s.id !== id)
+      if (kept.length !== all.length) {
+        this.saveFolder(folder, kept)
+        return true
+      }
+    }
+    return false
   }
 
+  /** Every source of every course (migration, the student's "forget everything"). */
   clear(): void {
-    this.data = { version: 1, snippets: [] }
-    this.persist()
+    for (const folder of this.files.list('')) this.files.remove(this.fileOf(folder))
   }
 
   retrieveRelevantContext(
@@ -642,7 +636,7 @@ export class CourseContextStore {
               ? 1.0
               : 0
 
-      const totalScore = lexicalScore + kindBonus
+      const totalScore = lexicalScore + kindBonus + (options?.boost?.(snippet) ?? 0)
       return { snippet, lexicalScore, totalScore }
     })
 

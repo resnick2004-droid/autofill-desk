@@ -1,21 +1,15 @@
 /**
- * Unit tests for S1 Shared Course Brain (portal/study/course-knowledge-store.ts).
+ * Unit tests for S1 Shared Course Brain (portal/course-model/concept-store.ts).
  * Zero network / API calls; runs in an isolated temp folder.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import type { CourseTree } from '../../electron/services/autofill/portal/course/course-source'
-import {
-  CourseKnowledgeStore,
-  distillSourceDeterministic,
-  formatKnowledgeContextBlock,
-  queryCourseKnowledge,
-  splitIntoPages,
-  verifyDistilledDrafts
-} from '../../electron/services/autofill/portal/study/course-knowledge-store'
+import { distillSourceDeterministic, splitIntoPages, verifyDistilledDrafts } from '../../electron/services/autofill/portal/course-model/concept-distill'
+import { formatKnowledgeContextBlock, queryCourseKnowledge } from '../../electron/services/autofill/portal/course-model/concept-query'
 import type { TestSuite } from './suites'
 
 export const suite: TestSuite = {
@@ -83,7 +77,7 @@ export const suite: TestSuite = {
       assert.equal(verified[0].title, 'Price Elasticity of Demand')
 
       // 4. Atomic disk persistence, incremental content-hash skip, and stale-source replacement
-      const store = new CourseKnowledgeStore(dir)
+      const store = new CourseModel(dir).concepts
       const first = await store.indexSource('ECON 321', {
         sourceId: 'file:week3-slides',
         title: 'Week 3 Slides — Elasticity',
@@ -116,8 +110,8 @@ export const suite: TestSuite = {
       assert.ok(updated.index.entries.some((e) => e.title.includes('Cross-Price')), 'new entry indexed')
       assert.ok(!updated.index.entries.some((e) => e.title === 'PED'), 'stale entry removed when source changes')
 
-      // 5. Direct ingestion from CourseSnapshotStore (groups under parent module, skips hidden & checklist)
-      const snapshots = new CourseSnapshotStore(dir)
+      // 5. Direct ingestion from TreeStore (groups under parent module, skips hidden & checklist)
+      const snapshots = new CourseModel(dir).tree
       const tree: CourseTree = {
         version: 1,
         sourceId: 'd2l',
@@ -181,7 +175,7 @@ export const suite: TestSuite = {
         }
       })
 
-      const ingested = await store.ingestFromCourseSnapshot(snapshots, 'ECON 361')
+      const ingested = await store.ingestFromCourseSnapshot('ECON 361')
       assert.equal(ingested.sourcesIndexed, 1, 'ingests only visible non-checklist readable source')
       assert.ok(ingested.index)
       assert.ok(ingested.index!.entries.every((e) => e.unitId === 'mod:6' && e.unitTitle === 'Week 6: Care Economy'))
@@ -217,7 +211,8 @@ export const suite: TestSuite = {
       assert.ok(block.indexOf('Student Course Notes') < block.indexOf('Distilled Course Knowledge'), 'student notes prioritized first')
 
       // 7. Corrupt JSON on disk returns null gracefully
-      writeFileSync(store.filePath('BROKEN 101'), '{not valid json', 'utf8')
+      mkdirSync(join(dir, 'course-model', 'broken-101'), { recursive: true })
+      writeFileSync(join(dir, 'course-model', 'broken-101', 'model.json'), '{not valid json', 'utf8')
       assert.equal(store.load('BROKEN 101'), null)
     } finally {
       rmSync(dir, { recursive: true, force: true })

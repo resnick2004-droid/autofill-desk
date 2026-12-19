@@ -18,7 +18,7 @@
  * Pure and local: no model, no network, no `electron` import. The files are written by
  * portal/study/study-export.ts.
  */
-import type { CourseKnowledgeIndex, KnowledgeCitation, KnowledgeEntry, KnowledgeItemKind } from './course-knowledge-store'
+import type { CourseKnowledgeIndex, KnowledgeCitation, KnowledgeEntry, KnowledgeItemKind } from '../course-model/concept-types'
 import {
   courseTypeOf,
   formatsFor,

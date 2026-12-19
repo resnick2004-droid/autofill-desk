@@ -4,8 +4,9 @@
  * Invented, generic course trees only (no portal, no school); a temp folder for the store;
  * zero network/API use.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -31,7 +32,7 @@ import {
   selectForAssignment,
   titleCores
 } from '../../electron/services/autofill/portal/course/course-select'
-import { CourseSnapshotStore, courseSnapshotKey } from '../../electron/services/autofill/portal/course/course-snapshot-store'
+import { courseKeyOf } from '../../electron/services/autofill/portal/course-model/tree-store'
 import {
   isSamePageText,
   detectMissingQuestion,
@@ -315,24 +316,25 @@ function doc(text: string, extra: Partial<DocumentText> = {}): DocumentText {
 }
 
 function storeCases(dir: string): void {
-  const store = new CourseSnapshotStore(dir)
+  const store = new CourseModel(dir).tree
+  const courseDir = join(dir, 'course-model', courseKeyOf(COURSE))
   assert.equal(store.loadTree(COURSE), null)
   const t = courseTree()
   assert.equal(store.saveTree(t), true)
   assert.deepEqual(store.loadTree(COURSE), t, 'tree round trip')
-  assert.ok(store.courseDir(COURSE).endsWith(join('course-snapshots', courseSnapshotKey(COURSE))))
-  assert.equal(courseSnapshotKey('ECON 101: Principles!'), 'econ-101-principles')
+  assert.ok(existsSync(join(courseDir, 'tree.json')), 'saved inside the Course Model folder, under the course key')
+  assert.equal(courseKeyOf('ECON 101: Principles!'), 'econ-101-principles')
   store.saveItem(COURSE, { nodeId: 'file:w3a', doc: doc('Supply text.') })
   assert.equal(store.loadItem(COURSE, 'file:w3a')?.doc.text, 'Supply text.', 'item round trip')
   assert.equal(store.loadItem(COURSE, 'file:w5a'), null)
   // Damaged files are "not saved"
-  const itemsDir = join(store.courseDir(COURSE), 'items')
+  const itemsDir = join(courseDir, 'items')
   const [itemFile] = readdirSync(itemsDir)
   writeFileSync(join(itemsDir, itemFile), '{"nodeId": "file:w3a", "doc": ', 'utf8')
   assert.equal(store.loadItem(COURSE, 'file:w3a'), null, 'damaged item → null, never a throw')
-  writeFileSync(join(store.courseDir(COURSE), 'tree.json'), 'not json', 'utf8')
+  writeFileSync(join(courseDir, 'tree.json'), 'not json', 'utf8')
   assert.equal(store.loadTree(COURSE), null, 'damaged tree → null')
-  writeFileSync(join(store.courseDir(COURSE), 'tree.json'), JSON.stringify({ version: 2, nodes: [] }), 'utf8')
+  writeFileSync(join(courseDir, 'tree.json'), JSON.stringify({ version: 2, nodes: [] }), 'utf8')
   assert.equal(store.loadTree(COURSE), null, 'foreign shape → null')
   // A tree from a newer read drops items saved under the older one; the same read keeps them
   store.saveTree(t)
@@ -341,8 +343,8 @@ function storeCases(dir: string): void {
   assert.ok(store.loadItem(COURSE, 'file:w3a'), 'same tree saved again keeps items')
   store.saveTree(courseTree(T0 + 1000))
   assert.equal(store.loadItem(COURSE, 'file:w3a'), null, 'items of an older tree are not reused')
-  assert.equal(readdirSync(store.courseDir(COURSE)).some((f) => f.endsWith('.tmp')), false, 'no temp files left')
-  store.clearCourse(COURSE)
+  assert.equal(readdirSync(courseDir).some((f) => f.endsWith('.tmp')), false, 'no temp files left')
+  store.clearReads(COURSE)
   assert.equal(store.loadTree(COURSE), null)
 }
 
@@ -397,7 +399,7 @@ async function gatherCases(dir: string): Promise<void> {
   // No serving connector → null
   {
     const calls: FakeCalls = { list: 0, read: [] }
-    const store = new CourseSnapshotStore(join(dir, 'a'))
+    const store = new CourseModel(join(dir, 'a')).tree
     const r = await gatherCourseFirstContext({ course, assignment: vr8, sources: [fakeSource({ tree: courseTree, docs, serves: false, calls })], ctx: ctx([]), store })
     assert.equal(r, null)
     assert.equal(calls.list, 0)
@@ -410,7 +412,7 @@ async function gatherCases(dir: string): Promise<void> {
   }
 
   // The thin weekly reflection, end to end
-  const store = new CourseSnapshotStore(join(dir, 'b'))
+  const store = new CourseModel(join(dir, 'b')).tree
   const calls: FakeCalls = { list: 0, read: [] }
   const logs: string[] = []
   let readOutsideCalls = 0
@@ -531,7 +533,7 @@ async function qualityAndBudgetCases(dir: string): Promise<void> {
   const assignment = ref({ title: 'Week 2 Lab Report', url: `${ORIGIN}/nowhere`, pageText: '' })
   const calls: FakeCalls = { list: 0, read: [] }
   const run = (budget: number, sub: string): ReturnType<typeof gatherCourseFirstContext> =>
-    gatherCourseFirstContext({ course, assignment, sources: [fakeSource({ tree: () => tree, docs, calls })], ctx: ctx([]), store: new CourseSnapshotStore(join(dir, sub)), now: () => T0, budgetChars: budget })
+    gatherCourseFirstContext({ course, assignment, sources: [fakeSource({ tree: () => tree, docs, calls })], ctx: ctx([]), store: new CourseModel(join(dir, sub)).tree, now: () => T0, budgetChars: budget })
 
   // Big budget: everything whole; quality gate sends bad sources to `left`
   const roomy = (await run(1_000_000, 'q1'))!
@@ -594,7 +596,7 @@ async function qualityAndBudgetCases(dir: string): Promise<void> {
     'file:note': doc('Read all three chapters before the lab.')
   }
   const shareRun = (budgetChars: number, sub: string): ReturnType<typeof gatherCourseFirstContext> =>
-    gatherCourseFirstContext({ course, assignment, sources: [fakeSource({ tree: () => shareTree, docs: shareDocs, calls })], ctx: ctx([]), store: new CourseSnapshotStore(join(dir, sub)), now: () => T0, budgetChars })
+    gatherCourseFirstContext({ course, assignment, sources: [fakeSource({ tree: () => shareTree, docs: shareDocs, calls })], ctx: ctx([]), store: new CourseModel(join(dir, sub)).tree, now: () => T0, budgetChars })
   const oneChapter = shareDocs['file:c1']!.text.length
   const shared = (await shareRun(instructions.length + Math.round(oneChapter * 1.8), 'q5'))!
   assert.deepEqual(shared.packed.map((s) => [s.title, s.whole]), [
@@ -626,7 +628,7 @@ async function qualityAndBudgetCases(dir: string): Promise<void> {
     assignment,
     sources: [fakeSource({ tree: () => tree, docs: { ...docs, 'file:rubric': doc(`Rubric. ${'Criterion with points. '.repeat(400)}`) }, calls })],
     ctx: ctx([]),
-    store: new CourseSnapshotStore(join(dir, 'q4')),
+    store: new CourseModel(join(dir, 'q4')).tree,
     now: () => T0,
     budgetChars: 14_000
   }))!
@@ -634,7 +636,7 @@ async function qualityAndBudgetCases(dir: string): Promise<void> {
 
   // Empty selection → empty block
   const emptyTree: CourseTree = { ...tree, nodes: [n({ id: 'module:x', kind: 'module', title: 'Week 1' })] }
-  const empty = (await gatherCourseFirstContext({ course: { ...course, name: 'Empty Course' }, assignment: ref({ title: 'Nothing Here' }), sources: [fakeSource({ tree: () => emptyTree, docs: {}, calls })], ctx: ctx([]), store: new CourseSnapshotStore(join(dir, 'q5')), now: () => T0 }))!
+  const empty = (await gatherCourseFirstContext({ course: { ...course, name: 'Empty Course' }, assignment: ref({ title: 'Nothing Here' }), sources: [fakeSource({ tree: () => emptyTree, docs: {}, calls })], ctx: ctx([]), store: new CourseModel(join(dir, 'q5')).tree, now: () => T0 }))!
   assert.equal(empty.block, '')
   assert.deepEqual(empty.sources, [])
 }
@@ -890,7 +892,7 @@ async function studentShareGatherCase(dir: string): Promise<void> {
       assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: 'Mod 4 Assigned Video Reflection', accountMenuText: 'Tovah Quillfeather\nProfile\nAccount Settings\nLog Out' }),
       sources: [fakeSource({ tree, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
       ctx: ctx(logs),
-      store: new CourseSnapshotStore(join(dir, sub)),
+      store: new CourseModel(join(dir, sub)).tree,
       readOutside: async (link) => {
         opened.push(link.text)
         return { title: `Module 4 (${link.text}) - Labor`, text: read(link), how: 'text' }
@@ -952,7 +954,7 @@ async function studentShareGatherCase(dir: string): Promise<void> {
     assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: 'x', accountMenuText: 'Tovah Quillfeather\nLog Out' }),
     sources: [fakeSource({ tree: many, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
     ctx: ctx([]),
-    store: new CourseSnapshotStore(join(dir, 'share-many')),
+    store: new CourseModel(join(dir, 'share-many')).tree,
     readOutside: async (link) => {
       openedMany.push(link.href)
       return { title: link.href.includes('reading') ? 'Wages: a reading' : 'A group board', text: PARA(link.href, 1), how: 'text' }
@@ -970,7 +972,7 @@ async function studentShareGatherCase(dir: string): Promise<void> {
     assignment: ref({ title: 'Mod 4 Assigned Video Reflection', url: `${ORIGIN}/dropbox/view?db=44&ou=501`, pageText: 'x' }),
     sources: [fakeSource({ tree: many, docs: { 'file:syllabus': doc('Syllabus. ' + PARA('syllabus', 1)) }, calls: { list: 0, read: [] } })],
     ctx: ctx([]),
-    store: new CourseSnapshotStore(join(dir, 'share-blind')),
+    store: new CourseModel(join(dir, 'share-blind')).tree,
     readOutside: async (link) => {
       openedBlind++
       return { title: 'A page', text: PARA(link.href, 1), how: 'text' }
@@ -986,7 +988,7 @@ async function studentShareGatherCase(dir: string): Promise<void> {
 async function staleScanCase(dir: string): Promise<void> {
   const course = { name: COURSE, courseUrl: COURSE_URL }
   const vr8: AssignmentRef = ref({ title: 'Module 8 Video Reflection', url: `${ORIGIN}/dropbox/view?db=18&ou=501`, pageText: 'Submit your reflection here.' })
-  const store = new CourseSnapshotStore(join(dir, 'stale-scan'))
+  const store = new CourseModel(join(dir, 'stale-scan')).tree
   const scanned = doc('', { quality: 'scanned', kind: 'pdf', pages: 9, imagePages: 9 })
   const tree = courseTree()
   store.saveTree({ ...tree, courseName: COURSE })

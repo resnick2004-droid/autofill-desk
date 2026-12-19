@@ -5,6 +5,7 @@
  * unchanged). Plus the eval's explicit stop outcome (`expectedOutcome: 'asks-for-question'`).
  * Invented course tree only; a temp folder for the course store; zero network/API use.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -23,7 +24,6 @@ import {
 } from '../../electron/services/autofill/portal/writing/question-ask'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
 import type { CourseNode, CourseSource, CourseSourceContext, CourseTree, DocumentText } from '../../electron/services/autofill/portal/course/course-source'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import { mergeMissionPlans } from '../../electron/services/autofill/portal/mission/mission-dedup'
 import { parsePackageBlocks, splitMaterialSources } from '../../electron/services/autofill/eval/package-blocks'
 import { scoreContext } from '../../electron/services/autofill/eval/context-score'
@@ -200,7 +200,7 @@ async function packageCases(dir: string): Promise<void> {
       assignment: { title: 'Week 4 Reflection', url: `${ORIGIN}/dropbox/4`, pageText: 'Week 4 Reflection. Upload your video.', isDeliverable: true },
       sources: [source()],
       ctx: ctx(),
-      store: new CourseSnapshotStore(join(dir, store)),
+      store: new CourseModel(join(dir, store)).tree,
       now: () => Date.UTC(2026, 10, 1, 1),
       // The board cannot be read (it draws its posts only when shown, and nothing was read)
       readOutside: async () => {

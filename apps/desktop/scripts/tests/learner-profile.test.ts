@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { KnowledgeItemKind } from '../../electron/services/autofill/portal/study/course-knowledge-store'
+import type { KnowledgeItemKind } from '../../electron/services/autofill/portal/course-model/concept-types'
 import {
   adaptCourse,
   applyAdaptation,

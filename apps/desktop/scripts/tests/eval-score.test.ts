@@ -5,6 +5,7 @@
  * Synthetic course only ("HIST 214: Oceans and Empires"); the one model call goes to a local fake
  * Gemini server (zero network/API use).
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { OWN_SHARE_MARK } from '../../electron/services/autofill/portal/course/student-share'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,7 +16,7 @@ import type { WritingVoiceProfile, WritingVoiceSample } from '@copilot/shared'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { computeVoiceMetrics } from '../../electron/services/autofill/voice-engine'
 import { buildAssignmentInstructionsBlock } from '../../electron/services/autofill/dom-solver'
-import { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
+import { SourceStore } from '../../electron/services/autofill/portal/course-model/source-store'
 import { generateDeliverableFromPage, type DeliverableDetectionResult } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
 import { buildWritingSolverContext, type OpenWritingTask } from '../../electron/services/autofill/portal/writing/open-writing'
 import { buildResearchBlock } from '../../electron/services/autofill/portal/writing/outside-research'
@@ -73,8 +74,8 @@ const PAGE_PROMPT =
 
 const SAMPLE_VOICE_TEXT = 'Honestly I think the readings this week made me rethink how trade worked back then, mostly because of the maps.'
 
-function courseStore(): { store: CourseContextStore; block: string; withSilver: string } {
-  const store = new CourseContextStore({ filePath: null })
+function courseStore(): { store: SourceStore; block: string; withSilver: string } {
+  const store = new CourseModel(null).sources
   store.upsertSnippet({ courseName: COURSE, title: LECTURE_TITLE, sourceKind: 'slides', excerpt: LECTURE_BODY })
   store.upsertSnippet({ courseName: COURSE, title: SILVER_TITLE, sourceKind: 'reading', excerpt: SILVER_BODY })
   store.upsertSnippet({ courseName: COURSE, title: SYLLABUS_TITLE, sourceKind: 'syllabus', excerpt: SYLLABUS_BODY })

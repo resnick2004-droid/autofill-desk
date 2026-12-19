@@ -24,7 +24,7 @@ import {
   isMostlyUtf8Text,
   listZipEntries
 } from './document-extractor'
-import { looksLikeGarbledText } from '../course/course-context-store'
+import { looksLikeGarbledText } from '../course-model/source-store'
 import { findCMapDir, loadPdfJs, LocalBinaryData, type PdfJsModule } from './pdfjs-node'
 import { recognizePdfPages } from './text-recognition'
 

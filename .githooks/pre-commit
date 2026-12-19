@@ -11,7 +11,7 @@ staged=$(git diff --cached --name-only --diff-filter=ACM)
 [ -z "$staged" ] && exit 0
 
 # 1. Block .env files and private coursework folders
-if grep -Eq '(^|/)\.env($|\.[^e])|eval-set/|eval-runs/|course-context\.json$' <<<"$staged"; then
+if grep -Eq '(^|/)\.env($|\.[^e])|eval-set/|eval-runs/|course-context\.json$|(^|/)course-model/[^/]+/(model|sources|tree)\.json$|(^|/)course-model-legacy/' <<<"$staged"; then
   echo "[pre-commit] BLOCKED: Refusing to commit .env or private coursework data." >&2
   exit 1
 fi

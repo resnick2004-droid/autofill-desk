@@ -16,12 +16,12 @@
  *    far starts before the picks are done;
  *  - nothing is started once the read is over, and reads started early and not used are stopped.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import { COURSE_READ_CONCURRENCY, type CourseFirstResult, type DocumentReader } from '../../electron/services/autofill/portal/course/course-source'
 import {
   mostAtOnce,
@@ -87,7 +87,7 @@ async function readOnce(
         readDocument: reader,
         signal: new AbortController().signal
       },
-      store: new CourseSnapshotStore(dir)
+      store: new CourseModel(dir).tree
     })
     return { result, reads, aborted, endedAt: Date.now() }
   } finally {
