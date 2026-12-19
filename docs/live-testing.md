@@ -31,7 +31,9 @@ Useful renderer calls (`script` runs in the desk window):
   (the row's "Do it again")
 
 `POST /student/screenshot` captures the app (`target`: `desk` · `overlay` · `hud` · `browser` (the mock
-browser) · `portal-tab`). **Never call `/student/reset`** — it wipes real state.
+browser) · `portal-tab`). A window target waits until its page has drawn its current state, even when
+the window is covered, minimized or hidden, so a picture taken right after a click shows that click's
+result. **Never call `/student/reset`** — it wipes real state.
 
 ### Seeing the app's own browser tab (read only)
 

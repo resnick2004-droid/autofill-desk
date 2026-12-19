@@ -58,6 +58,30 @@ async function screenshot(
   return outPath
 }
 
+/**
+ * How bright (0–255) a saved desk picture is 4 CSS px inside the window's bottom-left corner. The
+ * desk page decodes the file, so this reads the picture as it was saved, not the live page.
+ */
+async function cornerBrightness(picturePath: string): Promise<number> {
+  const png = readFileSync(picturePath).toString('base64')
+  return uiEval<number>(
+    `(async () => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,${png}';
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const g = canvas.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const scale = img.naturalWidth / window.innerWidth;
+      const d = g.getImageData(Math.round(4 * scale), img.naturalHeight - 1 - Math.round(4 * scale), 1, 1).data;
+      return 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+    })()`,
+    'desk'
+  )
+}
+
 async function clickButtonByText(
   textMatch: string,
   target: 'desk' | 'overlay' | 'hud' = 'desk',
@@ -565,7 +589,8 @@ async function run(): Promise<void> {
       if (fileText.trim().length < 20) issues.push(`Prepare only: no answers file (${file || 'none'})`)
       const rowB = quizB ? await rowText(quizB.title) : ''
       if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare only row: "${rowB.slice(0, 160)}"`)
-      shots.push(await screenshot('05b-prepare-only-result', 'desk'))
+      const pictureB = await screenshot('05b-prepare-only-result', 'desk')
+      shots.push(pictureB)
 
       // 4C. Submit for me in a test build: asks once, runs as Review first, sends nothing, says so
       const autoRe = /quant-hw|gated-quiz|spa-module/i
@@ -582,7 +607,15 @@ async function run(): Promise<void> {
         5_000
       )
       if (!confirmText.includes('Submit these 3 tasks for you?')) issues.push(`Confirmation: "${confirmText.slice(0, 120)}"`)
-      shots.push(await screenshot('05c-submit-confirmation', 'desk'))
+      const pictureC = await screenshot('05c-submit-confirmation', 'desk')
+      shots.push(pictureC)
+      // A picture taken right after a click shows that click's result (this one once kept the list
+      // without its dialog). The dialog's backdrop (.modal-scrim) covers the whole window and lets at
+      // most 55% of the page through, so the corner is far darker than in the picture without it.
+      const [plainCorner, dialogCorner] = [await cornerBrightness(pictureB), await cornerBrightness(pictureC)]
+      if (!(dialogCorner < plainCorner * 0.8)) {
+        issues.push(`The 05c picture does not show the confirmation (corner brightness ${Math.round(dialogCorner)}, ${Math.round(plainCorner)} without the dialog)`)
+      }
       if (!(await clickButtonByText('Start and submit 3', 'desk', true))) issues.push('No "Start and submit 3" button')
       const stC = await waitForIdle(60_000)
       shots.push(await screenshot('05d-fill-and-submit-held-back', 'desk'))

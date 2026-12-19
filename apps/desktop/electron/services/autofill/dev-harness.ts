@@ -83,21 +83,46 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
     }
   }
 
-  // A picture of one of the app's own windows. A window that another one covers, or that is not
-  // shown, can have no drawn frame to copy (the capture then fails with a compositor error): it
-  // is shown without taking the keyboard, asked to draw again, and captured once more.
-  const captureWindowPage = async (wc: Electron.WebContents): Promise<Electron.NativeImage> => {
+  // A picture of one of the app's own windows as its page is now. capturePage copies the frame the
+  // compositor drew last: a change made a moment ago (a click through /student/ui) is not drawn yet,
+  // and a covered, minimized or hidden window stops drawing, so its capture keeps an older frame.
+  // For the capture only, background throttling is off (it is what stops a covered window drawing)
+  // and two animation frames pass, which means the frame holding the current page has been drawn.
+  // A window with no drawn frame to copy fails with a compositor error: it is shown without taking
+  // the keyboard, asked to draw again, and captured once more.
+  const PAGE_DRAWN_SCRIPT = 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))'
+  const PAGE_DRAW_LIMIT_MS = 5_000
+  const waitForPageDrawn = async (wc: Electron.WebContents): Promise<void> => {
+    let timer: NodeJS.Timeout | undefined
+    const limit = new Promise<false>((done) => {
+      timer = setTimeout(() => done(false), PAGE_DRAW_LIMIT_MS)
+    })
     try {
-      return await wc.capturePage()
-    } catch (firstError) {
-      const win = BrowserWindow.fromWebContents(wc)
-      if (!win || win.isDestroyed()) throw firstError
-      if (win.isMinimized()) win.restore()
-      win.showInactive()
-      win.moveTop()
-      wc.invalidate()
-      await new Promise((r) => setTimeout(r, 400))
-      return wc.capturePage()
+      const drawn = await Promise.race([wc.executeJavaScript(PAGE_DRAWN_SCRIPT) as Promise<boolean>, limit])
+      if (!drawn) throw new Error(`The page did not draw within ${PAGE_DRAW_LIMIT_MS / 1000} s, so no picture was taken`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const captureWindowPage = async (wc: Electron.WebContents): Promise<Electron.NativeImage> => {
+    const throttled = wc.getBackgroundThrottling()
+    wc.setBackgroundThrottling(false)
+    try {
+      await waitForPageDrawn(wc)
+      try {
+        return await wc.capturePage()
+      } catch (firstError) {
+        const win = BrowserWindow.fromWebContents(wc)
+        if (!win || win.isDestroyed()) throw firstError
+        if (win.isMinimized()) win.restore()
+        win.showInactive()
+        win.moveTop()
+        wc.invalidate()
+        await new Promise((r) => setTimeout(r, 400))
+        return await wc.capturePage()
+      }
+    } finally {
+      if (!wc.isDestroyed()) wc.setBackgroundThrottling(throttled)
     }
   }
 
