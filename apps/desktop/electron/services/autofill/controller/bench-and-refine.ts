@@ -1,13 +1,12 @@
+import { CourseModel } from '../portal/course-model/course-model'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { app, shell } from 'electron'
 import { generateStructuredJson } from '../llm-router'
-import { CourseContextStore } from '../portal/course/course-context-store'
 import { loadStoredBlueprint, refineDeliverableFromFeedback, restoreDeliverableUndoSnapshot } from '../portal/deliver/deliverable-engine'
 import { countWrittenWords, refineWritingDraftText } from '../portal/writing/draft-refine'
 import { asksForOutsideResearch, researchOutsideSources } from '../portal/writing/outside-research'
-import { CourseSnapshotStore } from '../portal/course/course-snapshot-store'
 import { courseSourceFor, portalFetchForTab } from '../portal/course/course-context'
 import { courseDuePlan, dropSelfTrackingItems, dropSettledItems, isListedOnChecklist, readClassDue, type ClassDueResult } from '../portal/mission/course-due'
 import { courseDueState } from '../portal/course/course-due-list'
@@ -102,7 +101,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     reader?: 'outline'
   }): { ok: boolean; error?: string; dir?: string } {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
-    const courseEntry = this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
+    const courseEntry = this.courseModel.routes.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
     if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
     const slug = courseEntry.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
     const label = (input.label || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -140,7 +139,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     // The course's home address: the one given (an eval case carries it), else the saved course map's
     const given = /^https:\/\//i.test(input.courseUrl || '') ? { name: input.course, courseUrl: input.courseUrl as string } : null
-    const courseEntry = given ?? this.courseMap.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
+    const courseEntry = given ?? this.courseModel.routes.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
     if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
     const assignments = input.assignments || []
     if (!assignments.length && !input.look) return { ok: false, error: 'assignments are required' }
@@ -170,7 +169,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-probe-'))
       const cases: CourseFirstProbeCase[] = []
       try {
-        const store = new CourseSnapshotStore(storeDir)
+        const store = new CourseModel(storeDir).tree
         this.log('info', `[Bench] Course-first probe: ${assignments.length} assignment(s) of ${courseEntry.name} (read-only, tabs never shown, ${appStart ? "the app's own browser" : "the student's browser"})`)
         for (const [i, a] of assignments.entries()) {
           const res = await runCourseFirstProbeCase({ browser: liveGroundingBrowser, fromTab, assignment: a, course: courseEntry.name, courseUrl: courseEntry.courseUrl as string, store, signal: ctl.signal, reader: input.reader })
@@ -238,7 +237,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         served: boolean
         items: Array<{ kind: string; title: string; dueAt: string | null; hidden: boolean; state: string; canSubmit: boolean | null; closesAt: string | null; listed: boolean }>
       }> = []
-      for (const c of this.courseMap.list()) {
+      for (const c of this.courseModel.routes.list()) {
         if (!c.enabled || !c.courseUrl) continue
         const source = courseSourceFor(c.courseUrl)
         if (!source) {
@@ -457,7 +456,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         assignment: a,
         course,
         courseUrl,
-        store: new CourseContextStore({ filePath: null }),
+        store: new CourseModel(null).sources,
         signal: ctl.signal,
         otherAssignmentTitles: assignments.map((x) => x.title),
         ...this.benchAi(ai, judge)
@@ -484,7 +483,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       if (/^https?:\/\//i.test(courseUrl)) {
         const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-capture-'))
         try {
-          const cf = await runCourseFirstProbeCase({ browser, fromTab, assignment: a, course, courseUrl, store: new CourseSnapshotStore(storeDir), signal: ctl.signal, reader })
+          const cf = await runCourseFirstProbeCase({ browser, fromTab, assignment: a, course, courseUrl, store: new CourseModel(storeDir).tree, signal: ctl.signal, reader })
           this.log('info', `[Bench]   course-first: ${cf.outcome} — ${(cf.packed || []).length} source(s) (its pages saved)`)
         } catch (err: unknown) {
           this.log('warn', `[Bench]   course-first pass failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
@@ -686,7 +685,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     const { course, courseUrl } = capture.index
     const cases = capture.index.assignments.filter((a) => !ids?.length || ids.includes(a.id))
     const ctl = new AbortController()
-    const shared = sequential ? new CourseContextStore({ filePath: null }) : null
+    const shared = sequential ? new CourseModel(null).sources : null
     const results: Array<GroundingCaseResult & { misses: ReplayMiss[]; live: { verdict: string; sources: string[] } | null; sameAsLive: boolean | null }> = []
     const mode = this.benchMode(ai, judge)
     const otherAssignmentTitles = capture.index.assignments.map((x) => x.title)
@@ -704,7 +703,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
           assignment: a,
           course,
           courseUrl,
-          store: shared ?? new CourseContextStore({ filePath: null }),
+          store: shared ?? new CourseModel(null).sources,
           signal: ctl.signal,
           otherAssignmentTitles,
           ...this.benchAi(ai, judge)
@@ -1120,7 +1119,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     this.emitHud('Revising draft…', 'working')
     this.emitOverlay('solving', 'Revising draft', 'Applying your fix…', 0, 1, true)
     try {
-      const courseSnippets = this.courseContextStore.listForCourse(item.course || '')
+      const courseSnippets = this.courseModel.sources.listForCourse(item.course || '')
       const courseContextBlock = courseSnippets
         .slice(0, 6)
         .map((s) => `### ${s.title}\n${s.excerpt.slice(0, 2_500)}`)

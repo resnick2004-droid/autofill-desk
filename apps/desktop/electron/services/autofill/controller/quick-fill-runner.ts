@@ -86,7 +86,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           if (captured && looksLikePortalDashboard(snapshot, captured.scout)) {
             this.unregisterAbortKey()
             this.run = null
-            const hasMappedDestinations = this.courseMap
+            const hasMappedDestinations = this.courseModel.routes
               .list()
               .some(
                 (c) =>
@@ -506,7 +506,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             pageUrl: snapshot.url,
             pageLinks: quickScout?.scout.links,
             isDeliverable: true,
-            store: this.courseContextStore,
+            store: this.courseModel.sources,
             signal: run.signal,
             onLog: (lvl, msg) => this.log(lvl, msg),
             readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
@@ -680,7 +680,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         const res = await typingWatch.restoreAndStop()
         const verdict = runtimeAutosaveVerdict(res)
         runtimeNotRestored = res.notRestored.map((n) => n.label)
-        const rememberedPattern = this.campusMemory.recordAutosaveRoute(activeSnapshot.target.url || snapshot.url || '')
+        const rememberedPattern = this.courseModel.portals.recordAutosaveRoute(activeSnapshot.target.url || snapshot.url || '')
         if (rememberedPattern) {
           this.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
         }

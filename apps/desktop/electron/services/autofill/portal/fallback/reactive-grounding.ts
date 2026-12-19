@@ -10,12 +10,12 @@ import { pageScriptCall } from '../../browser/page-script-call'
 import type { BrowserTabTarget } from '../../browser/types'
 import { redactUrlForTrace } from '../../flight-recorder'
 import {
-  CourseContextStore,
+  SourceStore,
   isLowSubstanceSnippet,
   looksLikeViewerChrome,
   type CourseContextSnippet,
   type CourseContextSourceKind
-} from '../course/course-context-store'
+} from '../course-model/source-store'
 import {
   buildBrowserAttachmentFetchScript,
   extractTextFromBuffer,
@@ -1027,7 +1027,7 @@ function findBestModuleFolderLink(
   assignmentTitle: string,
   currentUrl: string,
   courseName: string,
-  store: CourseContextStore
+  store: SourceStore
 ): PortalScoutLink | null {
   const curClean = currentUrl.split('#')[0].replace(/\/+$/, '')
   const curOrigin = getOrigin(currentUrl)
@@ -1105,7 +1105,7 @@ export function selectCueMatchingLinks(
   assignmentTitle: string,
   pageUrl: string,
   courseName: string,
-  store: CourseContextStore,
+  store: SourceStore,
   limit: number = MAX_TIER2_TARGETS,
   /** Pages being scanned right now: links back to them are navigation, never material */
   selfUrls: string[] = [],
@@ -1364,7 +1364,7 @@ function selectRevealedTopicLinks(
   revealed: PortalScoutLink[],
   pageUrl: string,
   courseName: string,
-  store: CourseContextStore,
+  store: SourceStore,
   limit: number
 ): Array<{ link: PortalScoutLink; score: number; kind: CourseContextSourceKind }> {
   const pageOrigin = getOrigin(pageUrl)
@@ -1433,7 +1433,7 @@ export async function gatherReactiveCourseContext(params: {
   pageUrl: string
   pageLinks?: PageLinkInput[]
   isDeliverable?: boolean
-  store: CourseContextStore
+  store: SourceStore
   signal: AbortSignal
   onLog?: (level: 'info' | 'warn', msg: string) => void
   /** Reads image-only (scanned) PDFs via the AI model; omitted = scanned PDFs are skipped */
@@ -2367,7 +2367,7 @@ async function choosePackageByMeaning(p: {
   courseName: string
   assignmentTitle: string
   pageText: string
-  store: CourseContextStore
+  store: SourceStore
   signal: AbortSignal
   onLog?: (level: 'info' | 'warn', msg: string) => void
 }): Promise<{ block: string; sources: Array<{ title: string; sourceKind: string }> } | null> {

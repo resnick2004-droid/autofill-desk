@@ -22,7 +22,7 @@ import { buildExtractorScript } from '../../electron/services/autofill/browser/d
 import { PAGE_REPLAY_INJECT_FRAMES } from '../../electron/services/autofill/browser/page-bundle.generated'
 import { pageScriptCall } from '../../electron/services/autofill/browser/page-script-call'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
-import type { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
+import type { SourceStore } from '../../electron/services/autofill/portal/course-model/source-store'
 import {
   detectDeliverablePage,
   readDeliverableIntegrityReport,
@@ -174,7 +174,7 @@ function linkMatches(m: MustFindSource, text: string): boolean {
 const sameDoc = (a: string, b: string): boolean => a.split('#')[0].replace(/\/+$/, '') === b.split('#')[0].replace(/\/+$/, '')
 
 /** Grounding is cache-aware; replay asks "with nothing cached yet, what would it pick?" */
-const EMPTY_STORE = { findBySourceUrl: () => undefined } as unknown as CourseContextStore
+const EMPTY_STORE = { findBySourceUrl: () => undefined } as unknown as SourceStore
 
 export async function replayCase(
   win: BrowserWindow,

@@ -4,6 +4,7 @@
  * (pages, clicks, fetches, misses), and a full offline grounding run over a small synthetic course
  * served by the replay session. No network: every request is answered from the capture.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +21,6 @@ import {
 } from '../../electron/services/autofill/bench/course-capture'
 import { runGroundingCase, scoreGrounding } from '../../electron/services/autofill/bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from '../../electron/services/autofill/bench/replay-session'
-import { CourseContextStore } from '../../electron/services/autofill/portal/course/course-context-store'
 import type { GroundingBrowser } from '../../electron/services/autofill/portal/fallback/grounding-browser'
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
 import { PAGE_IN_PAGE_NAV_CLICK, PAGE_PDFJS_EXTRACT_POLL } from '../../electron/services/autofill/browser/page-bundle.generated'
@@ -163,7 +163,7 @@ export const suite: TestSuite = {
           assignment: store.index.assignments[0],
           course: 'ECON 101',
           courseUrl: `${base}/home`,
-          store: new CourseContextStore({ filePath: null }),
+          store: new CourseModel(null).sources,
           signal: new AbortController().signal
         })
         assert.equal(res.verdict, 'PASS', `${res.reasons.join('; ')} | log: ${res.log.join(' / ')}`)
@@ -200,7 +200,7 @@ export const suite: TestSuite = {
           assignment: store.index.assignments[0],
           course: 'ECON 101',
           courseUrl: `${base}/home`,
-          store: new CourseContextStore({ filePath: null }),
+          store: new CourseModel(null).sources,
           signal: new AbortController().signal
         })
         assert.equal(res.signedOut, true, res.reasons.join('; '))

@@ -12,13 +12,15 @@
  *    heading, "Examples are …" a worked example, and `[[page N]]` marks were not page numbers.
  * Local only: temp folders, no window, no network, no model.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
+import { TreeStore } from '../../electron/services/autofill/portal/course-model/tree-store'
 import { pageMark, type CourseNode, type CourseTree } from '../../electron/services/autofill/portal/course/course-source'
-import { CourseKnowledgeStore, distillSourceDeterministic, isTeachingDocument, statementsOf } from '../../electron/services/autofill/portal/study/course-knowledge-store'
+import { distillSourceDeterministic, statementsOf } from '../../electron/services/autofill/portal/course-model/concept-distill'
+import { isTeachingDocument } from '../../electron/services/autofill/portal/course-model/concept-store'
 import { hasDefinitionWords } from '../../electron/services/autofill/portal/study/knowledge-statements'
 import { courseDataItems } from '../../electron/services/autofill/portal/study/study-courses'
 import { detectExams, type ExamChecklistItem } from '../../electron/services/autofill/portal/study/study-planner'
@@ -83,7 +85,7 @@ const LESSON = ['Lesson Page', 'Week 1: Revolutions', 'This week we read Hobsbaw
 
 const SYLLABUS = ['HIST 210 Course Syllabus', 'Grading', 'Weekly quizzes 20%', 'Midterm exam 30%', 'Final essay 50%', 'Course Learning Outcome: Explain the causes of the revolutions of 1789 and 1848.'].join('\n')
 
-function saveHistory(snapshots: CourseSnapshotStore): void {
+function saveHistory(snapshots: TreeStore): void {
   snapshots.saveTree(historyTree())
   const doc = (text: string, kind: 'pdf' | 'html' | 'docx', links?: Array<{ text: string; href: string }>) => ({ text, quality: 'text' as const, kind, byteLength: text.length, ...(links ? { links } : {}) })
   snapshots.saveItem('HIST 210', { nodeId: 'file:reading', readAt: NOW - 3 * DAY, doc: doc(READING, 'pdf') })
@@ -111,7 +113,8 @@ function saveHistory(snapshots: CourseSnapshotStore): void {
 const CHECKLIST: ExamChecklistItem[] = [{ id: 'pm_1_1', title: 'Homework 7', course: 'MATH 101', itemType: 'Assignment', dueAt: '2031-03-06T23:59', bucket: 'task', status: 'pending' }]
 
 async function studyCases(dir: string): Promise<void> {
-  const snapshots = new CourseSnapshotStore(dir)
+  const model = new CourseModel(dir)
+  const snapshots = model.tree
   saveHistory(snapshots)
 
   // The course data's own rule: dated, ahead, not hidden; a covered course is left to the checklist
@@ -120,7 +123,7 @@ async function studyCases(dir: string): Promise<void> {
   assert.ok(listed.every((i) => i.dueAt === '2031-03-04T23:59' && i.course === 'HIST 210'), 'local due time, the course’s own name')
 
   // Stale entries an older Course Brain made from a discussion's prompt leave on the next read
-  const knowledge = new CourseKnowledgeStore(dir)
+  const knowledge = model.concepts
   await knowledge.indexSource('HIST 210', { sourceId: 'discussion:1', title: 'Revolution debate', text: 'Answer the question of the week: which revolution changed daily life the most, and why?', unitId: 'module:1', unitTitle: 'Week 1: Revolutions' })
 
   // A star the student set is theirs: neither a newer distiller nor a source leaving the index takes it
@@ -131,7 +134,7 @@ async function studyCases(dir: string): Promise<void> {
   await knowledge.indexSource('HIST 210', { sourceId: 'file:reading', title: 'Hobsbawm — The Age of Revolution', text: 'Dual Revolution: the joint transformation of politics and production that made the modern world.\nIndustrial Revolution: the change from making goods by hand to making them by machine in factories.', unitId: 'module:1', unitTitle: 'Week 1: Revolutions' })
   knowledge.toggleStar('HIST 210', knowledge.load('HIST 210')!.entries.find((e) => e.title === 'Dual Revolution')!.id, true)
 
-  const study = new StudyService({ baseDir: dir, snapshots, checklist: () => CHECKLIST, sheetsDir: (c) => join(dir, 'sheets', c), now: () => NOW, renderPdf: async () => null })
+  const study = new StudyService({ baseDir: dir, model, checklist: () => CHECKLIST, sheetsDir: (c) => join(dir, 'sheets', c), now: () => NOW, renderPdf: async () => null })
   const overview = await study.overview()
   assert.deepEqual(overview.courses, ['HIST 210', 'MATH 101'], 'a course the app read is in Study’s list without being on the checklist')
   const hist = overview.exams.filter((e) => e.course === 'HIST 210')

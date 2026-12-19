@@ -17,12 +17,12 @@
  *  - a document whose recognition was saved, read beside a long scan at the head of the order, is
  *    logged with its own short time (fails on the code before: it said the long scan's time).
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gatherCourseFirstContext, keepAfterRead, scanReadLine } from '../../electron/services/autofill/portal/course/course-first-grounding'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import {
   DOCUMENT_READER_VERSION,
   RECOGNITION_READ_AGAIN_MAX,
@@ -136,7 +136,7 @@ async function readCourse(
       signal: new AbortController().signal,
       onLog: (_l, m) => logs.push(m)
     },
-    store: new CourseSnapshotStore(dir),
+    store: new CourseModel(dir).tree,
     onProgress: (e) => events.push(e)
   })
   return { reads, logs, events }
@@ -149,7 +149,7 @@ const ENGINE = 'file:m3-r2'
 async function courseChecks(step: (name: string) => void): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'af-read-again-'))
   try {
-    const store = new CourseSnapshotStore(dir)
+    const store = new CourseModel(dir).tree
     const scanned = (n: string): boolean => n.startsWith('file:m')
 
     step('run 1: a cut scan is saved, and the log says it will be read again')

@@ -7,7 +7,7 @@
 import { Type, type Schema } from '@google/genai'
 import { detectProviderFromKey, generateStructuredJson } from '../../llm-router'
 import { rankCandidatesBm25 } from '../course/local-search'
-import type { CourseContextSnippet } from '../course/course-context-store'
+import type { CourseContextSnippet } from '../course-model/source-store'
 import { isAdministrativeSource, isThinLectureShell, unitNumberOf } from '../course/course-span'
 import { isUnsafeNavLabel } from './ai-course-navigator'
 

@@ -1,3 +1,4 @@
+import { CourseModel } from '../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
@@ -44,7 +45,7 @@ import {
   verifyCitationsAgainstEvidence,
   writeDeliverableFiles
 } from '../electron/services/autofill/portal/deliver/deliverable-engine'
-import { isLowSubstanceSnippet, looksLikeGarbledText } from '../electron/services/autofill/portal/course/course-context-store'
+import { isLowSubstanceSnippet, looksLikeGarbledText } from '../electron/services/autofill/portal/course-model/source-store'
 import { auditDeliverableFiles } from '../electron/services/autofill/portal/deliver/output-integrity'
 import { findReusableAssignmentTab, normalizeAssignmentAddress } from '../electron/services/autofill/portal/fallback/tab-matching'
 import { analyzeSelfTrackingControls, stripSelfTrackingControls } from '../electron/services/autofill/portal/safety/self-tracking'
@@ -64,7 +65,6 @@ import {
   looksLikeDocumentBytes,
   looksLikePlainTextDocument
 } from '../electron/services/autofill/portal/documents/document-extractor'
-import { CourseContextStore } from '../electron/services/autofill/portal/course/course-context-store'
 import {
   assessAssignmentContextNeed,
   isUiChromePhrase,
@@ -572,7 +572,7 @@ async function runUnitTests(): Promise<void> {
     assert.equal(skip({ title: 'Course Syllabus' }), false, 'no number: stays')
     assert.equal(offNamedUnit(['Tourism Economics'])({ title: 'Week 6: Market Structure' }), false, 'no unit named: nothing is skipped')
 
-    const fbStore = new CourseContextStore({ filePath: null })
+    const fbStore = new CourseModel(null).sources
     const para = (word: string, n: number): string => Array.from({ length: n }, (_, i) => `${word} harbour pricing sentence number ${i} about market structure.`).join(' ')
     const deck = para('deck', 600) // about 36,000 characters
     fbStore.upsertSnippet({ courseName: 'FB 101', title: 'Week 10: Market Structure and Pricing', sourceKind: 'slides', excerpt: deck })

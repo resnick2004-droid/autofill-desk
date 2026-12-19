@@ -13,6 +13,7 @@
  *
  * Zero network beyond 127.0.0.1, zero API use.
  */
+import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -26,7 +27,6 @@ import { summarizeCourseTree } from '../../electron/services/autofill/bench/cour
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
 import { gatherCourseFirst } from '../../electron/services/autofill/portal/course/course-context'
 import { gatherCourseFirstContext } from '../../electron/services/autofill/portal/course/course-first-grounding'
-import { CourseSnapshotStore } from '../../electron/services/autofill/portal/course/course-snapshot-store'
 import type { CourseSource, CourseSourceContext, CourseTree } from '../../electron/services/autofill/portal/course/course-source'
 import {
   assignRevealedLinks,
@@ -657,7 +657,7 @@ async function recordReplayCase(ctx: SuiteContext, srv: CourseServer): Promise<v
     const recorder = createRecordingBrowser(live, capture, SERIALIZE)
     const from: BrowserTabTarget = { appName: 'test', engine: 'chromium', windowId: '1', tabId: '0', url: '', title: '' }
     const liveTab = (await recorder.open(from, taskUrl, new AbortController().signal, 5000))!
-    const liveStore = new CourseSnapshotStore(join(dir, 'live'))
+    const liveStore = new CourseModel(join(dir, 'live')).tree
     const liveLogs: string[] = []
     const liveResult = await gatherCourseFirst(request(liveTab), { store: liveStore, browser: recorder, allowLiveFetch: true, onLog: (_l, m) => liveLogs.push(m) })
     assert.ok(liveResult, liveLogs.join(' / '))
@@ -673,7 +673,7 @@ async function recordReplayCase(ctx: SuiteContext, srv: CourseServer): Promise<v
     const replay = createReplayBrowser({ store: new CourseCaptureStore(join(dir, 'capture')), makeWindow: makeReplayWindow, setServing: setReplayServing, misses })
     try {
       const replayTab = (await replay.open(from, taskUrl, new AbortController().signal, 5000))!
-      const replayStore = new CourseSnapshotStore(join(dir, 'replay'))
+      const replayStore = new CourseModel(join(dir, 'replay')).tree
       // Saved pages are read as an outline only when the run says they hold one
       assert.equal(await gatherCourseFirst(request(replayTab), { store: replayStore, browser: replay, allowLiveFetch: false }), null, 'offline and not told of a saved outline read: not tried')
       assert.equal(misses.length, 0)
@@ -734,7 +734,7 @@ async function severalReadersCase(): Promise<void> {
       onLog: (_l, m) => logs.push(m)
     }
     const assignment = { title: 'Unit 2 Essay', url: `${P}/course/9/essay`, pageText: 'Write 500 words on buffers using the Unit 2 notes.', isDeliverable: true }
-    const run = (sources: CourseSource[], sub: string) => gatherCourseFirstContext({ course, assignment, sources, ctx, store: new CourseSnapshotStore(join(dir, sub)) })
+    const run = (sources: CourseSource[], sub: string) => gatherCourseFirstContext({ course, assignment, sources, ctx, store: new CourseModel(join(dir, sub)).tree })
 
     const r = await run([reader('skipped', treeOf('skipped'), false), reader('first', null), reader('second', treeOf('second')), reader('third', treeOf('third'))], 'a')
     assert.ok(r, logs.join(' / '))
@@ -743,7 +743,7 @@ async function severalReadersCase(): Promise<void> {
     assert.ok(r.block.includes('A buffer resists'))
     // The saved tree is used with the reader that wrote it, after earlier readers were asked again
     calls.length = 0
-    const store = new CourseSnapshotStore(join(dir, 'a'))
+    const store = new CourseModel(join(dir, 'a')).tree
     assert.equal(store.loadTree(course.name)?.sourceId, 'second')
     await gatherCourseFirstContext({ course, assignment, sources: [reader('first', null), reader('second', treeOf('second'))], ctx, store })
     assert.deepEqual(calls.filter((c) => c.endsWith(':list')), ['first:list'], 'an earlier reader is asked first; the fresh saved tree spares the second read')

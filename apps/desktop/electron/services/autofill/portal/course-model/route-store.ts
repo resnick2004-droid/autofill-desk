@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { app } from 'electron'
 import type { CourseMapEntry, CourseMapPatch, CourseWorkLocation } from '@copilot/shared'
-import { isStaleAuthCallbackUrl } from './browser/tab-match'
+import { isStaleAuthCallbackUrl } from '../../browser/tab-match'
+import type { CourseFiles } from './course-files'
+
+const ROUTES_FILE = 'routes.json'
 
 /**
  * Returns `true` only when `url` is a real navigable http(s) URL — rejecting browser error pages
@@ -63,44 +63,34 @@ function courseMatches(a: CourseMapEntry, name: string, courseUrl?: string): boo
 }
 
 /**
- * Local persistent Course Map (`course-map.json`).
- * Stores each student's personal semester layout learned during the one-time "Map My Classes"
- * discovery loop (or customized manually) so everyday Daily Sweeps jump directly to where
- * each class's work actually lives (Portal Home, Course Tab, Cengage/WebAssign/etc., Email, or In-Person).
+ * Where each class's work lives (`routes.json`): the student's personal semester layout learned during
+ * the one-time "Map My Classes" discovery loop (or customized manually), so everyday Daily Sweeps jump
+ * directly to where each class's work actually lives (Portal Home, Course Tab, Cengage/WebAssign/etc.,
+ * Email, or In-Person). It is the course list of the Course Model: the same course is named here, in
+ * its tree, its sources and its concepts.
  */
-export class CourseMapStore {
+export class RouteStore {
   private data: CourseMapFile | null = null
 
-  constructor(private readonly customFilePath?: string) {}
-
-  private getFilePath(): string {
-    return this.customFilePath ?? join(app.getPath('userData'), 'course-map.json')
-  }
+  constructor(private readonly files: CourseFiles) {}
 
   private load(): CourseMapFile {
     if (this.data) return this.data
-    try {
-      const filePath = this.getFilePath()
-      if (existsSync(filePath)) {
-        const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<CourseMapFile>
-        if (parsed && Array.isArray(parsed.courses)) {
-          let healed = false
-          const courses = parsed.courses
-            .filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string')
-            .map((c) => {
-              if (c.workUrl && !isUsableCourseWorkUrl(c.workUrl)) {
-                healed = true
-                return { ...c, workUrl: sanitizeCourseWorkUrl(c.workUrl, c.courseUrl) }
-              }
-              return c
-            })
-          this.data = { version: 1, courses }
-          if (healed) this.persist()
-          return this.data
-        }
-      }
-    } catch (error) {
-      console.warn('[CourseMap] Unreadable course-map.json, starting fresh:', error)
+    const parsed = this.files.read(ROUTES_FILE) as Partial<CourseMapFile> | null
+    if (parsed && Array.isArray(parsed.courses)) {
+      let healed = false
+      const courses = parsed.courses
+        .filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string')
+        .map((c) => {
+          if (c.workUrl && !isUsableCourseWorkUrl(c.workUrl)) {
+            healed = true
+            return { ...c, workUrl: sanitizeCourseWorkUrl(c.workUrl, c.courseUrl) }
+          }
+          return c
+        })
+      this.data = { version: 1, courses }
+      if (healed) this.persist()
+      return this.data
     }
     this.data = { version: 1, courses: [] }
     return this.data
@@ -108,14 +98,7 @@ export class CourseMapStore {
 
   private persist(): void {
     if (!this.data) return
-    const filePath = this.getFilePath()
-    const tmpPath = `${filePath}.tmp`
-    try {
-      writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), 'utf8')
-      renameSync(tmpPath, filePath)
-    } catch (error) {
-      console.warn('[CourseMap] Failed to save course-map.json:', error)
-    }
+    if (!this.files.write(ROUTES_FILE, this.data, { pretty: true })) console.warn('[CourseModel] Failed to save the course routes')
   }
 
   list(): CourseMapEntry[] {

@@ -17,11 +17,11 @@ export function readJsonFile(file: string): unknown {
 }
 
 /** Never throws; false when the file could not be written. The folder is made when missing. */
-export function writeJsonAtomic(file: string, data: unknown, o: { pretty?: boolean; dir?: string } = {}): boolean {
+export function writeJsonAtomic(file: string, data: unknown, o: { pretty?: boolean; dir?: string; mode?: number } = {}): boolean {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
     mkdirSync(o.dir ?? dirname(file), { recursive: true })
-    writeFileSync(tmp, o.pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), 'utf8')
+    writeFileSync(tmp, o.pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), { encoding: 'utf8', ...(o.mode ? { mode: o.mode } : {}) })
     renameSync(tmp, file)
     return true
   } catch {

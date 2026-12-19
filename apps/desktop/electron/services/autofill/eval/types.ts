@@ -89,7 +89,7 @@ export interface EvalCase {
   studentQuestion?: string
   /**
    * Notes the student wrote for this course in Study and kept for assignments
-   * (portal/study/course-knowledge-store.ts `StudentKnowledgeNote`), put into the eval's own app
+   * (portal/course-model/concept-store.ts `StudentKnowledgeNote`), put into the eval's own app
    * data before the run and cleared before the next case. A note with no `unitTitle` is about the whole course.
    * Absent: the student has studied nothing, and the package is what the course alone gives.
    */

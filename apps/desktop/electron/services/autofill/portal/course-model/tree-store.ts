@@ -1,30 +1,26 @@
 /**
  * The saved course: one tree per course and the content of each item read from it
- * (portal/course/course-source.ts, docs/archive/roadmap-2026-12-13.md R2). Files on the student's computer only:
+ * (portal/course/course-source.ts, docs/archive/roadmap-2026-12-13.md R2), kept in the Course Model's
+ * folder (course-files.ts):
  *
- *   <baseDir>/course-snapshots/<courseKey>/tree.json
- *   <baseDir>/course-snapshots/<courseKey>/items/<sha1 of nodeId>.json
+ *   <courseKey>/tree.json
+ *   <courseKey>/items/<sha1 of nodeId>.json
  *
- * Writes are atomic (temp file + rename). Reads are tolerant: a missing, damaged or foreign file is
- * "not saved", never a throw. An item is reused for as long as the tree it was read under is in use:
- * saving a newly read tree (a different `readAt`) drops the items saved under the older one.
- *
- * No `electron` import: the caller passes the folder, so tests run without the app.
+ * Reads are tolerant: a missing, damaged or foreign file is "not saved", never a throw. An item is
+ * reused for as long as the tree it was read under is in use: saving a newly read tree (a different
+ * `readAt`) drops the items saved under the older one.
  */
 import { createHash } from 'crypto'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'fs'
-import { join } from 'path'
-import { writeJsonAtomic } from '../../storage/json-file'
-import type { CourseItemContent, CourseNode, CourseTree, DocumentTextQuality } from './course-source'
+import type { CourseFiles } from './course-files'
+import type { CourseItemContent, CourseNode, CourseTree, DocumentTextQuality } from '../course/course-source'
 
-const SNAPSHOT_DIR = 'course-snapshots'
 const DOC_QUALITIES: DocumentTextQuality[] = ['text', 'scanned', 'unreadable', 'media', 'empty']
 
 /**
- * Folder name for a course. Same normalisation as course-context-store.ts `normalizeCourseKey`
- * (kept local so this file imports nothing from electron), then made safe for a folder name.
+ * Folder name for a course: the course's name normalised (source-store.ts `normalizeCourseKey`), then made
+ * safe for a folder name.
  */
-export function courseSnapshotKey(courseName: string): string {
+export function courseKeyOf(courseName: string): string {
   const key = (courseName || '')
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -82,54 +78,33 @@ function validItem(v: unknown, nodeId: string): v is CourseItemContent {
   )
 }
 
-function readJson(file: string): unknown {
-  try {
-    if (!existsSync(file)) return null
-    return JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-export class CourseSnapshotStore {
-  private readonly root: string
-
-  constructor(baseDir: string) {
-    this.root = join(baseDir, SNAPSHOT_DIR)
-  }
-
-  /** The course's folder (exposed for tests and diagnostics). */
-  courseDir(courseName: string): string {
-    return join(this.root, courseSnapshotKey(courseName))
-  }
+export class TreeStore {
+  constructor(private readonly files: CourseFiles) {}
 
   private treeFile(courseName: string): string {
-    return join(this.courseDir(courseName), 'tree.json')
+    return `${courseKeyOf(courseName)}/tree.json`
   }
 
   private itemsDir(courseName: string): string {
-    return join(this.courseDir(courseName), 'items')
+    return `${courseKeyOf(courseName)}/items`
   }
 
   private itemFile(courseName: string, nodeId: string): string {
-    return join(this.itemsDir(courseName), `${sha1(nodeId)}.json`)
+    return `${this.itemsDir(courseName)}/${sha1(nodeId)}.json`
   }
 
   /** The saved tree, or null when none is saved or the file is damaged. */
   loadTree(courseName: string): CourseTree | null {
-    const v = readJson(this.treeFile(courseName))
+    const v = this.files.read(this.treeFile(courseName))
     return validTree(v) ? v : null
   }
 
   /** Every saved tree: the courses the app has read, whatever list they were read from. */
   listTrees(): CourseTree[] {
-    let dirs: string[] = []
-    try {
-      dirs = existsSync(this.root) ? readdirSync(this.root) : []
-    } catch {
-      return []
-    }
-    return dirs.map((dir) => readJson(join(this.root, dir, 'tree.json'))).filter((v): v is CourseTree => validTree(v))
+    return this.files
+      .list('')
+      .map((key) => this.files.read(`${key}/tree.json`))
+      .filter((v): v is CourseTree => validTree(v))
   }
 
   /**
@@ -139,8 +114,8 @@ export class CourseSnapshotStore {
   saveTree(tree: CourseTree): boolean {
     try {
       const previous = this.loadTree(tree.courseName)
-      if (!previous || previous.readAt !== tree.readAt) this.clearItems(tree.courseName)
-      return writeJsonAtomic(this.treeFile(tree.courseName), tree, { dir: this.courseDir(tree.courseName) })
+      if (!previous || previous.readAt !== tree.readAt) this.files.remove(this.itemsDir(tree.courseName))
+      return this.files.write(this.treeFile(tree.courseName), tree)
     } catch {
       return false
     }
@@ -148,33 +123,22 @@ export class CourseSnapshotStore {
 
   /** The saved content of one node, or null when none is saved or the file is damaged. */
   loadItem(courseName: string, nodeId: string): CourseItemContent | null {
-    const v = readJson(this.itemFile(courseName, nodeId))
+    const v = this.files.read(this.itemFile(courseName, nodeId))
     return validItem(v, nodeId) ? v : null
   }
 
   /** Saves one node's content (whatever its quality). Never throws; false on failure. */
   saveItem(courseName: string, item: CourseItemContent): boolean {
     try {
-      return writeJsonAtomic(this.itemFile(courseName, item.nodeId), item, { dir: this.itemsDir(courseName) })
+      return this.files.write(this.itemFile(courseName, item.nodeId), item)
     } catch {
       return false
     }
   }
 
-  /** Removes everything saved for the course. Never throws. */
-  clearCourse(courseName: string): void {
-    try {
-      rmSync(this.courseDir(courseName), { recursive: true, force: true })
-    } catch {
-      /* already gone or not removable: nothing saved is trusted more than before */
-    }
-  }
-
-  private clearItems(courseName: string): void {
-    try {
-      rmSync(this.itemsDir(courseName), { recursive: true, force: true })
-    } catch {
-      /* ignore */
-    }
+  /** Removes the saved tree and items of the course; what was learned from them stays in the model. */
+  clearReads(courseName: string): void {
+    this.files.remove(this.treeFile(courseName))
+    this.files.remove(this.itemsDir(courseName))
   }
 }
