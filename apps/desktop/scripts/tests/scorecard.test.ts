@@ -64,6 +64,13 @@ function unitTests(): void {
   assert.equal(line(filled, 'render').result, 'n/a')
   assert.equal(line(filled, 'find').result, 'pass')
   assert.equal(line(buildTaskScorecard(run({ dueLabel: '' })), 'find').result, 'warn', 'no due date is a find warning')
+  // Time to ready (NOT-2 speed half): the telemetry wall-clock becomes one scorecard line; the 30-minute bar warns
+  const quick = line(buildTaskScorecard(run({ wallClockMs: 134_000 })), 'speed')
+  assert.equal(quick.result, 'pass')
+  assert.equal(quick.reason, 'ready in 2m 14s')
+  const slow = buildTaskScorecard(run({ wallClockMs: 31 * 60_000 }))
+  assert.equal(line(slow, 'speed').result, 'warn', 'app time past 30 minutes warns')
+  assert.equal(line(buildTaskScorecard(run({})), 'speed').result, 'n/a', 'unmeasured time never colours the verdict')
 
   // ── Deliverable heuristics: ground / write / render ────────────────────────────────────────────
   const deliverableRun = (over: Partial<TaskRunEvidence>): TaskRunEvidence =>
@@ -163,7 +170,7 @@ function unitTests(): void {
 
   // ── Log format, verdict, n/a when skipped ───────────────────────────────────────────────────────
   const text = formatScorecardLines(lying).map((l) => l.text)
-  assert.equal(text.length, 7)
+  assert.equal(text.length, 8)
   assert.match(text.find((t) => t.includes('status'))!, /^\[Scorecard\] status: FAIL — .+ \(bucket D\)$/)
   assert.equal(line(buildTaskScorecard(run({ finalStatus: 'skipped' })), 'status').result, 'n/a')
   assert.equal(scoreStages({ title: 'x' }).lines.every((l) => l.result === 'n/a' || l.stage === 'classify'), true)
@@ -235,14 +242,14 @@ async function liveHookTest(): Promise<void> {
       record: (event, data) => recorded.push({ event, data })
     })
     assert.ok(card, 'scorecard built')
-    assert.equal(logs.length, 7)
-    assert.ok(logs.every((l) => /^\[Scorecard\] (find|classify|ground|write|render|status|safety): (PASS|FAIL|WARN|N\/A) — /.test(l)), logs.join('\n'))
+    assert.equal(logs.length, 8)
+    assert.ok(logs.every((l) => /^\[Scorecard\] (find|classify|ground|write|render|status|safety|speed): (PASS|FAIL|WARN|N\/A) — /.test(l)), logs.join('\n'))
     assert.equal(card!.verdict, 'pass', logs.join('\n'))
     assert.equal(line(card!, 'safety').result, 'pass', "an earlier task's events never leak into this task's scorecard")
     assert.equal(line(card!, 'render').result, 'pass', 'reads the .integrity.json written beside the files')
     assert.equal(recorded[0]?.event, 'scorecard')
     const saved = JSON.parse(readFileSync(join(dir, SCORECARD_FILE), 'utf8')) as TaskScorecard
-    assert.equal(saved.lines.length, 7)
+    assert.equal(saved.lines.length, 8)
     assert.equal(reportTaskScorecard({ item: { ...item, status: 'skipped' }, startedAt, events: [], log: () => undefined, record: () => undefined }), null)
     assert.ok(existsSync(join(dir, SCORECARD_FILE)))
   } finally {

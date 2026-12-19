@@ -122,6 +122,11 @@ export class TaskTelemetryTracker {
     if (patch.refinedByUser !== undefined) this.active.refinedByUser = patch.refinedByUser
   }
 
+  /** Wall-clock of the active task so far (what `finishTask` will record), or null when none runs. */
+  elapsedMs(): number | null {
+    return this.active ? Math.max(0, Date.now() - this.active.startedAt) : null
+  }
+
   finishTask(outcome: TaskTelemetryRecord['outcome']): TaskTelemetryRecord | null {
     if (!this.active) return null
     const s = this.active
