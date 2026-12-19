@@ -3,6 +3,11 @@
 > Architectural and product decisions, newest first.
 > Full pre-cleanup history (Dec 2026 audit, R0–R2, transport spike, Canvas/Moodle testbeds, page-scripts, OCR) is archived at [archive/decisions-2026-12-pre-cleanup.md](archive/decisions-2026-12-pre-cleanup.md).
 
+## 2026-12-19 — The study eval is part of `npm run eval`, and replays the writer from a cassette
+- **What it measures (NOT-2 part proof-metrics, study half):** questions' anchors found in their source (100%), keyed answers right (100%), the exam's expected concepts covered by its quiz (100%), no model call (100%), and the drop rate for a missing anchor (reported). The drop rate is not gated because a model that writes many questions and loses some to the quote rule is the rule working.
+- **Why a cassette and a plain process:** the practice path has no window or portal in it, so it runs in the eval command's own process through the router's eval seam, answered from `cassette.json`. A request the cassette lacks is a counted miss, never a call. Recording is the owner's own key, on request, and its live calls are flagged.
+- **Why the scorer reads anchors itself:** it uses the harness's normaliser and not the app's `anchorPlace`, so a loosened check in the app shows up as a failing eval, not a passing one.
+
 ## 2026-12-19 — A closed document's picture deadlines end with it
 - **Text recognition** (`portal/documents/text-recognition.ts`, `openInThread`): pictures are asked ahead of the engines, so a read that stops (its time limit, a cancel) can leave pictures still being made in the shared page-picture thread. Their deadlines used to keep running after the read ended; one that ran out stopped the thread under the next read's open or picture, and that read came back with no pages (`engine`). Closing a document now ends every wait it has on the thread, so only a document still waiting can stop it. Seen once in CI (the saved-results step's re-read after a time-limited read); reproduced locally on the CI's path in 5 of 75 tries before the fix and 0 of 80 after. The unwanted pictures are still made: the next read can wait behind them.
 

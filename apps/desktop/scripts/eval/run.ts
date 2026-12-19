@@ -29,17 +29,27 @@
  *                                          opens with a warning; not the standing measure. Replay only;
  *                                          the app refuses it unless eval mode, isolated app data and the
  *                                          sealed network hold (eval/saving-page-typing.ts)
+ *   npm run eval -- --record-study        study cases (<root>/_study) only: a writer request the cassette
+ *                                          lacks goes to the model with GEMINI_API_KEY (the owner's own
+ *                                          key) and its answer is saved in the case's cassette.json
+ *
+ * The study eval (eval/study-eval.ts) runs first, in this process, with the writer's answers replayed
+ * from each case's cassette: no model call, no app window. --case also filters it by id.
  *
  * Output carries case ids, counts and short labels only — never page text, student text, keys or
  * URL query strings. The app's own log goes to <runs>/<run-id>/app.log (private).
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { formatEvalReport } from '../../electron/services/autofill/eval/report'
 import type { EvalSummary, LlmCallPurpose } from '../../electron/services/autofill/eval/types'
 import { writeSyntheticSet } from './synthetic-set'
+import { writeSyntheticStudy } from './synthetic-study'
+import { routeStructuredJson } from '../../electron/services/autofill/llm-router'
+import { formatStudyReport, loadStudyCases, STUDY_CASES_DIR, summarizeStudy, type StudyCaseResult } from '../../electron/services/autofill/eval/study-eval'
+import { runStudyCase } from '../../electron/services/autofill/eval/study-run'
 
 const PORT = Number(process.env.EVAL_HARNESS_PORT || 17931)
 const BASE = `http://127.0.0.1:${PORT}`
@@ -58,10 +68,11 @@ interface Args {
   keep: boolean
   messy: boolean
   typeOnSavingPages: boolean
+  recordStudy: boolean
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { cases: [], record: null, synthetic: false, keep: false, messy: false, typeOnSavingPages: false }
+  const a: Args = { cases: [], record: null, synthetic: false, keep: false, messy: false, typeOnSavingPages: false, recordStudy: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const next = (): string => {
@@ -76,6 +87,7 @@ function parseArgs(argv: string[]): Args {
     else if (arg === '--keep') a.keep = true
     else if (arg === '--messy') a.messy = true
     else if (arg === '--type-on-saving-pages') a.typeOnSavingPages = true
+    else if (arg === '--record-study') a.recordStudy = true
     else if (arg === '--record') a.record = [...RECORD_DEFAULT]
     else if (arg.startsWith('--record=')) {
       const list = arg.slice('--record='.length).split(',').map((s) => s.trim()).filter(Boolean)
@@ -87,6 +99,31 @@ function parseArgs(argv: string[]): Args {
   if (a.messy && a.record) throw new Error('--messy runs in replay only: record helper answers without it')
   if (a.typeOnSavingPages && a.record) throw new Error('--type-on-saving-pages runs in replay only: record helper answers without it')
   return a
+}
+
+/** Runs the study cases of the set (replay, or record with the owner's own key); prints their report. */
+async function runStudyEval(root: string, args: Args): Promise<StudyCaseResult[]> {
+  const { cases, problems } = loadStudyCases(root, args.cases)
+  for (const p of problems) console.log(`[eval] study set problem: ${p}`)
+  if (cases.length === 0) {
+    console.log('[eval] no study cases (<root>/_study)')
+    return []
+  }
+  const key = process.env.GEMINI_API_KEY || ''
+  if (args.recordStudy && !key) throw new Error('--record-study needs GEMINI_API_KEY (your own key)')
+  const ctl = new AbortController()
+  const live = args.recordStudy ? (req: Parameters<typeof routeStructuredJson>[0]) => routeStructuredJson({ ...req, apiKey: key, signal: ctl.signal }) : undefined
+  const results: StudyCaseResult[] = []
+  for (const { case: c, cassette } of cases) {
+    console.log(`[eval] study ${results.length + 1}/${cases.length} — ${c.id}`)
+    const run = await runStudyCase(c, cassette, { live, signal: ctl.signal })
+    results.push(run.result)
+    if (args.recordStudy) writeFileSync(join(root, STUDY_CASES_DIR, c.id, 'cassette.json'), JSON.stringify(run.cassette, null, 2), { mode: 0o600 })
+  }
+  console.log('')
+  console.log(formatStudyReport(summarizeStudy(results)))
+  console.log('')
+  return results
 }
 
 function codeRev(): string {
@@ -176,12 +213,20 @@ async function main(): Promise<number> {
     root = join(tempSet, 'eval-set')
     const ids = writeSyntheticSet(root)
     runs = args.runs ?? join(tempSet, 'eval-runs')
+    ids.push(await writeSyntheticStudy(root))
     console.log(`[eval] synthetic set: ${ids.length} case(s)`)
   }
   if (!existsSync(root)) {
     console.error('[eval] eval set folder not found (use --root or --synthetic)')
     return 1
   }
+  try {
+    await runStudyEval(root, args)
+  } catch (err) {
+    console.error(`[eval] study run error: ${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)}`)
+    return 1
+  }
+  if (args.recordStudy) return 0
   if (await portInUse()) {
     console.error(`[eval] port ${PORT} already answers — another app instance is running there; stop it or set EVAL_HARNESS_PORT`)
     return 1

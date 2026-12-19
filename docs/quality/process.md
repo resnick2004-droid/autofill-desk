@@ -109,6 +109,17 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   then name the types (step 3). `not-captured`, `cassette-miss` and `snapshot-miss` (a request the saved course
   snapshot could not answer) are gaps in the saved data, not product failures. A file target is met
   only by the right kind of file (a recording's talking-points sheet is not the paper). `over-budget` marks a call larger than the working per-call token budget. `fallback-helper`: the course-first step handed over a package and the run still called the older lookup's ranker, judge or navigator (they are the fallback only). `share-unmarked`: the course splits the class and the source that is this student's part (`studentOwn` in the sheet) was not marked as theirs in the package.
+- **The study eval** (`eval/study-eval.ts`, `study-run.ts`) runs first in the same command, in the same
+  process, with no app window and no model: for each case in `<eval-set>/_study/<id>/` (`study-case.json`:
+  the course's text, the exam's expected concepts, an answer key; `cassette.json`: the question writer's
+  answers) it reads the course with the Course Model, writes the exam's practice through the real
+  writer and checks, and scores what a student would be given. Gates, each at 100%: every question's
+  anchor is found in its source (read with the harness's own normaliser), every keyed question has the
+  key's answer, every expected concept has a question in the exam's quiz, no model call leaves the run
+  (a request the cassette lacks is a `cassette-miss`; the writer's endpoint is a closed port as well).
+  Reported, not gated: the share of the model's questions dropped for a missing anchor. A model's answers
+  are recorded once with `npm run eval -- --record-study` (your own `GEMINI_API_KEY`; a recording run
+  flags its live calls and is not the standing measure). `--synthetic` adds one invented case.
 - **Expected sheets** are drafted by an agent from the saved pages and the course snapshot, checked
   by rule (every anchor must be found in its source text) and confirmed by the owner in samples; the
   report counts unconfirmed items.
