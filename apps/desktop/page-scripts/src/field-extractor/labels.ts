@@ -2,7 +2,7 @@
 import { clean } from '../shared/text'
 import type { ExtractorContext } from './context'
 import { descAttr, imageDescription, imageName, imageTextMarker, withoutDescriptions } from './descriptions'
-import { byIdInRoot } from './dom'
+import { byIdInRoot, isHidden } from './dom'
 import { captureFigureElement } from './figures'
 
 /**
@@ -55,6 +55,8 @@ export function extractMathAwareText(ctx: ExtractorContext, root: Node | null, s
  * enclosing label, a radio / checkbox's short sibling text, then placeholder / title / name.
  */
 export function getLabelText(ctx: ExtractorContext, el: Element): string {
+  const standIn = editorStandInLabel(ctx, el)
+  if (standIn !== null) return standIn
   const named = namedLabelText(ctx, el)
   if (named !== null) return named
 
@@ -70,6 +72,66 @@ export function getLabelText(ctx: ExtractorContext, el: Element): string {
   }
 
   return clean(el.getAttribute('placeholder') || el.getAttribute('title') || input.name || '')
+}
+
+/** Ancestors climbed from a rich-text editor to the hidden textarea it writes back into. */
+const STAND_IN_DEPTH = 10
+
+/**
+ * A rich-text editor's own name ("Rich Text Area. Press ALT-0 for help.") belongs to the editor
+ * library, not to the question. The question's label is on what the editor stands for: the frame
+ * that holds it (the editable is that frame's whole document), else the one hidden textarea beside
+ * it that the page submits (`label[for]`, aria-labelledby). null when the usual rule stands: not an
+ * editable region, labelled by the page (aria-labelledby), or no stand-in found. A frame editor with
+ * no stand-in keeps its own name: some portals put the field's label there (D2L's "Comments").
+ */
+export function editorStandInLabel(ctx: ExtractorContext, el: Element): string | null {
+  const isEditable = (el as HTMLElement).isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox'
+  if (!isEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.getAttribute('aria-labelledby')) return null
+  const doc = el.ownerDocument
+  let frame: Element | null = null
+  if (doc && (el === doc.body || el === doc.documentElement)) {
+    try {
+      frame = (doc.defaultView && doc.defaultView.frameElement) || null
+    } catch (e) {}
+  }
+  if (!frame && !el.getAttribute('aria-label')) return null
+  if (frame) {
+    const framed = namedLabelText(ctx, frame)
+    if (framed) return framed
+  }
+  const textarea = hiddenTextareaBeside(frame || el)
+  const stood = textarea ? namedLabelText(ctx, textarea) : null
+  return stood || null
+}
+
+/** Fields an editor's container may not share with it: a shown one means the climb left the editor. */
+const OTHER_FIELD = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+
+/**
+ * The single hidden textarea in the nearest ancestor that holds one (crossing shadow roots). The
+ * climb stops at a form, at a second hidden textarea, and at an ancestor holding another shown field.
+ */
+function hiddenTextareaBeside(anchor: Element): Element | null {
+  let cur: Element | null = anchor
+  for (let depth = 0; cur && depth < STAND_IN_DEPTH; depth++) {
+    const parent: Element | null =
+      cur.parentElement || ((cur.getRootNode && (cur.getRootNode() as ShadowRoot).host) as Element | undefined) || null
+    if (!parent || parent.tagName === 'BODY' || parent.tagName === 'HTML') return null
+    const hidden: Element[] = []
+    const fields = parent.querySelectorAll(OTHER_FIELD)
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i]
+      if (f === anchor || anchor.contains(f)) continue
+      if (!isHidden(f)) return null
+      if (f.tagName === 'TEXTAREA') hidden.push(f)
+    }
+    if (hidden.length > 1) return null
+    if (hidden.length === 1) return hidden[0]
+    if (parent.tagName === 'FORM') return null
+    cur = parent
+  }
+  return null
 }
 
 /**

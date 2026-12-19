@@ -43,6 +43,7 @@ import { suite as browserTransportSuite } from './browser-transport.test'
 import { suite as executionPolicySuite } from './execution-policy.test'
 import { suite as appBrowserStartSuite } from './app-browser-start.test'
 import { suite as accessibleDescriptionsSuite } from './accessible-descriptions.test'
+import { suite as editorLabelSuite } from './editor-label.test'
 import { suite as stepScopeSuite } from './step-scope.test'
 import { suite as questionAskSuite } from './question-ask.test'
 import { suite as ariaWidgetsSuite } from './aria-widgets.test'
@@ -128,6 +129,7 @@ export const SUITES: TestSuite[] = [
   executionPolicySuite,
   appBrowserStartSuite,
   accessibleDescriptionsSuite,
+  editorLabelSuite,
   stepScopeSuite,
   questionAskSuite,
   ariaWidgetsSuite,

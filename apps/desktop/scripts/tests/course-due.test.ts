@@ -300,7 +300,23 @@ async function d2lRefinementCases(): Promise<void> {
   }
   const handedIn = await dueWith({ [OWN_502]: { status: 200, body: [{ Entity: {}, Status: 1, Submissions: [{ Id: 1 }], CompletionDate: null }] } })
   assert.equal(courseDueState(byId(handedIn.items, 'assignment:502')), 'done', 'a hand-in of the student in the folder: done')
-  assert.ok(!handedIn.requested.some((u) => u.includes('/folders/501/submissions/')), 'a folder the per-student list speaks for is not asked')
+  assert.equal(courseDueState(byId(handedIn.items, 'assignment:501')), 'open', 'listed open, its own record not readable: still open')
+  assert.equal(byId(handedIn.items, 'assignment:501').canSubmit, true, "the list's end date stands")
+
+  // The completion record lags a hand-in (D-2): a folder the list shows as open is asked too, and a hand-in there wins
+  const OWN_501 = `${API}/dropbox/folders/501/submissions/mysubmissions/`
+  const lagging = await dueWith({ [OWN_501]: { status: 200, body: [{ Entity: {}, Status: 1, Submissions: [{ Id: 9 }], CompletionDate: null }] } })
+  assert.equal(courseDueState(byId(lagging.items, 'assignment:501')), 'done', 'handed in per the folder, open per the list: done')
+  const notYet = await dueWith({ [OWN_501]: { status: 200, body: [] } })
+  assert.equal(courseDueState(byId(notYet.items, 'assignment:501')), 'open', 'nothing handed in: the list stands')
+  assert.ok(!notYet.requested.includes(`${API}/dropbox/folders/501`), "a folder the list already dated is not read again for its end date")
+  const doneList = fullMyItems()
+  const page1 = doneList[MY_ITEMS].body as { Objects: Array<Record<string, unknown>> }
+  page1.Objects[0] = { ...page1.Objects[0], DateCompleted: iso(-DAY) }
+  const fDone = fakeFetch({ ...routes(doneList) })
+  const rDone = await d2lCourseSource.listDue!(COURSE, ctxFor(fDone))
+  assert.equal(courseDueState(byId(rDone!, 'assignment:501')), 'done')
+  assert.ok(!fDone.requested.includes(OWN_501), 'a folder the list shows as done is not asked')
   assert.ok(!handedIn.requested.some((u) => /\/folders\/\d+\/submissions\/(?!mysubmissions\/)/.test(u)), "only the student's own hand-ins are ever asked for")
   const closed = await dueWith({
     [OWN_502]: { status: 200, body: [{ Entity: {}, Status: 0, Submissions: [], CompletionDate: null }] },

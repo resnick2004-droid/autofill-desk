@@ -26,6 +26,42 @@ export const SIGN_IN_TO_CONTINUE = 'Sign in to your school to continue'
 /** What the student sees when the app browser is chosen but no school address is saved yet. */
 export const ADD_SCHOOL_ADDRESS_FIRST = "Add your school portal's address in Settings, then sign in"
 
+/**
+ * Why work could not start from a page, in the student's words for the browser in use. With the
+ * app's own browser a tab was chosen but its page could not be read: naming Chrome or Safari there
+ * sends the student to the wrong browser. `where`: what to open in their own browser ("portal home
+ * screen", "dashboard"…).
+ */
+export function noPortalPageMessage(opts: {
+  appBrowserTab: BrowserTabTarget | null
+  where: string
+  platform: NodeJS.Platform
+}): { title: string; detail: string } {
+  if (opts.appBrowserTab) {
+    let host = ''
+    try {
+      const u = new URL(opts.appBrowserTab.url)
+      if (u.protocol === 'http:' || u.protocol === 'https:') host = u.hostname
+    } catch {}
+    return {
+      title: "Couldn't read your school portal",
+      detail: host
+        ? `Opened ${host} in AutoFill Desk's browser, but its page couldn't be read. Try again in a moment.`
+        : "Your school portal didn't finish opening in AutoFill Desk's browser. Try again in a moment."
+    }
+  }
+  if (opts.platform !== 'darwin') {
+    return {
+      title: 'No browser tab detected',
+      detail: "Reading your own browser works on a Mac only. Choose “Use AutoFill Desk’s browser” in Settings → School & sign-in."
+    }
+  }
+  return {
+    title: 'No browser tab detected',
+    detail: `Open your school ${opts.where} in Chrome, Safari, Brave, Edge, or Arc first (in Chrome: View → Developer → Allow JavaScript from Apple Events), or choose “Use AutoFill Desk’s browser” in Settings → School & sign-in.`
+  }
+}
+
 /** The page's own state, read in every frame: where it settled, whether it carries a password field. */
 export interface SignInProbe {
   /** The address of the page that settled (top frame) */

@@ -22,7 +22,7 @@ import { buildWritingSolverContext, detectOpenWritingTask, openWritingEditorGoal
 import { buildWritingRequirementsContext, existingSubjectFrom, splitWrittenPost, type WritingPlan } from '../portal/writing/writing-coverage'
 import { type AutoFillRunItem, type AutoFillSpeed, type PortalRunMissionOptions, type PortalMissionPlan } from '@copilot/shared'
 import { applyBrowserDomAnswerAnimated, captureBrowserUniversalActionMap, captureExternalPortalScout, clickAndFollowNewTab, clickBrowserNavElement, clickBrowserQuestionSubmit, bringBrowserTabToFront, closeBrowserTab, detectActiveBrowserTab, findMatchingOpenBrowserTab, listBrowserWindowTabs, navigateBrowserTabAndWait, openNewBrowserTab, recaptureBrowserDomSnapshot, runBrowserStepNavigation, type BrowserTabTarget, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
-import { ADD_SCHOOL_ADDRESS_FIRST, signInStateOfTab, SIGN_IN_TO_CONTINUE } from '../browser/app-browser-start'
+import { ADD_SCHOOL_ADDRESS_FIRST, noPortalPageMessage, signInStateOfTab, SIGN_IN_TO_CONTINUE } from '../browser/app-browser-start'
 import { PageDialogBlockedError } from '../browser/page-dialog'
 import { preparedHoldNote, savePreparedAnswers, preparedAnswerText, type PreparedAnswer, type PreparedCause } from '../browser/autosave-guard'
 import { runtimeAutosaveVerdict, TypingSaveWatch } from '../browser/typing-save-watch'
@@ -158,7 +158,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
         anchorTab = await detectActiveBrowserTab()
       }
       if (!anchorTab) {
-        this.fail('Open Chrome or Safari first so Autopilot can run your queued tasks.', 'No browser')
+        const { title, detail } = noPortalPageMessage({ appBrowserTab: null, where: 'portal', platform: process.platform })
+        this.fail(detail, title)
         return
       }
       this.missionTabTarget = anchorTab

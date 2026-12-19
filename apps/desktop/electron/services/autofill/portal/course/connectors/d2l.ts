@@ -1228,22 +1228,26 @@ function uploadFolderIdOf(item: CourseDueItem): string {
 }
 
 /**
- * Upload folders the per-student list said nothing about, due from 30 days ago onward: the folder's
- * own record of the student's hand-ins settles them (handed in → done; nothing handed in → open,
- * and the folder's end date says whether it is still taken). Changes `items` in place.
+ * Upload folders due from 30 days ago onward that the per-student list does not show as done: the
+ * folder's own record of the student's hand-ins settles them. The list's completion record can lag
+ * a hand-in (D-2), so a folder it shows as open is asked too, and a hand-in there wins. A folder it
+ * says nothing about: handed in → done; nothing handed in → open, and the folder's end date says
+ * whether it is still taken. Folders it says nothing about come first. Changes `items` in place.
  *   GET …/dropbox/folders/{id}/submissions/mysubmissions/ , …/dropbox/folders/{id}
  */
 async function settleUploadFolders(items: CourseDueItem[], base: string, r: Reader, ctx: CourseSourceContext, nowMs = Date.now()): Promise<void> {
-  const asked = items
-    .filter((i) => i.kind === 'assignment' && i.done === undefined && !i.exempt && uploadFolderIdOf(i))
+  const candidates = items
+    .filter((i) => i.kind === 'assignment' && i.done !== true && !i.exempt && uploadFolderIdOf(i))
     .filter((i) => i.dueAt && Date.parse(i.dueAt) >= nowMs - D2L_OWN_HAND_IN_LOOKBACK_MS)
-    .slice(0, D2L_OWN_HAND_IN_MAX)
+  const asked = [...candidates.filter((i) => i.done === undefined), ...candidates.filter((i) => i.done === false)].slice(0, D2L_OWN_HAND_IN_MAX)
   let handedIn = 0
+  let lagging = 0
   let open = 0
   let unread = 0
   let unreadStatus = 0
   for (const item of asked) {
     if (ctx.signal.aborted) return
+    const listedOpen = item.done === false
     const folder = `${base}/dropbox/folders/${uploadFolderIdOf(item)}`
     const got = await r.get(`${folder}/submissions/mysubmissions/`)
     const own = d2lHandedIn(got.json)
@@ -1252,20 +1256,27 @@ async function settleUploadFolders(items: CourseDueItem[], base: string, r: Read
       unreadStatus = got.res.status
       continue
     }
-    item.stateFrom = D2L_SOURCE_ID
-    item.done = own
     if (own) {
+      item.stateFrom = D2L_SOURCE_ID
+      item.done = true
       handedIn++
+      if (listedOpen) lagging++
       continue
     }
     open++
+    if (listedOpen) continue // the per-student list already gave its end date
+    item.stateFrom = D2L_SOURCE_ID
+    item.done = false
     const f = (await r.get(folder)).json as { Availability?: { EndDate?: unknown } | null } | undefined
     if (!f || typeof f !== 'object' || Array.isArray(f)) continue // still taken or not: not known
     const closes = isoDate(f.Availability?.EndDate)
     if (closes) item.closesAt = closes
     item.canSubmit = closes ? Date.parse(closes) > nowMs : true
   }
-  if (asked.length > 0) r.log('info', `own hand-ins asked for ${asked.length} upload folder(s): ${handedIn} handed in, ${open} not, ${unread} not readable${unread ? ` (status ${unreadStatus})` : ''}`)
+  if (asked.length > 0) {
+    const lag = lagging ? ` (${lagging} the completion list still showed open)` : ''
+    r.log('info', `own hand-ins asked for ${asked.length} upload folder(s): ${handedIn} handed in${lag}, ${open} not, ${unread} not readable${unread ? ` (status ${unreadStatus})` : ''}`)
+  }
 }
 
 async function listDue(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, given?: CourseTree): Promise<CourseDueItem[] | null> {

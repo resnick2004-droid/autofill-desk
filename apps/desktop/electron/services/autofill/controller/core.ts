@@ -41,7 +41,7 @@ import { capturePrimaryScreenJpegBase64 } from '../../capture'
 import { validateCustomKeybind } from '../../shortcuts'
 import { captureExternalPortalScout, bringBrowserTabToFront, closeBrowserTab, detectActiveBrowserTab, navigateBrowserTabAndWait, openNewBrowserTab, type BrowserTabTarget, type DomPageSnapshot } from '../browser-dom'
 import { getActiveBrowserTransport, onAppBrowserPageDialog, onAppBrowserPageDialogClosed, openPortalSignInWindow, releasePopupWaits, setActiveBrowserTransport } from '../browser/transport'
-import { ADD_SCHOOL_ADDRESS_FIRST, checkPortalSignIn, chooseAppBrowserStartTab, normalizePortalHomeUrl, registrableSite, signInStateOfTab, SIGN_IN_TO_CONTINUE, type AppBrowserStartHost } from '../browser/app-browser-start'
+import { ADD_SCHOOL_ADDRESS_FIRST, checkPortalSignIn, chooseAppBrowserStartTab, noPortalPageMessage, normalizePortalHomeUrl, registrableSite, signInStateOfTab, SIGN_IN_TO_CONTINUE, type AppBrowserStartHost } from '../browser/app-browser-start'
 import { createAppBrowserStartHost } from '../browser/app-browser-start-host'
 import { createPagePopupRelay, type PagePopupRelay } from '../browser/page-popup-relay'
 import { buildOpenModalDialogScript, onUnsavedWorkProtected, parseOpenModalDialog, type OpenModalDialog } from '../browser/page-dialog'
@@ -511,6 +511,18 @@ export abstract class ControllerCore {
     this.flightRecorder.record('app_browser_start_blocked', { what, state: start.state })
     if (!quiet) this.offerSchoolSignIn(start.state === 'signed-out' ? SIGN_IN_TO_CONTINUE : ADD_SCHOOL_ADDRESS_FIRST, what, start.state === 'signed-out')
     return { error: start.message, state: start.state }
+  }
+
+  /**
+   * Work could not start from a page: the status bar says why in the words of the browser in use, and
+   * the log and flight record keep it. Returns the message for the caller's result.
+   */
+  protected noPortalPage(what: string, where: string, appBrowserTab: BrowserTabTarget | null): string {
+    const { title, detail } = noPortalPageMessage({ appBrowserTab, where, platform: process.platform })
+    this.log('warn', `[${what}] ${title}: ${detail}`)
+    this.flightRecorder.record('no_portal_page', { what, appBrowser: Boolean(appBrowserTab) })
+    this.emitOverlay('error', title, detail, 0, 0, false, 4500)
+    return detail
   }
 
   /** Status bar: says what the student needs to do; a "Sign in" button when signing in is the step. */

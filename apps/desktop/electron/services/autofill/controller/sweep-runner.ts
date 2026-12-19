@@ -899,8 +899,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (appStart && 'error' in appStart) return { ok: false, candidates: [], error: appStart.error }
       const captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
       if (!captured) {
-        const msg = 'Open your school portal home screen in Chrome, Safari, Brave, Edge, or Arc first.'
-        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
+        const msg = this.noPortalPage('Finding classes', 'portal home screen', appStart ? appStart.tab : null)
         return { ok: false, candidates: [], error: msg }
       }
 
@@ -1019,9 +1018,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }
       const captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
       if (!captured) {
-        const msg =
-          'Open your school portal dashboard in Chrome, Safari, Brave, Edge, or Arc first.'
-        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
+        const msg = this.noPortalPage('Mapping classes', 'portal dashboard', appStart ? appStart.tab : null)
         return { ok: false, state: this.getState(), mission: this.mission, error: msg }
       }
 
@@ -1411,12 +1408,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         activeTab = await detectActiveBrowserTab()
       }
       if (!activeTab) {
-        return {
-          ok: false,
-          state: this.getState(),
-          mission: this.mission,
-          error: 'Open Chrome or Safari first so Autopilot can inspect this class.'
-        }
+        const error = this.noPortalPage(`Checking ${courseName}`, 'class page', null)
+        return { ok: false, state: this.getState(), mission: this.mission, error }
       }
       const startUrl = activeTab.url
       const portalDomain = existing?.portalDomain || this.getHostname(startUrl)
@@ -1532,8 +1525,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }
       if (run.signal.aborted) return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
       if (!captured) {
-        const msg = 'Open your school portal in Chrome, Safari, Brave, Edge, or Arc first.'
-        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
+        const msg = this.noPortalPage('Checking for new work', 'portal', appStart ? appStart.tab : null)
         return { ok: false, mission: this.mission, error: msg }
       }
 
@@ -2440,13 +2432,11 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       const captured =
         preCaptured ?? (appStartTab ? await captureExternalPortalScout(appStartTab) : await captureExternalPortalScout())
       if (!captured) {
-        const msg =
-          'Open your school dashboard, email inbox, or homework site in Chrome, Safari, Brave, Edge, or Arc first (with Allow JavaScript from Apple Events enabled).'
+        const msg = this.noPortalPage('Scanning your portal', 'dashboard, email inbox, or homework site', appStartTab)
         if (!previousMission && this.mission) {
           this.mission = { ...this.mission, status: 'error', error: msg }
           this.broadcastMission()
         }
-        this.emitOverlay('error', 'No browser tab detected', msg, 0, 0, false, 4500)
         return { ok: false, mission: this.mission, error: msg }
       }
 
@@ -2617,7 +2607,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         activeTab = await detectActiveBrowserTab()
       }
       if (!activeTab) {
-        const msg = 'Open Chrome or Safari first so Autopilot can scan your saved sources.'
+        const msg = this.noPortalPage('Scanning your sources', 'portal', null)
         this.mission = { ...this.mission!, status: 'error', error: msg }
         this.broadcastMission()
         return { ok: false, mission: this.mission, error: msg }

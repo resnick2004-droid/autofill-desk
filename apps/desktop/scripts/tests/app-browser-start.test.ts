@@ -23,6 +23,7 @@ import {
   checkPortalSignIn,
   chooseAppBrowserStartTab,
   decidePortalSignIn,
+  noPortalPageMessage,
   normalizePortalHomeUrl,
   probeFromFrames,
   sameAsVisitorPage,
@@ -586,11 +587,27 @@ async function popupRelayCases(): Promise<void> {
   }
 }
 
+/** The no-page message names the browser in use: never Chrome or Safari when the app's own tab was chosen. */
+function noPortalPageCases(): void {
+  const appTab = { appName: 'AutoFill Desk', engine: 'chromium', windowId: '1', tabId: '7', url: 'https://lms.example.edu/my/', title: 'Dashboard' } as const
+  const inApp = noPortalPageMessage({ appBrowserTab: appTab, where: 'dashboard', platform: 'darwin' })
+  assert.ok(inApp.detail.includes("AutoFill Desk's browser") && inApp.detail.includes('lms.example.edu'), inApp.detail)
+  assert.ok(!/Chrome|Safari/.test(inApp.title + inApp.detail), 'app-browser wording never names the student\'s browsers')
+  const blank = noPortalPageMessage({ appBrowserTab: { ...appTab, url: 'about:blank' }, where: 'dashboard', platform: 'darwin' })
+  assert.ok(!blank.detail.includes('about:blank') && !/Chrome|Safari/.test(blank.detail), blank.detail)
+  const own = noPortalPageMessage({ appBrowserTab: null, where: 'portal dashboard', platform: 'darwin' })
+  assert.ok(own.detail.includes('portal dashboard') && own.detail.includes('Chrome') && own.detail.includes('School & sign-in'), own.detail)
+  const windows = noPortalPageMessage({ appBrowserTab: null, where: 'portal', platform: 'win32' })
+  assert.ok(!windows.detail.includes('Safari') && windows.detail.includes("AutoFill Desk’s browser"), windows.detail)
+}
+
 export const suite: TestSuite = {
   name: 'App browser start (signed in from outcomes, starting tab, session read for app tabs, pop-ups answered only by the student)',
   run: async (ctx) => {
     ctx.step?.('signed-in decision')
     decisionCases()
+    ctx.step?.('no-page message names the browser in use')
+    noPortalPageCases()
     ctx.step?.('starting tab')
     await startTabCases()
     ctx.step?.('probe on real pages')
