@@ -763,7 +763,7 @@ async function runLlmRouterTests(): Promise<void> {
   assert.equal(resolveModelForProvider('openrouter', 'turbo', undefined, 'solve-turbo'), 'openai/gpt-6.1-terra')
   assert.equal(resolveModelForProvider('openrouter', 'deep', undefined, 'solve-deep'), 'google/gemini-4-neon')
   assert.equal(resolveModelForProvider('openrouter', 'deep', undefined, 'deliverable'), 'anthropic/claude-sonnet-5.5')
-  assert.equal(resolveModelForProvider('anthropic', 'deep', undefined, 'solve-deep'), 'claude-opus-5.5')
+  assert.equal(resolveModelForProvider('anthropic', 'deep', undefined, 'solve-deep'), 'claude-opus-5-5')
   assert.equal(resolveModelForProvider('gemini', 'deep', undefined, 'deliverable'), 'gemini-3.5-flash')
   assert.equal(resolveModelForProvider('gemini', 'turbo', undefined, 'solve-turbo'), 'gemini-3.5-flash-lite')
 

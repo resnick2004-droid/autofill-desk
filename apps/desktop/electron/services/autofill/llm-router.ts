@@ -392,15 +392,15 @@ export function resolveModelForProvider(
     case 'anthropic':
       switch (role) {
         case 'scan':
-          return 'claude-haiku-5.5'
+          return 'claude-haiku-5-5'
         case 'vision':
         case 'solve-turbo':
         case 'deliverable':
-          return 'claude-sonnet-5.5'
+          return 'claude-sonnet-5-5'
         case 'solve-deep':
-          return 'claude-opus-5.5'
+          return 'claude-opus-5-5'
       }
-      return 'claude-sonnet-5.5'
+      return 'claude-sonnet-5-5'
     case 'groq':
       if (role === 'scan') return 'llama-3.1-8b-instant'
       return 'llama-3.3-70b-versatile'
