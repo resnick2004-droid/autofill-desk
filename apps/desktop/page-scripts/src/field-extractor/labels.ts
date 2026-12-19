@@ -81,9 +81,10 @@ const STAND_IN_DEPTH = 10
  * A rich-text editor's own name ("Rich Text Area. Press ALT-0 for help.") belongs to the editor
  * library, not to the question. The question's label is on what the editor stands for: the frame
  * that holds it (the editable is that frame's whole document), else the one hidden textarea beside
- * it that the page submits (`label[for]`, aria-labelledby). null when the usual rule stands: not an
- * editable region, labelled by the page (aria-labelledby), or no stand-in found. A frame editor with
- * no stand-in keeps its own name: some portals put the field's label there (D2L's "Comments").
+ * it that the page submits (`label[for]`, aria-labelledby), else that textarea's visual label: the
+ * text shown just before it in its form (Canvas's text entry). null when the usual rule stands: not
+ * an editable region, labelled by the page (aria-labelledby), or no stand-in found. A frame editor
+ * with no stand-in keeps its own name: some portals put the field's label there (D2L's "Comments").
  */
 export function editorStandInLabel(ctx: ExtractorContext, el: Element): string | null {
   const isEditable = (el as HTMLElement).isContentEditable || (el.getAttribute('role') || '').toLowerCase() === 'textbox'
@@ -101,8 +102,65 @@ export function editorStandInLabel(ctx: ExtractorContext, el: Element): string |
     if (framed) return framed
   }
   const textarea = hiddenTextareaBeside(frame || el)
-  const stood = textarea ? namedLabelText(ctx, textarea) : null
-  return stood || null
+  if (!textarea) return null
+  return namedLabelText(ctx, textarea) || textShownBefore(ctx, textarea) || null
+}
+
+/** Longest text taken as a field's visual label: past this it is instructions, not a label. */
+const VISUAL_LABEL_MAX = 160
+
+/** Regions whose text the page announces as it changes: messages, never a field's label. */
+const LIVE_REGION = '[role="alert"], [role="status"], [role="log"], [role="marquee"], [role="timer"], [aria-live]:not([aria-live="off"])'
+
+/**
+ * The visual label of a field the page names nowhere (Canvas's text-entry hand-in): the nearest
+ * shown text before it in reading order, inside its own form. Buttons, hidden parts and scripts are
+ * passed over, and so is a message: text in a live region, or the same text the page announces in
+ * one (Canvas's editor shows "Something went wrong" above the box and announces it). A shown field
+ * met first means the text belongs to that field, and a block longer than a label is instructions.
+ * '' when there is no form to bound the look, or nothing fits.
+ */
+function textShownBefore(ctx: ExtractorContext, anchor: Element): string {
+  const form = anchor.closest('form, [role="form"]')
+  if (!form) return ''
+  const announced: string[] = []
+  const doc = anchor.ownerDocument
+  const live = doc ? doc.querySelectorAll(LIVE_REGION) : []
+  for (let i = 0; i < live.length; i++) {
+    const parts = [live[i]].concat(Array.prototype.slice.call(live[i].children))
+    for (let j = 0; j < parts.length; j++) {
+      const t = clean(parts[j].textContent)
+      if (t) announced.push(t)
+    }
+  }
+  const isMessage = (t: string): boolean => announced.indexOf(t) !== -1
+  const take = (t: string): string => (t.length <= VISUAL_LABEL_MAX ? t : '')
+  let cur: Node = anchor
+  for (let steps = 0; steps < 200; steps++) {
+    const prev: Node | null = cur.previousSibling
+    if (!prev) {
+      const up: Node | null = cur.parentNode
+      if (!up || up === form) return ''
+      cur = up
+      continue
+    }
+    cur = prev
+    if (prev.nodeType === 3) {
+      const t = clean(prev.nodeValue)
+      if (t && !isMessage(t)) return take(t)
+      continue
+    }
+    if (prev.nodeType !== 1) continue
+    const pel = prev as Element
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BUTTON)$/.test(pel.tagName) || (pel.getAttribute('role') || '').toLowerCase() === 'button') continue
+    if (isHidden(pel) || pel.matches(LIVE_REGION)) continue
+    if (pel.matches(OTHER_FIELD)) return ''
+    const inner = pel.querySelectorAll(OTHER_FIELD)
+    for (let i = 0; i < inner.length; i++) if (!isHidden(inner[i])) return ''
+    const t = clean(extractMathAwareText(ctx, pel))
+    if (t && !isMessage(t)) return take(t)
+  }
+  return ''
 }
 
 /** Fields an editor's container may not share with it: a shown one means the climb left the editor. */

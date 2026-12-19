@@ -3,8 +3,9 @@
  * (field-extractor/labels.ts `editorStandInLabel`). Seen on the local Moodle and Canvas test beds
  * (D-2): the editor's frame document names itself "Rich Text Area. Press ALT-0 for help.", and that
  * reached the writer and the prepared-answers file as the question. The page's own label sits on
- * the frame or on the hidden textarea the editor writes back into; with neither, the editor keeps
- * its own name (D2L puts the field's label there). Invented pages only; no network.
+ * the frame or on the hidden textarea the editor writes back into, else (Canvas's text entry) in
+ * the text shown just before that textarea in its form; with none, the editor keeps its own name
+ * (D2L puts the field's label there). Invented pages only; no network.
  */
 import assert from 'node:assert/strict'
 import type { BrowserWindow } from 'electron'
@@ -29,7 +30,9 @@ const writeFrames = `<script>
   });
 </script>`
 
-const PAGE = `<!DOCTYPE html><html><head><title>Editors</title></head><body><main>
+const PAGE = `<!DOCTYPE html><html><head><title>Editors</title></head><body>
+<div role="alert" aria-live="assertive" style="position:absolute;left:-9999px"><div><span> </span></div><div><span> Something went wrong. Check your connection, reload the page, and try again.</span></div></div>
+<main>
 <p>Week 1: what does the ledger hide? Write about 150 words.</p>
 <form id="moodle">
   <div class="fitem"><div class="col"><label for="subject">Subject</label></div><div class="col"><input type="text" id="subject"></div></div>
@@ -39,8 +42,12 @@ const PAGE = `<!DOCTYPE html><html><head><title>Editors</title></head><body><mai
       ${frameEditor('id_message')}
     </div></div></div></div>
 </form>
-<form id="canvas"><div><textarea id="submission_body" name="submission[body]" style="display:none"></textarea>
-  ${frameEditor('submission_body')}</div></form>
+<form id="canvas"><input type="hidden" name="submission[submission_type]" value="online_text_entry">
+  <table class="formtable"><tbody><tr><td> Copy and paste or type your submission right here. </td></tr>
+  <tr><td><div id="tinymce-parent-of-submission_body"><div style="opacity:0;width:0;height:0;overflow:hidden"><button type="button">Shortcuts</button></div>
+  <div><div class="editor-alert">Something went wrong. Check your connection, reload the page, and try again.</div></div>
+  <textarea id="submission_body" name="submission[body]" style="display:none"></textarea>
+  ${frameEditor('submission_body')}</div></td></tr></tbody></table></form>
 <form id="framed"><div>${frameEditor('own', 'aria-label="Reflection paragraph"')}</div></form>
 <form id="two"><div><textarea id="t1" style="display:none"></textarea><label for="t1">First</label>
   <textarea id="t2" style="display:none"></textarea><label for="t2">Second</label>
@@ -53,6 +60,11 @@ const PAGE = `<!DOCTYPE html><html><head><title>Editors</title></head><body><mai
   <div><textarea id="hidden_a3" style="display:none"></textarea><label for="hidden_a3">Decoy</label>
   <div contenteditable="true" aria-labelledby="a3"></div></div>
   <div contenteditable="true" aria-label="Answer to question 4"></div></form>
+<form id="after-field"><label for="title_in">Title</label><input id="title_in" type="text">
+  <div><textarea id="body_after" style="display:none"></textarea>${frameEditor('body_after')}</div></form>
+<form id="long-text"><p>${'Read the whole chapter before you write, and quote the ledger where it helps your point. '.repeat(3)}</p>
+  <div><textarea id="body_long" style="display:none"></textarea>${frameEditor('body_long')}</div></form>
+<div id="no-form"><p>Your answer</p><div><textarea id="body_loose" style="display:none"></textarea>${frameEditor('body_loose')}</div></div>
 </main>${writeFrames}</body></html>`
 
 async function extract(win: BrowserWindow): Promise<DomPageSnapshot> {
@@ -69,12 +81,12 @@ export const suite: TestSuite = {
     const editors = snap.fields.filter((f) => f.kind === 'contenteditable')
     const labels = editors.map((f) => f.label)
 
-    assert.equal(editors.length, 8, `eight editable regions: ${JSON.stringify(labels)}`)
+    assert.equal(editors.length, 11, `eleven editable regions: ${JSON.stringify(labels)}`)
 
     step('Moodle: the hidden textarea\'s label[for] names the frame editor')
     assert.equal(labels[0], 'Message')
-    step('Canvas submission: no label anywhere on the page, the editor keeps its own name')
-    assert.equal(labels[1], CHROME)
+    step('Canvas text entry: no label anywhere, the text shown just before the box in its form names it (the editor\'s announced error is a message, passed over)')
+    assert.equal(labels[1], 'Copy and paste or type your submission right here.')
     step('the frame\'s own label wins over a hidden textarea')
     assert.equal(labels[2], 'Reflection paragraph')
     step('two hidden textareas beside one editor: neither is guessed')
@@ -86,11 +98,18 @@ export const suite: TestSuite = {
     step('a label the page gives the region itself still stands')
     assert.equal(labels[6], 'Explain the trend')
     assert.equal(labels[7], 'Answer to question 4')
+    step('text before a shown field belongs to that field, not the editor')
+    assert.equal(labels[8], CHROME)
+    step('a block longer than a label is instructions, not the editor\'s name')
+    assert.equal(labels[9], CHROME)
+    step('with no form to bound the look, nothing is guessed')
+    assert.equal(labels[10], CHROME)
 
     step('the tab-fields read gives the same labels')
     const report = parseTabFieldsReport(String(await win.webContents.executeJavaScript(buildTabFieldsScript())))
     const tabLabels = (report?.fields ?? []).filter((f) => f.richText).map((f) => f.label)
     assert.ok(tabLabels.includes('Message') && tabLabels.includes('Lab notes'), `tab fields: ${JSON.stringify(tabLabels)}`)
     assert.ok(tabLabels.includes('Comments'), `tab fields: ${JSON.stringify(tabLabels)}`)
+    assert.ok(tabLabels.includes('Copy and paste or type your submission right here.'), `tab fields: ${JSON.stringify(tabLabels)}`)
   }
 }
