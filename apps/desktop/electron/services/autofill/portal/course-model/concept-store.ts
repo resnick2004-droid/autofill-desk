@@ -166,6 +166,14 @@ export class ConceptStore {
     }
 
     const index = this.loadOrCreate(courseName)
+    if (opts?.modelDistiller) {
+      // A pass without the model runs at the same time as this one: when it saved a different text of this
+      // source meanwhile, this answer is about older text and is left out; the next pass asks again
+      const now = index.sources[source.sourceId]
+      if (now && now.contentHash !== contentHash) {
+        return { indexed: false, addedEntries: 0, index }
+      }
+    }
     // Remove stale citations from an older version of this same sourceId
     this.removeSourceCitations(index, source.sourceId)
     const now = Date.now()
@@ -301,7 +309,9 @@ export class ConceptStore {
     }
     const keep = new Set([...inputs.map((i) => i.sourceId), ...(opts?.keep ?? [])])
     const latest = this.loadOrCreate(courseName)
-    const stale = Object.keys(latest.sources).filter((id) => !keep.has(id))
+    // Only a pass without the model forgets sources: the model's pass is long and may hold an input list
+    // older than what a pass running beside it just added
+    const stale = opts?.modelDistiller ? [] : Object.keys(latest.sources).filter((id) => !keep.has(id))
     if (stale.length > 0) {
       for (const id of stale) {
         this.removeSourceCitations(latest, id)

@@ -108,8 +108,39 @@ export const suite: TestSuite = {
           assert.ok(mw.concepts.load(COURSE)!.entries.some((e) => e.citations.some((c) => c.sourceId === 'f2')), 'the document saved meanwhile is learned')
           release()
           await withModel
+          assert.ok(mw.concepts.load(COURSE)!.sources['f2'], 'a model pass ending later does not forget a source the other pass added')
         } finally {
           rmSync(dirW, { recursive: true, force: true })
+        }
+
+        // A document whose text changed while the model read the older text keeps the newer text's concepts
+        const dirT = mkdtempSync(join(tmpdir(), 'af-course-safety-'))
+        try {
+          const mt = new CourseModel(dirT)
+          seed(mt, ['f1'])
+          let free: () => void = () => undefined
+          const hold = new Promise<void>((r) => (free = r))
+          let inside: () => void = () => undefined
+          const entered = new Promise<void>((r) => (inside = r))
+          const older = mt.refresh(COURSE, {
+            modelDistiller: async (src) => {
+              inside()
+              await hold
+              const anchor = src.text.split('\n').find((l) => l.length > 40) ?? ''
+              return [{ kind: 'definition', title: 'By model about older text', summary: 'Old.', anchor: anchor.slice(0, 60) }]
+            }
+          })
+          await entered
+          const newer = `--- Page 1 ---\nMomentum 9: the quantity of motion a body has, equal to its mass times its velocity, kept in every closed system.`
+          mt.tree.saveItem(COURSE, { nodeId: 'f1', doc: { text: newer, quality: 'text', kind: 'pdf', byteLength: newer.length } })
+          await mt.refresh(COURSE)
+          free()
+          await older
+          const titles = mt.concepts.load(COURSE)!.entries.map((e) => e.title)
+          assert.ok(!titles.includes('By model about older text'), 'an answer about older text is not written over the newer record')
+          assert.ok(titles.some((t) => /momentum/i.test(t)), 'the newer text keeps its concepts')
+        } finally {
+          rmSync(dirT, { recursive: true, force: true })
         }
 
         // A failed call is not an answer: the source is asked again, and one failure stops the rest of the pass
