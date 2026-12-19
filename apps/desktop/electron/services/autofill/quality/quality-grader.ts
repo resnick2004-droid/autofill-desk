@@ -13,8 +13,10 @@ import { inflateRawSync } from 'zlib'
 import { lintAcademicProse } from '../portal/writing/prose-linter'
 import {
   analyzeProseMetrics,
+  buildStudentProfileFromTexts,
   type ProseGenre,
-  type ProseMetricsReport
+  type ProseMetricsReport,
+  type RubricAnchor
 } from '../portal/writing/prose-metrics'
 import { computeStylometricFingerprint } from '../portal/writing/stylometry'
 import { auditBodyGrounding } from '../portal/writing/grounding-audit'
@@ -135,6 +137,8 @@ export function gradeProseDeliverable(params: {
   courseSources?: Array<{ title: string }>
   voiceSamples?: string[]
   rubricKeywords?: string[]
+  /** What the rubric asks for, when the assignment states it. */
+  rubric?: RubricAnchor
 }): ProseQualityScore {
   const lint = lintAcademicProse(params.text)
   const grounding = auditBodyGrounding({
@@ -143,7 +147,8 @@ export function gradeProseDeliverable(params: {
     courseSources: params.courseSources
   })
   const metricsReport = analyzeProseMetrics(params.text, params.genre ?? 'paper', {
-    courseTerms: grounding.matchedCourseTerms
+    courseTerms: grounding.matchedCourseTerms,
+    anchor: { rubric: params.rubric, student: buildStudentProfileFromTexts(params.voiceSamples ?? []) }
   })
   const voiceFidelityScore = computeVoiceFidelityScore(params.text, params.voiceSamples)
 

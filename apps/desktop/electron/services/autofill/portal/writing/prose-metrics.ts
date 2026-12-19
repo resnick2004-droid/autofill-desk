@@ -1,29 +1,29 @@
 /**
- * Industry-Standard Statistical Prose Quality Analyzer (`portal/writing/prose-metrics.ts`).
+ * Prose measures (`portal/writing/prose-metrics.ts`): six computed measures of a draft, in <15 ms
+ * with no LLM call: lexical diversity (MTLD), sentence-length variation, opener variety (POS
+ * entropy), signpost density, readability and passive voice, and concrete detail per 100 words.
  *
- * Replaces subjective "sounds AI" opinions with 6 objective, computational-linguistics metrics
- * computed locally in <15 ms (0 LLM tokens) using vetted open-source NLP libraries:
- *   1. MTLD (McCarthy & Jarvis 2010 bidirectional Measure of Textual Lexical Diversity)
- *   2. Sentence Burstiness (Coefficient of Variation σ/μ)
- *   3. Syntactic Opener & POS Bigram Entropy (Shannon entropy over `compromise` POS tags)
- *   4. Discourse-Marker & Formulaic Template Density (per 1,000 words)
- *   5. Genre-Calibrated Readability & Passive-Voice Band (`text-readability` + `compromise`)
- *   6. Concrete Specificity Density (entities, numbers, dates, and course terms per 100 words)
+ * The measures pass or fail a draft only against an anchor (prose-anchor.ts): the rubric's own
+ * requirements, or the student's own past writing. With no anchor the report has no bands.
  */
 import nlp from 'compromise'
 import readability from 'text-readability'
+import {
+  buildStudentProseProfile,
+  evaluateProseAnchors,
+  type MetricEvaluation,
+  type ProseAnchor,
+  type StudentProseProfile
+} from './prose-anchor'
 
 export type ProseGenre = 'paper' | 'discussion' | 'script' | 'slides'
-export type MetricBandStatus = 'pass' | 'warn' | 'fail'
 
-export interface MetricEvaluation {
-  id: 'mtld' | 'burstiness' | 'syntax_entropy' | 'signposts' | 'readability' | 'specificity'
-  label: string
-  value: number
-  unit: string
-  targetRange: string
-  status: MetricBandStatus
-  detail: string
+export type { MetricBandStatus, MetricEvaluation, ProseAnchor, ProseMeasures, RubricAnchor, StudentProseProfile } from './prose-anchor'
+export { buildStudentProseProfile } from './prose-anchor'
+
+/** The student's usual profile, from their own writing given as plain texts (samples under 150 words are ignored). */
+export function buildStudentProfileFromTexts(texts: string[]): StudentProseProfile | undefined {
+  return buildStudentProseProfile(texts.filter((t) => t.trim()).map((t) => analyzeProseMetrics(t, 'paper')))
 }
 
 export interface ProseMetricsReport {
@@ -56,63 +56,14 @@ export interface ProseMetricsReport {
   passiveVoicePct: number
   /** Concrete entities (people, places, orgs, numbers, dates, course terms) per 100 words. */
   specificityPer100: number
-  /** Evaluated benchmark bands for the target genre. */
+  /** Bands against the anchor; empty when the anchor checks nothing. */
   bands: MetricEvaluation[]
-  /** Weighted statistical craft score (0–100). */
+  /** Weighted score (0–100) over the bands; 100 when there are none. */
   overallScore: number
-  /** True when 0 bands are `fail` and `overallScore >= 72`. */
+  /** True when no band is `fail` and `overallScore >= 72`. */
   passing: boolean
-  /** Exact, actionable findings (including offending sentence excerpts) for surgical polish. */
+  /** Actionable findings for each failed band, for surgical polish. */
   failingFindings: string[]
-}
-
-export interface GenreBenchmarkSpec {
-  mtld: { minPass: number; minFail: number; label: string }
-  burstiness: { minPass: number; minFail: number; maxWarn: number; label: string }
-  openerEntropy: { minPass: number; minFail: number; label: string }
-  signpostsPer1k: { maxPass: number; maxFail: number; label: string }
-  fkGrade: { minPass: number; maxPass: number; minFail: number; maxFail: number; label: string }
-  passivePct: { maxPass: number; maxFail: number }
-  specificityPer100: { minPass: number; minFail: number; label: string }
-}
-
-export const GENRE_BENCHMARKS: Record<ProseGenre, GenreBenchmarkSpec> = {
-  paper: {
-    mtld: { minPass: 68, minFail: 52, label: '≥ 68' },
-    burstiness: { minPass: 0.38, minFail: 0.27, maxWarn: 0.95, label: '0.38–0.80' },
-    openerEntropy: { minPass: 2.35, minFail: 1.8, label: '≥ 2.35 bits' },
-    signpostsPer1k: { maxPass: 8, maxFail: 15, label: '≤ 8 / 1k' },
-    fkGrade: { minPass: 10.0, maxPass: 15.5, minFail: 7.5, maxFail: 18.0, label: 'Grade 10–15.5' },
-    passivePct: { maxPass: 30, maxFail: 48 },
-    specificityPer100: { minPass: 5.0, minFail: 2.4, label: '≥ 5.0 / 100w' }
-  },
-  discussion: {
-    mtld: { minPass: 60, minFail: 46, label: '≥ 60' },
-    burstiness: { minPass: 0.38, minFail: 0.27, maxWarn: 0.95, label: '0.38–0.85' },
-    openerEntropy: { minPass: 2.15, minFail: 1.65, label: '≥ 2.15 bits' },
-    signpostsPer1k: { maxPass: 7, maxFail: 14, label: '≤ 7 / 1k' },
-    fkGrade: { minPass: 8.0, maxPass: 13.5, minFail: 6.0, maxFail: 16.0, label: 'Grade 8–13.5' },
-    passivePct: { maxPass: 24, maxFail: 42 },
-    specificityPer100: { minPass: 4.5, minFail: 2.0, label: '≥ 4.5 / 100w' }
-  },
-  script: {
-    mtld: { minPass: 58, minFail: 44, label: '≥ 58' },
-    burstiness: { minPass: 0.4, minFail: 0.29, maxWarn: 0.95, label: '0.40–0.85' },
-    openerEntropy: { minPass: 2.25, minFail: 1.75, label: '≥ 2.25 bits' },
-    signpostsPer1k: { maxPass: 6, maxFail: 12, label: '≤ 6 / 1k' },
-    fkGrade: { minPass: 6.5, maxPass: 11.2, minFail: 5.0, maxFail: 13.5, label: 'Grade 6.5–11.2' },
-    passivePct: { maxPass: 20, maxFail: 36 },
-    specificityPer100: { minPass: 4.8, minFail: 2.2, label: '≥ 4.8 / 100w' }
-  },
-  slides: {
-    mtld: { minPass: 52, minFail: 38, label: '≥ 52' },
-    burstiness: { minPass: 0.32, minFail: 0.2, maxWarn: 1.1, label: '0.32–0.90' },
-    openerEntropy: { minPass: 2.0, minFail: 1.4, label: '≥ 2.0 bits' },
-    signpostsPer1k: { maxPass: 5, maxFail: 11, label: '≤ 5 / 1k' },
-    fkGrade: { minPass: 7.0, maxPass: 13.5, minFail: 5.0, maxFail: 16.5, label: 'Grade 7–13.5' },
-    passivePct: { maxPass: 22, maxFail: 40 },
-    specificityPer100: { minPass: 6.5, minFail: 3.0, label: '≥ 6.5 / 100w' }
-  }
 }
 
 const DISCOURSE_SIGNPOST_PATTERNS: Array<{ label: string; re: RegExp }> = [
@@ -251,12 +202,11 @@ function shannonEntropy(counts: Map<string, number>): number {
 export function analyzeProseMetrics(
   rawText: string,
   genre: ProseGenre = 'paper',
-  options?: { courseTerms?: string[] }
+  options?: { courseTerms?: string[]; anchor?: ProseAnchor }
 ): ProseMetricsReport {
   const cleaned = stripMarkdownForMetrics(rawText)
   const words = tokenizeAlphaWords(cleaned)
   const wordCount = words.length
-  const spec = GENRE_BENCHMARKS[genre]
 
   // Parse once with `compromise`
   const doc = nlp(cleaned)
@@ -357,199 +307,11 @@ export function analyzeProseMetrics(
   const specificityPer100 =
     wordCount > 0 ? round2(((entityHits + courseTermHits * 1.5) / wordCount) * 100) : 0
 
-  // ── Evaluate all 6 genre-calibrated bands ────────────────────────────────────────────────
-  const isShort = wordCount < 60
-  const bands: MetricEvaluation[] = []
-  const failingFindings: string[] = []
-
-  // Band 1: MTLD
-  const mtldStatus: MetricBandStatus =
-    isShort || mtld >= spec.mtld.minPass
-      ? 'pass'
-      : mtld >= spec.mtld.minFail
-        ? 'warn'
-        : 'fail'
-  bands.push({
-    id: 'mtld',
-    label: 'Lexical Diversity (MTLD)',
-    value: mtld,
-    unit: 'MTLD',
-    targetRange: spec.mtld.label,
-    status: mtldStatus,
-    detail:
-      mtldStatus === 'pass'
-        ? 'Healthy vocabulary range'
-        : `Vocabulary is compressed (${mtld} vs target ${spec.mtld.label}); replace repeated abstract nouns and verbs with concrete, specific phrasing.`
-  })
-  if (mtldStatus === 'fail') {
-    failingFindings.push(`Lexical diversity (MTLD) is too low (${mtld}; target ${spec.mtld.label}). Vary repeated verbs and nouns with sharper, domain-specific wording.`)
-  }
-
-  // Band 2: Burstiness
-  const burstStatus: MetricBandStatus =
-    isShort || sentenceCount < 5
-      ? 'pass'
-      : burstiness >= spec.burstiness.minPass && burstiness <= spec.burstiness.maxWarn
-        ? 'pass'
-        : burstiness >= spec.burstiness.minFail
-          ? 'warn'
-          : 'fail'
-  bands.push({
-    id: 'burstiness',
-    label: 'Sentence Burstiness (CV)',
-    value: burstiness,
-    unit: 'CV',
-    targetRange: spec.burstiness.label,
-    status: burstStatus,
-    detail:
-      burstStatus === 'pass'
-        ? `Natural rhythm (mean ${round2(mean)}w, σ ${round2(std)}w)`
-        : `Sentence lengths are too uniform (CV ${burstiness}, mean ${round2(mean)}w); mix short 7–11 word sentences with longer analytical sentences.`
-  })
-  if (burstStatus === 'fail') {
-    // Identify longest uniform run of medium sentences to guide surgical rewrite
-    const flatExamples = parsedSentences
-      .filter((s) => {
-        const w = tokenizeAlphaWords(s.text || '').length
-        return w >= Math.max(12, mean - 4) && w <= mean + 4
-      })
-      .slice(0, 2)
-      .map((s) => `"${(s.text || '').trim().slice(0, 85)}"`)
-      .join(' / ')
-    failingFindings.push(
-      `Sentence burstiness is flat (CV ${burstiness}; target ${spec.burstiness.label}). Break up monotonous medium-length runs${flatExamples ? ` such as ${flatExamples}` : ''} by pairing crisp short sentences with longer multi-clause ones.`
-    )
-  }
-
-  // Band 3: Syntactic Opener Entropy
-  const syntaxStatus: MetricBandStatus =
-    isShort || sentenceCount < 6
-      ? 'pass'
-      : openerEntropyBits >= spec.openerEntropy.minPass && formulaicTemplateRate < 18
-        ? 'pass'
-        : openerEntropyBits >= spec.openerEntropy.minFail
-          ? 'warn'
-          : 'fail'
-  bands.push({
-    id: 'syntax_entropy',
-    label: 'Syntactic Opener Entropy',
-    value: openerEntropyBits,
-    unit: 'bits',
-    targetRange: spec.openerEntropy.label,
-    status: syntaxStatus,
-    detail:
-      syntaxStatus === 'pass'
-        ? `Varied sentence structures (POS bigram diversity ${Math.round(posBigramDiversity * 100)}%)`
-        : `Repeated sentence-opening structures (${openerEntropyBits} bits vs ${spec.openerEntropy.label}).`
-  })
-  if (syntaxStatus === 'fail') {
-    failingFindings.push(
-      `Sentence openers repeat the same grammatical pattern (entropy ${openerEntropyBits} bits; target ${spec.openerEntropy.label})${repeatedOpenerSentences.length ? ` — e.g. "${repeatedOpenerSentences[0]}"` : ''}. Vary openings across clauses, subjects, and short direct statements.`
-    )
-  }
-
-  // Band 4: Discourse-Marker & Signpost Density
-  const signpostStatus: MetricBandStatus =
-    discourseMarkerPer1k <= spec.signpostsPer1k.maxPass
-      ? 'pass'
-      : discourseMarkerPer1k <= spec.signpostsPer1k.maxFail
-        ? 'warn'
-        : 'fail'
-  bands.push({
-    id: 'signposts',
-    label: 'Formal Signpost Density',
-    value: discourseMarkerPer1k,
-    unit: '/ 1k words',
-    targetRange: spec.signpostsPer1k.label,
-    status: signpostStatus,
-    detail:
-      signpostStatus === 'pass'
-        ? 'Natural transitions without formulaic signposting'
-        : `Overuses formal signposts (${discourseMarkerPer1k}/1k words): ${discourseMarkersFound.slice(0, 5).join(', ')}.`
-  })
-  if (signpostStatus === 'fail') {
-    failingFindings.push(
-      `Formal signpost density is too high (${discourseMarkerPer1k} per 1k words; target ${spec.signpostsPer1k.label}). Cut or replace: ${discourseMarkersFound.slice(0, 6).join(', ')}.`
-    )
-  }
-
-  // Band 5: Genre-Calibrated Readability & Passive Voice
-  const gradeOk = isShort || (fleschKincaidGrade >= spec.fkGrade.minPass && fleschKincaidGrade <= spec.fkGrade.maxPass)
-  const gradeFail = !isShort && (fleschKincaidGrade < spec.fkGrade.minFail || fleschKincaidGrade > spec.fkGrade.maxFail)
-  const passiveFail = !isShort && sentenceCount >= 6 && passiveVoicePct > spec.passivePct.maxFail
-  const passiveWarn = !isShort && sentenceCount >= 6 && passiveVoicePct > spec.passivePct.maxPass
-  const readStatus: MetricBandStatus =
-    gradeFail || passiveFail ? 'fail' : !gradeOk || passiveWarn ? 'warn' : 'pass'
-  bands.push({
-    id: 'readability',
-    label: 'Genre Readability & Voice',
-    value: fleschKincaidGrade,
-    unit: 'FK Grade',
-    targetRange: `${spec.fkGrade.label} · passive ≤ ${spec.passivePct.maxPass}%`,
-    status: readStatus,
-    detail:
-      readStatus === 'pass'
-        ? `Grade ${fleschKincaidGrade} (Fog ${gunningFog}, passive ${passiveVoicePct}%) fits ${genre}`
-        : `Grade ${fleschKincaidGrade} / passive ${passiveVoicePct}% drifts outside ${genre} band (${spec.fkGrade.label}, passive ≤ ${spec.passivePct.maxPass}%).`
-  })
-  if (readStatus === 'fail') {
-    if (fleschKincaidGrade > spec.fkGrade.maxFail) {
-      failingFindings.push(
-        `Readability is overly dense for a ${genre} (Flesch-Kincaid Grade ${fleschKincaidGrade}; target ${spec.fkGrade.label}). Simplify nested nominalizations into clearer direct clauses.`
-      )
-    } else if (fleschKincaidGrade < spec.fkGrade.minFail) {
-      failingFindings.push(
-        `Readability is too simplistic for a ${genre} (Flesch-Kincaid Grade ${fleschKincaidGrade}; target ${spec.fkGrade.label}). Deepen analytical phrasing.`
-      )
-    }
-    if (passiveFail) {
-      failingFindings.push(
-        `Passive voice is too heavy (${passiveVoicePct}% of sentences; target ≤ ${spec.passivePct.maxPass}%). Convert passive constructions to active subjects.`
-      )
-    }
-  }
-
-  // Band 6: Concrete Specificity Density
-  const specStatus: MetricBandStatus =
-    isShort || specificityPer100 >= spec.specificityPer100.minPass
-      ? 'pass'
-      : specificityPer100 >= spec.specificityPer100.minFail
-        ? 'warn'
-        : 'fail'
-  bands.push({
-    id: 'specificity',
-    label: 'Concrete Specificity',
-    value: specificityPer100,
-    unit: '/ 100w',
-    targetRange: spec.specificityPer100.label,
-    status: specStatus,
-    detail:
-      specStatus === 'pass'
-        ? `Grounded with concrete entities, figures, and course specifics (${specificityPer100}/100w)`
-        : `Too abstract (${specificityPer100}/100w vs target ${spec.specificityPer100.label}); anchor claims in specific figures, named examples, and course citations.`
-  })
-  if (specStatus === 'fail') {
-    failingFindings.push(
-      `Concrete specificity is low (${specificityPer100} grounded entities/numbers per 100 words; target ${spec.specificityPer100.label}). Replace vague generalizations with concrete data, named examples, and course references.`
-    )
-  }
-
-  // Compute weighted composite score (0–100)
-  const weights: Record<MetricEvaluation['id'], number> = {
-    mtld: 18,
-    burstiness: 18,
-    syntax_entropy: 16,
-    signposts: 18,
-    readability: 14,
-    specificity: 16
-  }
-  let overallScore = 0
-  for (const b of bands) {
-    const w = weights[b.id]
-    overallScore += b.status === 'pass' ? w : b.status === 'warn' ? Math.round(w * 0.65) : Math.round(w * 0.2)
-  }
-  overallScore = Math.max(0, Math.min(100, overallScore))
-  const failCount = bands.filter((b) => b.status === 'fail').length
+  const { bands, failingFindings, overallScore } = evaluateProseAnchors(
+    { wordCount, sentenceCount, mtld, burstiness, openerEntropyBits, discourseMarkerPer1k, fleschKincaidGrade, specificityPer100 },
+    options?.anchor
+  )
+  const passing = bands.every((b) => b.status !== 'fail') && overallScore >= 72
 
   return {
     genre,
@@ -571,7 +333,7 @@ export function analyzeProseMetrics(
     specificityPer100,
     bands,
     overallScore,
-    passing: failCount === 0 && overallScore >= 72,
+    passing,
     failingFindings
   }
 }
@@ -583,7 +345,7 @@ export function analyzeProseMetrics(
 export function buildMetricPolishInstruction(report: ProseMetricsReport): string {
   if (report.passing || report.failingFindings.length === 0) return ''
   return [
-    `The draft scored ${report.overallScore}/100 on objective ${report.genre} prose benchmarks and failed ${report.failingFindings.length} quantitative check(s):`,
+    `The draft scored ${report.overallScore}/100 against its rubric and the student's own writing, and failed ${report.failingFindings.length} check(s):`,
     ...report.failingFindings.map((f, i) => `${i + 1}. ${f}`),
     'Revise ONLY what is needed to fix those exact metrics while preserving every factual claim, course citation, number, and rubric requirement. Do not invent facts or shorten/bloat the piece outside its target length.'
   ].join('\n')
