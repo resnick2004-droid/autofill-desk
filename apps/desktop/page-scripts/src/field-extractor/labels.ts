@@ -52,7 +52,8 @@ export function extractMathAwareText(ctx: ExtractorContext, root: Node | null, s
 
 /**
  * The label of a control: aria-label, aria-labelledby, a `label[for]` (own root first), an
- * enclosing label, a radio / checkbox's short sibling text, then placeholder / title / name.
+ * enclosing label, a radio / checkbox's short sibling text, then placeholder / title, then (not for
+ * a radio / checkbox) the text shown before it in its form, then its form name.
  */
 export function getLabelText(ctx: ExtractorContext, el: Element): string {
   const standIn = editorStandInLabel(ctx, el)
@@ -71,7 +72,11 @@ export function getLabelText(ctx: ExtractorContext, el: Element): string {
     }
   }
 
-  return clean(el.getAttribute('placeholder') || el.getAttribute('title') || input.name || '')
+  const hint = clean(el.getAttribute('placeholder') || el.getAttribute('title') || '')
+  if (hint) return hint
+  // A text box or list the page names nowhere: the text shown before it, not its form name (a code)
+  const isChoice = el.tagName === 'INPUT' && (input.type === 'radio' || input.type === 'checkbox')
+  return (!isChoice && textShownBefore(ctx, el)) || clean(input.name || '')
 }
 
 /** Ancestors climbed from a rich-text editor to the hidden textarea it writes back into. */
@@ -113,7 +118,8 @@ const VISUAL_LABEL_MAX = 160
 const LIVE_REGION = '[role="alert"], [role="status"], [role="log"], [role="marquee"], [role="timer"], [aria-live]:not([aria-live="off"])'
 
 /**
- * The visual label of a field the page names nowhere (Canvas's text-entry hand-in): the nearest
+ * The visual label of a field the page names nowhere (Canvas's text-entry hand-in, a Canvas quiz's
+ * essay box, which otherwise went by its form name "question_5"): the nearest
  * shown text before it in reading order, inside its own form. Buttons, hidden parts and scripts are
  * passed over, and so is a message: text in a live region, or the same text the page announces in
  * one (Canvas's editor shows "Something went wrong" above the box and announces it). A shown field

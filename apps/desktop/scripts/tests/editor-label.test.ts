@@ -5,7 +5,8 @@
  * reached the writer and the prepared-answers file as the question. The page's own label sits on
  * the frame or on the hidden textarea the editor writes back into, else (Canvas's text entry) in
  * the text shown just before that textarea in its form; with none, the editor keeps its own name
- * (D2L puts the field's label there). Invented pages only; no network.
+ * (D2L puts the field's label there). A plain text box named nowhere (a Canvas quiz's essay) takes
+ * the text shown before it in its form too, not its form name. Invented pages only; no network.
  */
 import assert from 'node:assert/strict'
 import type { BrowserWindow } from 'electron'
@@ -64,6 +65,10 @@ const PAGE = `<!DOCTYPE html><html><head><title>Editors</title></head><body>
   <div><textarea id="body_after" style="display:none"></textarea>${frameEditor('body_after')}</div></form>
 <form id="long-text"><p>${'Read the whole chapter before you write, and quote the ledger where it helps your point. '.repeat(3)}</p>
   <div><textarea id="body_long" style="display:none"></textarea>${frameEditor('body_long')}</div></form>
+<form id="quiz"><div role="region" aria-label="Question"><span role="heading" aria-level="2">Question 5</span>
+  <div class="question_text"><p>In two or three sentences, explain why the cog survived on some routes.</p></div>
+  <div class="answers"><div><textarea name="question_5"></textarea></div></div></div>
+  <div><input type="text" name="question_6"></div></form>
 <div id="no-form"><p>Your answer</p><div><textarea id="body_loose" style="display:none"></textarea>${frameEditor('body_loose')}</div></div>
 </main>${writeFrames}</body></html>`
 
@@ -104,6 +109,13 @@ export const suite: TestSuite = {
     assert.equal(labels[9], CHROME)
     step('with no form to bound the look, nothing is guessed')
     assert.equal(labels[10], CHROME)
+
+    step('a plain text box the page names nowhere takes the text shown before it, not its form name')
+    const plain = snap.fields.filter((f) => f.kind === 'textarea' || f.kind === 'text').map((f) => f.label)
+    assert.ok(plain.includes('In two or three sentences, explain why the cog survived on some routes.'), `plain fields: ${JSON.stringify(plain)}`)
+    step('a box right after another shown field keeps its form name: the text before belongs to that field')
+    assert.ok(plain.includes('question_6'), `plain fields: ${JSON.stringify(plain)}`)
+    assert.ok(plain.includes('Subject') && plain.includes('Title'), `plain fields: ${JSON.stringify(plain)}`)
 
     step('the tab-fields read gives the same labels')
     const report = parseTabFieldsReport(String(await win.webContents.executeJavaScript(buildTabFieldsScript())))
