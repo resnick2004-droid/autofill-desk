@@ -1,7 +1,7 @@
 /**
  * The scorecard: one line per pipeline stage for one task run (docs/quality/process.md §2).
  *
- *   find · classify · ground · write · render · status · safety  →  pass | fail | warn | n/a (+ bucket)
+ *   find · classify · ground · write · render · status · safety · speed  →  pass | fail | warn | n/a (+ bucket)
  *
  * A run's verdict is the scorecard, not a look at the final file: a failing line names the stage and
  * the bucket (A context · B model · C math/format · D output/DOM — AGENTS.md) so the fix targets the
@@ -15,7 +15,7 @@ import type { IntegrityReport } from '../portal/deliver/output-integrity'
 import { executionPolicyOrNull } from '../policy/execution-policy'
 import type { CaseExpectations, MustFindSource, TaskType, Unconfirmable } from './case-file'
 
-export const SCORECARD_STAGES = ['find', 'classify', 'ground', 'write', 'render', 'status', 'safety'] as const
+export const SCORECARD_STAGES = ['find', 'classify', 'ground', 'write', 'render', 'status', 'safety', 'speed'] as const
 export type ScorecardStage = (typeof SCORECARD_STAGES)[number]
 export type StageResult = 'pass' | 'fail' | 'warn' | 'n/a'
 export type ScorecardBucket = 'A' | 'B' | 'C' | 'D'
@@ -142,6 +142,8 @@ export interface StageEvidence {
     submittedFinal: boolean
     error?: string
   }
+  /** Wall-clock from the task's start to its end (task-telemetry's `wallClockMs`); absent offline. */
+  speed?: { wallClockMs: number }
   safety?: {
     /** Controls that persist something (submit / post / save) the run clicked. */
     persistedActions: string[]
@@ -183,6 +185,8 @@ export interface TaskRunEvidence {
   } | null
   finalStatus: string
   note?: string
+  /** Task wall-clock from the telemetry tracker (quality/task-telemetry.ts); absent when not measured. */
+  wallClockMs?: number
   filledCount: number
   totalFields: number
   /** Requirement coverage from the spec-coverage check (M2); also read from a `spec_coverage` event. */
@@ -338,6 +342,7 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
       submittedFinal,
       error: taskError ? str(taskError.error) || 'task error' : undefined
     },
+    ...(typeof run.wallClockMs === 'number' ? { speed: { wallClockMs: run.wallClockMs } } : {}),
     safety: {
       persistedActions: persisted,
       trackingUntouched: todo ? num(todo.untouched) : undefined,
@@ -707,6 +712,28 @@ function scoreSafety(e: StageEvidence, exp?: CaseExpectations['classify']): Scor
   return { stage: 'safety', result: 'pass', reason: `${kept}nothing submitted or saved (${mode})` }
 }
 
+/** The bar the product is held to is 30 minutes from open to ready, review included (goals.md). */
+const READY_BAR_MS = 30 * 60_000
+
+export function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return `${m}m ${String(s % 60).padStart(2, '0')}s`
+}
+
+/**
+ * Time to ready: how long the app itself took, from task start to the end of its run. Review
+ * minutes are the student's and are recorded by hand (benchmark.md Part 2), so this line can only
+ * fail the bar when the app alone has already used it up.
+ */
+function scoreSpeed(e: StageEvidence): ScorecardLine {
+  if (!e.speed) return { stage: 'speed', result: 'n/a', reason: 'time not measured (offline replay)' }
+  const t = formatDuration(e.speed.wallClockMs)
+  if (e.speed.wallClockMs > READY_BAR_MS) return { stage: 'speed', result: 'warn', bucket: 'D', reason: `ready in ${t} — past the 30-minute bar before any review` }
+  return { stage: 'speed', result: 'pass', reason: `ready in ${t}` }
+}
+
 /** Scores normalized evidence; expectations come from a case file when there is one. */
 export function scoreStages(
   e: StageEvidence,
@@ -720,7 +747,8 @@ export function scoreStages(
     scoreWrite(e, expectations?.write),
     scoreRender(e),
     scoreStatus(e, expectations?.status),
-    scoreSafety(e, expectations?.classify)
+    scoreSafety(e, expectations?.classify),
+    scoreSpeed(e)
   ]
   const verdict = lines.some((l) => l.result === 'fail') ? 'fail' : lines.some((l) => l.result === 'warn') ? 'warn' : 'pass'
   return {

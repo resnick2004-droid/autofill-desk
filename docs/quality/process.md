@@ -134,6 +134,7 @@ replay real pages offline, and use live runs only to confirm.
 | Write | Every requirement covered? No invented sources? Consistent facts/names? | spec coverage (M2), reference check |
 | Render | Everything the model wrote reached the file? | `.integrity.json` |
 | Status | Does the status the student sees match what happened? | mission item status/note |
+| Speed | How long until the work was ready (task wall-clock; warns past the 30-minute bar before any review)? | task telemetry `wallClockMs` (live runs only; n/a offline) |
 
 A run's verdict is the scorecard, not a look at the final file. Failures are labelled with the
 stage and the bucket (A context · B model · C math · D output — AGENTS.md).

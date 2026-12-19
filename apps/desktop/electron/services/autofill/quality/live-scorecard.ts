@@ -40,6 +40,8 @@ export function reportTaskScorecard(params: {
   record: (event: string, data: Record<string, unknown>) => void
   /** The mode the task actually ran in (the test-build floor may hold it below the item's choice). */
   completionMode?: PortalMissionItem['completionMode']
+  /** Wall-clock of the task so far, from the telemetry tracker. */
+  wallClockMs?: number
 }): TaskScorecard | null {
   const { item, startedAt, events, log, record } = params
   // An aborted / skipped task has no outcome to score.
@@ -56,6 +58,7 @@ export function reportTaskScorecard(params: {
       events: taskEvents,
       integrity: folder ? readDeliverableIntegrityReport(folder) : null,
       deliverable: item.deliverable ?? null,
+      wallClockMs: params.wallClockMs,
       finalStatus: item.status,
       note: item.note,
       filledCount: item.filledCount,
