@@ -247,13 +247,32 @@ async function run(step: (name: string) => void): Promise<void> {
   assert.deepEqual([...partial.text.matchAll(new RegExp(PAGE_MARK_RE.source, 'gm'))].map((m) => Number(m[1])), [1, 2, 3, 4])
 
   step('the time limit stops it mid-page, promptly')
+  // A quarter of the time one page took on this computer, at most 250 ms: the limit falls inside
+  // the first page however fast or slow this computer reads
+  const shortBudgetMs = Math.max(1, Math.min(250, Math.floor(one!.ms / 4)))
   const tb = Date.now()
-  const timed = await recognizePdfPages(scan, [1, 2, 3], { budgetMs: 250 })
+  const timed = await recognizePdfPages(scan, [1, 2, 3], { budgetMs: shortBudgetMs })
   const timedMs = Date.now() - tb
   assert.ok(timed)
   assert.equal(timed!.stoppedBy, 'time')
   assert.ok(timed!.pagesRecognized < 3)
-  assert.ok(timedMs < 250 + 3_000, `time limit of 250 ms returned after ${timedMs} ms`)
+  assert.ok(timedMs < shortBudgetMs + 3_000, `time limit of ${shortBudgetMs} ms returned after ${timedMs} ms`)
+
+  step('a page whose picture is not made in its time stops it, and is not counted as read')
+  // Fault it guards: a picture not made in its time was taken for a blank page, so on a loaded
+  // computer a run with 250 ms of budget came back complete, its three pages read as blank
+  const savedPageMs = OCR_LIMITS.pageMs
+  const enginePagesBefore = textRecognitionStats().enginePages
+  OCR_LIMITS.pageMs = 1 // no page picture is made in 1 ms
+  let stuck
+  try {
+    stuck = await recognizePdfPages(scan, [1, 2, 3], {})
+  } finally {
+    OCR_LIMITS.pageMs = savedPageMs
+  }
+  assert.equal(stuck?.stoppedBy, 'time')
+  assert.equal(stuck!.pagesRecognized, 0)
+  assert.equal(textRecognitionStats().enginePages, enginePagesBefore, 'no page reached an engine')
 
   step('cancel between pages and mid-page')
   const between = new AbortController()
@@ -398,7 +417,7 @@ async function run(step: (name: string) => void): Promise<void> {
     assert.match(flat(other!.pageTexts[2]), /Questions for Discussion/)
     assert.equal(textRecognitionStats().enginePages - s0.enginePages, 2)
     // A run stopped by the clock is not saved
-    const cut = await recognizePdfPages(scan, [1, 2, 3, 4], { budgetMs: 250 })
+    const cut = await recognizePdfPages(scan, [1, 2, 3, 4], { budgetMs: shortBudgetMs })
     assert.equal(cut?.stoppedBy, 'time')
     assert.equal(readdirSync(cacheDir).filter((f) => f.endsWith('.json')).length, 2)
     // A damaged saved file is ignored and done again

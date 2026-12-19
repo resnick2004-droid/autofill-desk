@@ -83,10 +83,11 @@ async function run(step: (name: string) => void): Promise<void> {
     ['20-page light scan', buildLongScan(20, 'parallel-light')],
     ['20-page 300 dpi scan', buildLongScan(20, 'parallel-heavy', { heavy: true })]
   ] as const) {
-    step(`${label}: one engine in order and ${many} engines give the same text`)
+    step(`${label}: one engine reads the pages in order`)
     const t1 = Date.now()
     const one = await withEngines(1, () => recognizePdfPages(scan, range(20)))
     const oneMs = Date.now() - t1
+    step(`${label}: ${many} engines give the text one engine gave`)
     const progress: number[] = []
     let startedWith = 0
     const s0 = textRecognitionStats()
