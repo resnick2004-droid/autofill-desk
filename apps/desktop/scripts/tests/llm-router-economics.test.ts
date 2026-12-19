@@ -143,14 +143,14 @@ async function testAnthropicPromptCaching(): Promise<void> {
       endpointOverride: endpoint
     })
     assert.equal(rUncached.provider, 'anthropic')
-    assert.equal(rUncached.model, 'claude-sonnet-5.5')
+    assert.equal(rUncached.model, 'claude-sonnet-5-5')
     assert.equal(typeof srv.requests[0].body.system, 'string', 'Without cacheableContext, Anthropic system stays string')
     assert.equal(srv.requests[0].headers['x-api-key'], 'sk-ant-api03-test-cache')
     assert.equal(rUncached.usage?.promptTokens, 1000)
     assert.equal(rUncached.usage?.completionTokens, 250)
     assert.equal(rUncached.usage?.cachedReadTokens, undefined)
     assert.equal(rUncached.usage?.cachedWriteTokens, undefined)
-    // claude-sonnet-5.5: (1000 * $3 + 250 * $15) / 1e6 = $0.00675
+    // claude-sonnet-5-5: (1000 * $3 + 250 * $15) / 1e6 = $0.00675
     assertApproxUsd(rUncached.usage?.estimatedCostUsd, 0.00675, 'Anthropic uncached cost')
 
     // 1b) Cache creation turn with cacheableContext
@@ -205,7 +205,7 @@ async function testAnthropicPromptCaching(): Promise<void> {
     // (12k * $3 + 48k * $0.30 + 2k * $15) / 1e6 = $0.0804
     assertApproxUsd(rRead.usage?.estimatedCostUsd, 0.0804, 'Anthropic 80% cache-read cost')
 
-    const uncached60k = estimateLlmCostUsd('claude-sonnet-5.5', { promptTokens: 60_000, completionTokens: 2_000 })
+    const uncached60k = estimateLlmCostUsd('claude-sonnet-5-5', { promptTokens: 60_000, completionTokens: 2_000 })
     assertApproxUsd(uncached60k, 0.21, 'Anthropic 60k uncached baseline')
     assertApproxUsd(uncached60k - (rRead.usage?.estimatedCostUsd ?? 0), 0.1296, 'Anthropic 80% cache savings')
     assert.ok((rRead.usage?.estimatedCostUsd ?? 1) < uncached60k * 0.4, '80% cached 60k Anthropic call cuts total cost by >60%')
@@ -592,16 +592,16 @@ async function testCostMeteringAndUsageObserver(): Promise<void> {
   const uncached60k = { promptTokens: 60_000, completionTokens: 2_000 }
   const cached80Pct60k = { promptTokens: 60_000, completionTokens: 2_000, cachedReadTokens: 48_000 }
 
-  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5.5', uncached60k), 0.21, 'Claude Sonnet 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5.5', cached80Pct60k), 0.0804, 'Claude Sonnet 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5-5', uncached60k), 0.21, 'Claude Sonnet 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5-5', cached80Pct60k), 0.0804, 'Claude Sonnet 60k 80% cached')
   assertApproxUsd(
     estimateLlmCostUsd('anthropic/claude-sonnet-5.5', cached80Pct60k),
     0.0804,
     'OpenRouter-prefixed Claude Sonnet matches direct rate'
   )
 
-  assertApproxUsd(estimateLlmCostUsd('claude-opus-5.5', uncached60k), 0.35, 'Claude Opus 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('claude-opus-5.5', cached80Pct60k), 0.134, 'Claude Opus 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('claude-opus-5-5', uncached60k), 0.35, 'Claude Opus 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('claude-opus-5-5', cached80Pct60k), 0.134, 'Claude Opus 60k 80% cached')
 
   assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash', uncached60k), 0.023, 'Gemini Flash 60k uncached')
   assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash', cached80Pct60k), 0.01004, 'Gemini Flash 60k 80% cached')
@@ -619,9 +619,9 @@ async function testCostMeteringAndUsageObserver(): Promise<void> {
   assertApproxUsd(estimateLlmCostUsd('gpt-6.1-terra', cached80Pct60k), 0.032, 'OpenAI Terra 60k 80% cached')
 
   assert.equal(estimateLlmCostUsd('mock-solver-v1', uncached60k), 0, 'Mock solver must cost $0')
-  assert.equal(estimateLlmCostUsd('claude-sonnet-5.5', undefined), 0, 'Undefined usage costs $0')
+  assert.equal(estimateLlmCostUsd('claude-sonnet-5-5', undefined), 0, 'Undefined usage costs $0')
   assert.ok(
-    estimateLlmCostUsd('claude-sonnet-5.5', { promptTokens: 10_000, completionTokens: 500, cachedReadTokens: 20_000 }) > 0,
+    estimateLlmCostUsd('claude-sonnet-5-5', { promptTokens: 10_000, completionTokens: 500, cachedReadTokens: 20_000 }) > 0,
     'Over-reported cachedReadTokens must never produce negative cost'
   )
   assert.ok(getModelPricingPer1M('unknown-future-model-x').inputUsd > 0, 'Unknown model falls back to non-zero default tier')
@@ -740,7 +740,10 @@ async function testEnvVarFrontierModelOverrides(): Promise<void> {
     assert.equal(resolveModelForProvider('gemini', 'deep', undefined, 'deliverable'), 'gemini-3.5-flash')
     assert.equal(resolveModelForProvider('gemini', 'turbo', undefined, 'solve-turbo'), 'gemini-3.5-flash-lite')
     assert.equal(resolveModelForProvider('openai', 'deep', undefined, 'solve-deep'), 'gpt-6.2-sol')
-    assert.equal(resolveModelForProvider('anthropic', 'deep', undefined, 'solve-deep'), 'claude-opus-5.5')
+    assert.equal(resolveModelForProvider('anthropic', 'deep', undefined, 'solve-deep'), 'claude-opus-5-5')
+    // Anthropic API ids use dashes (claude-sonnet-5-5); dotted ids are rejected.
+    assert.equal(resolveModelForProvider('anthropic', 'turbo', undefined, 'scan'), 'claude-haiku-5-5')
+    assert.equal(resolveModelForProvider('anthropic', 'deep', undefined, 'deliverable'), 'claude-sonnet-5-5')
     assert.equal(resolveModelForProvider('openrouter', 'deep', undefined, 'deliverable'), 'anthropic/claude-sonnet-5.5')
 
     // 5b) *_DEEP overrides solve-deep & deep deliverables (even when geminiOverride is supplied)

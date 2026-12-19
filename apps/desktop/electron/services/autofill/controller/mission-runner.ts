@@ -2125,6 +2125,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             item,
             completionMode: policy.mode,
             startedAt: taskStarted,
+            wallClockMs: this.telemetry.elapsedMs() ?? undefined,
             events: this.flightRecorder.getRecentEvents(400),
             log: (level, message) => this.log(level, message),
             record: (event, data) => this.flightRecorder.record(event, data)

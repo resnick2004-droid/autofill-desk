@@ -172,6 +172,13 @@ const slots: Slot[] = []
 interface MadePicture {
   pic: PagePicture | null
   ms: number
+  /**
+   * Why there is no picture when the page itself may have one: `time`, it was not made within the
+   * time it was given; `lost`, the page-picture thread stopped before answering (another page's
+   * picture ran out of time and stopped it, or the thread failed). Absent when the page has no
+   * picture or is damaged: then it is read as a blank page.
+   */
+  cut?: 'time' | 'lost'
 }
 
 /**
@@ -808,15 +815,20 @@ async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | nul
     offThread: true,
     picture: async (n, pageMs) => {
       const started = Date.now()
-      if ((await ensureOpen(Math.min(OCR_LIMITS.openMs, pageMs))) !== 'ok' || !thread) return { pic: null, ms: Date.now() - started }
+      const open = await ensureOpen(Math.min(OCR_LIMITS.openMs, pageMs))
+      if (open !== 'ok' || !thread) {
+        const cut = open === 'timeout' ? 'time' : open === 'failed' ? undefined : 'lost'
+        return { pic: null, ms: Date.now() - started, ...(cut ? { cut } : {}) }
+      }
       const req = ++nextRequestId
       const r = await within(thread.request({ op: 'picture', id, req, n, limits: pictureLimits() }, `p:${id}:${req}`), Math.max(1, pageMs - (Date.now() - started)))
       if (r === 'timeout') {
         // A picture that holds the thread this long is this document's cost
         thread.stop()
-        return { pic: null, ms: Date.now() - started }
+        return { pic: null, ms: Date.now() - started, cut: 'time' }
       }
-      if (r === 'gone' || r.op !== 'picture') return { pic: null, ms: 0 }
+      if (r === 'gone') return { pic: null, ms: 0, cut: 'lost' }
+      if (r.op !== 'picture') return { pic: null, ms: 0 }
       counters.pictureMs += r.ms || 0
       if (!r.pic) return { pic: null, ms: r.ms || 0 }
       counters.threadPictures++
@@ -849,12 +861,14 @@ async function openHere(bytes: Buffer, ms: number): Promise<PictureDoc | null> {
     offThread: false,
     picture: async (n, pageMs) => {
       const started = Date.now()
+      // settleWithin gives null for a damaged page too; only one that used up its time is cut short
+      const late = (): { cut?: 'time' } => (Date.now() - started >= pageMs ? { cut: 'time' } : {})
       try {
         const page = await settleWithin(doc.getPage(n), pageMs)
-        if (!page) return { pic: null, ms: Date.now() - started }
+        if (!page) return { pic: null, ms: Date.now() - started, ...late() }
         const pic = await settleWithin(pagePicture(page, pdfjs, pictureLimits()), pageMs)
         page.cleanup()
-        return { pic, ms: Date.now() - started }
+        return { pic, ms: Date.now() - started, ...(pic ? {} : late()) }
       } catch {
         return { pic: null, ms: Date.now() - started } // one damaged page does not lose the rest
       }
@@ -1077,6 +1091,7 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
 
     const confidence = new Map<number, number>()
     let done = 0
+    let lost = 0
     const setStop = (why: NonNullable<DocRun['stop']>): void => {
       if (r.stop === null) r.stop = why
     }
@@ -1094,8 +1109,15 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
         counters.pictureWaitMs += Date.now() - waitStarted
         const pictureMs = made ? made.ms : Date.now() - waitStarted
         spent += pictureMs
-        let pic = made?.pic ?? null
         if (signal?.aborted) return setStop('cancel')
+        // A page whose picture was not made is not a blank page: one out of time stops the document
+        // as a page stuck on an engine does, and one lost with the picture thread is left unread
+        if (!made || made.cut === 'time') return setStop('time')
+        if (made.cut === 'lost') {
+          lost++
+          return
+        }
+        let pic = made.pic
         engineFrom = Date.now()
         onEngine.set(n, engineFrom)
         if (pic && pic.ink >= OCR_LIMITS.minInkShare) {
@@ -1157,6 +1179,9 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
 
     if (r.stop === 'no-start') return finish(done === 0 ? null : { ...result, stoppedBy: 'engine' })
     if (r.stop) return finish({ ...result, stoppedBy: r.stop })
+    // A lost page sets no stop itself: when this document's own picture ran out of time and stopped
+    // the thread, the other pages are lost first and that page says `time` a moment later
+    if (lost > 0) return finish({ ...result, stoppedBy: 'engine' })
     if (pages.length > maxPages) return finish({ ...result, stoppedBy: 'pages' })
     return finish(result)
   } catch {
