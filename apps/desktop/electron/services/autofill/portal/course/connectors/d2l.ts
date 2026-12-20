@@ -1279,6 +1279,78 @@ async function settleUploadFolders(items: CourseDueItem[], base: string, r: Read
   }
 }
 
+/** Longest instructor comment kept with a grade (the same bound Canvas comments get). */
+const D2L_MAX_FEEDBACK_CHARS = 600
+
+/** One entry of `GET …/grades/values/myGradeValues/`: the student's own value for a grade item. */
+export interface D2lMyGradeValue {
+  GradeObjectIdentifier?: number | string
+  GradeObjectName?: string | null
+  PointsNumerator?: number | null
+  PointsDenominator?: number | null
+  /** What the instructor wrote for the student (`PrivateComments` is the instructor's own and is never read). */
+  Comments?: D2lRichText | null
+  LastModified?: string | null
+}
+
+const gradeTitleKey = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
+
+/**
+ * Lays the student's own grade values over the due items: a value with points on both sides is the
+ * item's `result`, with the instructor's comment when there is one. An item is joined by its grade
+ * item (`gradeItemOf`: quiz and upload folder ids to grade item ids), else by the grade item's
+ * name when exactly one value carries it. A value with no points (pass/fail, text, not yet graded)
+ * is not a result. Pure; returns new items.
+ */
+export function applyD2lGradeValues(items: CourseDueItem[], values: D2lMyGradeValue[], gradeItemOf: ReadonlyMap<string, string>): CourseDueItem[] {
+  const byId = new Map<string, D2lMyGradeValue>()
+  const nameCount = new Map<string, number>()
+  for (const v of values) {
+    if (!v || typeof v !== 'object') continue
+    const id = idOf(v.GradeObjectIdentifier)
+    if (id && !byId.has(id)) byId.set(id, v)
+    const n = gradeTitleKey(str(v.GradeObjectName))
+    if (n) nameCount.set(n, (nameCount.get(n) ?? 0) + 1)
+  }
+  const byName = new Map<string, D2lMyGradeValue>()
+  for (const v of byId.values()) {
+    const n = gradeTitleKey(str(v.GradeObjectName))
+    if (n && nameCount.get(n) === 1) byName.set(n, v)
+  }
+  return items.map((item) => {
+    const linked = gradeItemOf.get(item.id)
+    const v = (linked ? byId.get(linked) : undefined) ?? byName.get(gradeTitleKey(item.title))
+    const earned = v?.PointsNumerator
+    const possible = v?.PointsDenominator
+    if (!v || typeof earned !== 'number' || typeof possible !== 'number' || !Number.isFinite(earned) || !Number.isFinite(possible) || earned < 0 || possible <= 0) return item
+    const gradedAt = isoDate(v.LastModified)
+    const text = richText(v.Comments).replace(/\s+/g, ' ').trim()
+    const feedback = text.length > D2L_MAX_FEEDBACK_CHARS ? `${text.slice(0, D2L_MAX_FEEDBACK_CHARS).trimEnd()}…` : text
+    return { ...item, result: { earned, possible, ...(gradedAt ? { gradedAt } : {}), ...(feedback ? { feedback } : {}) } }
+  })
+}
+
+/**
+ * The student's own grades for the due items, read only:
+ *   GET …/grades/values/myGradeValues/, …/quizzes/ (+ `Next` pages), …/dropbox/folders/
+ * Returns the items unchanged when the grade list is not readable (a 403 when the course hides
+ * grades from students is the usual reason).
+ */
+async function readGradeResults(items: CourseDueItem[], base: string, origin: string, r: Reader): Promise<CourseDueItem[]> {
+  const values = await readList<D2lMyGradeValue>(`${base}/grades/values/myGradeValues/`, 'own grade entries', r, asArray)
+  if (values.length === 0) return items
+  const [quizzes, folders] = await Promise.all([
+    readObjectPages<{ QuizId?: number | string; GradeItemId?: number | string | null }>(`${base}/quizzes/`, 'quizzes', origin, r),
+    readList<{ Id?: number | string; GradeItemId?: number | string | null }>(`${base}/dropbox/folders/`, 'upload folders', r, asArray)
+  ])
+  const gradeItemOf = new Map<string, string>()
+  for (const q of quizzes ?? []) if (idOf(q?.QuizId) && idOf(q?.GradeItemId)) gradeItemOf.set(`quiz:${idOf(q.QuizId)}`, idOf(q.GradeItemId))
+  for (const f of folders) if (idOf(f?.Id) && idOf(f?.GradeItemId)) gradeItemOf.set(`assignment:${idOf(f.Id)}`, idOf(f.GradeItemId))
+  const out = applyD2lGradeValues(items, values, gradeItemOf)
+  r.log('info', `own grades: ${out.filter((i) => i.result).length} of ${values.length} grade entries joined to due items`)
+  return out
+}
+
 async function listDue(course: { name: string; courseUrl: string }, ctx: CourseSourceContext, given?: CourseTree): Promise<CourseDueItem[] | null> {
   const where = d2lCourseFromUrl(given?.courseUrl || course.courseUrl)
   if (!where || ctx.signal.aborted) return null
@@ -1293,8 +1365,10 @@ async function listDue(course: { name: string; courseUrl: string }, ctx: CourseS
     if (!entries) return activities.filter((i) => i.dueAt) // no information: dates only
     const { items, joined, unmatched } = applyD2lScheduledItems(activities, entries, tree)
     r.log('info', `due list "${course.name}": ${items.filter((i) => i.dueAt).length} dated activities, state for ${joined} (${unmatched} per-student entries matched none)`)
-    await settleUploadFolders(items, apiBase(where.origin, version, where.ou), r, ctx)
-    return items.filter((i) => i.dueAt)
+    const base = apiBase(where.origin, version, where.ou)
+    await settleUploadFolders(items, base, r, ctx)
+    if (ctx.signal.aborted) return null
+    return (await readGradeResults(items, base, where.origin, r)).filter((i) => i.dueAt)
   } catch (e) {
     if (!ctx.signal.aborted) r.log('warn', `due list failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 60)}`)
     return null

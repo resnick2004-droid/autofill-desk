@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import type { PortalMissionItem, PortalMissionPlan } from '@copilot/shared'
-import { d2lCourseSource, applyD2lScheduledItems, d2lHandedIn } from '../../electron/services/autofill/portal/course/connectors/d2l'
+import { d2lCourseSource, applyD2lScheduledItems, applyD2lGradeValues, d2lHandedIn } from '../../electron/services/autofill/portal/course/connectors/d2l'
 import { courseDueState, dueItemsFromTree, listCourseDue } from '../../electron/services/autofill/portal/course/course-due-list'
 import type {
   CourseDueItem,
@@ -232,6 +232,55 @@ async function genericListCases(): Promise<CourseTree> {
   assert.deepEqual(l2.map((i) => i.id), ['assignment:9', 'tool:3'])
   assert.equal(l2[0].hidden, true, 'inside a hidden module is hidden')
   return tree
+}
+
+async function d2lGradeCases(): Promise<void> {
+  const MY = `${API}/grades/values/myGradeValues/`
+  const grade = (id: number, name: string, earned: number | null, possible: number | null, comment = '', html = ''): unknown => ({
+    GradeObjectIdentifier: id,
+    GradeObjectName: name,
+    PointsNumerator: earned,
+    PointsDenominator: possible,
+    Comments: { Text: comment, Html: html },
+    PrivateComments: { Text: 'instructor eyes only', Html: '' },
+    LastModified: '2031-03-05T12:00:00.000Z'
+  })
+  const base = routes(fullMyItems())
+  const withGrades = (values: unknown, extra: Record<string, Answer> = {}): Record<string, Answer> => ({
+    ...base,
+    [`${API}/dropbox/folders/`]: { status: 200, body: (base[`${API}/dropbox/folders/`].body as Array<Record<string, unknown>>).map((f) => (f.Id === 501 ? { ...f, GradeItemId: 9501 } : f)) },
+    [`${API}/quizzes/`]: { status: 200, body: { Objects: [{ QuizId: 801, Name: 'Week 1 Quiz', IsActive: true, DueDate: iso(6 * DAY), GradeItemId: 9801 }, { QuizId: 802, Name: 'Week 2 Quiz', IsActive: true, DueDate: iso(6 * DAY) }], Next: null } },
+    [MY]: { status: 200, body: values },
+    ...extra
+  })
+  const f = fakeFetch(
+    withGrades([
+      grade(9501, 'Essay 1 (gradebook name differs)', 17, 20, 'Strong thesis.', ''),
+      grade(9801, 'Quiz 1 gradebook', 8, 10, '', '<p>Review <b>supply</b> shifts.</p>'),
+      grade(9900, 'Lab Report', 30, 40),
+      grade(9901, 'Reflection', null, null),
+      grade(9902, 'Late Essay', 5, 0)
+    ])
+  )
+  const items = await d2lCourseSource.listDue!(COURSE, ctxFor(f))
+  assert.ok(items)
+  assert.deepEqual(byId(items, 'assignment:501').result, { earned: 17, possible: 20, gradedAt: '2031-03-05T12:00:00.000Z', feedback: 'Strong thesis.' }, 'joined by the folder’s grade item, comment kept')
+  assert.equal(byId(items, 'quiz:801').result?.feedback, 'Review supply shifts.', 'the comment’s Html becomes plain text; joined by the quiz’s grade item')
+  assert.deepEqual([byId(items, 'assignment:504').result?.earned, byId(items, 'assignment:504').result?.possible], [30, 40], 'no grade item link: joined by an exact name')
+  assert.equal(byId(items, 'assignment:502').result, undefined, 'a grade entry with no points is not a result')
+  assert.equal(byId(items, 'assignment:505').result, undefined, 'zero possible points is not a result')
+  assert.ok(!JSON.stringify(items).includes('instructor eyes only'), 'private comments are never read')
+  assert.ok(f.requested.includes(MY) && f.requested.every((u) => u.startsWith(`${ORIGIN}/d2l/api/`)), 'GET on the data interface only')
+
+  // Grades hidden from students (403) or an odd shape: items still listed, none graded
+  for (const answer of [{ status: 403, body: '<html>Forbidden</html>' }, { status: 200, body: { Objects: [] } }]) {
+    const r = await d2lCourseSource.listDue!(COURSE, ctxFor(fakeFetch(withGrades(null, { [MY]: answer }))))
+    assert.ok(r && r.length > 0 && r.every((i) => i.result === undefined))
+  }
+
+  // A name carried by two grade entries joins nothing
+  const twin = applyD2lGradeValues([{ id: 'assignment:1', kind: 'assignment', title: 'Quiz A' }], [{ GradeObjectIdentifier: 1, GradeObjectName: 'quiz a', PointsNumerator: 1, PointsDenominator: 2 }, { GradeObjectIdentifier: 2, GradeObjectName: 'Quiz A', PointsNumerator: 2, PointsDenominator: 2 }], new Map())
+  assert.equal(twin[0].result, undefined)
 }
 
 async function d2lRefinementCases(): Promise<void> {
@@ -742,6 +791,7 @@ export const suite: TestSuite = {
   run: async () => {
     const tree = await genericListCases()
     await d2lRefinementCases()
+    await d2lGradeCases()
     windowCases()
     await selfTrackingCases(tree)
     mergeCases()

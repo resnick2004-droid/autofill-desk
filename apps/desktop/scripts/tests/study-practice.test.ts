@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { applyCanvasSubmissions } from '../../electron/services/autofill/portal/course/connectors/canvas'
+import { applyD2lGradeValues } from '../../electron/services/autofill/portal/course/connectors/d2l'
 import { CourseModel } from '../../electron/services/autofill/portal/course-model/course-model'
 import type { CourseTree } from '../../electron/services/autofill/portal/course/course-source'
 import { resetRateLimitPacerForTests } from '../../electron/services/autofill/rate-limit'
@@ -57,7 +58,8 @@ function seed(model: CourseModel): void {
       { id: 'file:syllabus', parentId: null, kind: 'file', title: 'Course syllabus', order: 0, readable: true },
       { id: 'm1', parentId: null, kind: 'module', title: 'Unit 1: Supply and Demand', order: 1, readable: false },
       { id: 'file:m1', parentId: 'm1', kind: 'file', title: 'Unit 1 slides', order: 0, readable: true },
-      { id: 'assignment:7', parentId: 'm1', kind: 'assignment', title: 'Problem Set 1', order: 2, readable: true, description: 'Use the demand schedule and the equilibrium price from Unit 1.' }
+      { id: 'assignment:7', parentId: 'm1', kind: 'assignment', title: 'Problem Set 1', order: 2, readable: true, description: 'Use the demand schedule and the equilibrium price from Unit 1.' },
+      { id: 'assignment:8', parentId: 'm1', kind: 'assignment', title: 'Problem Set 2', order: 3, readable: true, description: 'Use the demand schedule to find the price where quantity demanded is 20.' }
     ]
   }
   model.tree.saveTree(tree)
@@ -284,6 +286,21 @@ export const suite: TestSuite = {
         const levelOf = async (s: StudyService): Promise<string | undefined> => (await s.practice(COURSE)).concepts.find((c) => c.conceptId === scheduleId)?.level
         assert.equal(await levelOf(reopened), 'shaky', 'a 40% grade on work that covers it moves a concept never practised')
         assert.deepEqual((await reopened.practice(COURSE)).grades.map((g) => [g.title, g.earned, g.possible]), [['Problem Set 1', 4, 10]], 'the grade read back is shown')
+
+        // 2b. A D2L grade (own grade value joined by its upload folder's grade item) moves the work's concepts once, comment kept
+        const d2lGraded = applyD2lGradeValues(
+          [{ id: 'assignment:8', kind: 'assignment', title: 'Problem Set 2' }],
+          [{ GradeObjectIdentifier: 9001, GradeObjectName: 'PS2 (gradebook name)', PointsNumerator: 2, PointsDenominator: 10, Comments: { Text: 'Check the units on your price.', Html: '' }, LastModified: '2031-03-06T12:00:00.000Z' }],
+          new Map([['assignment:8', '9001']])
+        )
+        assert.deepEqual(d2lGraded[0].result, { earned: 2, possible: 10, gradedAt: '2031-03-06T12:00:00.000Z', feedback: 'Check the units on your price.' })
+        assert.equal(model.recordResults(COURSE, d2lGraded).length, 1)
+        assert.equal(model.recordResults(COURSE, d2lGraded).length, 0, 'the same D2L grade read again is not news')
+        const afterD2l = await reopened.practice(COURSE)
+        assert.deepEqual(afterD2l.grades.map((g) => [g.title, g.earned, g.possible]).sort(), [['Problem Set 1', 4, 10], ['Problem Set 2', 2, 10]], 'the D2L grade is shown beside the Canvas one')
+        const d2lCards = JSON.stringify(new PracticeStore(base1).load(COURSE).cards)
+        await reopened.practice(COURSE)
+        assert.equal(JSON.stringify(new PracticeStore(base1).load(COURSE).cards), d2lCards, 'the D2L grade counts once')
         const cardsFile = JSON.stringify(new PracticeStore(base1).load(COURSE).cards)
         await reopened.practice(COURSE)
         assert.equal(JSON.stringify(new PracticeStore(base1).load(COURSE).cards), cardsFile, 'the grade counts once')
