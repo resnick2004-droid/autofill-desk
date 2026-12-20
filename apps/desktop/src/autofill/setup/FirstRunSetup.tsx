@@ -399,7 +399,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
         {keyResult ? keyResult.message : AI_STEP_WORDS.perDay}
       </p>
       {footer(
-        state.apiKey.source !== 'none' && derived !== 'connect-ai' && backTo ? (
+        state.apiKey.source !== 'none' && backTo ? (
           <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={forward}>
             Keep my key
           </button>
