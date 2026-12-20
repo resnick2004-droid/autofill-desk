@@ -212,6 +212,17 @@ async function run(step: (name: string) => void): Promise<void> {
   const accuracy = found / total
   assert.ok(accuracy >= 0.93, `word accuracy ${(accuracy * 100).toFixed(1)}% (${found}/${total})`)
 
+  step('a text layer no font could decode is read as pictures (a practice-exam PDF whose fonts have no Unicode map)')
+  const noisy = buildLongScan(2, 'noisy-layer', { hiddenNoise: true })
+  const noisyLayerOnly = await readDocument(noisy, 'exam.pdf', { recognizeText: false })
+  assert.equal(noisyLayerOnly.quality, 'unreadable', 'the layer alone is glyph noise')
+  assert.equal(noisyLayerOnly.text, '')
+  const noisyDoc = await readDocument(noisy, 'exam.pdf')
+  assert.equal(noisyDoc.quality, 'text', `quality ${noisyDoc.quality}`)
+  assert.equal(noisyDoc.recognizedPages, 2)
+  assert.ok(flat(noisyDoc.text).includes('The Lamplighters of Marrowby Sound'), 'page 1 comes from the picture')
+  assert.ok(!/xqzt/.test(noisyDoc.text), 'the noise layer is not in the text')
+
   step('the engine is started once and reused')
   const startsBefore = textRecognitionStats().engineStarts
   const one = await recognizePdfPages(scan, [2], {})

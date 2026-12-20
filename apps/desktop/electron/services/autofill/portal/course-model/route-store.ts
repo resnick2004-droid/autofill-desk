@@ -2,6 +2,27 @@ import type { CourseMapEntry, CourseMapPatch, CourseWorkLocation } from '@copilo
 import { isStaleAuthCallbackUrl } from '../../browser/tab-match'
 import type { CourseFiles } from './course-files'
 
+/** Longest course name a saved route keeps. */
+export const ROUTE_NAME_MAX = 48
+
+function tagOf(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Whether a saved course name and a checklist item's course name are the same class. */
+export function courseNamesMatch(courseName: string, itemCourse: string): boolean {
+  const a = tagOf(courseName)
+  const b = tagOf(itemCourse)
+  if (!a || !b) return false
+  // A saved name is cut at ROUTE_NAME_MAX letters, so a long course name arrives here as a bare prefix of the item's
+  const cut = (short: string, long: string) => short.length >= ROUTE_NAME_MAX - 1 && long.startsWith(short)
+  return a === b || (a.length >= 5 && b.startsWith(`${a} `)) || (b.length >= 5 && a.startsWith(`${b} `)) || cut(a, b) || cut(b, a)
+}
+
 const ROUTES_FILE = 'routes.json'
 
 /**
@@ -133,7 +154,7 @@ export class RouteStore {
       : 'unknown'
 
     if (existing) {
-      if (input.name.trim()) existing.name = input.name.trim().slice(0, 48)
+      if (input.name.trim()) existing.name = input.name.trim().slice(0, ROUTE_NAME_MAX)
       if (input.portalDomain) existing.portalDomain = input.portalDomain
       if (input.courseUrl) existing.courseUrl = input.courseUrl.trim()
       existing.location = location
@@ -152,7 +173,7 @@ export class RouteStore {
 
     const created: CourseMapEntry = {
       id: `crs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: input.name.trim().slice(0, 48),
+      name: input.name.trim().slice(0, ROUTE_NAME_MAX),
       portalDomain: input.portalDomain,
       courseUrl: (input.courseUrl || '').trim(),
       location,
@@ -189,7 +210,7 @@ export class RouteStore {
     if (!item) return null
 
     if (typeof patch.name === 'string' && patch.name.trim()) {
-      item.name = patch.name.trim().slice(0, 48)
+      item.name = patch.name.trim().slice(0, ROUTE_NAME_MAX)
     }
     if (typeof patch.courseUrl === 'string') {
       item.courseUrl = patch.courseUrl.trim()

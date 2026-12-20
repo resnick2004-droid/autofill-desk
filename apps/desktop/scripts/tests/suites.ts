@@ -37,6 +37,7 @@ import { suite as pptxNotesSuite } from './pptx-notes.test'
 import { suite as courseFirstSuite } from './course-first.test'
 import { suite as documentReaderSuite } from './document-reader.test'
 import { suite as textRecognitionSuite } from './text-recognition.test'
+import { suite as courseNameMatchSuite } from './course-name-match.test'
 import { suite as groundingChecksSuite } from './grounding-checks.test'
 import { suite as markupSuite } from './markup.test'
 import { suite as courseSoFarSuite } from './course-so-far.test'
@@ -139,6 +140,7 @@ export const SUITES: TestSuite[] = [
   courseFirstSuite,
   documentReaderSuite,
   textRecognitionSuite,
+  courseNameMatchSuite,
   groundingChecksSuite,
   markupSuite,
   courseSoFarSuite,

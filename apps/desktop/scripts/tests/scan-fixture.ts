@@ -133,22 +133,27 @@ function colourFixtureImage(): FixtureImage {
 /**
  * An N-page scan (pictures only, no text layer): page p shows fixture page ((p - 1) mod 4) + 1.
  * `heavy`: every page is the 300 dpi grey picture of fixture page 2 instead; `colour`: the same
- * page as a 300 dpi colour picture (the slowest picture to make).
+ * page as a 300 dpi colour picture (the slowest picture to make). `hiddenNoise`: every page also
+ * carries an invisible text layer of glyph noise, as a PDF whose fonts have no Unicode map does.
  */
-export function buildLongScan(pages: number, salt = 'scan', opts: { heavy?: boolean; colour?: boolean } = {}): Buffer {
+export function buildLongScan(pages: number, salt = 'scan', opts: { heavy?: boolean; colour?: boolean; hiddenNoise?: boolean } = {}): Buffer {
   const big = opts.colour ? colourFixtureImage() : opts.heavy ? heavyFixtureImage() : null
   const imgs = big ? [big, big, big, big] : fixtureImages()
   const objects: PdfObj[] = ['<< /Type /Catalog /Pages 2 0 R >>', '']
   const kids: string[] = []
+  if (opts.hiddenNoise) objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') // object 3
+  const noise = Array.from({ length: 60 }, (_, i) => `(${Array.from({ length: 8 }, (_, j) => 'xqzt' + 'bcdfghjklmnp'[(i + j) % 12] + 'wv#%').join(' ')}) Tj T*`).join('\n')
   for (let p = 0; p < pages; p++) {
     const style = p % 4
     objects.push({ dict: imgs[style].dict, data: imgs[style].data })
     const img = objects.length
     const sideways = style === 2 && !big
-    objects.push({ dict: '<<', data: Buffer.from(sideways ? '0 g q 792 0 0 612 0 0 cm /Im0 Do Q\n' : 'q 612 0 0 792 0 0 cm /Im0 Do Q\n', 'latin1') })
+    const paint = sideways ? '0 g q 792 0 0 612 0 0 cm /Im0 Do Q\n' : 'q 612 0 0 792 0 0 cm /Im0 Do Q\n'
+    const layer = opts.hiddenNoise ? `BT /F1 9 Tf 3 Tr 11 TL 20 770 Td\n${noise}\nET\n` : ''
+    objects.push({ dict: '<<', data: Buffer.from(paint + layer, 'latin1') })
     const contents = objects.length
     objects.push(
-      `<< /Type /Page /Parent 2 0 R ${sideways ? '/MediaBox [0 0 792 612] /Rotate 90' : '/MediaBox [0 0 612 792]'} /Resources << /XObject << /Im0 ${img} 0 R >> >> /Contents ${contents} 0 R >>`
+      `<< /Type /Page /Parent 2 0 R ${sideways ? '/MediaBox [0 0 792 612] /Rotate 90' : '/MediaBox [0 0 612 792]'} /Resources << ${opts.hiddenNoise ? '/Font << /F1 3 0 R >> ' : ''}/XObject << /Im0 ${img} 0 R >> >> /Contents ${contents} 0 R >>`
     )
     kids.push(`${objects.length} 0 R`)
   }

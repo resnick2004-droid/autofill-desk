@@ -16,6 +16,7 @@ import { RESEARCH_MISSING_STEP, asksForOutsideResearch, researchOutsideSources }
 import { isMockSolverEnabled } from '../mock-solver'
 import { gatherReactiveCourseContext, type ReactiveGroundingResult } from '../portal/fallback/reactive-grounding'
 import { CourseModel } from '../portal/course-model/course-model'
+import { courseNamesMatch } from '../portal/course-model/route-store'
 import type { ModelDistillerFn } from '../portal/course-model/concept-types'
 import { createModelDistiller } from '../portal/course-model/model-distiller'
 import { createPracticeWriter, createWrittenGrader, type PracticeWriterFn, type WrittenGraderFn } from '../portal/study/practice/question-writer'
@@ -2492,10 +2493,7 @@ export abstract class ControllerCore {
   }
 
   courseNameMatchesItem(courseName: string, itemCourse: string): boolean {
-    const a = this.normalizeCourseTag(courseName)
-    const b = this.normalizeCourseTag(itemCourse)
-    if (!a || !b) return false
-    return a === b || (a.length >= 5 && b.startsWith(`${a} `)) || (b.length >= 5 && a.startsWith(`${b} `))
+    return courseNamesMatch(courseName, itemCourse)
   }
 
   computeSilentCourses(

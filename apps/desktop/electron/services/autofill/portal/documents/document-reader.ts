@@ -508,7 +508,9 @@ async function readPdf(
   // A file that is a scan only because its text is page furniture: when recognition is off or
   // reads nothing, it stays what its text layer alone says it is.
   const unread = asPlainText ?? layer
-  if (layer.quality !== 'scanned' || !layerTexts || !recognize || signal?.aborted) return layer.quality === 'scanned' ? unread : layer
+  // A text layer no font could decode (glyph noise) is as good as none: the pages are read as pictures
+  const undecodable = layer.quality === 'unreadable' && Boolean(layerTexts)
+  if ((layer.quality !== 'scanned' && !undecodable) || !layerTexts || !recognize || signal?.aborted) return layer.quality === 'scanned' ? unread : layer
   try {
     const recognized = await recognizeImagePages(bytes, layerTexts, signal, onPages)
     return recognized ? { ...recognized, pages: layer.pages, imagePages: layer.imagePages } : unread
@@ -590,6 +592,8 @@ async function readPdfTextLayer(
     const scanned = read > 0 && imagePages / read >= SCANNED_MIN_IMAGE_PAGE_SHARE
     const quality = qualityOfText(text)
     const plain: PdfReadResult = { text: quality === 'text' ? text : '', quality: quality === 'empty' ? 'unreadable' : quality, pages: total, imagePages }
+    // Handed on blank so that recognition reads every page, not only the ones with no text
+    if (quality === 'unreadable' && !scanned) return { ...plain, layerTexts: pageTexts.map(() => '') }
     if (scanned) {
       // `text` keeps whatever text layer exists; readPdf then runs text recognition on the image pages.
       // Pages with no text at all, counted without the furniture rule, say whether it was a scan anyway.

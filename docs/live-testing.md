@@ -312,6 +312,34 @@ bash apps/desktop/scripts/testbeds/moodle/state.sh        # what Moodle has on r
   `(cd ~/moodle-testbed && docker-compose down -v); rm -rf ~/moodle-testbed`. Stop its app with
   `kill $(lsof -ti tcp:17972 -sTCP:LISTEN)`.
 
+### Practice courses (two full-size courses on each test bed)
+
+Two courses beside the invented HIST 210, on both beds, made from openly licensed material: **ECON 101
+Principles of Microeconomics** (problem-solving; OpenStax text, CC BY 4.0; homework, quizzes and exams
+modelled on MIT OpenCourseWare 14.01) and **SOC 201 Introduction to Sociology: Reading Seminar**
+(reading and seminar; OpenStax text, CC BY 4.0). Each has 12 weekly modules, 300+ reading pages (24 of
+them image-only scanned PDFs), slides as `.pptx` and PDF, discussions, papers with rubrics, a timed
+one-attempt quiz, a multi-part homework set, an exam date in the syllabus and a second student.
+
+- **Seed (one command per bed, from scratch; bed running):**
+  `python3 apps/desktop/scripts/testbeds/canvas/seed-practice.py` and
+  `python3 apps/desktop/scripts/testbeds/moodle/seed-practice.py` (npm: `seed:canvas-practice`,
+  `seed:moodle-practice`). The material is downloaded at seed time into the bed's `practice-content/`;
+  the repo holds only the scripts and `testbeds/practice-courses/manifest.json` (every source, its
+  licence and what it is used for). The MIT material is non-commercial: it stays in the bed's folder,
+  never in the repo or the shipped app.
+- **Check:** `PRACTICE_PLATFORM=canvas|moodle PRACTICE_COURSE=econ|soc npm run testbed:practice` reads the
+  course through the app's own readers and checks it (modules, reading pages, scans, slides, due items,
+  exam date, second student); `PRACTICE_SNAPSHOT_DIR=<bed>/snapshot-<course>` also saves the snapshot.
+- **Cases for the eval set (12: six per platform, task types file deliverable, open writing, discussion):**
+  (1) snapshots as above; (2) register the courses in the test-bed app's data folder and
+  `POST /bench/course` (`mode: capture`, `ai: true`) per course; (3)
+  `<bed>/practice-venv/bin/python apps/desktop/scripts/testbeds/practice-courses/make-cases.py --platform canvas|moodle`
+  (the sheets are drafted from the seed and the textbooks' own summaries before any build is judged);
+  (4) `npm run eval -- --case practice- --record`, then replay with `npm run eval`. A recording whose
+  model reply drops a stated rule is deleted (`cassette.json`) and recorded again, never edited.
+- Start a bed only while a check needs it (`colima start`), stop it after (`colima stop`).
+
 ### Course grounding benchmark (whole course, offline)
 
 Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:

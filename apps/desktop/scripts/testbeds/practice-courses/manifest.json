@@ -1,0 +1,46 @@
+{
+  "about": "Where the practice courses' material comes from. The seed scripts download it at seed time into the test bed's own folder (practice-content/); nothing listed here is stored in the repo or shipped in the app.",
+  "tools": {
+    "pymupdf": {
+      "use": "Splits the textbook PDFs into weekly readings, renders some pages as image-only (scanned) PDFs and draws the slide PDFs. Installed into a virtual environment inside the test bed's folder; a development tool only, never shipped.",
+      "licence": "AGPL-3.0 (or commercial), https://pymupdf.readthedocs.io/"
+    }
+  },
+  "courses": {
+    "econ": {
+      "name": "ECON 101 Principles of Microeconomics",
+      "textbook": {
+        "title": "Principles of Microeconomics 2e",
+        "authors": "OpenStax (Steven A. Greenlaw, David Shapiro, Daniel MacDonald)",
+        "url": "https://assets.openstax.org/oscms-prodcms/media/documents/Microeconomics2e-OP.pdf",
+        "page": "https://openstax.org/details/books/principles-microeconomics-2e",
+        "licence": "CC BY 4.0",
+        "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "use": "Weekly readings, chapter-summary slides and lecture notes made from the book's own text."
+      },
+      "ocw": {
+        "title": "MIT OpenCourseWare 14.01SC Principles of Microeconomics (Fall 2011)",
+        "licence": "CC BY-NC-SA 4.0 (non-commercial): kept only in the test bed's folder, never in the repo or the shipped app",
+        "licenceUrl": "https://ocw.mit.edu/terms/",
+        "use": "The homework, quizzes and exams of the course are modelled on this course's problem sets and midterms; its own PDFs are attached to the test-bed course as practice exams.",
+        "resourcePages": [
+          {"name": "MIT 14.01 Problem Set 1 (practice)", "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/resources/mit14_01scf11_assn01/"},
+          {"name": "MIT 14.01 Problem Set 8 (practice)", "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/resources/mit14_01scf11_assn08/"},
+          {"name": "MIT 14.01 Midterm Exam 2 (practice)", "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/resources/mit14_01scf11_exam02_f07/"}
+        ]
+      }
+    },
+    "soc": {
+      "name": "SOC 201 Introduction to Sociology: Reading Seminar",
+      "textbook": {
+        "title": "Introduction to Sociology 2e",
+        "authors": "OpenStax (Tonja R. Conerly, Kathleen Holmes, Asha Lal Tamang)",
+        "url": "https://assets.openstax.org/oscms-prodcms/media/documents/IntroductionToSociology2e-OP_tbTLqMj.pdf",
+        "page": "https://openstax.org/details/books/introduction-sociology-2e",
+        "licence": "CC BY 4.0",
+        "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "use": "Weekly readings, chapter-summary slides and lecture notes made from the book's own text."
+      }
+    }
+  }
+}
