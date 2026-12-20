@@ -106,25 +106,57 @@ export function GradesCard({ grades }: { grades: readonly StudyGradeView[] }): R
   )
 }
 
-export function OutsideCard({ sources }: { sources: readonly StudyOutsideSource[] }): React.JSX.Element {
+/** Concepts shown open; the rest fold into one "more" control so a long course keeps a short card. */
+export const OUTSIDE_CONCEPTS_SHOWN = 4
+
+function OutsideGroup({ concept, sources }: { concept: string; sources: readonly StudyOutsideSource[] }): React.JSX.Element {
+  return (
+    <div className="study-outside-group">
+      <p className="study-outside-concept">{concept}</p>
+      <ul className="study-ideas">
+        {sources.map((s) => (
+          <li key={s.url}>
+            <span>
+              <a href={s.url} target="_blank" rel="noreferrer">
+                {s.title}
+              </a>
+              <small className="study-outside-about">
+                {s.from}. {s.about}
+              </small>
+            </span>
+            <Pill tone="neutral">Outside source</Pill>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function OutsideCard({ sources, looking = false }: { sources: readonly StudyOutsideSource[]; looking?: boolean }): React.JSX.Element {
+  const groups = new Map<string, StudyOutsideSource[]>()
+  for (const s of sources) groups.set(s.concept, [...(groups.get(s.concept) ?? []), s])
+  const all = [...groups.entries()]
+  const rest = all.slice(OUTSIDE_CONCEPTS_SHOWN)
   return (
     <BentoCard title="Outside sources" subtitle="Free resources that are not your course’s own material">
-      {sources.length === 0 ? (
-        <p className="bento-empty af-muted">None yet. Anything the app suggests from outside your course appears here, marked as outside.</p>
+      {all.length === 0 ? (
+        <p className="bento-empty af-muted">
+          {looking ? 'Looking for free resources on the ideas your course covers only briefly…' : 'None yet. Free resources for ideas your course covers only briefly appear here, marked as outside.'}
+        </p>
       ) : (
-        <ul className="study-ideas">
-          {sources.map((s) => (
-            <li key={s.url}>
-              <span>
-                <a href={s.url} target="_blank" rel="noreferrer">
-                  {s.title}
-                </a>
-                <small className="study-outside-about">{s.about}</small>
-              </span>
-              <Pill tone="neutral">Outside source</Pill>
-            </li>
+        <>
+          {all.slice(0, OUTSIDE_CONCEPTS_SHOWN).map(([concept, list]) => (
+            <OutsideGroup key={concept} concept={concept} sources={list} />
           ))}
-        </ul>
+          {rest.length > 0 && (
+            <details className="study-outside-more">
+              <summary>{rest.length === 1 ? '1 more idea' : `${rest.length} more ideas`}</summary>
+              {rest.map(([concept, list]) => (
+                <OutsideGroup key={concept} concept={concept} sources={list} />
+              ))}
+            </details>
+          )}
+        </>
       )}
     </BentoCard>
   )

@@ -19,6 +19,9 @@ export interface StudyFocus {
   n: number
 }
 
+/** How often the page asks again while outside sources are being looked up. */
+const OUTSIDE_POLL_MS = 6000
+
 type Mode = 'home' | 'practice' | 'guide'
 
 /** What one chip stands for: a test, or (with no tests) a course. */
@@ -64,6 +67,13 @@ export function StudyHomeTab({ overview, onOverview, focus, openCourse }: { over
     setPractice(null)
     void load()
   }, [load])
+  // While outside sources are being looked up, ask again until the look-up ends
+  const looking = practice?.outsideLooking === true
+  useEffect(() => {
+    if (!looking) return
+    const timer = setTimeout(() => void load(), OUTSIDE_POLL_MS)
+    return () => clearTimeout(timer)
+  }, [looking, practice, load])
 
   const rows = useMemo(() => (practice ? unitRows(practice, pick?.exam ? practice.examUnits?.[pick.exam.id] : undefined) : []), [practice, pick])
   const ready = readinessPercent(rows)
@@ -220,7 +230,7 @@ export function StudyHomeTab({ overview, onOverview, focus, openCourse }: { over
             <div className="home-side">
               {pick?.exam?.plan && overview && <TodayPlan exam={pick.exam} today={overview.today} onMark={mark} />}
               <GradesCard grades={practice?.grades ?? []} />
-              <OutsideCard sources={practice?.outside ?? []} />
+              <OutsideCard sources={practice?.outside ?? []} looking={practice?.outsideLooking === true} />
             </div>
           </div>
         </>

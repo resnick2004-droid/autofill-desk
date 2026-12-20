@@ -265,7 +265,12 @@ export interface StudyGradeView {
 export interface StudyOutsideSource {
   title: string
   url: string
+  /** One line: why this helps with the concept. */
   about: string
+  /** The thinly covered concept of the course it is for. */
+  concept: string
+  /** Where it comes from, in the student's words ("Wikipedia", "OpenStax"). */
+  from: string
 }
 
 export interface StudyPracticeCourseView {
@@ -280,6 +285,8 @@ export interface StudyPracticeCourseView {
   grades: StudyGradeView[]
   /** Open resources outside the course's own material. */
   outside: StudyOutsideSource[]
+  /** A look-up of outside sources is under way; the page asks again until it ends. */
+  outsideLooking?: boolean
   /** Per upcoming test: the unit ids its plan covers (the readiness of a test counts these units only). */
   examUnits?: Record<string, string[]>
   concepts: StudyConceptMasteryView[]

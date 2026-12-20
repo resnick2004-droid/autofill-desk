@@ -27,6 +27,7 @@ import { AssignmentOverlayManager } from './services/autofill/overlay-window'
 import { deliverablesRoot } from './services/autofill/portal/deliver/deliverables-root'
 import { configureSavedRecognition, shutdownTextRecognition } from './services/autofill/portal/documents/text-recognition'
 import { safeSheetName } from './services/autofill/portal/study/study-export'
+import { OutsideSourceService } from './services/autofill/portal/study/outside/outside-service'
 import { StudyService } from './services/autofill/portal/study/study-service'
 import { pruneManagedStorage } from './services/autofill/storage/storage-hygiene'
 import { pruneCourseReads } from './services/autofill/portal/course-model/read-hygiene'
@@ -343,6 +344,7 @@ app.whenReady().then(() => {
       distiller: () => autofill.courseDistiller(),
       practiceWriter: () => autofill.practiceWriter(),
       practiceGrader: () => autofill.practiceGrader(),
+      outside: new OutsideSourceService({ baseDir: app.getPath('userData') }),
       checklist: () => autofill.getState().mission?.items ?? [],
       sheetsDir: (course) => join(deliverablesRoot(), 'Study', safeSheetName(course))
     })

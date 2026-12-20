@@ -17,6 +17,7 @@ import { PracticeStore, type CoursePractice } from './practice-store'
 import { applyGradedResults, buildQuiz, gradeKey, checkResponse, formatEffects, recordAnswer, FORMAT_MIN_SAMPLES, QUIZ_SIZE, type QuizPick } from './practice-session'
 import type { PracticeItem, UnitPractice } from './practice-types'
 import type { PracticeWriterFn, WrittenGraderFn } from './question-writer'
+import type { OutsideSourceService } from '../outside/outside-service'
 import { practiceForUnit, unitWithoutModel, type UnitInput } from './unit-practice'
 
 export interface PracticeServiceDeps {
@@ -24,6 +25,8 @@ export interface PracticeServiceDeps {
   model: CourseModel
   writer?: () => PracticeWriterFn | undefined
   grader?: () => WrittenGraderFn | undefined
+  /** Looks up and keeps free outside sources for thin concepts; absent, the view shows none. */
+  outside?: OutsideSourceService
   now?: () => number
 }
 
@@ -151,6 +154,7 @@ export class PracticeService {
   async practice(course: string): Promise<StudyPracticeCourseView> {
     const got = await this.ensure(course, null, '', false)
     if (!got) return { course, answered: 0, dueNow: 0, grades: [], outside: [], concepts: [], units: [], formats: [] }
+    void this.deps.outside?.refresh(course, got.index)
     const data = this.store.load(course)
     const cards = Object.values(data.cards)
     const now = this.now()
@@ -163,8 +167,9 @@ export class PracticeService {
       dueNow: scheduled.filter((t) => t <= now).length,
       ...(later.length > 0 ? { nextReviewAt: new Date(Math.min(...later)).toISOString() } : {}),
       grades: [...(got.index.results ?? [])].sort((a, b) => b.gradedAt.localeCompare(a.gradedAt)).map((r) => ({ title: r.title, earned: r.earned, possible: r.possible, gradedAt: r.gradedAt })),
-      // Open resources are not collected yet: the page says so rather than showing a made-up list
-      outside: [],
+      // Kept look-ups only; a pass for the rest runs in the background and the page asks again while it does
+      outside: this.deps.outside?.view(course, got.index) ?? [],
+      ...(this.deps.outside?.looking(course) ? { outsideLooking: true } : {}),
       concepts: masteryByConcept(ids, cards, this.now()).map((m) => ({ ...this.conceptView(got.index, data, m.conceptId), retrievability: m.retrievability, level: m.level })),
       units: got.units.map((u) => ({
         unitId: u.unitKey,

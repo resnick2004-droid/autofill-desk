@@ -210,6 +210,18 @@
   border-top: 0;
 }
 
+.dash .study-outside-concept {
+  margin: var(--sp-3) 0 2px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dash .study-outside-more > summary {
+  cursor: pointer;
+  padding: 8px 0;
+  color: var(--ink-2);
+}
+
 .dash .study-outside-about {
   display: block;
   color: var(--ink-2);

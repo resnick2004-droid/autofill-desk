@@ -61,6 +61,7 @@ import { answersByDay, habitOf } from './practice/habit'
 import { PracticeService, WARM_WITHIN_DAYS } from './practice/practice-service'
 import type { PracticeWriterFn, WrittenGraderFn } from './practice/question-writer'
 import { courseActivityTitles, courseDataItems, studyCourseNames } from './study-courses'
+import type { OutsideSourceService } from './outside/outside-service'
 import { StudyTimelineStore } from './study-timeline-store'
 
 export interface StudyServiceDeps {
@@ -78,6 +79,8 @@ export interface StudyServiceDeps {
   /** The model that writes practice questions, and the one that grades a written answer, when the student has a key. */
   practiceWriter?: () => PracticeWriterFn | undefined
   practiceGrader?: () => WrittenGraderFn | undefined
+  /** Looks up free outside sources for thin concepts on the open web; tests and the eval pass none, so they make no network call. */
+  outside?: OutsideSourceService
   /** The checklist's items as they are now. */
   checklist: () => readonly ExamChecklistItem[]
   /** The folder a course's cheat sheets are written to. */
@@ -117,7 +120,7 @@ export class StudyService {
     this.timeline = new StudyTimelineStore(deps.baseDir)
     this.profiles = new LearnerProfileStore(deps.baseDir)
     this.knowledge = deps.model.concepts
-    this.practiceSvc = new PracticeService({ baseDir: deps.baseDir, model: deps.model, writer: deps.practiceWriter, grader: deps.practiceGrader, now: deps.now })
+    this.practiceSvc = new PracticeService({ baseDir: deps.baseDir, model: deps.model, outside: deps.outside, writer: deps.practiceWriter, grader: deps.practiceGrader, now: deps.now })
   }
 
   private now(): number {

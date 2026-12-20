@@ -84,6 +84,7 @@ import { suite as learnerProfileSuite } from './learner-profile.test'
 import { suite as studyEngineSuite } from './study-engine.test'
 import { suite as studyServiceSuite } from './study-service.test'
 import { suite as studyPracticeSuite } from './study-practice.test'
+import { suite as outsideSourcesSuite } from './outside-sources.test'
 import { suite as coursePageSuite } from './course-page.test'
 import { suite as studyPageSuite } from './study-page.test'
 import { suite as studyEvalSuite } from './study-eval.test'
@@ -181,6 +182,7 @@ export const SUITES: TestSuite[] = [
   studyEngineSuite,
   studyServiceSuite,
   studyPracticeSuite,
+  outsideSourcesSuite,
   coursePageSuite,
   studyPageSuite,
   studyEvalSuite,

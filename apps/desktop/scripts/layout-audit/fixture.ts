@@ -161,7 +161,15 @@ function practiceView(variant: AuditVariant): StudyPracticeCourseView {
       { title: 'Quiz 3: Elasticity (Cengage MindTap)', earned: 7, possible: 10, gradedAt: new Date(NOW.getTime() - 2 * 86_400_000).toISOString() },
       { title: 'Problem Set 4', earned: 18, possible: 20, gradedAt: new Date(NOW.getTime() - 6 * 86_400_000).toISOString() }
     ],
-    outside: [{ title: 'Elasticity explained with the midpoint method (free video lecture from an open university course)', url: 'https://open.example.edu/econ/elasticity', about: 'Walks through the same formula with two worked examples.' }],
+    outside: [
+      { concept: 'Price elasticity of demand', from: 'OpenStax', title: 'Principles of Microeconomics 3e', url: 'https://openstax.org/details/books/principles-microeconomics-3e', about: 'Free open textbook for the wider subject, with its own index to search.' },
+      { concept: 'Price elasticity of demand', from: 'Wikipedia', title: 'Price elasticity of demand', url: 'https://en.wikipedia.org/wiki/Price_elasticity_of_demand', about: 'Plain overview: Price elasticity of demand is a measure of how much the quantity demanded of a good responds to a change in its price.' },
+      { concept: 'Price elasticity of demand', from: 'MIT OpenCourseWare', title: 'Economic Analysis for Business Decisions (a long course title that wraps across two lines)', url: 'https://ocw.mit.edu/courses/15-010-economic-analysis-for-business-decisions-fall-2004/', about: 'Free MIT course material that teaches price elasticity of demand.' },
+      { concept: 'Who bears a tax: statutory and economic incidence', from: 'Wikipedia', title: 'Tax incidence', url: 'https://en.wikipedia.org/wiki/Tax_incidence', about: 'Plain overview: Tax incidence is the analysis of the effect of a particular tax on the distribution of economic welfare.' },
+      { concept: 'Total revenue test', from: 'Open-access paper', title: 'A very long open-access paper title that goes on and on about revenue and elasticity', url: 'https://www.econstor.eu/bitstream/10419/220616/1/paper.pdf', about: 'Paper from 2012 on total revenue test, free to read in full.' },
+      { concept: 'Cross-price elasticity', from: 'Wikipedia', title: 'Cross elasticity of demand', url: 'https://en.wikipedia.org/wiki/Cross_elasticity_of_demand', about: 'Plain overview of cross-price elasticity.' },
+      { concept: 'Income elasticity', from: 'Wikipedia', title: 'Income elasticity of demand', url: 'https://en.wikipedia.org/wiki/Income_elasticity_of_demand', about: 'Plain overview of income elasticity.' }
+    ],
     examUnits: { e1: ['m1', 'm2', 'm3', 'm4'] },
     concepts: UNITS.flatMap((unit, u) => IDEAS.slice(0, u === 1 ? 5 : 2).map((title, i) => ({ conceptId: `c${u}-${i}`, title, unitTitle: unit, level: levels[(u + i) % 5], retrievability: levels[(u + i) % 5] === 'solid' ? 0.92 : levels[(u + i) % 5] === 'shaky' ? 0.55 : 0 }))),
     units: UNITS.map((title, u) => ({ unitId: `m${u + 1}`, title, questions: 8, checked: 8, droppedNoAnchor: 0, droppedOther: 0 })),
