@@ -191,7 +191,7 @@ export function isAnswerSubmitLabel(label: string): boolean {
   return FINAL_SUBMIT_RE.test(label) || STEP_SUBMIT_RE.test(label)
 }
 
-/** Submit-type controls that each sit alone in a block holding answer fields; none unless at least two do. */
+/** Submit-type controls that each sit alone in a block holding answer fields, in one shared form; none unless at least two do. */
 function structuralQuestionSubmits(doc: Document, allRoots: Root[]): StepButton[] {
   const cands: StepButton[] = []
   const seen = new WeakSet<Element>()
@@ -229,7 +229,13 @@ function structuralQuestionSubmits(doc: Document, allRoots: Root[]): StepButton[
     }
     if (holds) withFields.push(cands[ci])
   }
-  return withFields.length >= 2 ? withFields : []
+  // Only buttons sharing one form with another candidate (a quiz's one response form holds every
+  // question's check): a search box or a reply form elsewhere on the page is a different form.
+  const shared = withFields.filter((c) => {
+    const f = c.el.closest('form')
+    return !!f && withFields.some((o) => o !== c && o.el.closest('form') === f)
+  })
+  return shared.length >= 2 ? shared : []
 }
 
 export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroupsResult {

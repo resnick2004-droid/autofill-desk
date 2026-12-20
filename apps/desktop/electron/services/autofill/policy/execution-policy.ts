@@ -33,7 +33,8 @@
  * * The A6 contract table says "yes" for the submit modes. Submit for me types into such a page
  *   (owner, 2026-12-18, D-2: it may already click every save and submit control, so a page keeping a
  *   draft is less than it is allowed; held, no submit mode could hand in a typed-text assignment on a
- *   Moodle or Canvas editor). Step by step, which never makes the final submission, still holds.
+ *   Moodle or Canvas editor). Step by step, which never makes the final submission, holds too, except
+ *   on a page that shows per-question checks (`holdsOnAutosavingPage`).
  *   An agent's run in a test build is Review first (persist-gate.ts test-build floor) and never types
  *   there.
  */
@@ -197,6 +198,16 @@ export const PAYMENT_LEFT_TO_STUDENT_NOTE =
  */
 export const FINAL_SUBMIT_LEFT_TO_STUDENT_NOTE =
   'Submitting the whole assignment is left to you — this mode checks single questions only and never makes the final submit.'
+
+/**
+ * Whether a page that saves answers as they are typed stops the mission from typing. Only a mode
+ * limited to single questions (`persistScope: 'question'`) is let through, and only where the page
+ * shows a per-question check to press; Review first and Prepare only still hold.
+ */
+export function holdsOnAutosavingPage(policy: ExecutionPolicy, perQuestionChecks: boolean): boolean {
+  if (policy.typeIntoAutosavingPage) return false
+  return !(perQuestionChecks && policy.persistScope === 'question')
+}
 
 /** The end-of-task note of such a task: what was filled and checked, then the note above. */
 export function finalSubmitLeftNote(filled: number, checkedSteps: number): string {

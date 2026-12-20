@@ -50,7 +50,7 @@ import { buildOpenModalDialogScript, onUnsavedWorkProtected, parseOpenModalDialo
 import { PAGE_SCROLL_PAGE_DOWN } from '../browser/page-bundle.generated'
 import { pageScriptCall } from '../browser/page-script-call'
 import { buildAutosaveProbeScript, parseAutosaveVerdict, preparedHoldNote, type AutosaveVerdict } from '../browser/autosave-guard'
-import { isPortalCompletionMode, type ExecutionPolicy } from '../policy/execution-policy'
+import { holdsOnAutosavingPage, isPortalCompletionMode, type ExecutionPolicy } from '../policy/execution-policy'
 import { AutoFillConfigStore, maskApiKey } from '../config-store'
 import { solveDomSnapshot } from '../dom-solver'
 import { FlightRecorder } from '../flight-recorder'
@@ -1105,8 +1105,7 @@ export abstract class ControllerCore {
     policy: ExecutionPolicy,
     perQuestionChecks = false
   ): Promise<AutosaveVerdict | null> {
-    if (policy.typeIntoAutosavingPage) return null
-    if (perQuestionChecks && policy.persistScope === 'question') return null
+    if (!holdsOnAutosavingPage(policy, perQuestionChecks)) return null
     if (tab.url && this.courseModel.portals.isKnownAutosaveRoute(tab.url)) {
       const rememberedVerdict: AutosaveVerdict = {
         autosave: true,

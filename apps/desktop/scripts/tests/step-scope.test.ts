@@ -190,6 +190,13 @@ const CHECK_QUIZ = shell(
   `<form method="POST" onsubmit="return false">${blockSubmit(1)}${blockSubmit(2)}${blockSubmit(3)}<div><input type="submit" value="Next page"></div></form>`
 )
 
+/** A search form and a separate reply form, each with one submit beside a field: not a quiz's checks. */
+const SEARCH_AND_POST = shell(
+  'Forum',
+  `<form method="POST" onsubmit="return false"><label for="s">Search forums</label><input id="s" type="text"><input type="submit" value="Search forums"></form>
+  <form method="POST" onsubmit="return false"><label for="r">Your reply</label><input id="r" type="text"><input type="submit" value="Post to forum"></form>`
+)
+
 /** One question with its check button: the block covers every answer field on the page. */
 const SINGLE = shell('Question 5 of 20', `<form onsubmit="return false">${block(5, 'Check Answer')}</form>`)
 
@@ -278,6 +285,13 @@ async function pageCases(win: BrowserWindow): Promise<void> {
     assert.deepEqual(r.groups.map((g) => [g.label, g.scope]), [['Check', 'question'], ['Check', 'question'], ['Check', 'question']])
     assert.equal(r.clicks['Check'], 3, 'Step by step checks each question')
     assert.ok(!r.clicks['Next page'], `the page's own submit is left to the student: ${JSON.stringify(r.clicks)}`)
+  }
+
+  // Two forms that each hold one field and one submit are not a quiz's per-question checks: nothing is grouped or pressed
+  {
+    const r = await walk(win, SEARCH_AND_POST, 'submit-steps')
+    assert.deepEqual(r.groups, [])
+    assert.deepEqual(persisting(r.clicks), [], `no persisting click: ${JSON.stringify(r.clicks)}`)
   }
 
   // Pages whose submit control covers the whole page: nothing persisting clicked in Step by step

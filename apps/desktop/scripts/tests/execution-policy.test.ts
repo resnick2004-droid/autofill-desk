@@ -30,6 +30,7 @@ import {
   DEFAULT_COMPLETION_MODE,
   executionPolicy,
   executionPolicyOrNull,
+  holdsOnAutosavingPage,
   isPortalCompletionMode,
   isTestBuild,
   PAYMENT_LEFT_TO_STUDENT_NOTE,
@@ -69,6 +70,10 @@ const TABLE: Row[] = [
 ]
 
 function tableCases(): void {
+  // A saving page stops typing in every mode but Submit for me; Step by step is let through only where the page shows per-question checks
+  const holds = (m: PortalCompletionMode, checks: boolean): boolean => holdsOnAutosavingPage(executionPolicy(m), checks)
+  assert.deepEqual(MODES.map((m) => holds(m, false)), MODES.map((m) => m !== 'fill-and-submit'), 'no per-question checks: held except Submit for me')
+  assert.deepEqual(MODES.map((m) => holds(m, true)), MODES.map((m) => m !== 'fill-and-submit' && m !== 'submit-steps'), 'per-question checks: only Step by step is let through')
   assert.deepEqual([...COMPLETION_MODES].sort(), [...MODES].sort())
   for (const [field, ...cells] of TABLE) {
     MODES.forEach((m, i) => assert.equal(executionPolicy(m)[field], cells[i], `${m}.${String(field)}`))
