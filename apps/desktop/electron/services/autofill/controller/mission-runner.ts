@@ -35,14 +35,19 @@ import { redactUrlForTrace, type FlightEvent } from '../flight-recorder'
 import { comparePortalItemsByDueDate, decideUniversalTaskStep } from '../portal-autopilot'
 import { formatWaitDuration } from '../rate-limit'
 import { QUESTION_NEEDED_LABEL, QuestionNeededError } from '../portal/writing/question-ask'
-import { ControllerSweepRunner } from './sweep-runner'
+import type { CourseDueReader, MissionContext } from './contexts'
 import { delay, describeError } from './helpers'
 
-export abstract class ControllerMissionRunner extends ControllerSweepRunner {
+export class MissionRunner {
+  constructor(
+    private readonly ctx: MissionContext,
+    private readonly courseDue: CourseDueReader
+  ) {}
+
   getFlightTrace(): { file: string | null; events: FlightEvent[] } {
     return {
-      file: this.flightRecorder.getLatestFile(),
-      events: this.flightRecorder.getRecentEvents(200)
+      file: this.ctx.flightRecorder.getLatestFile(),
+      events: this.ctx.flightRecorder.getRecentEvents(200)
     }
   }
 
@@ -55,10 +60,10 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     titleMatch: string,
     mode: PortalMissionPlan['items'][number]['completionMode'] = 'fill-and-review'
   ): { ok: boolean; itemId?: string; title?: string; error?: string } {
-    if (this.run) return { ok: false, error: 'Another task is already running.' }
-    if (!this.mission) return { ok: false, error: 'No saved mission workload available.' }
+    if (this.ctx.run) return { ok: false, error: 'Another task is already running.' }
+    if (!this.ctx.mission) return { ok: false, error: 'No saved mission workload available.' }
     const needle = titleMatch.trim().toLowerCase()
-    const target = this.mission.items.find(
+    const target = this.ctx.mission.items.find(
       (i) =>
         i.bucket === 'task' &&
         i.title.toLowerCase().includes(needle) &&
@@ -67,7 +72,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     if (!target) {
       return { ok: false, error: `No scoped Cengage/WebAssign task matching "${titleMatch}" found.` }
     }
-    for (const i of this.mission.items) {
+    for (const i of this.ctx.mission.items) {
       i.selected = i.id === target.id
     }
     target.status = 'pending'
@@ -75,19 +80,19 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     target.note = undefined
     target.filledCount = 0
     target.totalFields = 0
-    this.mission.status = 'awaiting-approval'
-    this.broadcastMission()
+    this.ctx.mission.status = 'awaiting-approval'
+    this.ctx.broadcastMission()
     return { ok: true, itemId: target.id, title: target.title }
   }
 
   async runMission(opts?: PortalRunMissionOptions): Promise<void> {
-    if (this.run || !this.mission) return
-    const queue = selectRunQueue(this.mission.items, opts).sort(comparePortalItemsByDueDate)
+    if (this.ctx.run || !this.ctx.mission) return
+    const queue = selectRunQueue(this.ctx.mission.items, opts).sort(comparePortalItemsByDueDate)
     if (queue.length === 0) return
 
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
-      this.fail('No API key configured — add one under Settings → Advanced.', 'No API key')
+      this.ctx.fail('No API key configured — add one under Settings → Advanced.', 'No API key')
       return
     }
 
@@ -100,29 +105,29 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     const confirmedIds = new Set(opts?.confirmedSubmitIds ?? [])
     const runModes = planRunModes(queue, confirmedIds, (mode) => testBuildRunMode(mode, { isPackaged: app.isPackaged, env: process.env }))
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const run = new AbortController()
-    this.run = run
-    this.missionPaused = false
-    this.skipCurrentTask = false
-    this.registerAbortKey()
-    this.overlay.clearDismissed()
+    this.ctx.run = run
+    this.ctx.missionPaused = false
+    this.ctx.skipCurrentTask = false
+    this.ctx.registerAbortKey()
+    this.ctx.overlay.clearDismissed()
 
-    this.mission.status = 'running'
-    this.mission.error = undefined
-    this.broadcastMission()
-    this.flightRecorder.startRun(queue.map((q) => q.title).join('_'), {
+    this.ctx.mission.status = 'running'
+    this.ctx.mission.error = undefined
+    this.ctx.broadcastMission()
+    this.ctx.flightRecorder.startRun(queue.map((q) => q.title).join('_'), {
       taskCount: queue.length,
-      pacingMode: this.mission.pacingMode,
+      pacingMode: this.ctx.mission.pacingMode,
       model: settings.model
     })
 
-    const pacing = this.mission.pacingMode
+    const pacing = this.ctx.mission.pacingMode
     const speedForPacing: AutoFillSpeed =
       pacing === 'human' ? 'smooth' : pacing === 'express' ? 'instant' : 'fast'
 
     const waitIfPaused = async (): Promise<boolean> => {
-      while (this.missionPaused && !run.signal.aborted && !this.skipCurrentTask) {
+      while (this.ctx.missionPaused && !run.signal.aborted && !this.ctx.skipCurrentTask) {
         await delay(250, run.signal)
       }
       return !run.signal.aborted
@@ -146,14 +151,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     try {
       // App-browser mode: the app's own tab on the portal (or a new one, not shown). Signed out → the
       // run does not start; the status bar offers the sign-in (never opened by itself mid-run).
-      const appStart = await this.appBrowserStart(run.signal, 'Run')
+      const appStart = await this.ctx.appBrowserStart(run.signal, 'Run')
       if (appStart && 'error' in appStart) {
-        this.fail(appStart.error, appStart.state === 'signed-out' ? 'Sign in needed' : 'Not started')
-        if (appStart.state === 'signed-out') this.offerSchoolSignIn(SIGN_IN_TO_CONTINUE, 'Run', true)
-        else if (appStart.state === 'not-set-up') this.offerSchoolSignIn(ADD_SCHOOL_ADDRESS_FIRST, 'Run', false)
+        this.ctx.fail(appStart.error, appStart.state === 'signed-out' ? 'Sign in needed' : 'Not started')
+        if (appStart.state === 'signed-out') this.ctx.offerSchoolSignIn(SIGN_IN_TO_CONTINUE, 'Run', true)
+        else if (appStart.state === 'not-set-up') this.ctx.offerSchoolSignIn(ADD_SCHOOL_ADDRESS_FIRST, 'Run', false)
         return
       }
-      const baseTab = appStart ? appStart.tab : this.missionTabTarget ?? (await detectActiveBrowserTab())
+      const baseTab = appStart ? appStart.tab : this.ctx.missionTabTarget ?? (await detectActiveBrowserTab())
       let anchorTab = baseTab
       // eval seam (docs/quality/process.md §0): an eval run never opens the system browser
       if (!anchorTab && !isEvalMode()) {
@@ -163,12 +168,12 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
       }
       if (!anchorTab) {
         const { title, detail } = noPortalPageMessage({ appBrowserTab: null, where: 'portal', platform: process.platform })
-        this.fail(detail, title)
+        this.ctx.fail(detail, title)
         return
       }
-      this.missionTabTarget = anchorTab
+      this.ctx.missionTabTarget = anchorTab
       let runnerTab = anchorTab
-      const portalHost = this.getHostname(this.mission.portalUrl || anchorTab.url)
+      const portalHost = this.ctx.getHostname(this.ctx.mission.portalUrl || anchorTab.url)
       const getUrlPath = (u: string): string => {
         try {
           return new URL(u).pathname.replace(/\/+$/, '').toLowerCase()
@@ -182,14 +187,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
         if (!(await waitIfPaused())) break
 
         const item = queue[tIdx]
-        this.skipCurrentTask = false
+        this.ctx.skipCurrentTask = false
         const taskAbort = new AbortController()
-        this.currentTaskAbort = taskAbort
+        this.ctx.currentTaskAbort = taskAbort
         const taskSignal = AbortSignal.any([run.signal, taskAbort.signal])
 
         item.status = 'running'
-        const voiceProf = this.voiceStore.getProfile()
-        this.telemetry.startTask({
+        const voiceProf = this.ctx.voiceStore.getProfile()
+        this.ctx.telemetry.startTask({
           taskId: item.id,
           course: item.course,
           taskType: item.workLane || item.itemType || 'assignment',
@@ -204,8 +209,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
         // run end as "deliverable ready" and skip its own checks (live 2026-12-10).
         item.deliverable = undefined
         item.result = undefined
-        this.mission.currentItemId = item.id
-        this.courseFirstItem = item.url
+        this.ctx.mission.currentItemId = item.id
+        this.ctx.courseFirstItem = item.url
           ? { title: item.title, url: item.url, ...(item.studentQuestion ? { studentQuestion: item.studentQuestion } : {}) }
           : null
         // What this task may do on the page: every mode decision below reads this policy
@@ -213,25 +218,25 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
         const policy = executionPolicy(runMode.mode)
         if (runMode.unconfirmed) {
           item.note = UNCONFIRMED_SUBMIT_NOTE
-          this.log('warn', `[Safety] ${UNCONFIRMED_SUBMIT_NOTE} ("${item.title}" runs as ${policy.label}.)`)
-          this.flightRecorder.record('submit_unconfirmed', { title: item.title, asked: item.completionMode, mode: runMode.mode })
+          this.ctx.log('warn', `[Safety] ${UNCONFIRMED_SUBMIT_NOTE} ("${item.title}" runs as ${policy.label}.)`)
+          this.ctx.flightRecorder.record('submit_unconfirmed', { title: item.title, asked: item.completionMode, mode: runMode.mode })
           logGateDecision('final-submit', item.completionMode, false, 'The submit mode was not confirmed by the student for this run; the task runs as Review First.', { ctx: { path: 'mission', taskId: item.id, taskTitle: item.title } })
         }
         if (runMode.downgraded) item.note = TEST_BUILD_DOWNGRADE_NOTE
         setGateContext({ path: 'mission', taskId: item.id, taskTitle: item.title, url: item.url })
-        this.broadcastMission()
+        this.ctx.broadcastMission()
 
-        this.log(
+        this.ctx.log(
           'info',
           `[Autopilot ${tIdx + 1}/${totalTasks}] Opening "${item.title}" (${item.course})…`
         )
         if (runMode.downgraded) {
-          this.log('warn', `[Safety] ${TEST_BUILD_DOWNGRADE_NOTE} ("${item.title}" runs as ${policy.label}.)`)
-          this.flightRecorder.record('mode_downgraded', { title: item.title, asked: item.completionMode, mode: runMode.mode })
+          this.ctx.log('warn', `[Safety] ${TEST_BUILD_DOWNGRADE_NOTE} ("${item.title}" runs as ${policy.label}.)`)
+          this.ctx.flightRecorder.record('mode_downgraded', { title: item.title, asked: item.completionMode, mode: runMode.mode })
         }
-        this.emitHud(runMode.downgraded ? `Task ${tIdx + 1}/${totalTasks} · Submitting is off in test builds` : `Task ${tIdx + 1}/${totalTasks}`, 'working')
-        this.position.startTask({ course: item.course, task: item.title, taskIndex: tIdx + 1, taskTotal: totalTasks })
-        this.emitOverlay(
+        this.ctx.emitHud(runMode.downgraded ? `Task ${tIdx + 1}/${totalTasks} · Submitting is off in test builds` : `Task ${tIdx + 1}/${totalTasks}`, 'working')
+        this.ctx.position.startTask({ course: item.course, task: item.title, taskIndex: tIdx + 1, taskTotal: totalTasks })
+        this.ctx.emitOverlay(
           'reading',
           `Task ${tIdx + 1}/${totalTasks} · ${item.course}`,
           `Opening ${item.title}…`,
@@ -251,7 +256,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
         let taskFailed = 0
         // What this task did, for its result block on Today (task-outcome.ts buildTaskResult)
         const outcome: Pick<TaskOutcomeFacts, 'prepared' | 'submitted' | 'sources' | 'draft' | 'written'> = { prepared: 0, submitted: false, sources: [], draft: '' }
-        this.taskChecks.delete(item.id)
+        this.ctx.taskChecks.delete(item.id)
         // The save watch over this task's writes (browser/typing-save-watch.ts): always stopped below
         let typingWatch = null as TypingSaveWatch | null
 
@@ -260,11 +265,11 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           //    (e.g. WebAssign/Cengage/Pearson), prefer the live already-open external tab's fresh URL
           //    whenever the queued URL is still a portal fallback or dashboard URL.
           let effectiveUrl = item.url
-          const itemHost = this.getHostname(item.url)
+          const itemHost = this.ctx.getHostname(item.url)
           const isExternalUrl = Boolean(itemHost && portalHost && itemHost !== portalHost)
-          const mappedCourse = this.courseModel.routes
+          const mappedCourse = this.ctx.courseModel.routes
             .list()
-            .find((c) => this.courseNameMatchesItem(c.name, item.course))
+            .find((c) => this.ctx.courseNameMatchesItem(c.name, item.course))
           const isExternalCourse = mappedCourse?.location === 'external'
 
           if (isExternalUrl || isExternalCourse) {
@@ -286,9 +291,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 const extPath = getUrlPath(matchedExtTab.url)
                 if (!isExternalUrl || (itemPath && itemPath === extPath)) {
                   effectiveUrl = matchedExtTab.url
-                  this.log(
+                  this.ctx.log(
                     'info',
-                    `[Autopilot] Routing "${item.title}" to signed-in external site (${this.getHostname(matchedExtTab.url)}).`
+                    `[Autopilot] Routing "${item.title}" to signed-in external site (${this.ctx.getHostname(matchedExtTab.url)}).`
                   )
                 }
               } else if (!isExternalUrl && mappedCourse?.workUrl) {
@@ -309,7 +314,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           // Set when the task's page is a to-do list (its progress checkboxes are never ticked).
           let todoChecklist: NonNullable<DomPageSnapshot['selfTracking']> | null = null
 
-          const effectiveHost = this.getHostname(effectiveUrl)
+          const effectiveHost = this.ctx.getHostname(effectiveUrl)
           if (effectiveHost) {
             const openTabs = await listBrowserWindowTabs(anchorTab.appName, anchorTab.engine, anchorTab.windowId)
             // Same address, or a title no other checklist item shares (two courses can both have
@@ -318,12 +323,12 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               openTabs,
               item,
               effectiveUrl,
-              (this.mission?.items ?? queue).map((i) => i.title)
+              (this.ctx.mission?.items ?? queue).map((i) => i.title)
             )
             if (existingAssignTab) {
               activeTab = existingAssignTab
               openedDedicatedTab = true
-              this.log(
+              this.ctx.log(
                 'info',
                 `[Autopilot ${tIdx + 1}/${totalTasks}] Reusing already-open "${item.title}" tab on ${effectiveHost}.`
               )
@@ -331,7 +336,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           }
 
           if (!activeTab) {
-            this.log(
+            this.ctx.log(
               'info',
               `[Autopilot ${tIdx + 1}/${totalTasks}] Navigating to ${effectiveHost || 'page'} (${openDedicated ? 'new tab' : 'runner tab'})…`
             )
@@ -351,7 +356,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             }
           }
 
-          this.flightRecorder.record('task_open', {
+          this.ctx.flightRecorder.record('task_open', {
             title: item.title,
             course: item.course,
             mode: policy.mode,
@@ -360,24 +365,24 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           })
 
           if (taskSignal.aborted) {
-            item.status = this.skipCurrentTask ? 'skipped' : 'pending'
-            this.broadcastMission()
+            item.status = this.ctx.skipCurrentTask ? 'skipped' : 'pending'
+            this.ctx.broadcastMission()
             continue
           }
           if (!activeTab) {
             item.status = 'error'
             item.note = 'Page failed to load.'
-            this.broadcastMission()
+            this.ctx.broadcastMission()
             continue
           }
-          this.lastTaskTab = activeTab
+          this.ctx.lastTaskTab = activeTab
 
           // Open writing (discussion post, journal, short answer…): see portal/writing/open-writing.ts
           // How the work is handed in (course data, portal/course/hand-in.ts) decides the kind of task when the item carries it
           let writingTask: OpenWritingTask = detectOpenWritingTask({ title: item.title, itemType: item.itemType, handIn: item.handIn })
           if (item.handIn?.length) {
-            this.log('info', `[Autopilot] "${item.title}": the course data says it is handed in as ${item.handIn.join(' or ')} — ${writingTask.reason || 'its words decide'}.`)
-            this.flightRecorder.record('hand_in', { handIn: item.handIn, route: handInRoute(item.handIn), writing: writingTask.isWriting, kind: writingTask.kind })
+            this.ctx.log('info', `[Autopilot] "${item.title}": the course data says it is handed in as ${item.handIn.join(' or ')} — ${writingTask.reason || 'its words decide'}.`)
+            this.ctx.flightRecorder.record('hand_in', { handIn: item.handIn, route: handInRoute(item.handIn), writing: writingTask.isWriting, kind: writingTask.kind })
           }
           let writingPromptText = ''
           let writingPlan: WritingPlan | null = null
@@ -402,8 +407,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 const pickedEl = lastRevealMap?.elements.find((e) => e.id === id)
                 const gate = gateTaskActionClick(pickedEl, policy.mode, { stage: 'writing-reveal' })
                 if (!gate.allowed) {
-                  this.log('warn', `[Autopilot] Writing reveal blocked: ${gate.reason}`)
-                  this.flightRecorder.record('click_blocked', { stage: 'writing-reveal', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
+                  this.ctx.log('warn', `[Autopilot] Writing reveal blocked: ${gate.reason}`)
+                  this.ctx.flightRecorder.record('click_blocked', { stage: 'writing-reveal', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
                   return { ok: false }
                 }
                 const c = await clickAndFollowNewTab(revealTab, pickedEl!.id, taskSignal, gate.ticket!)
@@ -414,15 +419,15 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               recapture: () => recaptureBrowserDomSnapshot(revealTab),
               ensureVisible: async () => {
                 const vis = await bringBrowserTabToFront(revealTab)
-                this.log('info', `[Autopilot] Writing task: showing the page before opening its editor (${vis}).`)
-                this.flightRecorder.record('tab_brought_forward', { reason: 'writing-editor', visibility: vis })
+                this.ctx.log('info', `[Autopilot] Writing task: showing the page before opening its editor (${vis}).`)
+                this.ctx.flightRecorder.record('tab_brought_forward', { reason: 'writing-editor', visibility: vis })
                 return vis
               },
               wait: (ms) => delay(ms, taskSignal),
               signal: taskSignal
             })
-            this.log(rev.outcome === 'revealed' ? 'info' : 'warn', `[Autopilot] Writing task: ${rev.reason}.`)
-            this.flightRecorder.record('writing_reveal', { outcome: rev.outcome, control: rev.control?.label.slice(0, 60) ?? null })
+            this.ctx.log(rev.outcome === 'revealed' ? 'info' : 'warn', `[Autopilot] Writing task: ${rev.reason}.`)
+            this.ctx.flightRecorder.record('writing_reveal', { outcome: rev.outcome, control: rev.control?.label.slice(0, 60) ?? null })
             return { rev, tab: revealTab }
           }
           let writingNoEditorWhy = 'no compose or reply button on the page'
@@ -440,32 +445,32 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             // Mid-run sign-in wall recovery (app-browser mode): if the school portal logged the
             // student out while opening this task, show the page, notify the student, and poll
             // until they finish signing in — resuming automatically with no manual Pause/Resume.
-            if (launchHop === 0 && !isEvalMode() && this.appBrowserSelected() && settings.portalHomeUrl && !taskSignal.aborted) {
+            if (launchHop === 0 && !isEvalMode() && this.ctx.appBrowserSelected() && settings.portalHomeUrl && !taskSignal.aborted) {
               const homeUrl = settings.portalHomeUrl
-              const startHost = this.appStartHost()
+              const startHost = this.ctx.appStartHost()
               const tabAuthState = await signInStateOfTab(startHost, homeUrl, activeTab, taskSignal).catch(() => null)
               if (tabAuthState === 'signed-out' && !taskSignal.aborted) {
-                this.setSchoolSignIn('signed-out')
-                this.log('warn', `[Autopilot] "${item.title}": signed out of school portal — waiting for you to sign back in (will resume automatically).`)
+                this.ctx.setSchoolSignIn('signed-out')
+                this.ctx.log('warn', `[Autopilot] "${item.title}": signed out of school portal — waiting for you to sign back in (will resume automatically).`)
                 item.note = 'Signed out — sign in to your school portal to resume automatically.'
-                this.broadcastMission()
+                this.ctx.broadcastMission()
                 void bringBrowserTabToFront(activeTab)
-                this.offerSchoolSignIn(SIGN_IN_TO_CONTINUE, item.title, true)
+                this.ctx.offerSchoolSignIn(SIGN_IN_TO_CONTINUE, item.title, true)
                 const waited = await waitUntilSignedIn({
                   signal: taskSignal,
                   pollMs: 1500,
                   subscribeWake: (onWake) => {
-                    this.signInWaiters.add(onWake)
+                    this.ctx.signInWaiters.add(onWake)
                     return () => {
-                      this.signInWaiters.delete(onWake)
+                      this.ctx.signInWaiters.delete(onWake)
                     }
                   },
                   probe: async () => {
-                    if (this.schoolSignIn.state === 'signed-in') return true
+                    if (this.ctx.schoolSignIn.state === 'signed-in') return true
                     const cur = await signInStateOfTab(startHost, homeUrl, activeTab!, taskSignal).catch(() => 'signed-out' as const)
                     if (cur === 'signed-in') return true
-                    if (this.signInWindowTab) {
-                      const winState = await signInStateOfTab(startHost, homeUrl, this.signInWindowTab, taskSignal).catch(() => 'signed-out' as const)
+                    if (this.ctx.signInWindowTab) {
+                      const winState = await signInStateOfTab(startHost, homeUrl, this.ctx.signInWindowTab, taskSignal).catch(() => 'signed-out' as const)
                       if (winState === 'signed-in') return true
                     }
                     return false
@@ -475,14 +480,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   if (!taskSignal.aborted) {
                     item.status = 'flagged'
                     item.note = 'Sign in to your school portal, then click Do it again.'
-                    this.broadcastMission()
+                    this.ctx.broadcastMission()
                   }
                   break
                 }
-                this.setSchoolSignIn('signed-in')
+                this.ctx.setSchoolSignIn('signed-in')
                 item.note = undefined
-                this.broadcastMission()
-                this.emitOverlay(
+                this.ctx.broadcastMission()
+                this.ctx.emitOverlay(
                   'reading',
                   `Task ${tIdx + 1}/${totalTasks} · ${item.course}`,
                   `Signed in — resuming ${item.title}…`,
@@ -504,9 +509,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               if ((initialSnap.paymentFieldCount ?? 0) > 0 && !policy.makePayments) {
                 item.status = 'flagged'
                 item.note = `${PAYMENT_LEFT_TO_STUDENT_NOTE}${openedDedicatedTab ? ' (left open in its tab)' : ''}`
-                this.log('warn', `[Safety] "${item.title}": ${PAYMENT_LEFT_TO_STUDENT_NOTE}`)
-                this.flightRecorder.record('payment_page', { title: item.title, paymentFields: initialSnap.paymentFieldCount })
-                this.broadcastMission()
+                this.ctx.log('warn', `[Safety] "${item.title}": ${PAYMENT_LEFT_TO_STUDENT_NOTE}`)
+                this.ctx.flightRecorder.record('payment_page', { title: item.title, paymentFields: initialSnap.paymentFieldCount })
+                this.ctx.broadcastMission()
                 break
               }
               // Safety promotion: if this page is ALREADY a proctored exam or non-form deliverable
@@ -532,7 +537,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 (initialSnap.stepSubmitGroups?.length ?? 0) === 0
               ) {
                 courseHintTried = true
-                courseInstructionsHint = await this.courseInstructionsFor(item, initialSnap, activeTab, taskSignal)
+                courseInstructionsHint = await this.ctx.courseInstructionsFor(item, initialSnap, activeTab, taskSignal)
                 if (courseInstructionsHint) {
                   const withHint = detectDeliverablePage(initialSnap, {
                     titleHint: item.title,
@@ -542,7 +547,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     handInFileTypes: item.handInFileTypes
                   })
                   if (withHint.isDeliverablePage) {
-                    this.log('info', `[Autopilot] The page itself says little; the course's own instructions for "${item.title}" describe the task — ${withHint.reason}`)
+                    this.ctx.log('info', `[Autopilot] The page itself says little; the course's own instructions for "${item.title}" describe the task — ${withHint.reason}`)
                     break
                   }
                 }
@@ -553,7 +558,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               ? await followEmbeddedToolFromSnapshot(initialSnap, activeTab, taskSignal, followedEmbedded)
               : null
             if (viaTool) {
-              this.log('info', `[Autopilot] Opened the embedded tool for "${item.title}" in its own tab — ${viaTool.decision.reason}`)
+              this.ctx.log('info', `[Autopilot] Opened the embedded tool for "${item.title}" in its own tab — ${viaTool.decision.reason}`)
               activeTab = viaTool.tab
               openedDedicatedTab = true
               continue
@@ -579,7 +584,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               writingTask = writingHere
               writingPromptText = initialSnap?.documentText || ''
               writingNoEditorWhy = WRITING_BODY_HELD_WHY
-              this.log('info', `[Autopilot] Writing task: ${WRITING_BODY_HELD_WHY} — it is left as it is.`)
+              this.ctx.log('info', `[Autopilot] Writing task: ${WRITING_BODY_HELD_WHY} — it is left as it is.`)
               break
             }
             const pieceReady = heldHere.held ? false : initialSnap ? writingPageReady(writingHere, initialSnap.fields) : null
@@ -594,7 +599,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             if (hasRealQuestionPage) {
               // Logged so an early exit is visible (a discussion page once looked "answered" because of
               // a search box with text, a sort dropdown and a page number).
-              this.log(
+              this.ctx.log(
                 'info',
                 `[Autopilot] Ready to answer: ${initialSnap!.fields.length} field(s) to fill, ${initialSnap!.stepSubmitGroups?.length ?? 0} question block(s), ${initialSnap!.alreadyAnsweredCount} already answered.`
               )
@@ -608,7 +613,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               writingPromptText = initialSnap?.documentText || ''
               writingTask = writingHere
               writingNoEditorWhy = `${policy.label}: the editor was left closed`
-              this.log('info', `[Autopilot] Writing task: ${writingNoEditorWhy} — nothing on the page is touched.`)
+              this.ctx.log('info', `[Autopilot] Writing task: ${writingNoEditorWhy} — nothing on the page is touched.`)
               break
             }
             if (writingHere.isWriting && !writingRevealTried) {
@@ -637,7 +642,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
 
             const preDecision = await decideUniversalTaskStep({
               apiKey,
-              backupApiKey: this.getBackupKey(),
+              backupApiKey: this.ctx.getBackupKey(),
               model: settings.model,
               actionMap: preActionMap,
               taskTitle: `${item.course} — ${item.title}`,
@@ -647,10 +652,10 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               ...(chooserOpensEditor && writingHere.isWriting ? { goal: openWritingEditorGoal(writingHere) } : {}),
               signal: taskSignal,
               onRateLimitWait: (sec) => {
-                item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
-                this.broadcastMission()
-                this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                this.emitPause(sec,
+                item.note = `${this.ctx.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
+                this.ctx.broadcastMission()
+                this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+                this.ctx.emitPause(sec,
                   `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                   `Paused cleanly on ${item.title}`,
                   taskFilled,
@@ -664,7 +669,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               item.note = openedDedicatedTab
                 ? `${preDecision.reason} (left open in its tab)`
                 : preDecision.reason
-              this.broadcastMission()
+              this.ctx.broadcastMission()
               break
             }
             if (preDecision.action === 'click' && preDecision.elementId) {
@@ -673,12 +678,12 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               // posts or starts an attempt; no mode clicks a control that pays or an unlisted id.
               const gate = gateTaskActionClick(targetEl, policy.mode, { stage: 'before-solve' })
               if (!gate.allowed) {
-                this.log('warn', `[Autopilot] ${gate.reason}`)
-                this.flightRecorder.record('click_blocked', { stage: 'before-solve', label: (targetEl?.label || '').slice(0, 60), effect: gate.effect })
+                this.ctx.log('warn', `[Autopilot] ${gate.reason}`)
+                this.ctx.flightRecorder.record('click_blocked', { stage: 'before-solve', label: (targetEl?.label || '').slice(0, 60), effect: gate.effect })
                 if (!writingTask.isWriting) {
                   item.status = 'flagged'
                   item.note = `${gate.reason} Open it yourself when you're ready${openedDedicatedTab ? ' (left open in its tab)' : ''}.`
-                  this.broadcastMission()
+                  this.ctx.broadcastMission()
                 }
                 break
               }
@@ -702,7 +707,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   }
                   if (clk.openedNewTab) openedDedicatedTab = true
                 }
-                this.log(
+                this.ctx.log(
                   'info',
                   `[Autopilot] Universal agent clicked "${clk.label || preDecision.elementId}" (${preDecision.reason})`
                 )
@@ -720,15 +725,15 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     signal: taskSignal
                   })
                   const label = (clk.label || targetEl?.label || '').slice(0, 60)
-                  this.flightRecorder.record('writing_reveal', { outcome: opened ? 'revealed' : 'no-editor', control: label || null, by: 'task-chooser' })
+                  this.ctx.flightRecorder.record('writing_reveal', { outcome: opened ? 'revealed' : 'no-editor', control: label || null, by: 'task-chooser' })
                   writingTask = writingHere
                   if (opened) {
                     editorRevealed = true
-                    this.log('info', `[Autopilot] Writing task: "${label}" opened a place to write.`)
+                    this.ctx.log('info', `[Autopilot] Writing task: "${label}" opened a place to write.`)
                     continue
                   }
                   writingNoEditorWhy = `"${label}" did not open a place to write`
-                  this.log('warn', `[Autopilot] Writing task: ${writingNoEditorWhy}.`)
+                  this.ctx.log('warn', `[Autopilot] Writing task: ${writingNoEditorWhy}.`)
                   break
                 }
                 continue
@@ -771,11 +776,11 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             const res = await typingWatch.restoreAndStop()
             const verdict = runtimeAutosaveVerdict(res)
             const notRestored = res.notRestored.map((n) => n.label)
-            const rememberedPattern = this.courseModel.portals.recordAutosaveRoute(pageUrl || item.url || '')
+            const rememberedPattern = this.ctx.courseModel.portals.recordAutosaveRoute(pageUrl || item.url || '')
             if (rememberedPattern) {
-              this.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
+              this.ctx.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
             }
-            this.flightRecorder.record('autosave_check', {
+            this.ctx.flightRecorder.record('autosave_check', {
               autosave: true,
               signals: verdict.signals,
               runtime: true,
@@ -783,11 +788,11 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               restored: res.restored.length,
               notRestored: res.notRestored.length
             })
-            this.log(
+            this.ctx.log(
               'warn',
               `[Safety] "${item.title}": ${verdict.signals.join('; ')} (${res.held.map((h) => `${h.method} ${h.url}`).join(', ')}) — put back ${res.restored.length} field(s); preparing the answers in a file instead (nothing is saved on the page).`
             )
-            for (const n of res.notRestored) this.log('warn', `[Safety] Could not put back "${n.label}": ${n.reason}. It still holds what the app typed.`)
+            for (const n of res.notRestored) this.ctx.log('warn', `[Safety] Could not put back "${n.label}": ${n.reason}. It still holds what the app typed.`)
             for (const w of watchedWrites) {
               preparedAnswers.push({ label: w.label, value: w.prepared })
               const left = notRestored.includes(w.label)
@@ -807,7 +812,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             item.filledCount = taskFilled
             answerHold = { cause: 'autosave', signals: verdict.signals }
             runtimeHold = { notRestored }
-            this.broadcastMission()
+            this.ctx.broadcastMission()
           }
           let sawStepGroupsBefore = false
           const groupSubmitAttempts = new Map<string, number>()
@@ -855,7 +860,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             }
             if (taskSignal.aborted) break
             if (!snapshot) {
-              this.log('warn', `[Autopilot] Snapshot unavailable after reload on step ${step} — stopping cleanly.`)
+              this.ctx.log('warn', `[Autopilot] Snapshot unavailable after reload on step ${step} — stopping cleanly.`)
               break
             }
 
@@ -863,9 +868,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             if ((snapshot.paymentFieldCount ?? 0) > 0 && !policy.makePayments) {
               item.status = 'flagged'
               item.note = `${PAYMENT_LEFT_TO_STUDENT_NOTE}${openedDedicatedTab ? ' (left open in its tab)' : ''}`
-              this.log('warn', `[Safety] "${item.title}": ${PAYMENT_LEFT_TO_STUDENT_NOTE}`)
-              this.flightRecorder.record('payment_page', { title: item.title, paymentFields: snapshot.paymentFieldCount, step })
-              this.broadcastMission()
+              this.ctx.log('warn', `[Safety] "${item.title}": ${PAYMENT_LEFT_TO_STUDENT_NOTE}`)
+              this.ctx.flightRecorder.record('payment_page', { title: item.title, paymentFields: snapshot.paymentFieldCount, step })
+              this.ctx.broadcastMission()
               break
             }
 
@@ -875,11 +880,11 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             if (step === 1) {
               if (snapshot.selfTracking?.todoChecklist) {
                 todoChecklist = snapshot.selfTracking
-                this.log(
+                this.ctx.log(
                   'info',
                   `[Autopilot] ${snapshot.selfTracking.reason} Left all ${snapshot.selfTracking.untouchedCount} checkbox(es) untouched.`
                 )
-                this.flightRecorder.record('todo_checklist', {
+                this.ctx.flightRecorder.record('todo_checklist', {
                   entries: snapshot.selfTracking.entries.map((e) => e.slice(0, 120)),
                   untouched: snapshot.selfTracking.untouchedCount
                 })
@@ -901,9 +906,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               if (pageAssessment && !labelled && !pageAssessment.proctored && modeSubmits(policy.mode) && !launchClicked) {
                 item.status = 'flagged'
                 item.note = `${assessmentLine(item.assessment!)} It was not labelled when you chose, so nothing was started — check it and run it again.`
-                this.log('warn', `[Autopilot] ${item.note}`)
+                this.ctx.log('warn', `[Autopilot] ${item.note}`)
                 logGateDecision('click', policy.mode, false, 'A graded quiz or test was found on the page that the course data had not labelled; nothing started.', { effect: 'persist' })
-                this.broadcastMission()
+                this.ctx.broadcastMission()
                 break
               }
               if (deliv.isDeliverablePage) {
@@ -912,12 +917,12 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   item.workLane = 'student-only'
                   item.appPartHint = 'Prepared study guide & formula sheet'
                   item.studentPartHint = 'Take proctored exam personally'
-                  this.log(
+                  this.ctx.log(
                     'warn',
                     `[Autopilot] ${deliv.reason} Proctored exam page left untouched — generating study guide for ${item.title}…`
                   )
-                  this.setStatus('thinking')
-                  this.emitOverlay(
+                  this.ctx.setStatus('thinking')
+                  this.ctx.emitOverlay(
                     'solving',
                     `Task ${tIdx + 1}/${totalTasks} · Preparing study guide`,
                     `Proctored exam untouched — building study guide & formulas for ${item.title}…`,
@@ -940,9 +945,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     item.appPartHint = 'Drafted formatted .docx paper & citations'
                     item.studentPartHint = 'Review draft & upload final file'
                   }
-                  this.log('info', `[Autopilot] ${deliv.reason} Building deliverable files for ${item.title}…`)
-                  this.setStatus('thinking')
-                  this.emitOverlay(
+                  this.ctx.log('info', `[Autopilot] ${deliv.reason} Building deliverable files for ${item.title}…`)
+                  this.ctx.setStatus('thinking')
+                  this.ctx.emitOverlay(
                     'solving',
                     `Task ${tIdx + 1}/${totalTasks} · Building ${deliv.kind}`,
                     `Generating ready-to-use files for ${item.title} (Comments box untouched)…`,
@@ -957,7 +962,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 // Reactive Pull-on-Demand Grounding: inspect assignment & pull only referenced rubrics/readings/slides
                 const matchedCourseEntry = this.courseEntryFor(item.course)
                 const pageScoutForLinks = await captureExternalPortalScout(activeTab).catch(() => null)
-                const grounding = await this.gatherCourseContext({
+                const grounding = await this.ctx.gatherCourseContext({
                   tabTarget: activeTab,
                   courseName: item.course || matchedCourseEntry?.name || 'General',
                   courseUrl: matchedCourseEntry?.courseUrl,
@@ -967,29 +972,29 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   pageUrl: snapshot.url,
                   pageLinks: pageScoutForLinks?.scout.links,
                   isDeliverable: true,
-                  store: this.courseModel.sources,
+                  store: this.ctx.courseModel.sources,
                   signal: taskSignal,
-                  onLog: (lvl, msg) => this.log(lvl, msg),
-                  readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
-                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
-                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
-                  browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
+                  onLog: (lvl, msg) => this.ctx.log(lvl, msg),
+                  readScannedDocument: createScannedDocumentReader(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  aiNavigator: createAiCourseNavigator(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  relevanceRanker: createRelevanceRanker(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  browser: this.ctx.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                 }).catch((err: unknown) => {
                   if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/writing/question-ask.ts)
-                  this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
+                  this.ctx.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                   return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
                 })
-                this.evalOverrides?.onGrounding?.(grounding.sources) // eval seam (docs/quality/process.md §0)
+                this.ctx.evalOverrides?.onGrounding?.(grounding.sources) // eval seam (docs/quality/process.md §0)
                 // Spec coverage (M2): requirement list from the instructions steers the writer
                 const specPlan = isStudyGuide ? null : await prepareSpecPlan({
-                  ...this.specCoverageDeps(taskSignal, `Task ${tIdx + 1}/${totalTasks}`),
+                  ...this.ctx.specCoverageDeps(taskSignal, `Task ${tIdx + 1}/${totalTasks}`),
                   assignmentTitle: item.title,
-                  pageText: this.withCourseInstructions(snapshot.documentText, grounding),
-                  snippets: this.specSnippets(item.course || matchedCourseEntry?.name || 'General'),
+                  pageText: this.ctx.withCourseInstructions(snapshot.documentText, grounding),
+                  snippets: this.ctx.specSnippets(item.course || matchedCourseEntry?.name || 'General'),
                   groundedTitles: grounding.sources.map((s) => s.title),
                   readStatedFormat: true // the file is laid out and checked by the stated format
                 })
-                const writing = await this.withOutsideResearch({
+                const writing = await this.ctx.withOutsideResearch({
                   grounding,
                   instructions: specPlan?.selection.specText || snapshot.documentText,
                   assignmentTitle: item.title,
@@ -998,7 +1003,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   skip: isStudyGuide
                 })
 
-                this.emitOverlay(
+                this.ctx.emitOverlay(
                   'solving',
                   `Task ${tIdx + 1}/${totalTasks} · Writing`,
                   `Writing ${item.title}${writing.sources.length > 0 ? ` from ${writing.sources.length} course source${writing.sources.length === 1 ? '' : 's'}` : ''}`,
@@ -1011,13 +1016,13 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 )
                 const firstDraft = await generateDeliverableFromPage({
                   apiKey,
-                  backupApiKey: this.getBackupKey(),
+                  backupApiKey: this.ctx.getBackupKey(),
                   model: settings.model,
                   course: item.course,
                   assignmentTitle: item.title,
                   detection: deliv,
                   snapshot,
-                  writingVoice: this.voiceStore.getProfile(),
+                  writingVoice: this.ctx.voiceStore.getProfile(),
                   userContext: settings.profile,
                   courseContextBlock: writing.block || undefined,
                   courseSources: writing.sources.length > 0 ? writing.sources : undefined,
@@ -1026,12 +1031,12 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   // the portal's allowed file types count as a stated file type when the instructions name none
                   statedFormat: withHandInFileTypes(specPlan?.statedFormat, item.handInFileTypes),
                   signal: taskSignal,
-                  baseDir: this.evalOverrides?.outDir, // eval seam (docs/quality/process.md §0)
+                  baseDir: this.ctx.evalOverrides?.outDir, // eval seam (docs/quality/process.md §0)
                   onRateLimitWait: (sec) => {
-                    this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                    this.emitPause(sec,
+                    this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+                    this.ctx.emitPause(sec,
                       `Task ${tIdx + 1}/${totalTasks} · resuming in ${formatWaitDuration(sec)}`,
-                      this.aiPauseReason(),
+                      this.ctx.aiPauseReason(),
                       0,
                       1,
                       true
@@ -1041,7 +1046,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 if (grounding.sources.length > 0) {
                   firstDraft.groundedSources = grounding.sources
                 }
-                this.emitOverlay(
+                this.ctx.emitOverlay(
                   'solving',
                   `Task ${tIdx + 1}/${totalTasks} · Checking`,
                   `Checking the draft of ${item.title} against what the instructions ask for`,
@@ -1052,7 +1057,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   undefined,
                   { step: 'checking' }
                 )
-                const { built, coverage } = await this.checkAndRepairCoverage({
+                const { built, coverage } = await this.ctx.checkAndRepairCoverage({
                   built: firstDraft,
                   plan: specPlan,
                   course: item.course,
@@ -1063,10 +1068,10 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   progressLabel: `Task ${tIdx + 1}/${totalTasks}`
                 })
                 if (writing.missingStep) built.humanSteps = [writing.missingStep, ...built.humanSteps]
-                if (coverage) this.flightRecorder.record('spec_coverage', { title: item.title, ...coverage })
-                this.taskChecks.set(item.id, { coverage })
+                if (coverage) this.ctx.flightRecorder.record('spec_coverage', { title: item.title, ...coverage })
+                this.ctx.taskChecks.set(item.id, { coverage })
                 item.deliverable = built
-                this.logDeliverableIntegrity(built.folderPath)
+                this.ctx.logDeliverableIntegrity(built.folderPath)
                 item.status = 'ready-review'
                 // A file-only task fills no field on the page: the files are in the deliverable
                 item.filledCount = 0
@@ -1078,8 +1083,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   ? `Proctored exam left untouched — prepared ${labels || 'study guide'} for your personal exam.`
                   : deliverableReadyNote(built, { todoChecklist: Boolean(todoChecklist) })
                 if (coverage) item.note = `${item.note} ${coverageNotePhrase(coverage)}`
-                this.broadcastMission()
-                this.flightRecorder.record('deliverable_built', {
+                this.ctx.broadcastMission()
+                this.ctx.flightRecorder.record('deliverable_built', {
                   title: item.title,
                   kind: built.kind,
                   workLane: item.workLane,
@@ -1098,13 +1103,13 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 snapshot.fields.length === 0 || (writingWritten.length === 0 && writingPageReady(writingTask, snapshot.fields) === false) || bodyHeld
               if (writingTask.isWriting && noPlaceToWrite && !todoChecklist) {
                 // A dialog the page opened over itself hides the place to write: say so, never answer it
-                const behindDialog = !bodyHeld && policy.clickEditorReveal ? await this.openModalDialogOn(activeTab) : null
+                const behindDialog = !bodyHeld && policy.clickEditorReveal ? await this.ctx.openModalDialogOn(activeTab) : null
                 if (bodyHeld) {
                   writingNoEditorWhy = WRITING_BODY_HELD_WHY
                 } else if (behindDialog) {
                   writingNoEditorWhy = `the page has a dialog open over it${behindDialog.label ? ` (“${behindDialog.label}”)` : ''}`
                 }
-                const drafted = await this.draftOpenWritingWithoutEditor({
+                const drafted = await this.ctx.draftOpenWritingWithoutEditor({
                   item,
                   task: writingTask,
                   snapshot,
@@ -1149,11 +1154,11 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   (g.incorrectFieldIds?.length ?? 0) === 0 &&
                   g.submissionState === 'submitted'
               ).length
-              this.log(
+              this.ctx.log(
                 'info',
                 `[Autopilot] Detected ${stepGroups.length} question block(s): ${emptyCnt} empty, ${savedUnsubCnt} saved-unsubmitted, ${wrongCnt} with incorrect part(s), ${gradedCnt} graded (${snapshot.fields.length} actionable / ${snapshot.alreadyAnsweredCount} filled total).`
               )
-              this.flightRecorder.record('question_groups_initial', {
+              this.ctx.flightRecorder.record('question_groups_initial', {
                 totalBlocks: stepGroups.length,
                 emptyCnt,
                 savedUnsubCnt,
@@ -1301,7 +1306,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     reason: cached.reason
                   })
                 }
-                this.log(
+                this.ctx.log(
                   'info',
                   `[Autopilot] Using cached batch answer(s) for ${activeStepGroup!.heading.slice(0, 40)} (0 API calls)`
                 )
@@ -1353,7 +1358,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
 
                 taskTotal += targetFields.length
                 item.totalFields = taskTotal
-                this.broadcastMission()
+                this.ctx.broadcastMission()
 
                 const stepLabel =
                   fieldsToSolve.length > targetFields.length
@@ -1364,8 +1369,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                         ? `Step ${step}`
                         : ''
 
-                this.setStatus('thinking')
-                this.emitOverlay(
+                this.ctx.setStatus('thinking')
+                this.ctx.emitOverlay(
                   'solving',
                   `Task ${tIdx + 1}/${totalTasks} · Solving ${fieldsToSolve.length} item(s)`,
                   `${item.title}${stepLabel ? ` · ${stepLabel}` : ''}`,
@@ -1374,14 +1379,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   true
                 )
 
-                const voiceProfile = this.voiceStore.getProfile()
+                const voiceProfile = this.ctx.voiceStore.getProfile()
                 // Reactive Pull-on-Demand Grounding for open-ended discussions/essays only (0 hops on WebAssign/math!)
                 let reactiveFormContext = ''
                 const hasProseField = fieldsToSolve.some(
                   (f) => f.kind === 'textarea' || f.kind === 'contenteditable'
                 )
                 if (hasProseField && step === 1) {
-                  const matchedCourseEntry = this.courseModel.routes
+                  const matchedCourseEntry = this.ctx.courseModel.routes
                     .list()
                     .find((c) => {
                       const a = normalizeCourseKey(c.name)
@@ -1389,7 +1394,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                       return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
                     })
                   const pageScoutForLinks = await captureExternalPortalScout(activeTab).catch(() => null)
-                  const formGrounding = await this.gatherCourseContext({
+                  const formGrounding = await this.ctx.gatherCourseContext({
                     tabTarget: activeTab,
                     courseName: item.course || matchedCourseEntry?.name || 'General',
                     courseUrl: matchedCourseEntry?.courseUrl,
@@ -1399,23 +1404,23 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     pageUrl: snapshot.url,
                     pageLinks: pageScoutForLinks?.scout.links,
                     isDeliverable: false,
-                    store: this.courseModel.sources,
+                    store: this.ctx.courseModel.sources,
                     signal: taskSignal,
-                    onLog: (lvl, msg) => this.log(lvl, msg),
-                    readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
-                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
-                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey()),
-                  browser: this.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
+                    onLog: (lvl, msg) => this.ctx.log(lvl, msg),
+                    readScannedDocument: createScannedDocumentReader(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  aiNavigator: createAiCourseNavigator(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  relevanceRanker: createRelevanceRanker(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  browser: this.ctx.evalOverrides?.groundingBrowser // eval seam (docs/quality/process.md §0)
                   }).catch((err: unknown) => {
                     if (err instanceof QuestionNeededError) throw err // the task stops and asks (portal/writing/question-ask.ts)
-                    this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
+                    this.ctx.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
                     return { block: '', sources: [], fetchedCount: 0, tabReloaded: false }
                   })
-                  this.evalOverrides?.onGrounding?.(formGrounding.sources) // eval seam (docs/quality/process.md §0)
+                  this.ctx.evalOverrides?.onGrounding?.(formGrounding.sources) // eval seam (docs/quality/process.md §0)
                   reactiveFormContext = formGrounding.block
                   outcome.sources = formGrounding.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
                   // Scorecard "ground" line for form / writing tasks (deliverables carry groundedSources).
-                  this.flightRecorder.record('grounding', {
+                  this.ctx.flightRecorder.record('grounding', {
                     title: item.title,
                     sources: formGrounding.sources.map((src) => ({ title: src.title, sourceKind: src.sourceKind }))
                   })
@@ -1425,17 +1430,17 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     // The restore reloads the page, which closes an editor the app had opened: open it
                     // again so the answer goes where it was found (same structure, same field handles)
                     if (editorRevealed && restored && restored.fields.length < snapshot.fields.length) {
-                      this.log('info', '[Autopilot] Writing task: the page was reloaded after reading the course — opening its editor again.')
+                      this.ctx.log('info', '[Autopilot] Writing task: the page was reloaded after reading the course — opening its editor again.')
                       const reopened = await openWritingEditor(activeTab)
                       activeTab = reopened.tab
                       if (reopened.rev.outcome === 'revealed') await recaptureBrowserDomSnapshot(activeTab).catch(() => null)
                     }
                   }
-                  writingPlan = await this.prepareOpenWritingPlan(item, writingTask, this.withCourseInstructions(writingPromptText || snapshot.documentText, formGrounding), formGrounding.block, formGrounding.sources.map((s) => s.title), taskSignal)
+                  writingPlan = await this.ctx.prepareOpenWritingPlan(item, writingTask, this.ctx.withCourseInstructions(writingPromptText || snapshot.documentText, formGrounding), formGrounding.block, formGrounding.sources.map((s) => s.title), taskSignal)
                 }
                 // ── Writing style + learned voice (writingStyleFor; portal/writing/writing-style.ts) ──
                 const writingStyleBlock = writingTask.isWriting
-                  ? await this.writingStyleFor({
+                  ? await this.ctx.writingStyleFor({
                       item,
                       task: writingTask,
                       tab: activeTab,
@@ -1447,7 +1452,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                     })
                   : ''
                 // ── end writing style ──
-                this.emitOverlay(
+                this.ctx.emitOverlay(
                   'solving',
                   `Task ${tIdx + 1}/${totalTasks} · Writing answers`,
                   `${item.title}${stepLabel ? ` · ${stepLabel}` : ''}: ${fieldsToSolve.length} item${fieldsToSolve.length === 1 ? '' : 's'}`,
@@ -1461,7 +1466,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 let hitRateLimit = false
                 const batchSolved = await solveDomSnapshot({
                   apiKey,
-                  backupApiKey: this.getBackupKey(),
+                  backupApiKey: this.ctx.getBackupKey(),
                   model: settings.model,
                   context: [
                     settings.profile,
@@ -1480,13 +1485,13 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   writingVoice: voiceProfile,
                   snapshot: solveSnapshot,
                   signal: taskSignal,
-                  onTrace: (ev, data) => this.flightRecorder.record(ev, data),
+                  onTrace: (ev, data) => this.ctx.flightRecorder.record(ev, data),
                   onRateLimitWait: (sec) => {
                     hitRateLimit = true
-                    item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
-                    this.broadcastMission()
-                    this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                    this.emitPause(sec,
+                    item.note = `${this.ctx.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
+                    this.ctx.broadcastMission()
+                    this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+                    this.ctx.emitPause(sec,
                       `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                       `Paused cleanly on ${item.title} — no progress lost`,
                       taskFilled,
@@ -1497,7 +1502,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 })
                 if (hitRateLimit) {
                   item.note = undefined
-                  this.broadcastMission()
+                  this.ctx.broadcastMission()
                 }
                 if (taskSignal.aborted) break
 
@@ -1534,7 +1539,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                       const res = await polishDiscussionBodyIfNeeded({
                         body: ans.value,
                         apiKey,
-                        backupApiKey: this.getBackupKey(),
+                        backupApiKey: this.ctx.getBackupKey(),
                         model: settings.model,
                         promptContext: `Course: ${item.course}\nAssignment: ${item.title}`,
                         writingVoice: voiceProfile,
@@ -1555,7 +1560,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               if (allActiveCached) {
                 taskTotal += targetFields.length
                 item.totalFields = taskTotal
-                this.broadcastMission()
+                this.ctx.broadcastMission()
               }
 
               const visual: DomVisualConfig = {
@@ -1565,7 +1570,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 accent: settings.accent
               }
 
-              this.setStatus('typing')
+              this.ctx.setStatus('typing')
               const fieldById = new Map(targetFields.map((f) => [f.id, f]))
               for (const ans of solved) {
                 if (taskSignal.aborted) break
@@ -1598,7 +1603,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 if (answerHold === undefined) {
                   const checkMap = policy.persistScope === 'question' ? await captureBrowserUniversalActionMap(activeTab) : null
                   const perQuestionChecks = Boolean(checkMap?.elements.some((e) => e.scope === 'question'))
-                  const verdict = await this.detectAutosaveHold(activeTab, item.title, policy, perQuestionChecks)
+                  const verdict = await this.ctx.detectAutosaveHold(activeTab, item.title, policy, perQuestionChecks)
                   answerHold = verdict ? { cause: 'autosave', signals: verdict.signals } : null
                 }
                 if (answerHold === null) {
@@ -1629,7 +1634,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 await waitHumanPause(taskSignal)
                 if (taskSignal.aborted) break
 
-                this.emitOverlay(
+                this.ctx.emitOverlay(
                   'filling',
                   `Task ${tIdx + 1}/${totalTasks} · Answering (${taskFilled + 1}/${taskTotal})`,
                   ans.label || item.title,
@@ -1643,11 +1648,11 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 if (typingWatch) await typingWatch.beforeWrite(ans, ans.label)
                 const answerGate = gateAnswer(policy.mode, { label: ans.label, ctx: { stage: 'fill', url: activeTab.url } })
                 if (!answerGate.allowed) {
-                  this.log('warn', `[Autopilot] ${answerGate.reason}`)
+                  this.ctx.log('warn', `[Autopilot] ${answerGate.reason}`)
                   continue
                 }
                 const res = await applyBrowserDomAnswerAnimated(activeTab, ans, taskSignal, answerGate.ticket!, visual)
-                this.flightRecorder.record('field_fill', {
+                this.ctx.flightRecorder.record('field_fill', {
                   step,
                   group: activeStepGroup?.groupId ?? null,
                   id: ans.id,
@@ -1676,12 +1681,12 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   watchedWrites.push({ row, label: ans.label, prepared: preparedAnswerText(ans.value, origField?.options, origField?.kind), ok: res.ok, written })
                 }
               }
-              this.broadcastMission()
+              this.ctx.broadcastMission()
               // After the last write the watch stays on a moment: a page that sends an answer when it
               // changes (or a moment after) shows now. Nothing sent: the watch stops, the fill stands.
               if (!answerHold && typingWatch && typingWatch.hasUnsettledWrites() && !taskSignal.aborted) {
                 if (await typingWatch.settle()) await holdOnRuntimeSave(activeTab.url)
-                else this.flightRecorder.record('autosave_check', { autosave: false, signals: [], runtime: true, watched: watchedWrites.length })
+                else this.ctx.flightRecorder.record('autosave_check', { autosave: false, signals: [], runtime: true, watched: watchedWrites.length })
               }
             }
 
@@ -1703,14 +1708,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 // submit clicks it only when the page's structure shows it acts on this one block
                 const qGate = filledThisStep > 0 || isSubmittingPreFilledGroup ? gateQuestionSubmit(activeStepGroup, policy.mode, { stage: 'question-submit' }) : null
                 if (qGate && !qGate.allowed) {
-                  this.log('warn', `[Autopilot] ${qGate.reason}`)
-                  this.flightRecorder.record('click_blocked', { stage: 'question-submit', label: activeStepGroup.label.slice(0, 60), effect: qGate.effect })
+                  this.ctx.log('warn', `[Autopilot] ${qGate.reason}`)
+                  this.ctx.flightRecorder.record('click_blocked', { stage: 'question-submit', label: activeStepGroup.label.slice(0, 60), effect: qGate.effect })
                   if (qGate.finalSubmitLeft) finalSubmitLeft = true
                   blockedGroupKeys.add(activeGroupKey)
                   continue
                 }
                 if (filledThisStep > 0 || isSubmittingPreFilledGroup) {
-                  this.emitOverlay(
+                  this.ctx.emitOverlay(
                     'filling',
                     `Task ${tIdx + 1}/${totalTasks} · Submitting ${activeStepGroup.heading}`,
                     isSubmittingPreFilledGroup
@@ -1740,7 +1745,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                       retriedIncorrectSteps += 1
                       groupRetryCounts.set(activeGroupKey, (groupRetryCounts.get(activeGroupKey) ?? 0) + 1)
                     }
-                    this.log(
+                    this.ctx.log(
                       'info',
                       `[Autopilot] Submitted ${activeStepGroup.heading}${
                         isSubmittingPreFilledGroup
@@ -1750,7 +1755,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                             : ''
                       } via "${qSub.label || activeStepGroup.label}" (step #${submittedStepsCount})`
                     )
-                    this.flightRecorder.record('question_submit', {
+                    this.ctx.flightRecorder.record('question_submit', {
                       step,
                       group: activeStepGroup.groupId,
                       heading: activeStepGroup.heading.slice(0, 48),
@@ -1772,7 +1777,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   // instead of immediately burning its retry cap!
                   if (hadMultiGroupBatchMiss && !transientMissKeys.has(activeGroupKey)) {
                     transientMissKeys.add(activeGroupKey)
-                    this.log(
+                    this.ctx.log(
                       'info',
                       `[Autopilot] Batch chunk missed ${activeStepGroup.heading.slice(0, 40)} transiently — will retry individually.`
                     )
@@ -1790,11 +1795,11 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 const stillEmpty = stepGroups.filter((g) => g.unansweredFieldIds.length > 0).length
                 const stillUnsub = stepGroups.filter((g) => g.submissionState === 'unsubmitted' && g.filledInputCount > 0).length
                 const stillWrong = stepGroups.filter((g) => (g.incorrectFieldIds?.length ?? 0) > 0).length
-                this.log(
+                this.ctx.log(
                   'info',
                   `[Autopilot] Question loop complete after ${submittedStepsCount} submit(s) (${retriedIncorrectSteps} self-correction retry/retries) — remaining: ${stillEmpty} empty, ${stillUnsub} unsubmitted, ${stillWrong} with incorrect mark.`
                 )
-                this.flightRecorder.record('question_groups_final', {
+                this.ctx.flightRecorder.record('question_groups_final', {
                   submittedStepsCount,
                   retriedIncorrectSteps,
                   stillEmpty,
@@ -1820,7 +1825,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             const decideStep = (actionMap: NonNullable<typeof postMap>, stage: 'after-solve' | 'after-submit') =>
               decideUniversalTaskStep({
                 apiKey,
-                backupApiKey: this.getBackupKey(),
+                backupApiKey: this.ctx.getBackupKey(),
                 model: settings.model,
                 actionMap,
                 taskTitle: `${item.course} — ${item.title}`,
@@ -1829,10 +1834,10 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 unansweredCount: 0,
                 signal: taskSignal,
                 onRateLimitWait: (sec) => {
-                  item.note = `${this.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
-                  this.broadcastMission()
-                  this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-                  this.emitPause(sec,
+                  item.note = `${this.ctx.aiPauseReason().replace(/, resum.*$/, '')} — resuming in ${formatWaitDuration(sec)}…`
+                  this.ctx.broadcastMission()
+                  this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+                  this.ctx.emitPause(sec,
                     `Task ${tIdx + 1}/${totalTasks} · Resuming in ${formatWaitDuration(sec)}`,
                     `Paused cleanly on ${item.title}`,
                     taskFilled,
@@ -1852,18 +1857,18 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               // Only a click asks the gate: a 'done' or 'wait' step would otherwise log a refusal for no action
               const nextGate = nextDecision.action === 'click' && nextDecision.elementId ? gateTaskActionClick(nextEl, policy.mode, { stage: 'after-solve' }) : null
               if (nextGate && !nextGate.allowed) {
-                this.log('warn', `[Autopilot] ${nextGate.reason}`)
+                this.ctx.log('warn', `[Autopilot] ${nextGate.reason}`)
                 if (nextGate.finalSubmitLeft) finalSubmitLeft = true
-                this.flightRecorder.record('click_blocked', { stage: 'after-solve', label: (nextEl?.label || '').slice(0, 60), effect: nextGate.effect })
+                this.ctx.flightRecorder.record('click_blocked', { stage: 'after-solve', label: (nextEl?.label || '').slice(0, 60), effect: nextGate.effect })
               } else if (nextGate && nextDecision.elementId) {
                 const clk = await clickBrowserNavElement(activeTab, nextDecision.elementId, taskSignal, nextGate.ticket!)
                 if (clk.ok) {
                   activeTab = { ...activeTab, url: clk.url }
-                  this.log(
+                  this.ctx.log(
                     'info',
                     `[Autopilot] Universal agent clicked "${clk.label || nextDecision.elementId}" — ${nextDecision.reason}`
                   )
-                  this.flightRecorder.record('universal_click', { stage: 'after-solve', label: (clk.label || '').slice(0, 60), effect: nextGate.effect })
+                  this.ctx.flightRecorder.record('universal_click', { stage: 'after-solve', label: (clk.label || '').slice(0, 60), effect: nextGate.effect })
                   if (
                     policy.finalSubmit &&
                     /submit\s+(assignment|quiz|exam|all|problem\s+set)|turn\s+in|finish|complete\s+module|post\s+reply|publish\s+post|confirm\s+submission/i.test(
@@ -1886,15 +1891,15 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                       const el = afterMap.elements.find((e) => e.id === d.elementId)
                       const g = gateTaskActionClick(el, policy.mode, { stage: 'after-submit' })
                       if (!g.allowed) {
-                        this.log('warn', `[Autopilot] ${g.reason}`)
-                        this.flightRecorder.record('click_blocked', { stage: 'after-submit', label: (el?.label || '').slice(0, 60), effect: g.effect })
+                        this.ctx.log('warn', `[Autopilot] ${g.reason}`)
+                        this.ctx.flightRecorder.record('click_blocked', { stage: 'after-submit', label: (el?.label || '').slice(0, 60), effect: g.effect })
                         break
                       }
                       const c = await clickBrowserNavElement(activeTab, d.elementId, taskSignal, g.ticket!)
                       if (!c.ok) break
                       activeTab = { ...activeTab, url: c.url }
-                      this.log('info', `[Autopilot] Hand-in step: clicked "${c.label || d.elementId}" — ${d.reason}`)
-                      this.flightRecorder.record('universal_click', { stage: 'after-submit', label: (c.label || '').slice(0, 60), effect: g.effect })
+                      this.ctx.log('info', `[Autopilot] Hand-in step: clicked "${c.label || d.elementId}" — ${d.reason}`)
+                      this.ctx.flightRecorder.record('universal_click', { stage: 'after-submit', label: (c.label || '').slice(0, 60), effect: g.effect })
                     }
                     submittedFinal = true
                     // Allow async SPA fetch() submission requests to finish before navigating away
@@ -1917,12 +1922,12 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
           }
 
           if (taskSignal.aborted) {
-            item.status = this.skipCurrentTask ? 'skipped' : 'pending'
-            this.broadcastMission()
+            item.status = this.ctx.skipCurrentTask ? 'skipped' : 'pending'
+            this.ctx.broadcastMission()
             continue
           }
 
-          this.lastTaskTab = activeTab
+          this.ctx.lastTaskTab = activeTab
           // What the course says after a hand-in (portal/mission/hand-in-check.ts): read only when one
           // was made and nothing is left for the student
           const handIn: HandInState =
@@ -1946,7 +1951,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               const post = splitWrittenPost(preparedAnswers)
               if (!post.subject && writingExistingSubject) post.subject = writingExistingSubject
               // eval seam (docs/quality/process.md §0): baseDir is undefined outside eval
-              item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject: post.subject, body: post.body, task: writingTask, baseDir: this.evalOverrides?.outDir })
+              item.deliverable = saveWritingDraft({ course: item.course, title: item.title, subject: post.subject, body: post.body, task: writingTask, baseDir: this.ctx.evalOverrides?.outDir })
             } else if (preparedAnswers.length > 0) {
               item.deliverable = savePreparedAnswers({
                 course: item.course,
@@ -1954,14 +1959,14 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 answers: preparedAnswers,
                 signals: answerHold.signals,
                 cause: answerHold.cause,
-                baseDir: this.evalOverrides?.outDir // eval seam (docs/quality/process.md §0)
+                baseDir: this.ctx.evalOverrides?.outDir // eval seam (docs/quality/process.md §0)
               })
             }
             // What the run made is the answers as written, in a file: not a paper (quality/scorecard.ts)
-            this.flightRecorder.record('answers_prepared', { cause: answerHold.cause, answers: preparedAnswers.length, writing: writingTask.isWriting })
+            this.ctx.flightRecorder.record('answers_prepared', { cause: answerHold.cause, answers: preparedAnswers.length, writing: writingTask.isWriting })
             item.status = 'flagged'
             item.note = preparedHoldNote(answerHold.cause, preparedAnswers.length, writingTask.isWriting, runtimeHold)
-            this.emitHud(
+            this.ctx.emitHud(
               answerHold.cause === 'prepare-only'
                 ? 'Answers prepared — nothing entered on the page'
                 : runtimeHold
@@ -2044,7 +2049,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
               item.note = writingFilledNote(writingTask, taskFilled, openedDedicatedTab)
               const post = splitWrittenPost(writingWritten)
               if (!post.subject && writingExistingSubject) post.subject = writingExistingSubject
-              item.note += await this.checkOpenWritingOutput(item, writingTask, writingPlan, post.subject, post.body, taskSignal)
+              item.note += await this.ctx.checkOpenWritingOutput(item, writingTask, writingPlan, post.subject, post.body, taskSignal)
               completedTasks += 1
             } else {
               item.status = 'ready-review'
@@ -2055,7 +2060,7 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             }
           }
 
-          this.recordHistory({
+          this.ctx.recordHistory({
             title: `${item.course} · ${item.title}`,
             url: item.url,
             mode: 'html',
@@ -2067,78 +2072,78 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             status: 'completed',
             items: taskItems
           })
-          this.broadcastMission()
+          this.ctx.broadcastMission()
         } catch (err) {
           if (taskSignal.aborted) {
-            item.status = this.skipCurrentTask ? 'skipped' : 'pending'
-            this.flightRecorder.record('task_aborted', { title: item.title, skipped: this.skipCurrentTask })
+            item.status = this.ctx.skipCurrentTask ? 'skipped' : 'pending'
+            this.ctx.flightRecorder.record('task_aborted', { title: item.title, skipped: this.ctx.skipCurrentTask })
           } else if (err instanceof QuestionNeededError) {
             // The question the task answers is on a page that could not be read: nothing was written,
             // filled or prepared. The checklist row asks for it; the rest of the run goes on.
             item.status = 'flagged'
             item.questionNeeded = { where: err.where }
             item.note = err.message
-            this.log('warn', `[Autopilot] "${item.title}" stopped before writing: ${err.message}`)
-            this.emitHud(QUESTION_NEEDED_LABEL, 'warn')
-            this.emitOverlay('needs-input', QUESTION_NEEDED_LABEL, `${item.title} — type the question in AutoFill Desk`, completedTasks, totalTasks, true)
-            this.flightRecorder.record('question_needed', { title: item.title, where: err.where })
+            this.ctx.log('warn', `[Autopilot] "${item.title}" stopped before writing: ${err.message}`)
+            this.ctx.emitHud(QUESTION_NEEDED_LABEL, 'warn')
+            this.ctx.emitOverlay('needs-input', QUESTION_NEEDED_LABEL, `${item.title} — type the question in AutoFill Desk`, completedTasks, totalTasks, true)
+            this.ctx.flightRecorder.record('question_needed', { title: item.title, where: err.where })
           } else if (err instanceof PageDialogBlockedError) {
             // The page is frozen by its own pop-up ("Leave site?", "Start the quiz?"): never answered
             // for the student — they choose, then re-run the task.
             item.status = 'flagged'
             item.note = err.message
             item.pagePopupBlocked = { tab: err.tabTitle, answeredOn: err.answeredOn }
-            this.log('warn', `[Autopilot] "${item.title}" paused: ${err.message}`)
-            this.emitHud('A page is waiting for you to answer a pop-up', 'warn')
-            this.flightRecorder.record('page_dialog_blocked', { title: item.title })
+            this.ctx.log('warn', `[Autopilot] "${item.title}" paused: ${err.message}`)
+            this.ctx.emitHud('A page is waiting for you to answer a pop-up', 'warn')
+            this.ctx.flightRecorder.record('page_dialog_blocked', { title: item.title })
           } else {
             item.status = 'error'
             item.note = describeError(err, settings.model)
-            this.log('error', `[Autopilot] "${item.title}" failed: ${item.note}`)
-            this.flightRecorder.record('task_error', {
+            this.ctx.log('error', `[Autopilot] "${item.title}" failed: ${item.note}`)
+            this.ctx.flightRecorder.record('task_error', {
               title: item.title,
               error: item.note,
               rawError: err instanceof Error ? err.message : String(err)
             })
           }
-          this.broadcastMission()
+          this.ctx.broadcastMission()
         } finally {
           // The save watch never outlives its task (stop, skip, error or done)
           typingWatch?.stop()
           typingWatch = null
-          this.currentTaskAbort = null
+          this.ctx.currentTaskAbort = null
           // A task held below the student's choice by the test-build floor says so in its note
           if (runMode.downgraded && !(item.note || '').startsWith(TEST_BUILD_DOWNGRADE_NOTE)) {
             item.note = item.note ? `${TEST_BUILD_DOWNGRADE_NOTE} ${item.note}` : TEST_BUILD_DOWNGRADE_NOTE
-            this.broadcastMission()
+            this.ctx.broadcastMission()
           }
           // The end-of-task notes replace the one set at the start, so the reason is put back in front
           if (runMode.unconfirmed && !(item.note || '').startsWith(UNCONFIRMED_SUBMIT_NOTE)) {
             item.note = item.note ? `${UNCONFIRMED_SUBMIT_NOTE} ${item.note}` : UNCONFIRMED_SUBMIT_NOTE
-            this.broadcastMission()
+            this.ctx.broadcastMission()
           }
           // The task's result block (polish plan C6): only a task that ran to an end has one
           if (taskRanToAnEnd(item.status)) {
             item.result = buildTaskResult(
               item,
-              { ...outcome, ...this.taskChecks.get(item.id), ranAs: policy.mode, heldBack: runMode.downgraded || runMode.unconfirmed, notConfirmed: runMode.unconfirmed && !runMode.downgraded, filled: taskFilled, total: taskTotal },
+              { ...outcome, ...this.ctx.taskChecks.get(item.id), ranAs: policy.mode, heldBack: runMode.downgraded || runMode.unconfirmed, notConfirmed: runMode.unconfirmed && !runMode.downgraded, filled: taskFilled, total: taskTotal },
               Date.now()
             )
-            this.broadcastMission()
+            this.ctx.broadcastMission()
           }
-          this.taskChecks.delete(item.id)
+          this.ctx.taskChecks.delete(item.id)
           // End-of-task scorecard (docs/quality/process.md §2): log, flight event, .scorecard.json
           reportTaskScorecard({
             item,
             completionMode: policy.mode,
             startedAt: taskStarted,
-            wallClockMs: this.telemetry.elapsedMs() ?? undefined,
-            events: this.flightRecorder.getRecentEvents(400),
-            log: (level, message) => this.log(level, message),
-            record: (event, data) => this.flightRecorder.record(event, data)
+            wallClockMs: this.ctx.telemetry.elapsedMs() ?? undefined,
+            events: this.ctx.flightRecorder.getRecentEvents(400),
+            log: (level, message) => this.ctx.log(level, message),
+            record: (event, data) => this.ctx.flightRecorder.record(event, data)
           })
           if (item.deliverable) {
-            this.telemetry.annotate({ deliverableKind: item.deliverable.kind })
+            this.ctx.telemetry.annotate({ deliverableKind: item.deliverable.kind })
           }
           const telemetryOutcome =
             item.status === 'completed'
@@ -2148,9 +2153,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                 : taskAbort.signal.aborted || run.signal.aborted
                   ? 'stopped'
                   : 'failed'
-          const telemetryRecord = this.telemetry.finishTask(telemetryOutcome)
+          const telemetryRecord = this.ctx.telemetry.finishTask(telemetryOutcome)
           if (settings.engagementLogEnabled) {
-            const recentEvents = this.flightRecorder.getRecentEvents(80)
+            const recentEvents = this.ctx.flightRecorder.getRecentEvents(80)
             let obstacleType: EngagementObstacleType = 'none'
             if (item.questionNeeded) {
               obstacleType = 'missing-question'
@@ -2184,15 +2189,15 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                       : item.result?.files?.length
                         ? 'prepare-file'
                         : 'none'
-            const voiceAfter = this.voiceStore.getProfile()
-            this.engagementLog.append(true, {
-              installId: this.store.getRotatingEngagementInstallId(),
+            const voiceAfter = this.ctx.voiceStore.getProfile()
+            this.ctx.engagementLog.append(true, {
+              installId: this.ctx.store.getRotatingEngagementInstallId(),
               taskType: item.deliverable?.kind || item.workLane || item.itemType || 'other',
               autonomyMode: policy.mode,
-              voiceSource: this.voiceSourceForEngagement(),
+              voiceSource: this.ctx.voiceSourceForEngagement(),
               styleVector: voiceAfter.styleVector,
               acceptedWithoutFurtherEdit: item.status === 'completed',
-              lmsFamily: classifyLmsFamilyFromUrl(item.url || this.mission?.portalUrl),
+              lmsFamily: classifyLmsFamilyFromUrl(item.url || this.ctx.mission?.portalUrl),
               obstacleType,
               resolutionStrategy,
               resolutionSuccess: item.status === 'completed' || item.status === 'ready-review',
@@ -2207,22 +2212,22 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
         }
       }
 
-      if (this.mission) {
-        this.mission.currentItemId = null
-        this.mission.status = run.signal.aborted ? 'stopped' : 'completed'
-        this.broadcastMission()
+      if (this.ctx.mission) {
+        this.ctx.mission.currentItemId = null
+        this.ctx.mission.status = run.signal.aborted ? 'stopped' : 'completed'
+        this.ctx.broadcastMission()
       }
 
       if (!run.signal.aborted) {
-        this.log(
+        this.ctx.log(
           'success',
           `Autopilot complete — finished ${completedTasks}/${totalTasks} queued assignment(s).`
         )
         // Tasks that stopped to ask for their question keep the status bar on that, not on "done"
         const asking = queue.filter((q) => q.questionNeeded)
         if (asking.length > 0) {
-          this.emitHud(QUESTION_NEEDED_LABEL, 'warn')
-          this.emitOverlay(
+          this.ctx.emitHud(QUESTION_NEEDED_LABEL, 'warn')
+          this.ctx.emitOverlay(
             'needs-input',
             QUESTION_NEEDED_LABEL,
             asking.length === 1
@@ -2233,8 +2238,8 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             false
           )
         } else {
-          this.emitHud(`Done (${completedTasks}/${totalTasks})`, 'success', 4000)
-          this.emitOverlay(
+          this.ctx.emitHud(`Done (${completedTasks}/${totalTasks})`, 'success', 4000)
+          this.ctx.emitOverlay(
             'done',
             `Finished · ${completedTasks} of ${totalTasks} tasks`,
             'See what is ready for you on Today',
@@ -2244,30 +2249,30 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
             5000
           )
         }
-        if (!isEvalMode()) this.window.show() // eval seam (docs/quality/process.md §0): no window
+        if (!isEvalMode()) this.ctx.window.show() // eval seam (docs/quality/process.md §0): no window
       }
     } finally {
       // Never leave the mission stuck in 'running'/'paused' if pre-flight returned early or threw
-      const finalMissionStatus = this.mission?.status as string | undefined
-      if (this.mission && (finalMissionStatus === 'running' || finalMissionStatus === 'paused')) {
-        this.mission.currentItemId = null
-        this.mission.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
-        this.broadcastMission()
+      const finalMissionStatus = this.ctx.mission?.status as string | undefined
+      if (this.ctx.mission && (finalMissionStatus === 'running' || finalMissionStatus === 'paused')) {
+        this.ctx.mission.currentItemId = null
+        this.ctx.mission.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
+        this.ctx.broadcastMission()
       }
       setGateContext(null)
-      this.endPosition()
-      this.currentTaskAbort = null
-      this.missionPaused = false
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      this.ctx.endPosition()
+      this.ctx.currentTaskAbort = null
+      this.ctx.missionPaused = false
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
   /** The class-map entry for a task's course name (same name, or one name inside the other). */
-  protected courseEntryFor(course: string): ReturnType<ControllerMissionRunner['courseModel']['routes']['list']>[number] | undefined {
+  protected courseEntryFor(course: string): ReturnType<MissionContext['courseModel']['routes']['list']>[number] | undefined {
     const b = normalizeCourseKey(course)
-    return this.courseModel.routes.list().find((c) => {
+    return this.ctx.courseModel.routes.list().find((c) => {
       const a = normalizeCourseKey(c.name)
       return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
     })
@@ -2281,10 +2286,10 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
     const entry = this.courseEntryFor(item.course)
     if (!entry?.courseUrl || signal.aborted) return 'unknown'
     try {
-      const due = await this.readClassDueFor(tab, entry.name, entry.courseUrl, signal)
+      const due = await this.courseDue.readClassDueFor(tab, entry.name, entry.courseUrl, signal)
       const state = handInStateFromDue(due?.read.items, item)
-      this.flightRecorder.record('hand_in_check', { state })
-      if (state !== 'unknown') this.log(state === 'handed-in' ? 'info' : 'warn', `[Autopilot] "${item.title}": the course shows it ${state === 'handed-in' ? 'handed in' : 'not handed in'}.`)
+      this.ctx.flightRecorder.record('hand_in_check', { state })
+      if (state !== 'unknown') this.ctx.log(state === 'handed-in' ? 'info' : 'warn', `[Autopilot] "${item.title}": the course shows it ${state === 'handed-in' ? 'handed in' : 'not handed in'}.`)
       return state
     } catch (err) {
       if (signal.aborted) throw err

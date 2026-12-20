@@ -13,10 +13,15 @@ import { isUsableCourseWorkUrl } from '../portal/course-model/route-store'
 import { redactUrlForTrace } from '../flight-recorder'
 import { analyzeCourseWorkspace, decideDiscoveryTargets, decideExternalLaunchStep, detectExternalToolFromSyllabus, extractCoursesFromActionMap, isLoginWallSnapshot, looksLikePortalDashboard, mergeMissionPlans, scoutPortalDashboard, type DiscoveredCourseLink, type PortalScoutSnapshot } from '../portal-autopilot'
 import { formatWaitDuration } from '../rate-limit'
-import { ControllerBenchAndRefine } from './bench-and-refine'
+import type { CourseDueReader, SweepContext } from './contexts'
 import { delay, describeError, shortHudError } from './helpers'
 
-export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
+export class SweepRunner {
+  constructor(
+    private readonly ctx: SweepContext,
+    private readonly courseDue: CourseDueReader
+  ) {}
+
   protected async reachAndScoutExternalPlatform(params: {
     baseTab: BrowserTabTarget
     portalDomain: string
@@ -54,23 +59,23 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     if (openMatch && !params.signal.aborted) {
       const openCap = await raceNullableWithAbort(captureExternalPortalScout(openMatch), params.signal)
       if (openCap && !isLoginWallSnapshot(openCap.scout)) {
-        this.log(
+        this.ctx.log(
           'info',
           `[External] ${params.courseName}: reading already-open tab "${openCap.scout.title || openMatch.url}"`
         )
         const openPlan = await scoutPortalDashboard({
           apiKey: params.apiKey,
-          backupApiKey: this.getBackupKey(),
+          backupApiKey: this.ctx.getBackupKey(),
           model: params.model,
           scout: openCap.scout,
           sourceName: `${params.courseName} · ${params.expectedPlatform}`,
-          writingVoice: this.voiceStore.getProfile(),
+          writingVoice: this.ctx.voiceStore.getProfile(),
           pacingMode: params.pacingMode,
-          missionId: this.nextMissionId++,
+          missionId: this.ctx.nextMissionId++,
           signal: params.signal,
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+            this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+            this.ctx.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
           }
         })
         for (const item of openPlan.items) {
@@ -88,7 +93,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             fromOpenTab: true
           }
         }
-        this.log(
+        this.ctx.log(
           'info',
           `[External] ${params.courseName}: open tab "${openCap.scout.title || openMatch.url}" had 0 items — following course LTI launch instead.`
         )
@@ -157,7 +162,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (params.signal.aborted || Date.now() > destDeadline) break
       const cap = await captureWithRetry(activeExternalTab)
       if (!cap) {
-        this.log(
+        this.ctx.log(
           'warn',
           `[External] ${params.courseName}: hop ${hop + 1} could not read tab ${redactUrlForTrace(activeExternalTab.url)}`
         )
@@ -169,7 +174,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (stopLoadFailed({ navigated: true, scout: cap.scout }).failed) break
 
       if (isLoginWallSnapshot(cap.scout)) {
-        this.log(
+        this.ctx.log(
           'warn',
           `[External] ${params.courseName}: hop ${hop + 1} sign-in wall at ${redactUrlForTrace(cap.scout.url)}`
         )
@@ -192,7 +197,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           freeEmbeddedHops += 1
           hop -= 1
         }
-        this.log('info', `[External] ${params.courseName}: hop ${hop + 1} opened embedded tool in its own tab — ${embedded.reason}`)
+        this.ctx.log('info', `[External] ${params.courseName}: hop ${hop + 1} opened embedded tool in its own tab — ${embedded.reason}`)
         continue
       }
 
@@ -200,7 +205,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (params.signal.aborted) break
       const decision = await decideExternalLaunchStep({
         apiKey: params.apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: params.model,
         courseName: params.courseName,
         expectedPlatform: params.expectedPlatform,
@@ -209,20 +214,20 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         actionMap,
         signal: params.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
         }
       })
 
       if (decision.action === 'ready') {
-        this.log(
+        this.ctx.log(
           'info',
           `[External] ${params.courseName}: hop ${hop + 1} ready on ${redactUrlForTrace(cap.scout.url)} (${cap.scout.pageText.length} chars, ${cap.scout.links.length} links)`
         )
         break
       }
       if (decision.action === 'login-needed') {
-        this.log(
+        this.ctx.log(
           'warn',
           `[External] ${params.courseName}: hop ${hop + 1} login-needed on ${redactUrlForTrace(cap.scout.url)} (${decision.reason})`
         )
@@ -230,7 +235,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         break
       }
       if (decision.action === 'stop') {
-        this.log(
+        this.ctx.log(
           'info',
           `[External] ${params.courseName}: hop ${hop + 1} stopped on ${redactUrlForTrace(cap.scout.url)} (${decision.reason}; ${cap.scout.pageText.length} chars, ${cap.scout.links.length} links)`
         )
@@ -243,13 +248,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const pickedEl = actionMap?.elements.find((e) => e.id === decision.elementId)
         const gate = gateReadingWalkClick(pickedEl, { path: 'sweep', stage: 'external-launch' })
         if (!gate.allowed) {
-          this.log('warn', `[External] ${params.courseName}: hop ${hop + 1} ${gate.reason}`)
-          this.flightRecorder.record('click_blocked', { stage: 'external-launch', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
+          this.ctx.log('warn', `[External] ${params.courseName}: hop ${hop + 1} ${gate.reason}`)
+          this.ctx.flightRecorder.record('click_blocked', { stage: 'external-launch', label: (pickedEl?.label || '').slice(0, 60), effect: gate.effect })
           break
         }
         const clk = await clickAndFollowNewTab(activeExternalTab, decision.elementId, params.signal, gate.ticket!)
         if (!clk.ok) {
-          this.log(
+          this.ctx.log(
             'warn',
             `[External] ${params.courseName}: hop ${hop + 1} click "${decision.elementId}" did not complete`
           )
@@ -262,7 +267,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           activeExternalTab = clk.target
           if (activeExternalTab.tabId === baseTab.tabId) baseTab = activeExternalTab
         }
-        this.log(
+        this.ctx.log(
           'info',
           `[External] ${params.courseName}: hop ${hop + 1} clicked "${clk.label || decision.elementId}"${
             clk.openedNewTab ? ` → followed new tab (${redactUrlForTrace(clk.target.url)})` : ''
@@ -274,15 +279,15 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (decision.action === 'open-url' && decision.url) {
         const gate = gateReadingWalkAddress(decision.url, { path: 'sweep' })
         if (!gate.allowed) {
-          this.log('warn', `[External] ${params.courseName}: hop ${hop + 1} not opening ${redactUrlForTrace(decision.url)} — ${gate.reason}`)
-          this.flightRecorder.record('click_blocked', { stage: 'external-launch', label: 'address', effect: gate.effect })
+          this.ctx.log('warn', `[External] ${params.courseName}: hop ${hop + 1} not opening ${redactUrlForTrace(decision.url)} — ${gate.reason}`)
+          this.ctx.flightRecorder.record('click_blocked', { stage: 'external-launch', label: 'address', effect: gate.effect })
           break
         }
         const nav = await navigateBrowserTabAndWait(activeExternalTab, decision.url, params.signal, 12_000)
         if (!nav) break
         activeExternalTab = nav
         if (activeExternalTab.tabId === baseTab.tabId) baseTab = activeExternalTab
-        this.log(
+        this.ctx.log(
           'info',
           `[External] ${params.courseName}: hop ${hop + 1} opened ${redactUrlForTrace(decision.url)}`
         )
@@ -304,22 +309,22 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     let plan: PortalMissionPlan | null = null
     const loadFailed = !loginNeeded && !params.signal.aborted && stopLoadFailed({ navigated: true, scout: finalScout }).failed
     if (loadFailed) {
-      this.log('warn', `[External] ${params.courseName}: the page did not load (${redactUrlForTrace(finalScout?.url || activeExternalTab.url)})`)
+      this.ctx.log('warn', `[External] ${params.courseName}: the page did not load (${redactUrlForTrace(finalScout?.url || activeExternalTab.url)})`)
     }
     if (finalScout && !loginNeeded && !loadFailed && !params.signal.aborted) {
       plan = await scoutPortalDashboard({
         apiKey: params.apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: params.model,
         scout: finalScout,
         sourceName: `${params.courseName} · ${params.expectedPlatform}`,
-        writingVoice: this.voiceStore.getProfile(),
+        writingVoice: this.ctx.voiceStore.getProfile(),
         pacingMode: params.pacingMode,
-        missionId: this.nextMissionId++,
+        missionId: this.ctx.nextMissionId++,
         signal: params.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec, `${params.progressLabel} · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -333,19 +338,19 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           if (lateCap && !isLoginWallSnapshot(lateCap.scout) && lateCap.scout.pageText.length > prevLen + 120) {
             activeExternalTab = lateCap.target
             finalScout = lateCap.scout
-            this.log(
+            this.ctx.log(
               'info',
               `[External] ${params.courseName}: late SPA content arrived (${prevLen} → ${lateCap.scout.pageText.length} chars) — re-scanning…`
             )
             plan = await scoutPortalDashboard({
               apiKey: params.apiKey,
-              backupApiKey: this.getBackupKey(),
+              backupApiKey: this.ctx.getBackupKey(),
               model: params.model,
               scout: finalScout,
               sourceName: `${params.courseName} · ${params.expectedPlatform}`,
-              writingVoice: this.voiceStore.getProfile(),
+              writingVoice: this.ctx.voiceStore.getProfile(),
               pacingMode: params.pacingMode,
-              missionId: this.nextMissionId++,
+              missionId: this.ctx.nextMissionId++,
               signal: params.signal
             })
           }
@@ -355,7 +360,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       for (const item of plan.items) {
         if (!item.course || item.course.toLowerCase() === 'general') item.course = params.courseName
       }
-      this.log(
+      this.ctx.log(
         'info',
         `[External] ${params.courseName}: scouted ${plan.items.length} item(s) on ${redactUrlForTrace(finalScout.url)}`
       )
@@ -406,7 +411,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     if (params.courseUrl && activeTarget.url.split('#')[0] !== params.courseUrl.split('#')[0]) {
       const nav = await navigateBrowserTabAndWait(activeTarget, params.courseUrl, params.signal)
       if (!nav || params.signal.aborted) {
-        const fallback = this.courseModel.routes.upsert({
+        const fallback = this.ctx.courseModel.routes.upsert({
           name: params.courseName,
           portalDomain: params.portalDomain,
           courseUrl: params.courseUrl,
@@ -421,7 +426,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
     const firstCap = await captureExternalPortalScout(activeTarget)
     if (!firstCap || params.signal.aborted) {
-      const fallback = this.courseModel.routes.upsert({
+      const fallback = this.ctx.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -434,13 +439,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     activeTarget = firstCap.target
 
     if (isLoginWallSnapshot(firstCap.scout)) {
-      const entry = this.courseModel.routes.upsert({
+      const entry = this.ctx.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
         location: 'external',
         workUrl: firstCap.scout.url,
-        workLabel: this.getHostname(firstCap.scout.url) || 'External Login',
+        workLabel: this.ctx.getHostname(firstCap.scout.url) || 'External Login',
         enabled: true,
         needsSignIn: true,
         notes: 'Sign in once on this site in Chrome/Safari so the app can read your assignments.'
@@ -451,7 +456,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     const actionMap = await captureBrowserUniversalActionMap(activeTarget)
     const analysis = await analyzeCourseWorkspace({
       apiKey: params.apiKey,
-      backupApiKey: this.getBackupKey(),
+      backupApiKey: this.ctx.getBackupKey(),
       model: params.model,
       courseName: params.courseName,
       scout: firstCap.scout,
@@ -459,8 +464,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       portalDomain: params.portalDomain,
       signal: params.signal,
       onRateLimitWait: (sec) => {
-        this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-        this.emitPause(sec, `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+        this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+        this.ctx.emitPause(sec, `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
       }
     })
 
@@ -469,8 +474,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (analysis.workUrl && analysis.workUrl.split('#')[0] !== firstCap.scout.url.split('#')[0]) {
         const addrGate = gateReadingWalkAddress(analysis.workUrl, { path: 'sweep' })
         if (!addrGate.allowed) {
-          this.log('warn', `[CourseMap] ${params.courseName}: not opening ${redactUrlForTrace(analysis.workUrl)} — ${addrGate.reason}`)
-          this.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: 'address', effect: addrGate.effect })
+          this.ctx.log('warn', `[CourseMap] ${params.courseName}: not opening ${redactUrlForTrace(analysis.workUrl)} — ${addrGate.reason}`)
+          this.ctx.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: 'address', effect: addrGate.effect })
         } else {
           const nav = await navigateBrowserTabAndWait(activeTarget, analysis.workUrl, params.signal)
           if (nav) {
@@ -486,8 +491,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const pickedEl = actionMap?.elements.find((e) => e.id === analysis.nextClickElementId)
         const clkGate = gateReadingWalkClick(pickedEl, { path: 'sweep', stage: 'course-inspect' })
         if (!clkGate.allowed) {
-          this.log('warn', `[CourseMap] ${params.courseName}: ${clkGate.reason}`)
-          this.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: (pickedEl?.label || '').slice(0, 60), effect: clkGate.effect })
+          this.ctx.log('warn', `[CourseMap] ${params.courseName}: ${clkGate.reason}`)
+          this.ctx.flightRecorder.record('click_blocked', { stage: 'course-inspect', label: (pickedEl?.label || '').slice(0, 60), effect: clkGate.effect })
         } else {
           const clk = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal, clkGate.ticket!)
           if (clk.ok) {
@@ -503,7 +508,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }
     }
 
-    const finalHost = this.getHostname(finalScout.url)
+    const finalHost = this.ctx.getHostname(finalScout.url)
     const resolvedLocation: CourseWorkLocation =
       analysis.location === 'in-person' || analysis.location === 'email'
         ? analysis.location
@@ -512,7 +517,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           : analysis.location
 
     if (isLoginWallSnapshot(finalScout)) {
-      const entry = this.courseModel.routes.upsert({
+      const entry = this.ctx.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -527,7 +532,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     }
 
     if (resolvedLocation === 'in-person') {
-      const entry = this.courseModel.routes.upsert({
+      const entry = this.ctx.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -576,13 +581,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             activeTarget = secCap.target
             const secPlan = await scoutPortalDashboard({
               apiKey: params.apiKey,
-              backupApiKey: this.getBackupKey(),
+              backupApiKey: this.ctx.getBackupKey(),
               model: params.model,
               scout: secCap.scout,
               sourceName: `${params.courseName} · Portal`,
-              writingVoice: this.voiceStore.getProfile(),
+              writingVoice: this.ctx.voiceStore.getProfile(),
               pacingMode: params.pacingMode,
-              missionId: this.nextMissionId++,
+              missionId: this.ctx.nextMissionId++,
               signal: params.signal
             })
             for (const item of secPlan.items) {
@@ -597,24 +602,24 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       const extTasks = mergedExtPlan?.items.filter((i) => i.bucket === 'task').length ?? 0
       const extAlerts = mergedExtPlan?.items.filter((i) => i.bucket !== 'task').length ?? 0
-      const reachedHost = this.getHostname(extRes.reachedUrl)
+      const reachedHost = this.ctx.getHostname(extRes.reachedUrl)
       // Keep the real external URL only if we crossed off the portal domain, did NOT hit a login/logout wall,
       // and actually found work; otherwise preserve the course's LTI launch URL so future sweeps re-authenticate cleanly!
       const savedUrl =
         !extRes.loginNeeded &&
         reachedHost &&
         reachedHost !== params.portalDomain &&
-        !this.isStaleAuthUrl(extRes.reachedUrl) &&
+        !this.ctx.isStaleAuthUrl(extRes.reachedUrl) &&
         (mergedExtPlan?.items.length ?? 0) > 0
           ? extRes.reachedUrl
           : extStartUrl
 
-      this.log(
+      this.ctx.log(
         'info',
         `[Map] ${params.courseName} → ${extLabel}${extRes.fromOpenTab ? ' (open tab)' : ''} (${extTasks} assignment(s), ${extAlerts} alert(s))`
       )
 
-      const entry = this.courseModel.routes.upsert({
+      const entry = this.ctx.courseModel.routes.upsert({
         name: params.courseName,
         portalDomain: params.portalDomain,
         courseUrl: params.courseUrl,
@@ -643,7 +648,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     if (landedOnSyllabus && !params.signal.aborted) {
       const radar = await detectExternalToolFromSyllabus({
         apiKey: params.apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: params.model,
         courseName: params.courseName,
         portalDomain: params.portalDomain,
@@ -651,7 +656,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         signal: params.signal
       })
       if (radar.hasExternalTool) {
-        this.log(
+        this.ctx.log(
           'info',
           `[Syllabus Radar] ${params.courseName} uses external platform: ${radar.platformName}`
         )
@@ -671,11 +676,11 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const safeWorkUrl =
           !extRes.loginNeeded &&
           extRes.reachedUrl &&
-          !this.isStaleAuthUrl(extRes.reachedUrl) &&
+          !this.ctx.isStaleAuthUrl(extRes.reachedUrl) &&
           (extRes.plan?.items.length ?? 0) > 0
             ? extRes.reachedUrl
             : radar.externalUrl || params.courseUrl
-        const entry = this.courseModel.routes.upsert({
+        const entry = this.ctx.courseModel.routes.upsert({
           name: params.courseName,
           portalDomain: params.portalDomain,
           courseUrl: params.courseUrl,
@@ -696,17 +701,17 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     // Scout any open assignments on the primary destination page!
     let subPlan = await scoutPortalDashboard({
       apiKey: params.apiKey,
-      backupApiKey: this.getBackupKey(),
+      backupApiKey: this.ctx.getBackupKey(),
       model: params.model,
       scout: finalScout,
       sourceName: `${params.courseName} · ${analysis.workLabel || finalHost || 'Course'}`,
-      writingVoice: this.voiceStore.getProfile(),
+      writingVoice: this.ctx.voiceStore.getProfile(),
       pacingMode: params.pacingMode,
-      missionId: this.nextMissionId++,
+      missionId: this.ctx.nextMissionId++,
       signal: params.signal,
       onRateLimitWait: (sec) => {
-        this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-        this.emitPause(sec, `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+        this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+        this.ctx.emitPause(sec, `${stepLabel} · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
       }
     })
 
@@ -724,13 +729,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           activeTarget = secCap.target
           const secPlan = await scoutPortalDashboard({
             apiKey: params.apiKey,
-            backupApiKey: this.getBackupKey(),
+            backupApiKey: this.ctx.getBackupKey(),
             model: params.model,
             scout: secCap.scout,
             sourceName: `${params.courseName} · Secondary`,
-            writingVoice: this.voiceStore.getProfile(),
+            writingVoice: this.ctx.voiceStore.getProfile(),
             pacingMode: params.pacingMode,
-            missionId: this.nextMissionId++,
+            missionId: this.ctx.nextMissionId++,
             signal: params.signal
           })
           if (secPlan.items.length > 0) {
@@ -759,7 +764,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           activeTarget = sylCap.target
           const radar = await detectExternalToolFromSyllabus({
             apiKey: params.apiKey,
-            backupApiKey: this.getBackupKey(),
+            backupApiKey: this.ctx.getBackupKey(),
             model: params.model,
             courseName: params.courseName,
             portalDomain: params.portalDomain,
@@ -767,7 +772,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             signal: params.signal
           })
           if (radar.hasExternalTool) {
-            this.log(
+            this.ctx.log(
               'info',
               `[Syllabus Radar] ${params.courseName} uses external platform: ${radar.platformName}`
             )
@@ -790,11 +795,11 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             const safeWorkUrl =
               !extRes.loginNeeded &&
               extRes.reachedUrl &&
-              !this.isStaleAuthUrl(extRes.reachedUrl) &&
+              !this.ctx.isStaleAuthUrl(extRes.reachedUrl) &&
               (extRes.plan?.items.length ?? 0) > 0
                 ? extRes.reachedUrl
                 : radar.externalUrl || params.courseUrl
-            const entry = this.courseModel.routes.upsert({
+            const entry = this.ctx.courseModel.routes.upsert({
               name: params.courseName,
               portalDomain: params.portalDomain,
               courseUrl: params.courseUrl,
@@ -823,14 +828,14 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
     const foundTasks = subPlan.items.filter((i) => i.bucket === 'task').length
     const foundAlerts = subPlan.items.filter((i) => i.bucket !== 'task').length
-    this.log(
+    this.ctx.log(
       'info',
       `[Map] ${params.courseName} → ${analysis.workLabel || finalHost || 'Course Page'} (${foundTasks} assignment(s), ${foundAlerts} alert(s))`
     )
 
     const workUrl = analysis.workUrl || finalScout.url
     if (subPlan.items.length > 0 && workUrl) {
-      this.courseModel.portals.recordProductiveRoute(
+      this.ctx.courseModel.portals.recordProductiveRoute(
         params.courseUrl || finalScout.url,
         workUrl,
         `${params.courseName} (${analysis.workLabel})`,
@@ -838,7 +843,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       )
     }
 
-    const entry = this.courseModel.routes.upsert({
+    const entry = this.ctx.courseModel.routes.upsert({
       name: params.courseName,
       portalDomain: params.portalDomain,
       courseUrl: params.courseUrl,
@@ -866,24 +871,24 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     candidates: DiscoveredClassCandidate[]
     error?: string
   }> {
-    if (this.run) {
+    if (this.ctx.run) {
       return { ok: false, candidates: [], error: 'Another task is currently running.' }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
       return { ok: false, candidates: [], error: 'Add an API key under Settings first.' }
     }
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const run = new AbortController()
-    this.run = run
-    this.registerAbortKey()
+    this.ctx.run = run
+    this.ctx.registerAbortKey()
 
     try {
-      this.setStatus('capturing')
-      this.emitHud('Finding classes…', 'working')
-      this.position.startSweep()
-      this.emitOverlay(
+      this.ctx.setStatus('capturing')
+      this.ctx.emitHud('Finding classes…', 'working')
+      this.ctx.position.startSweep()
+      this.ctx.emitOverlay(
         'reading',
         'Finding your current classes…',
         'Checking dashboard for active semester courses',
@@ -895,37 +900,37 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         { step: 'finding-work', item: 'Your portal’s home page' }
       )
 
-      const appStart = await this.appBrowserStart(run.signal, 'Finding classes')
+      const appStart = await this.ctx.appBrowserStart(run.signal, 'Finding classes')
       if (appStart && 'error' in appStart) return { ok: false, candidates: [], error: appStart.error }
       const captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
       if (!captured) {
-        const msg = this.noPortalPage('Finding classes', 'portal home screen', appStart ? appStart.tab : null)
+        const msg = this.ctx.noPortalPage('Finding classes', 'portal home screen', appStart ? appStart.tab : null)
         return { ok: false, candidates: [], error: msg }
       }
 
       const activeTab = captured.target
-      this.missionTabTarget = activeTab
+      this.ctx.missionTabTarget = activeTab
       if (/^https?:\/\//i.test(captured.scout.url) && !isLoginWallSnapshot(captured.scout)) {
-        this.store.update({ portalHomeUrl: captured.scout.url })
+        this.ctx.store.update({ portalHomeUrl: captured.scout.url })
       }
       const actionMap = await captureBrowserUniversalActionMap(activeTab)
 
-      this.setStatus('thinking')
+      this.ctx.setStatus('thinking')
       const inv = await extractCoursesFromActionMap({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         scout: captured.scout,
         actionMap,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `Finding classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec, `Finding classes · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
         }
       })
 
       const candidates: DiscoveredClassCandidate[] = inv.courses.map((c) => {
-        const existing = this.courseModel.routes.find(c.name, c.courseUrl)
+        const existing = this.ctx.courseModel.routes.find(c.name, c.courseUrl)
         return {
           name: c.name,
           courseUrl: c.courseUrl,
@@ -941,7 +946,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       const rank = { active: 0, future: 1, past: 2 }
       candidates.sort((a, b) => rank[a.termStatus] - rank[b.termStatus])
 
-      this.emitOverlay(
+      this.ctx.emitOverlay(
         'done',
         `Found ${candidates.filter((c) => c.selected).length} active class(es)`,
         'Confirm your classes in AutoFill Desk',
@@ -950,7 +955,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         false,
         3000
       )
-      this.window.show()
+      this.ctx.window.show()
       return {
         ok: true,
         portalTitle: captured.scout.title,
@@ -962,13 +967,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         return { ok: false, candidates: [], error: 'Stopped finding classes.' }
       }
       const errMsg = describeError(error, settings.model)
-      this.fail(errMsg, shortHudError(error))
+      this.ctx.fail(errMsg, shortHudError(error))
       return { ok: false, candidates: [], error: errMsg }
     } finally {
-      this.endPosition()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      this.ctx.endPosition()
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -982,25 +987,25 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     mission: PortalMissionPlan | null
     error?: string
   }> {
-    if (this.run) {
-      return { ok: false, state: this.getState(), mission: this.mission, error: 'Another task is currently running.' }
+    if (this.ctx.run) {
+      return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: 'Another task is currently running.' }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Settings first.' }
+      return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: 'Add an API key under Settings first.' }
     }
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const run = new AbortController()
-    this.run = run
-    this.registerAbortKey()
-    this.overlay.clearDismissed()
+    this.ctx.run = run
+    this.ctx.registerAbortKey()
+    this.ctx.overlay.clearDismissed()
 
     try {
-      this.setStatus('capturing')
-      this.emitHud('Mapping classes…', 'working')
-      this.position.startSweep()
-      this.emitOverlay(
+      this.ctx.setStatus('capturing')
+      this.ctx.emitHud('Mapping classes…', 'working')
+      this.ctx.position.startSweep()
+      this.ctx.emitOverlay(
         'reading',
         'Setting up your classes · Reading your portal’s home page',
         'Checking where each active class hosts its homework',
@@ -1012,37 +1017,37 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         { step: 'finding-work', item: 'Your portal’s home page' }
       )
 
-      const appStart = await this.appBrowserStart(run.signal, 'Mapping classes')
+      const appStart = await this.ctx.appBrowserStart(run.signal, 'Mapping classes')
       if (appStart && 'error' in appStart) {
-        return { ok: false, state: this.getState(), mission: this.mission, error: appStart.error }
+        return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: appStart.error }
       }
       const captured = appStart ? await captureExternalPortalScout(appStart.tab) : await captureExternalPortalScout()
       if (!captured) {
-        const msg = this.noPortalPage('Mapping classes', 'portal dashboard', appStart ? appStart.tab : null)
-        return { ok: false, state: this.getState(), mission: this.mission, error: msg }
+        const msg = this.ctx.noPortalPage('Mapping classes', 'portal dashboard', appStart ? appStart.tab : null)
+        return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: msg }
       }
 
       let activeTab = captured.target
       const portalUrl = captured.scout.url
-      const portalDomain = this.getHostname(portalUrl)
-      this.missionTabTarget = activeTab
+      const portalDomain = this.ctx.getHostname(portalUrl)
+      this.ctx.missionTabTarget = activeTab
       if (/^https?:\/\//i.test(portalUrl) && !isLoginWallSnapshot(captured.scout)) {
-        this.store.update({ portalHomeUrl: portalUrl })
+        this.ctx.store.update({ portalHomeUrl: portalUrl })
       }
 
-      this.setStatus('thinking')
+      this.ctx.setStatus('thinking')
       let combined: PortalMissionPlan = await scoutPortalDashboard({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         scout: captured.scout,
-        writingVoice: this.voiceStore.getProfile(),
-        pacingMode: this.mission?.pacingMode ?? 'balanced',
-        missionId: this.nextMissionId++,
+        writingVoice: this.ctx.voiceStore.getProfile(),
+        pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
+        missionId: this.ctx.nextMissionId++,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `Setting up your classes · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec, `Setting up your classes · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
         }
       })
 
@@ -1064,7 +1069,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const homeActionMap = await captureBrowserUniversalActionMap(activeTab)
         const homeInventory = await extractCoursesFromActionMap({
           apiKey,
-          backupApiKey: this.getBackupKey(),
+          backupApiKey: this.ctx.getBackupKey(),
           model: settings.model,
           scout: captured.scout,
           actionMap: homeActionMap,
@@ -1078,36 +1083,36 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const excluded = selectedCandidates.filter((c) => !c.selected)
         if (excluded.length > 0) {
           combined.items = combined.items.filter(
-            (item) => !excluded.some((ex) => this.courseNameMatchesItem(ex.name, item.course))
+            (item) => !excluded.some((ex) => this.ctx.courseNameMatchesItem(ex.name, item.course))
           )
         }
       }
 
-      this.mission = { ...combined, status: 'scanning', silentCourses: [] }
-      this.broadcastMission()
+      this.ctx.mission = { ...combined, status: 'scanning', silentCourses: [] }
+      this.ctx.broadcastMission()
 
       // Inspect EVERY confirmed active class so assignments inside course tabs / external tools
       // (like Assignments, Quizzes, Content, WebAssign Cengage) are harvested right into Workload!
       const toInspect: DiscoveredCourseLink[] = []
       for (const course of discovered) {
         const homeTasks = combined.items.filter(
-          (i) => i.bucket === 'task' && this.courseNameMatchesItem(course.name, i.course)
+          (i) => i.bucket === 'task' && this.ctx.courseNameMatchesItem(course.name, i.course)
         ).length
         // A class the portal's home names only through its work (no link to the course there): the
         // course's address is worked out from one of its own items, by the connector that knows them
         if (!course.courseUrl && !course.elementId && homeTasks > 0) {
-          const itemUrls = combined.items.filter((i) => i.bucket === 'task' && this.courseNameMatchesItem(course.name, i.course)).map((i) => i.url)
-          const found = await courseUrlFromItems(itemUrls, (u) => this.courseDueContext(activeTab, u, run.signal)).catch(() => null)
+          const itemUrls = combined.items.filter((i) => i.bucket === 'task' && this.ctx.courseNameMatchesItem(course.name, i.course)).map((i) => i.url)
+          const found = await courseUrlFromItems(itemUrls, (u) => this.courseDue.courseDueContext(activeTab, u, run.signal)).catch(() => null)
           if (found) {
             course.courseUrl = found
-            this.log('info', `[Course data] "${course.name}": the course's address was found from its own work — ${redactUrlForTrace(found)}`)
+            this.ctx.log('info', `[Course data] "${course.name}": the course's address was found from its own work — ${redactUrlForTrace(found)}`)
           }
         }
-        const existing = this.courseModel.routes.find(course.name, course.courseUrl)
+        const existing = this.ctx.courseModel.routes.find(course.name, course.courseUrl)
         if (course.courseUrl || course.elementId) {
           toInspect.push(course)
         } else if (homeTasks > 0) {
-          this.courseModel.routes.upsert({
+          this.ctx.courseModel.routes.upsert({
             name: course.name,
             portalDomain,
             courseUrl: course.courseUrl,
@@ -1119,7 +1124,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             lastFoundCount: homeTasks
           })
         } else {
-          this.courseModel.routes.upsert({
+          this.ctx.courseModel.routes.upsert({
             name: course.name,
             portalDomain,
             courseUrl: '',
@@ -1137,8 +1142,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       for (let i = 0; i < maxCourses; i++) {
         if (run.signal.aborted) break
         const course = toInspect[i]
-        this.emitHud(`Mapping ${i + 1}/${maxCourses}`, 'working')
-        this.emitOverlay(
+        this.ctx.emitHud(`Mapping ${i + 1}/${maxCourses}`, 'working')
+        this.ctx.emitOverlay(
           'reading',
           `Mapping ${i + 1}/${maxCourses} · ${course.name}`,
           'Finding assignments & external tools for this class…',
@@ -1159,10 +1164,10 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             if (back) activeTab = back
           }
           const freshMap = await captureBrowserUniversalActionMap(activeTab)
-          const normTarget = this.normalizeCourseTag(course.name)
+          const normTarget = this.ctx.normalizeCourseTag(course.name)
           const matchedEl =
             freshMap?.elements.find((e) => {
-              const normLabel = this.normalizeCourseTag(`${e.label} ${e.context}`)
+              const normLabel = this.ctx.normalizeCourseTag(`${e.label} ${e.context}`)
               return normTarget && normLabel.includes(normTarget)
             }) ?? resolveReloadedNavElement(freshMap, { label: course.name, elementId: course.elementId }, true)
           if (matchedEl?.href) {
@@ -1170,8 +1175,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             if (addrGate.allowed) {
               resolvedCourseUrl = matchedEl.href
             } else {
-              this.log('warn', `[CourseMap] ${course.name}: not opening ${redactUrlForTrace(matchedEl.href)} — ${addrGate.reason}`)
-              this.flightRecorder.record('click_blocked', { stage: 'map-classes', label: matchedEl.label.slice(0, 60), effect: addrGate.effect })
+              this.ctx.log('warn', `[CourseMap] ${course.name}: not opening ${redactUrlForTrace(matchedEl.href)} — ${addrGate.reason}`)
+              this.ctx.flightRecorder.record('click_blocked', { stage: 'map-classes', label: matchedEl.label.slice(0, 60), effect: addrGate.effect })
             }
           } else {
             // Never fall back to a stale course.elementId after reload; require a fresh gated match.
@@ -1182,8 +1187,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               ? gateReadingWalkControl({ ...navControlDescription(matchedEl), evidence: matchedEl.evidence ?? 'disclosure' }, { path: 'sweep', stage: 'map-classes' })
               : gateReadingWalkClick(matchedEl, { path: 'sweep', stage: 'map-classes' })
             if (!clkGate.allowed) {
-              this.log('warn', `[CourseMap] ${course.name}: ${clkGate.reason}`)
-              this.flightRecorder.record('click_blocked', { stage: 'map-classes', label: (matchedEl?.label || course.name).slice(0, 60), effect: clkGate.effect })
+              this.ctx.log('warn', `[CourseMap] ${course.name}: ${clkGate.reason}`)
+              this.ctx.flightRecorder.record('click_blocked', { stage: 'map-classes', label: (matchedEl?.label || course.name).slice(0, 60), effect: clkGate.effect })
             } else {
               const clk = await clickBrowserNavElement(activeTab, matchedEl!.id, run.signal, clkGate.ticket!)
               if (clk.ok) {
@@ -1209,22 +1214,22 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         activeTab = result.tabTarget
         // Course data first (portal/mission/course-due.ts): a class its data answers for keeps only
         // what an outside tool lists from the page reading; its own items come from the data
-        const due = resolvedCourseUrl ? await this.readClassDueFor(activeTab, course.name, resolvedCourseUrl, run.signal) : null
+        const due = resolvedCourseUrl ? await this.courseDue.readClassDueFor(activeTab, course.name, resolvedCourseUrl, run.signal) : null
         if (due) mapDue.push(due)
         const keepScouted = !due?.served || result.entry.location === 'external'
         if (result.plan && result.plan.items.length > 0 && keepScouted) {
           combined = mergeMissionPlans(combined, result.plan)
-          this.mission = { ...combined, status: 'scanning', silentCourses: [] }
-          this.broadcastMission()
+          this.ctx.mission = { ...combined, status: 'scanning', silentCourses: [] }
+          this.ctx.broadcastMission()
         }
       }
 
       // The course-data items of every class its data answers for, annotated by one call
-      const mapDuePlan = run.signal.aborted ? null : await this.courseDuePlanFor(mapDue, combined, apiKey, settings.model, run.signal, 'Setting up your classes')
+      const mapDuePlan = run.signal.aborted ? null : await this.courseDue.courseDuePlanFor(mapDue, combined, apiKey, settings.model, run.signal, 'Setting up your classes')
       if (mapDuePlan) {
         combined = mergeMissionPlans(combined, mapDuePlan)
-        this.mission = { ...combined, status: 'scanning', silentCourses: [] }
-        this.broadcastMission()
+        this.ctx.mission = { ...combined, status: 'scanning', silentCourses: [] }
+        this.ctx.broadcastMission()
       }
 
       // If the home portal exposes a dedicated "Work To Do" / "Upcoming" rollup page, check it once too
@@ -1268,19 +1273,19 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             activeTab = wCap.target
             const wPlan = await scoutPortalDashboard({
               apiKey,
-              backupApiKey: this.getBackupKey(),
+              backupApiKey: this.ctx.getBackupKey(),
               model: settings.model,
               scout: wCap.scout,
               sourceName: 'Work To Do',
-              writingVoice: this.voiceStore.getProfile(),
+              writingVoice: this.ctx.voiceStore.getProfile(),
               pacingMode: combined.pacingMode,
-              missionId: this.nextMissionId++,
+              missionId: this.ctx.nextMissionId++,
               signal: run.signal
             })
             if (selectedCandidates && selectedCandidates.length > 0) {
               const excluded = selectedCandidates.filter((c) => !c.selected)
               wPlan.items = wPlan.items.filter(
-                (item) => !excluded.some((ex) => this.courseNameMatchesItem(ex.name, item.course))
+                (item) => !excluded.some((ex) => this.ctx.courseNameMatchesItem(ex.name, item.course))
               )
             }
             if (wPlan.items.length > 0) {
@@ -1295,29 +1300,29 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         await navigateBrowserTabAndWait(activeTab, portalUrl, run.signal, 9000, 'skip')
       }
 
-      this.dropSelfTrackingFrom(combined, mapDue)
+      this.courseDue.dropSelfTrackingFrom(combined, mapDue)
       const finalTasks = combined.items.filter((i) => i.bucket === 'task').length
       const finalAlerts = combined.items.filter((i) => i.bucket !== 'task').length
       combined.summary = `${finalTasks} assignment${finalTasks === 1 ? '' : 's'} · ${finalAlerts} alert${
         finalAlerts === 1 ? '' : 's'
       }`
       combined.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
-      combined.silentCourses = this.computeSilentCourses(discovered, combined.items, portalUrl)
-      this.mission = combined
-      this.broadcastMission()
+      combined.silentCourses = this.ctx.computeSilentCourses(discovered, combined.items, portalUrl)
+      this.ctx.mission = combined
+      this.ctx.broadcastMission()
 
       if (run.signal.aborted) {
-        return { ok: false, state: this.getState(), mission: combined, error: 'Class mapping stopped.' }
+        return { ok: false, state: this.ctx.getState(), mission: combined, error: 'Class mapping stopped.' }
       }
 
-      const mappedCount = this.courseModel.routes.list().length
+      const mappedCount = this.ctx.courseModel.routes.list().length
       const taskCount = combined.items.filter((i) => i.bucket === 'task').length
-      this.log(
+      this.ctx.log(
         'success',
         `Mapped ${mappedCount} class(es) & found ${taskCount} assignment(s). Future Daily Sweeps will jump straight to your saved destinations.`
       )
-      this.emitHud(`Mapped (${mappedCount})`, 'success', 3500)
-      this.emitOverlay(
+      this.ctx.emitHud(`Mapped (${mappedCount})`, 'success', 3500)
+      this.ctx.emitOverlay(
         'done',
         `Mapped ${mappedCount} class${mappedCount === 1 ? '' : 'es'} · ${taskCount} task${taskCount === 1 ? '' : 's'}`,
         'Your classes and what is due are on Today',
@@ -1326,23 +1331,23 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         false,
         4500
       )
-      this.window.show()
-      return { ok: true, state: this.getState(), mission: combined }
+      this.ctx.window.show()
+      return { ok: true, state: this.ctx.getState(), mission: combined }
     } catch (error) {
       if (run.signal.aborted || isAbortLikeError(error)) {
-        if (settleScanningStatus(this.mission, true)) this.broadcastMission()
-        return { ok: false, state: this.getState(), mission: this.mission, error: 'Class mapping stopped.' }
+        if (settleScanningStatus(this.ctx.mission, true)) this.ctx.broadcastMission()
+        return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: 'Class mapping stopped.' }
       }
-      if (settleScanningStatus(this.mission, false)) this.broadcastMission()
+      if (settleScanningStatus(this.ctx.mission, false)) this.ctx.broadcastMission()
       const errMsg = describeError(error, settings.model)
-      this.fail(errMsg, shortHudError(error))
-      return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
+      this.ctx.fail(errMsg, shortHudError(error))
+      return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: errMsg }
     } finally {
-      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
-      this.endPosition()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      if (settleScanningStatus(this.ctx.mission, run.signal.aborted)) this.ctx.broadcastMission()
+      this.ctx.endPosition()
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -1357,17 +1362,17 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     mission: PortalMissionPlan | null
     error?: string
   }> {
-    if (this.run) {
-      return { ok: false, state: this.getState(), mission: this.mission, error: 'Another task is currently running.' }
+    if (this.ctx.run) {
+      return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: 'Another task is currently running.' }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, state: this.getState(), mission: this.mission, error: 'Add an API key under Settings → Advanced first.' }
+      return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: 'Add an API key under Settings → Advanced first.' }
     }
 
     const existing = input.courseId
-      ? this.courseModel.routes.findById(input.courseId)
-      : this.courseModel.routes.find(input.name, input.courseUrl)
+      ? this.ctx.courseModel.routes.findById(input.courseId)
+      : this.ctx.courseModel.routes.find(input.name, input.courseUrl)
     const courseName = existing?.name || input.name.trim()
     const targetUrl =
       (existing?.workUrl && isUsableCourseWorkUrl(existing.workUrl) ? existing.workUrl : '') ||
@@ -1377,22 +1382,22 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     if (!targetUrl) {
       return {
         ok: false,
-        state: this.getState(),
-        mission: this.mission,
+        state: this.ctx.getState(),
+        mission: this.ctx.mission,
         error: `No URL saved for ${courseName} yet — open it in Chrome/Safari and click "Link open tab".`
       }
     }
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const run = new AbortController()
-    this.run = run
-    this.registerAbortKey()
-    this.overlay.clearDismissed()
+    this.ctx.run = run
+    this.ctx.registerAbortKey()
+    this.ctx.overlay.clearDismissed()
 
     try {
-      this.setStatus('capturing')
-      this.emitHud(`Checking ${courseName}`, 'working')
-      this.emitOverlay(
+      this.ctx.setStatus('capturing')
+      this.ctx.emitHud(`Checking ${courseName}`, 'working')
+      this.ctx.emitOverlay(
         'reading',
         `Inspecting ${courseName}…`,
         'Finding where assignments & external tools live for this class',
@@ -1402,22 +1407,22 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       )
 
       // App-browser mode: the app's own tab on the portal (or a new one, not shown); signed out → no start
-      const appStart = await this.appBrowserStart(run.signal, `Checking ${courseName}`)
+      const appStart = await this.ctx.appBrowserStart(run.signal, `Checking ${courseName}`)
       if (appStart && 'error' in appStart) {
-        return { ok: false, state: this.getState(), mission: this.mission, error: appStart.error }
+        return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: appStart.error }
       }
-      let activeTab = appStart ? appStart.tab : this.missionTabTarget ?? (await detectActiveBrowserTab())
+      let activeTab = appStart ? appStart.tab : this.ctx.missionTabTarget ?? (await detectActiveBrowserTab())
       if (!activeTab) {
         void shell.openExternal(targetUrl)
         await delay(1400, run.signal)
         activeTab = await detectActiveBrowserTab()
       }
       if (!activeTab) {
-        const error = this.noPortalPage(`Checking ${courseName}`, 'class page', null)
-        return { ok: false, state: this.getState(), mission: this.mission, error }
+        const error = this.ctx.noPortalPage(`Checking ${courseName}`, 'class page', null)
+        return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error }
       }
       const startUrl = activeTab.url
-      const portalDomain = existing?.portalDomain || this.getHostname(startUrl)
+      const portalDomain = existing?.portalDomain || this.ctx.getHostname(startUrl)
 
       const result = await this.inspectSingleCourseInTab({
         tabTarget: activeTab,
@@ -1426,31 +1431,31 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         portalDomain,
         apiKey,
         model: settings.model,
-        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
         signal: run.signal,
         progressLabel: `Inspecting ${courseName}`
       })
 
       if (result.plan && result.plan.items.length > 0) {
-        const merged = this.mission ? mergeMissionPlans(this.mission, result.plan) : result.plan
+        const merged = this.ctx.mission ? mergeMissionPlans(this.ctx.mission, result.plan) : result.plan
         merged.silentCourses = (merged.silentCourses ?? []).filter(
-          (s) => !this.courseNameMatchesItem(s.name, courseName)
+          (s) => !this.ctx.courseNameMatchesItem(s.name, courseName)
         )
-        this.mission = merged
-      } else if (this.mission?.silentCourses) {
-        this.mission.silentCourses = this.mission.silentCourses.filter(
-          (s) => !this.courseNameMatchesItem(s.name, courseName)
+        this.ctx.mission = merged
+      } else if (this.ctx.mission?.silentCourses) {
+        this.ctx.mission.silentCourses = this.ctx.mission.silentCourses.filter(
+          (s) => !this.ctx.courseNameMatchesItem(s.name, courseName)
         )
       }
-      this.broadcastMission()
+      this.ctx.broadcastMission()
 
       const found = result.plan?.items.length ?? 0
-      this.log(
+      this.ctx.log(
         'success',
         `Mapped ${courseName} → ${result.entry.workLabel}${found > 0 ? ` (${found} item(s) merged)` : ''}.`
       )
-      this.emitHud(`Mapped ${courseName}`, 'success', 3000)
-      this.emitOverlay(
+      this.ctx.emitHud(`Mapped ${courseName}`, 'success', 3000)
+      this.ctx.emitOverlay(
         'done',
         `${courseName} → ${result.entry.workLabel}`,
         found > 0 ? `Added ${found} item(s) to your workspace` : result.entry.notes || 'Saved to My Classes',
@@ -1459,21 +1464,21 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         false,
         4000
       )
-      this.window.show()
-      return { ok: true, state: this.getState(), mission: this.mission }
+      this.ctx.window.show()
+      return { ok: true, state: this.ctx.getState(), mission: this.ctx.mission }
     } catch (error) {
       if (run.signal.aborted || isAbortLikeError(error)) {
-        if (settleScanningStatus(this.mission, true)) this.broadcastMission()
-        return { ok: false, state: this.getState(), mission: this.mission, error: 'Stopped checking class.' }
+        if (settleScanningStatus(this.ctx.mission, true)) this.ctx.broadcastMission()
+        return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: 'Stopped checking class.' }
       }
       const errMsg = describeError(error, settings.model)
-      this.fail(errMsg, shortHudError(error))
-      return { ok: false, state: this.getState(), mission: this.mission, error: errMsg }
+      this.ctx.fail(errMsg, shortHudError(error))
+      return { ok: false, state: this.ctx.getState(), mission: this.ctx.mission, error: errMsg }
     } finally {
-      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      if (settleScanningStatus(this.ctx.mission, run.signal.aborted)) this.ctx.broadcastMission()
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -1488,58 +1493,58 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     mission: PortalMissionPlan | null
     error?: string
   }> {
-    if (this.run) {
-      return { ok: false, mission: this.mission, error: 'Another task is currently running.' }
+    if (this.ctx.run) {
+      return { ok: false, mission: this.ctx.mission, error: 'Another task is currently running.' }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → Advanced first.' }
+      return { ok: false, mission: this.ctx.mission, error: 'Add an API key under Settings → Advanced first.' }
     }
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const run = new AbortController()
-    this.run = run
-    this.registerAbortKey()
-    this.overlay.clearDismissed()
+    this.ctx.run = run
+    this.ctx.registerAbortKey()
+    this.ctx.overlay.clearDismissed()
 
     try {
-      this.setStatus('capturing')
-      this.emitHud('Checking for new work…', 'working')
-      this.position.startSweep()
-      this.emitOverlay('reading', 'Checking for new work · Reading your portal’s home page', 'Finding what is due in your classes', 0, 1, true, undefined, undefined, {
+      this.ctx.setStatus('capturing')
+      this.ctx.emitHud('Checking for new work…', 'working')
+      this.ctx.position.startSweep()
+      this.ctx.emitOverlay('reading', 'Checking for new work · Reading your portal’s home page', 'Finding what is due in your classes', 0, 1, true, undefined, undefined, {
         step: 'finding-work',
         item: 'Your portal’s home page'
       })
 
       const savedHomeUrl = settings.portalHomeUrl
       // App-browser mode: start from the app's own tab on the portal (or a new one, not shown)
-      const appStart = await this.appBrowserStart(run.signal, 'Checking for new work')
-      if (run.signal.aborted) return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
-      if (appStart && 'error' in appStart) return { ok: false, mission: this.mission, error: appStart.error }
+      const appStart = await this.ctx.appBrowserStart(run.signal, 'Checking for new work')
+      if (run.signal.aborted) return { ok: false, mission: this.ctx.mission, error: 'Stopped checking for new work.' }
+      if (appStart && 'error' in appStart) return { ok: false, mission: this.ctx.mission, error: appStart.error }
       let captured = appStart
         ? await raceNullableWithAbort(captureExternalPortalScout(appStart.tab), run.signal)
         : await raceNullableWithAbort(captureExternalPortalScout(), run.signal)
-      if (run.signal.aborted) return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
+      if (run.signal.aborted) return { ok: false, mission: this.ctx.mission, error: 'Stopped checking for new work.' }
       if (!captured && !appStart && savedHomeUrl && !run.signal.aborted) {
-        this.log('info', `[Daily Sweep] Opening saved portal home (${this.getHostname(savedHomeUrl)})…`)
+        this.ctx.log('info', `[Daily Sweep] Opening saved portal home (${this.ctx.getHostname(savedHomeUrl)})…`)
         void shell.openExternal(savedHomeUrl)
         await delay(1500, run.signal)
         if (!run.signal.aborted) {
           captured = await raceNullableWithAbort(captureExternalPortalScout(), run.signal)
         }
       }
-      if (run.signal.aborted) return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
+      if (run.signal.aborted) return { ok: false, mission: this.ctx.mission, error: 'Stopped checking for new work.' }
       if (!captured) {
-        const msg = this.noPortalPage('Checking for new work', 'portal', appStart ? appStart.tab : null)
-        return { ok: false, mission: this.mission, error: msg }
+        const msg = this.ctx.noPortalPage('Checking for new work', 'portal', appStart ? appStart.tab : null)
+        return { ok: false, mission: this.ctx.mission, error: msg }
       }
 
       if (savedHomeUrl && !run.signal.aborted) {
         const cleanComparable = (u: string): string => u.split('#')[0].replace(/\/+$/, '').toLowerCase()
         const activeClean = cleanComparable(captured.scout.url)
         const savedClean = cleanComparable(savedHomeUrl)
-        const activeHost = this.getHostname(captured.scout.url)
-        const savedHost = this.getHostname(savedHomeUrl)
+        const activeHost = this.ctx.getHostname(captured.scout.url)
+        const savedHost = this.ctx.getHostname(savedHomeUrl)
         if (savedClean && activeClean && activeClean !== savedClean) {
           let portalTab: BrowserTabTarget | null = null
           try {
@@ -1549,7 +1554,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               captured.target.windowId
             )
             const exactPortalTab = openTabs.find((t) => cleanComparable(t.url) === savedClean)
-            const sameHostTab = openTabs.find((t) => this.getHostname(t.url) === savedHost)
+            const sameHostTab = openTabs.find((t) => this.ctx.getHostname(t.url) === savedHost)
             if (exactPortalTab) {
               portalTab = exactPortalTab
             } else if (sameHostTab) {
@@ -1567,7 +1572,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           if (portalTab && !run.signal.aborted) {
             const reCap = await captureExternalPortalScout(portalTab)
             if (reCap) {
-              this.log(
+              this.ctx.log(
                 'info',
                 `[Daily Sweep] Returned from ${activeHost || 'active tab'} to saved portal home (${savedHost}).`
               )
@@ -1579,12 +1584,12 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       let activeTab = captured.target
       const startUrl = captured.scout.url
-      this.missionTabTarget = activeTab
+      this.ctx.missionTabTarget = activeTab
 
       // Skip the redundant home-page LLM scout whenever every enabled class in the student's
       // course map is already served by a read-only course-data connector (or is external/in-person).
       // Saves an entire large free-tier LLM call on every sweep!
-      const enabledCourses = this.courseModel.routes.list().filter((c) => c.enabled)
+      const enabledCourses = this.ctx.courseModel.routes.list().filter((c) => c.enabled)
       const allServedWithoutHomeScout =
         enabledCourses.length > 0 &&
         enabledCourses.some((c) => Boolean(c.courseUrl && courseSourceFor(c.courseUrl))) &&
@@ -1597,32 +1602,32 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       let combined: PortalMissionPlan = allServedWithoutHomeScout
         ? {
-            id: this.nextMissionId++,
-            portalTitle: captured.scout.title || this.getHostname(startUrl) || 'School Portal',
+            id: this.ctx.nextMissionId++,
+            portalTitle: captured.scout.title || this.ctx.getHostname(startUrl) || 'School Portal',
             portalUrl: startUrl,
             scannedAt: Date.now(),
             status: 'scanning',
             currentItemId: null,
             summary: '',
-            pacingMode: this.mission?.pacingMode ?? 'balanced',
+            pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
             items: []
           }
         : await scoutPortalDashboard({
             apiKey,
-            backupApiKey: this.getBackupKey(),
+            backupApiKey: this.ctx.getBackupKey(),
             model: settings.model,
             scout: captured.scout,
-            writingVoice: this.voiceStore.getProfile(),
-            pacingMode: this.mission?.pacingMode ?? 'balanced',
-            missionId: this.nextMissionId++,
+            writingVoice: this.ctx.voiceStore.getProfile(),
+            pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
+            missionId: this.ctx.nextMissionId++,
             signal: run.signal,
             onRateLimitWait: (sec) => {
-              this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-              this.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+              this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+              this.ctx.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
             }
           })
       if (allServedWithoutHomeScout) {
-        this.log('info', '[Daily Sweep] Reading all classes directly from course data (skipped redundant home-page AI scan).')
+        this.ctx.log('info', '[Daily Sweep] Reading all classes directly from course data (skipped redundant home-page AI scan).')
       }
 
       const discovered = (combined as PortalMissionPlan & {
@@ -1641,7 +1646,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }> = []
 
       // 1) Add every enabled non-dashboard Course Map destination (e.g. Cengage, Modules, WebAssign)
-      for (const c of this.courseModel.routes.list()) {
+      for (const c of this.ctx.courseModel.routes.list()) {
         if (!c.enabled || c.location === 'dashboard' || c.location === 'in-person') continue
         // Self-heal if an earlier sweep accidentally saved a broken/stale URL: fall back to courseUrl!
         const rawUrl =
@@ -1677,10 +1682,10 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       // what is due comes from the course's own data, and its course pages are not read by a model
       const dueClasses: ClassDueResult[] = []
       const dueServed = new Map<string, ClassDueResult>()
-      const dataClasses = this.courseModel.routes.list().filter((c) => c.enabled && c.courseUrl && courseSourceFor(c.courseUrl))
+      const dataClasses = this.ctx.courseModel.routes.list().filter((c) => c.enabled && c.courseUrl && courseSourceFor(c.courseUrl))
       for (const [n, c] of dataClasses.entries()) {
         if (run.signal.aborted) break
-        this.emitOverlay(
+        this.ctx.emitOverlay(
           'reading',
           'Checking for new work · Reading what your classes list as due',
           `${c.name} · class ${n + 1} of ${dataClasses.length}`,
@@ -1691,7 +1696,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           undefined,
           { step: 'finding-work', course: c.name, item: c.name, itemIndex: n + 1, itemTotal: dataClasses.length }
         )
-        const due = await this.readClassDueFor(activeTab, c.name, c.courseUrl, run.signal)
+        const due = await this.courseDue.readClassDueFor(activeTab, c.name, c.courseUrl, run.signal)
         if (!due) continue
         dueClasses.push(due)
         if (due.served) dueServed.set(c.id, due)
@@ -1703,11 +1708,11 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         if (due.externalTools.length > 0) {
           const primaryTool = due.externalTools[0]
           if (c.location !== 'external' || !isUsableCourseWorkUrl(c.workUrl)) {
-            this.log(
+            this.ctx.log(
               'info',
               `[Daily Sweep] ${c.name}: detected external tool "${primaryTool.title}" in course data — sweeping it directly.`
             )
-            this.courseModel.routes.update(c.id, {
+            this.ctx.courseModel.routes.update(c.id, {
               location: 'external',
               workUrl: primaryTool.url,
               workLabel: primaryTool.title
@@ -1738,7 +1743,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           }
         }
       }
-      const duePlan = await this.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Checking for new work')
+      const duePlan = await this.courseDue.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Checking for new work')
       if (duePlan) combined = mergeMissionPlans(combined, duePlan)
 
       // A class its course data answers for is done: its course page is not a stop (an outside tool
@@ -1747,11 +1752,11 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const dest = destinations[i]
         const dueFor = dest.courseId ? dueServed.get(dest.courseId) : undefined
         if (!dueFor || dest.isExternal) continue
-        this.log('info', `[Daily Sweep] ${dest.label}: ${dueFor.listed.length} item(s) from the course data — page not read`)
-        this.courseModel.routes.upsert({
+        this.ctx.log('info', `[Daily Sweep] ${dest.label}: ${dueFor.listed.length} item(s) from the course data — page not read`)
+        this.ctx.courseModel.routes.upsert({
           name: dest.courseName || dest.label,
-          portalDomain: this.getHostname(startUrl),
-          location: this.courseModel.routes.findById(dest.courseId!)?.location ?? 'course-page',
+          portalDomain: this.ctx.getHostname(startUrl),
+          location: this.ctx.courseModel.routes.findById(dest.courseId!)?.location ?? 'course-page',
           needsSignIn: false,
           lastCheckedAt: Date.now(),
           lastFoundCount: dueFor.listed.length
@@ -1760,14 +1765,14 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }
 
       const totalSteps = destinations.length + 1
-      this.mission = { ...combined, status: destinations.length > 0 ? 'scanning' : 'awaiting-approval' }
-      this.broadcastMission()
+      this.ctx.mission = { ...combined, status: destinations.length > 0 ? 'scanning' : 'awaiting-approval' }
+      this.ctx.broadcastMission()
 
       for (let i = 0; i < destinations.length; i++) {
         if (run.signal.aborted) break
         const dest = destinations[i]
-        this.emitHud(`Sweep ${i + 2}/${totalSteps}`, 'working')
-        this.emitOverlay(
+        this.ctx.emitHud(`Sweep ${i + 2}/${totalSteps}`, 'working')
+        this.ctx.emitOverlay(
           'reading',
           `Checking for new work · ${i + 2} of ${totalSteps}`,
           dest.courseName ? `Finding what is due in ${dest.courseName}` : `Checking ${dest.label}…`,
@@ -1782,11 +1787,11 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         let subPlan: PortalMissionPlan | null = null
         // A stop that ended on a failed load twice: an alert on the checklist, never "nothing due"
         const recordUnchecked = (why: string): void => {
-          this.log('warn', `[Daily Sweep] ${dest.label}: could not be checked (${why}, tried twice) — shown as an alert, not as "nothing due"`)
+          this.ctx.log('warn', `[Daily Sweep] ${dest.label}: could not be checked (${why}, tried twice) — shown as an alert, not as "nothing due"`)
           const alert = uncheckedClassAlert({ courseName: dest.courseName || dest.label, label: dest.label, url: dest.url, why, missionId: combined.id, index: i })
           combined = mergeMissionPlans(combined, { ...combined, items: [alert] })
-          this.mission = { ...combined, status: 'scanning' }
-          this.broadcastMission()
+          this.ctx.mission = { ...combined, status: 'scanning' }
+          this.ctx.broadcastMission()
         }
         if (dest.isExternal) {
           // Self-heal poisoned or stale saved workUrls (e.g. chrome-error://, /oauth2/callback)
@@ -1797,18 +1802,18 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               ? dest.courseUrl!
               : dest.url
           if (initialExtUrl !== dest.url && dest.courseId) {
-            this.log(
+            this.ctx.log(
               'info',
               `[Daily Sweep] ${dest.label}: healed invalid saved external URL → launching via course page`
             )
-            this.courseModel.routes.update(dest.courseId, { workUrl: initialExtUrl })
+            this.ctx.courseModel.routes.update(dest.courseId, { workUrl: initialExtUrl })
           }
 
           // For external platforms (e.g. WebAssign Cengage, Pearson, McGraw Hill), check already-open
           // tabs first, then follow LTI launch + newly opened tabs automatically!
           let extRes = await this.reachAndScoutExternalPlatform({
             baseTab: activeTab,
-            portalDomain: this.getHostname(startUrl),
+            portalDomain: this.ctx.getHostname(startUrl),
             courseName: dest.courseName || dest.label,
             expectedPlatform: dest.workLabel || dest.label,
             startUrl: initialExtUrl,
@@ -1837,13 +1842,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               : extRes.loadFailed
                 ? 'saved external URL did not load'
                 : 'saved external page showed no assignments'
-            this.log(
+            this.ctx.log(
               'info',
               `[Daily Sweep] ${dest.label} (${why}) — retrying via course LTI launch…`
             )
             extRes = await this.reachAndScoutExternalPlatform({
               baseTab: activeTab,
-              portalDomain: this.getHostname(startUrl),
+              portalDomain: this.ctx.getHostname(startUrl),
               courseName: dest.courseName || dest.label,
               expectedPlatform: dest.workLabel || dest.label,
               startUrl: dest.courseUrl!,
@@ -1859,10 +1864,10 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
           if (extRes.loadFailed && !extRes.loginNeeded && !run.signal.aborted) {
             const retryUrl = canRetryViaCourseLti ? dest.courseUrl! : initialExtUrl
-            this.log('warn', `[Daily Sweep] ${dest.label}: the page did not load — trying once more…`)
+            this.ctx.log('warn', `[Daily Sweep] ${dest.label}: the page did not load — trying once more…`)
             extRes = await this.reachAndScoutExternalPlatform({
               baseTab: activeTab,
-              portalDomain: this.getHostname(startUrl),
+              portalDomain: this.ctx.getHostname(startUrl),
               courseName: dest.courseName || dest.label,
               expectedPlatform: dest.workLabel || dest.label,
               startUrl: retryUrl,
@@ -1882,24 +1887,24 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
           subPlan = extRes.plan
           if (extRes.loginNeeded) {
-            this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — left tab open for you.`)
+            this.ctx.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — left tab open for you.`)
             if (dest.courseId) {
-              this.courseModel.routes.update(dest.courseId, { needsSignIn: true })
+              this.ctx.courseModel.routes.update(dest.courseId, { needsSignIn: true })
             }
           } else if (dest.courseId) {
-            const reachedHost = extRes.reachedUrl ? this.getHostname(extRes.reachedUrl) : ''
-            const portalHost = this.getHostname(startUrl)
-            const savedCourse = this.courseModel.routes.findById(dest.courseId)
+            const reachedHost = extRes.reachedUrl ? this.ctx.getHostname(extRes.reachedUrl) : ''
+            const portalHost = this.ctx.getHostname(startUrl)
+            const savedCourse = this.ctx.courseModel.routes.findById(dest.courseId)
             const canSaveWorkUrl =
               Boolean(reachedHost) &&
               reachedHost !== portalHost &&
               Boolean(extRes.reachedUrl) &&
-              !this.isStaleAuthUrl(extRes.reachedUrl) &&
+              !this.ctx.isStaleAuthUrl(extRes.reachedUrl) &&
               (subPlan?.items.length ?? 0) > 0
             const shouldHealSavedUrl = Boolean(
-              dest.courseUrl && savedCourse?.workUrl && this.isStaleAuthUrl(savedCourse.workUrl)
+              dest.courseUrl && savedCourse?.workUrl && this.ctx.isStaleAuthUrl(savedCourse.workUrl)
             )
-            this.courseModel.routes.update(dest.courseId, {
+            this.ctx.courseModel.routes.update(dest.courseId, {
               needsSignIn: false,
               ...(canSaveWorkUrl
                 ? { workUrl: extRes.reachedUrl }
@@ -1925,32 +1930,32 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           // Page only wraps an embedded external tool: scout the tool in its own tab instead.
           const viaTool = await scoutThroughEmbeddedTool(subCap, run.signal, new Set<string>())
           if (viaTool) {
-            this.log('info', `[Daily Sweep] ${dest.label}: opened embedded tool — ${viaTool.decision.reason}`)
+            this.ctx.log('info', `[Daily Sweep] ${dest.label}: opened embedded tool — ${viaTool.decision.reason}`)
             subCap = { target: activeTab, scout: viaTool.scout }
             await closeBrowserTab(viaTool.spawnedTab)
           }
 
           if (isLoginWallSnapshot(subCap.scout)) {
-            this.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — skipped cleanly.`)
+            this.ctx.log('warn', `[Daily Sweep] ${dest.label} needs sign-in — skipped cleanly.`)
             if (dest.courseId) {
-              this.courseModel.routes.update(dest.courseId, { needsSignIn: true })
+              this.ctx.courseModel.routes.update(dest.courseId, { needsSignIn: true })
             }
             continue
           }
 
           subPlan = await scoutPortalDashboard({
             apiKey,
-            backupApiKey: this.getBackupKey(),
+            backupApiKey: this.ctx.getBackupKey(),
             model: settings.model,
             scout: subCap.scout,
             sourceName: dest.label,
-            writingVoice: this.voiceStore.getProfile(),
+            writingVoice: this.ctx.voiceStore.getProfile(),
             pacingMode: combined.pacingMode,
-            missionId: this.nextMissionId++,
+            missionId: this.ctx.nextMissionId++,
             signal: run.signal,
             onRateLimitWait: (sec) => {
-              this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-              this.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
+              this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+              this.ctx.emitPause(sec, `Checking for new work · resuming in ${formatWaitDuration(sec)}`, `Paused cleanly on ${dest.label}`, i + 1, totalSteps, true)
             }
           })
         }
@@ -1965,10 +1970,10 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
           }
         }
         if (dest.courseId) {
-          this.courseModel.routes.upsert({
+          this.ctx.courseModel.routes.upsert({
             name: dest.courseName || dest.label,
-            portalDomain: this.getHostname(startUrl),
-            location: this.courseModel.routes.findById(dest.courseId)?.location ?? 'external',
+            portalDomain: this.ctx.getHostname(startUrl),
+            location: this.ctx.courseModel.routes.findById(dest.courseId)?.location ?? 'external',
             needsSignIn: false,
             lastCheckedAt: Date.now(),
             lastFoundCount: subPlan.items.length
@@ -1976,13 +1981,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         }
 
         combined = mergeMissionPlans(combined, subPlan)
-        this.mission = { ...combined, status: 'scanning' }
-        this.broadcastMission()
+        this.ctx.mission = { ...combined, status: 'scanning' }
+        this.ctx.broadcastMission()
       }
 
       // 3) Read-only School Email Scanner (professor emails matched from syllabi + course codes)
       if (!run.signal.aborted && emailSources.length > 0) {
-        const mappedCourseNames = this.courseModel.routes
+        const mappedCourseNames = this.ctx.courseModel.routes
           .list()
           .filter((c) => c.enabled)
           .map((c) => c.name)
@@ -1994,8 +1999,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const knownProfCount = contactBook.allEmails.size
         for (const emailSrc of emailSources) {
           if (run.signal.aborted) break
-          this.emitHud('Checking email…', 'working')
-          this.emitOverlay(
+          this.ctx.emitHud('Checking email…', 'working')
+          this.ctx.emitOverlay(
             'reading',
             `Checking professor emails · ${emailSrc.name}`,
             knownProfCount > 0
@@ -2017,7 +2022,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               userDataDir,
               signal: run.signal,
               onProgress: (detail, done, total) => {
-                this.emitOverlay(
+                this.ctx.emitOverlay(
                   'reading',
                   `Checking professor emails · ${emailSrc.name}`,
                   detail,
@@ -2032,7 +2037,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             })
 
             if (readRes.needsSignIn) {
-              this.log(
+              this.ctx.log(
                 'warn',
                 `[Email Sweep] ${emailSrc.name} needs sign-in — open Settings → School and sign-in to sign in to school email.`
               )
@@ -2049,12 +2054,12 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
             }
 
             if (!readRes.ok) {
-              this.log('warn', `[Email Sweep] ${emailSrc.name}: ${readRes.error || 'could not read inbox'}`)
+              this.ctx.log('warn', `[Email Sweep] ${emailSrc.name}: ${readRes.error || 'could not read inbox'}`)
               continue
             }
 
             if (readRes.threads.length === 0) {
-              this.log(
+              this.ctx.log(
                 'info',
                 `[Email Sweep] ${emailSrc.name}: scanned ${readRes.scannedRows} inbox row(s) — no new professor emails.`
               )
@@ -2063,7 +2068,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
             const extraction = await extractEmailAssignmentsAndUpdates({
               apiKey,
-              backupApiKey: this.getBackupKey(),
+              backupApiKey: this.ctx.getBackupKey(),
               model: settings.model,
               threads: readRes.threads,
               enrolledCourses: mappedCourseNames,
@@ -2080,18 +2085,18 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
               extraction,
               emailUrl: emailSrc.url,
               defaultCompletionMode: settings.defaultCompletionMode,
-              courseContext: this.courseModel.sources
+              courseContext: this.ctx.courseModel.sources
             })
             combined = merged.mission
-            this.mission = { ...combined, status: 'scanning' }
-            this.broadcastMission()
-            this.log(
+            this.ctx.mission = { ...combined, status: 'scanning' }
+            this.ctx.broadcastMission()
+            this.ctx.log(
               'info',
               `[Email Sweep] ${emailSrc.name}: scanned ${readRes.scannedRows} row(s) → ${readRes.threads.length} professor email(s) → +${merged.addedTasks} new, ${merged.updatedTasks} updated, ${merged.savedNotes} note(s) saved.`
             )
           } catch (emailErr) {
             if (run.signal.aborted || isAbortLikeError(emailErr)) break
-            this.log(
+            this.ctx.log(
               'warn',
               `[Email Sweep] ${emailSrc.name} skipped cleanly (${emailErr instanceof Error ? emailErr.message : String(emailErr)})`
             )
@@ -2104,13 +2109,13 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       }
 
       // Exclude any items belonging to paused/disabled classes in the user's Course Map
-      const pausedCourses = this.courseModel.routes.list().filter((c) => !c.enabled)
+      const pausedCourses = this.ctx.courseModel.routes.list().filter((c) => !c.enabled)
       if (pausedCourses.length > 0) {
         combined.items = combined.items.filter(
-          (item) => !pausedCourses.some((pc) => this.courseNameMatchesItem(pc.name, item.course))
+          (item) => !pausedCourses.some((pc) => this.ctx.courseNameMatchesItem(pc.name, item.course))
         )
       }
-      this.dropSelfTrackingFrom(combined, dueClasses)
+      this.courseDue.dropSelfTrackingFrom(combined, dueClasses)
 
       const finalTasks = combined.items.filter((i) => i.bucket === 'task').length
       const finalAlerts = combined.items.filter((i) => i.bucket !== 'task').length
@@ -2118,10 +2123,10 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         finalAlerts === 1 ? '' : 's'
       }`
       combined.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
-      combined.silentCourses = this.computeSilentCourses(discovered, combined.items, startUrl)
+      combined.silentCourses = this.ctx.computeSilentCourses(discovered, combined.items, startUrl)
 
       // Preserve finished / ready-review work, deliverables, results & user preferences across Daily Sweeps
-      const prevItems = this.mission?.items ?? []
+      const prevItems = this.ctx.mission?.items ?? []
       if (prevItems.length > 0) {
         const keyOf = (i: (typeof prevItems)[number]): string =>
           (i.url || `${i.course}::${i.title}`).toLowerCase().replace(/#.*$/, '').trim()
@@ -2161,22 +2166,22 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         }
       }
 
-      this.mission = combined
-      this.broadcastMission()
+      this.ctx.mission = combined
+      this.ctx.broadcastMission()
 
       if (run.signal.aborted) {
         return { ok: false, mission: combined, error: 'Stopped checking for new work.' }
       }
 
       const taskCount = combined.items.filter((i) => i.bucket === 'task' && i.status !== 'completed').length
-      this.log(
+      this.ctx.log(
         'success',
         taskCount > 0
           ? `Daily Sweep complete: ${taskCount} open assignment(s) across ${totalSteps} stop(s).`
           : `Up to date — no new work found across ${totalSteps} stop(s).`
       )
-      this.emitHud(taskCount > 0 ? `Sweep (${taskCount})` : 'Up to date', 'success', 3500)
-      this.emitOverlay(
+      this.ctx.emitHud(taskCount > 0 ? `Sweep (${taskCount})` : 'Up to date', 'success', 3500)
+      this.ctx.emitOverlay(
         'done',
         taskCount > 0
           ? `Checked · ${taskCount} task${taskCount === 1 ? '' : 's'} to do`
@@ -2187,23 +2192,23 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         false,
         4500
       )
-      this.window.show()
+      this.ctx.window.show()
       return { ok: true, mission: combined }
     } catch (error) {
       if (run.signal.aborted || isAbortLikeError(error)) {
-        if (settleScanningStatus(this.mission, true)) this.broadcastMission()
-        return { ok: false, mission: this.mission, error: 'Stopped checking for new work.' }
+        if (settleScanningStatus(this.ctx.mission, true)) this.ctx.broadcastMission()
+        return { ok: false, mission: this.ctx.mission, error: 'Stopped checking for new work.' }
       }
-      if (settleScanningStatus(this.mission, false)) this.broadcastMission()
+      if (settleScanningStatus(this.ctx.mission, false)) this.ctx.broadcastMission()
       const errMsg = describeError(error, settings.model)
-      this.fail(errMsg, shortHudError(error))
-      return { ok: false, mission: this.mission, error: errMsg }
+      this.ctx.fail(errMsg, shortHudError(error))
+      return { ok: false, mission: this.ctx.mission, error: errMsg }
     } finally {
-      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
-      this.endPosition()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      if (settleScanningStatus(this.ctx.mission, run.signal.aborted)) this.ctx.broadcastMission()
+      this.ctx.endPosition()
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -2227,7 +2232,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     let plan = params.basePlan
     let activeTarget = params.tabTarget
     const homeTaskCount = plan.items.filter((i) => i.bucket === 'task').length
-    const learnedRoutes = this.courseModel.portals.getRoutesForUrl(params.portalUrl, 4)
+    const learnedRoutes = this.ctx.courseModel.portals.getRoutesForUrl(params.portalUrl, 4)
 
     const shouldExplore =
       params.deepCourses || learnedRoutes.length > 0 || homeTaskCount < 2
@@ -2254,15 +2259,15 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (actionMap && !actionMap.safetyFlag && !params.signal.aborted) {
         const picked = await decideDiscoveryTargets({
           apiKey: params.apiKey,
-          backupApiKey: this.getBackupKey(),
+          backupApiKey: this.ctx.getBackupKey(),
           model: params.model,
           actionMap,
           visitedUrls: visited,
           maxTargets: Math.max(1, 5 - targets.length),
           signal: params.signal,
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitPause(sec,
+            this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+            this.ctx.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               'Paused cleanly during universal portal discovery',
               0,
@@ -2285,7 +2290,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       const t = targets[i]
       if (t.url && visited.has(t.url.split('#')[0])) continue
 
-      this.emitOverlay(
+      this.ctx.emitOverlay(
         'reading',
         `Exploring ${i + 1}/${maxHops} · ${t.label}`,
         'Finding exact assignment titles, due dates & announcements…',
@@ -2301,8 +2306,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       if (t.url) {
         const addrGate = gateReadingWalkAddress(t.url, { path: 'sweep' })
         if (!addrGate.allowed) {
-          this.log('warn', `[Discovery] Not opening ${redactUrlForTrace(t.url)} — ${addrGate.reason}`)
-          this.flightRecorder.record('click_blocked', { stage: 'discovery', label: t.label.slice(0, 60), effect: addrGate.effect })
+          this.ctx.log('warn', `[Discovery] Not opening ${redactUrlForTrace(t.url)} — ${addrGate.reason}`)
+          this.ctx.flightRecorder.record('click_blocked', { stage: 'discovery', label: t.label.slice(0, 60), effect: addrGate.effect })
           continue
         }
         const loaded = await navigateBrowserTabAndWait(activeTarget, t.url, params.signal)
@@ -2321,8 +2326,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         const pickedEl = resolveReloadedNavElement(latestPortalMap, { elementId: t.elementId, label: t.label }, reloaded)
         const clkGate = gateReadingWalkClick(pickedEl, { path: 'sweep', stage: 'discovery' })
         if (!clkGate.allowed) {
-          this.log('warn', `[Discovery] ${t.label}: ${clkGate.reason}`)
-          this.flightRecorder.record('click_blocked', { stage: 'discovery', label: (pickedEl?.label || t.label).slice(0, 60), effect: clkGate.effect })
+          this.ctx.log('warn', `[Discovery] ${t.label}: ${clkGate.reason}`)
+          this.ctx.flightRecorder.record('click_blocked', { stage: 'discovery', label: (pickedEl?.label || t.label).slice(0, 60), effect: clkGate.effect })
           continue
         }
         const clicked = await clickBrowserNavElement(activeTarget, pickedEl!.id, params.signal, clkGate.ticket!)
@@ -2340,17 +2345,17 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       const subPlan = await scoutPortalDashboard({
         apiKey: params.apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: params.model,
         scout: subCaptured.scout,
         sourceName: params.sourcePrefix ? `${params.sourcePrefix} · ${t.label}` : t.label,
-        writingVoice: this.voiceStore.getProfile(),
+        writingVoice: this.ctx.voiceStore.getProfile(),
         pacingMode: plan.pacingMode,
-        missionId: this.nextMissionId++,
+        missionId: this.ctx.nextMissionId++,
         signal: params.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec,
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec,
             `Paused · resuming in ${formatWaitDuration(sec)}`,
             `Paused cleanly while reading ${t.label}`,
             i,
@@ -2362,7 +2367,7 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       const foundCount = subPlan.items.length
       if (foundCount > 0 && reachedUrl) {
-        this.courseModel.portals.recordProductiveRoute(params.portalUrl, reachedUrl, t.label, foundCount)
+        this.ctx.courseModel.portals.recordProductiveRoute(params.portalUrl, reachedUrl, t.label, foundCount)
       }
       plan = mergeMissionPlans(plan, subPlan)
     }
@@ -2374,45 +2379,45 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
     preCaptured?: { target: BrowserTabTarget; scout: PortalScoutSnapshot } | null,
     opts?: { merge?: boolean; deepCourses?: boolean; sourceName?: string }
   ): Promise<{ ok: boolean; mission: PortalMissionPlan | null; error?: string }> {
-    if (this.run) {
-      return { ok: false, mission: this.mission, error: 'Another task is currently running.' }
+    if (this.ctx.run) {
+      return { ok: false, mission: this.ctx.mission, error: 'Another task is currently running.' }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
       return {
         ok: false,
-        mission: this.mission,
+        mission: this.ctx.mission,
         error: 'Add an API key under Settings → Advanced first.'
       }
     }
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const run = new AbortController()
-    this.run = run
-    this.registerAbortKey()
-    this.overlay.clearDismissed()
+    this.ctx.run = run
+    this.ctx.registerAbortKey()
+    this.ctx.overlay.clearDismissed()
 
-    const previousMission = opts?.merge ? this.mission : null
-    const missionId = previousMission?.id ?? this.nextMissionId++
+    const previousMission = opts?.merge ? this.ctx.mission : null
+    const missionId = previousMission?.id ?? this.ctx.nextMissionId++
     if (!previousMission) {
-      this.mission = {
+      this.ctx.mission = {
         id: missionId,
         portalTitle: preCaptured?.scout.title || 'School Portal',
         portalUrl: preCaptured?.scout.url || '',
         scannedAt: Date.now(),
-        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
         status: 'scanning',
         summary: 'Scanning full page top-to-bottom for assignments, emails & deadlines…',
         currentItemId: null,
         items: []
       }
-      this.broadcastMission()
+      this.ctx.broadcastMission()
     }
 
     try {
-      this.setStatus('capturing')
-      this.emitHud('Scanning page…', 'working')
-      this.emitOverlay(
+      this.ctx.setStatus('capturing')
+      this.ctx.emitHud('Scanning page…', 'working')
+      this.ctx.emitOverlay(
         'reading',
         opts?.merge ? 'Scanning & merging page…' : 'Scanning page top-to-bottom…',
         'Capturing every assignment, due date, email & announcement',
@@ -2424,41 +2429,41 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       // App-browser mode (no tab handed in): the app's own tab on the portal, or a new one not shown
       let appStartTab: BrowserTabTarget | null = null
       if (!preCaptured) {
-        const appStart = await this.appBrowserStart(run.signal, 'Scanning your portal')
+        const appStart = await this.ctx.appBrowserStart(run.signal, 'Scanning your portal')
         if (appStart && 'error' in appStart) {
-          if (!previousMission && this.mission) {
-            this.mission = { ...this.mission, status: 'error', error: appStart.error }
-            this.broadcastMission()
+          if (!previousMission && this.ctx.mission) {
+            this.ctx.mission = { ...this.ctx.mission, status: 'error', error: appStart.error }
+            this.ctx.broadcastMission()
           }
-          return { ok: false, mission: this.mission, error: appStart.error }
+          return { ok: false, mission: this.ctx.mission, error: appStart.error }
         }
         appStartTab = appStart ? appStart.tab : null
       }
       const captured =
         preCaptured ?? (appStartTab ? await captureExternalPortalScout(appStartTab) : await captureExternalPortalScout())
       if (!captured) {
-        const msg = this.noPortalPage('Scanning your portal', 'dashboard, email inbox, or homework site', appStartTab)
-        if (!previousMission && this.mission) {
-          this.mission = { ...this.mission, status: 'error', error: msg }
-          this.broadcastMission()
+        const msg = this.ctx.noPortalPage('Scanning your portal', 'dashboard, email inbox, or homework site', appStartTab)
+        if (!previousMission && this.ctx.mission) {
+          this.ctx.mission = { ...this.ctx.mission, status: 'error', error: msg }
+          this.ctx.broadcastMission()
         }
-        return { ok: false, mission: this.mission, error: msg }
+        return { ok: false, mission: this.ctx.mission, error: msg }
       }
 
       const { target: tabTarget, scout } = captured
-      this.missionTabTarget = tabTarget
+      this.ctx.missionTabTarget = tabTarget
       if (
         !opts?.merge &&
         /^https?:\/\//i.test(scout.url) &&
         !isLoginWallSnapshot(scout) &&
-        (looksLikePortalDashboard(null, scout) || !this.store.getSettings().portalHomeUrl)
+        (looksLikePortalDashboard(null, scout) || !this.ctx.store.getSettings().portalHomeUrl)
       ) {
-        this.store.update({ portalHomeUrl: scout.url })
+        this.ctx.store.update({ portalHomeUrl: scout.url })
       }
 
-      this.setStatus('thinking')
-      this.emitHud('Organizing queue…', 'working')
-      this.emitOverlay(
+      this.ctx.setStatus('thinking')
+      this.ctx.emitHud('Organizing queue…', 'working')
+      this.ctx.emitOverlay(
         'solving',
         'Extracting exact assignments & deadlines…',
         'Prioritizing critical exams, urgent due dates & emails',
@@ -2469,17 +2474,17 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
       let plan = await scoutPortalDashboard({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         scout,
         sourceName: opts?.sourceName,
-        writingVoice: this.voiceStore.getProfile(),
-        pacingMode: this.mission?.pacingMode ?? 'balanced',
+        writingVoice: this.ctx.voiceStore.getProfile(),
+        pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
         missionId,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec,
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec,
             `Paused · resuming in ${formatWaitDuration(sec)}`,
             'Paused cleanly on portal scan — will continue automatically',
             0,
@@ -2506,22 +2511,22 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
       })
 
       const finalPlan = previousMission ? mergeMissionPlans(previousMission, plan) : plan
-      finalPlan.silentCourses = this.computeSilentCourses(
+      finalPlan.silentCourses = this.ctx.computeSilentCourses(
         discoveredFromScan,
         finalPlan.items,
         scout.url
       )
-      this.mission = finalPlan
-      this.broadcastMission()
+      this.ctx.mission = finalPlan
+      this.ctx.broadcastMission()
 
       const taskCount = finalPlan.items.filter((i) => i.bucket === 'task').length
       const alertCount = finalPlan.items.filter((i) => i.bucket !== 'task').length
-      this.log(
+      this.ctx.log(
         'success',
         `Portal Scout ready: ${taskCount} task(s) & ${alertCount} alert(s) awaiting approval.`
       )
-      this.emitHud(`Queue ready (${taskCount})`, 'success', 3500)
-      this.emitOverlay(
+      this.ctx.emitHud(`Queue ready (${taskCount})`, 'success', 3500)
+      this.ctx.emitOverlay(
         'done',
         `Found ${taskCount} task${taskCount === 1 ? '' : 's'}`,
         'Your list is on Today',
@@ -2530,29 +2535,29 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         false,
         4500
       )
-      this.window.show()
+      this.ctx.window.show()
       return { ok: true, mission: finalPlan }
     } catch (error) {
       if (run.signal.aborted) {
-        if (this.mission) {
-          this.mission.status = 'stopped'
-          this.broadcastMission()
+        if (this.ctx.mission) {
+          this.ctx.mission.status = 'stopped'
+          this.ctx.broadcastMission()
         }
-        return { ok: false, mission: this.mission, error: 'Scan stopped.' }
+        return { ok: false, mission: this.ctx.mission, error: 'Scan stopped.' }
       }
       const errMsg = describeError(error, settings.model)
-      if (this.mission && !previousMission) {
-        this.mission.status = 'error'
-        this.mission.error = errMsg
-        this.broadcastMission()
+      if (this.ctx.mission && !previousMission) {
+        this.ctx.mission.status = 'error'
+        this.ctx.mission.error = errMsg
+        this.ctx.broadcastMission()
       }
-      this.fail(errMsg, shortHudError(error))
-      return { ok: false, mission: this.mission, error: errMsg }
+      this.ctx.fail(errMsg, shortHudError(error))
+      return { ok: false, mission: this.ctx.mission, error: errMsg }
     } finally {
-      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      if (settleScanningStatus(this.ctx.mission, run.signal.aborted)) this.ctx.broadcastMission()
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -2560,71 +2565,71 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
   async scanAllPortalSources(opts?: {
     deepCourses?: boolean
   }): Promise<{ ok: boolean; mission: PortalMissionPlan | null; error?: string }> {
-    if (this.run) {
-      return { ok: false, mission: this.mission, error: 'Another task is currently running.' }
+    if (this.ctx.run) {
+      return { ok: false, mission: this.ctx.mission, error: 'Another task is currently running.' }
     }
-    const sources = this.store.getSettings().portalSources
+    const sources = this.ctx.store.getSettings().portalSources
     if (sources.length === 0) {
       return {
         ok: false,
-        mission: this.mission,
+        mission: this.ctx.mission,
         error: 'Add at least one School Source (portal, email, or homework site) first.'
       }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
-      return { ok: false, mission: this.mission, error: 'Add an API key under Settings → Advanced first.' }
+      return { ok: false, mission: this.ctx.mission, error: 'Add an API key under Settings → Advanced first.' }
     }
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const run = new AbortController()
-    this.run = run
-    this.registerAbortKey()
-    this.overlay.clearDismissed()
+    this.ctx.run = run
+    this.ctx.registerAbortKey()
+    this.ctx.overlay.clearDismissed()
 
-    const missionId = this.nextMissionId++
+    const missionId = this.ctx.nextMissionId++
     let combined: PortalMissionPlan | null = null
-    this.mission = {
+    this.ctx.mission = {
       id: missionId,
       portalTitle: `Scanning ${sources.length} School Source${sources.length === 1 ? '' : 's'}…`,
       portalUrl: sources[0].url,
       scannedAt: Date.now(),
-      pacingMode: this.mission?.pacingMode ?? 'balanced',
+      pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
       status: 'scanning',
       summary: `Checking ${sources.map((s) => s.name).join(', ')}…`,
       currentItemId: null,
       items: []
     }
-    this.broadcastMission()
+    this.ctx.broadcastMission()
 
     try {
       // App-browser mode: the app's own tab on the portal (or a new one, not shown); signed out → no start
-      const appStart = await this.appBrowserStart(run.signal, 'Scanning your sources')
+      const appStart = await this.ctx.appBrowserStart(run.signal, 'Scanning your sources')
       if (appStart && 'error' in appStart) {
-        this.mission = { ...this.mission!, status: 'error', error: appStart.error }
-        this.broadcastMission()
-        return { ok: false, mission: this.mission, error: appStart.error }
+        this.ctx.mission = { ...this.ctx.mission!, status: 'error', error: appStart.error }
+        this.ctx.broadcastMission()
+        return { ok: false, mission: this.ctx.mission, error: appStart.error }
       }
-      let activeTab = appStart ? appStart.tab : this.missionTabTarget ?? (await detectActiveBrowserTab())
+      let activeTab = appStart ? appStart.tab : this.ctx.missionTabTarget ?? (await detectActiveBrowserTab())
       if (!activeTab) {
         void shell.openExternal(sources[0].url)
         await delay(1400, run.signal)
         activeTab = await detectActiveBrowserTab()
       }
       if (!activeTab) {
-        const msg = this.noPortalPage('Scanning your sources', 'portal', null)
-        this.mission = { ...this.mission!, status: 'error', error: msg }
-        this.broadcastMission()
-        return { ok: false, mission: this.mission, error: msg }
+        const msg = this.ctx.noPortalPage('Scanning your sources', 'portal', null)
+        this.ctx.mission = { ...this.ctx.mission!, status: 'error', error: msg }
+        this.ctx.broadcastMission()
+        return { ok: false, mission: this.ctx.mission, error: msg }
       }
-      this.missionTabTarget = activeTab
+      this.ctx.missionTabTarget = activeTab
 
       for (let i = 0; i < sources.length; i++) {
         if (run.signal.aborted) break
         const src = sources[i]
-        this.setStatus('capturing')
-        this.emitHud(`Source ${i + 1}/${sources.length}`, 'working')
-        this.emitOverlay(
+        this.ctx.setStatus('capturing')
+        this.ctx.emitHud(`Source ${i + 1}/${sources.length}`, 'working')
+        this.ctx.emitOverlay(
           'reading',
           `Source ${i + 1}/${sources.length} · ${src.name}`,
           'Scrolling full page to capture every task, email & due date…',
@@ -2642,8 +2647,8 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         activeTab = captured.target
         const { scout } = captured
 
-        this.setStatus('thinking')
-        this.emitOverlay(
+        this.ctx.setStatus('thinking')
+        this.ctx.emitOverlay(
           'solving',
           `Source ${i + 1}/${sources.length} · Reading ${src.name}`,
           'Extracting specific assignments, dates & messages…',
@@ -2654,17 +2659,17 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
 
         let srcPlan = await scoutPortalDashboard({
           apiKey,
-          backupApiKey: this.getBackupKey(),
+          backupApiKey: this.ctx.getBackupKey(),
           model: settings.model,
           scout,
           sourceName: src.name,
-          writingVoice: this.voiceStore.getProfile(),
-          pacingMode: this.mission?.pacingMode ?? 'balanced',
-          missionId: this.nextMissionId++,
+          writingVoice: this.ctx.voiceStore.getProfile(),
+          pacingMode: this.ctx.mission?.pacingMode ?? 'balanced',
+          missionId: this.ctx.nextMissionId++,
           signal: run.signal,
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitPause(sec,
+            this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+            this.ctx.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               `Paused cleanly on ${src.name} — will continue automatically`,
               i,
@@ -2688,25 +2693,25 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         }
 
         combined = mergeMissionPlans(combined, srcPlan)
-        this.mission = { ...combined, status: 'scanning' }
-        this.broadcastMission()
+        this.ctx.mission = { ...combined, status: 'scanning' }
+        this.ctx.broadcastMission()
       }
 
       if (!combined) {
         const msg =
           'Could not read any saved sources — verify you are logged in inside Chrome or Safari.'
-        this.mission = { ...this.mission!, status: 'error', error: msg }
-        this.broadcastMission()
-        return { ok: false, mission: this.mission, error: msg }
+        this.ctx.mission = { ...this.ctx.mission!, status: 'error', error: msg }
+        this.ctx.broadcastMission()
+        return { ok: false, mission: this.ctx.mission, error: msg }
       }
 
       combined.status = run.signal.aborted ? 'stopped' : 'awaiting-approval'
-      this.mission = combined
-      this.broadcastMission()
+      this.ctx.mission = combined
+      this.ctx.broadcastMission()
 
       const taskCount = combined.items.filter((i) => i.bucket === 'task').length
-      this.emitHud(`Unified (${taskCount})`, 'success', 3500)
-      this.emitOverlay(
+      this.ctx.emitHud(`Unified (${taskCount})`, 'success', 3500)
+      this.ctx.emitOverlay(
         'done',
         `Scanned ${sources.length} source${sources.length === 1 ? '' : 's'} · ${taskCount} task(s)`,
         'Your list is on Today',
@@ -2715,22 +2720,22 @@ export abstract class ControllerSweepRunner extends ControllerBenchAndRefine {
         false,
         4500
       )
-      this.window.show()
+      this.ctx.window.show()
       return { ok: true, mission: combined }
     } catch (error) {
       const errMsg = describeError(error, settings.model)
-      if (this.mission) {
-        this.mission.status = 'error'
-        this.mission.error = errMsg
-        this.broadcastMission()
+      if (this.ctx.mission) {
+        this.ctx.mission.status = 'error'
+        this.ctx.mission.error = errMsg
+        this.ctx.broadcastMission()
       }
-      this.fail(errMsg, shortHudError(error))
-      return { ok: false, mission: this.mission, error: errMsg }
+      this.ctx.fail(errMsg, shortHudError(error))
+      return { ok: false, mission: this.ctx.mission, error: errMsg }
     } finally {
-      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      if (settleScanningStatus(this.ctx.mission, run.signal.aborted)) this.ctx.broadcastMission()
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 

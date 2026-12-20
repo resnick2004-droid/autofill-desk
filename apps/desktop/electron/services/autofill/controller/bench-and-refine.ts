@@ -32,10 +32,12 @@ import { decideUniversalTaskStep } from '../portal-autopilot'
 import { formatWaitDuration, withRateLimitPause } from '../rate-limit'
 import { analyzeVoiceProfile, testWritingVoice } from '../voice-engine'
 import { executeInLockedTab } from '../browser-dom'
-import { ControllerCore } from './core'
+import type { BenchContext } from './contexts'
 import { delay } from './helpers'
 
-export abstract class ControllerBenchAndRefine extends ControllerCore {
+export class BenchAndRefineRunner {
+  constructor(private readonly ctx: BenchContext) {}
+
   /**
    * Dev harness only: runs the outside-research step alone (one search call) and returns what it
    * kept and the log lines, so the search path can be checked without a full deliverable run.
@@ -49,15 +51,15 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     const asked = asksForOutsideResearch(input.instructions)
     const ctl = new AbortController()
     const research = await researchOutsideSources({
-      apiKey: this.store.getApiKey().key,
-      backupApiKey: this.getBackupKey(),
+      apiKey: this.ctx.store.getApiKey().key,
+      backupApiKey: this.ctx.getBackupKey(),
       assignmentTitle: input.assignmentTitle,
       courseName: input.course || '',
       instructions: input.instructions,
       signal: ctl.signal,
       onLog: (lvl, msg) => {
         log.push(`${lvl}: ${msg}`)
-        this.log(lvl, msg)
+        this.ctx.log(lvl, msg)
       }
     })
     return {
@@ -101,7 +103,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     reader?: 'outline'
   }): { ok: boolean; error?: string; dir?: string } {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
-    const courseEntry = this.courseModel.routes.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
+    const courseEntry = this.ctx.courseModel.routes.list().find((c) => this.ctx.courseNameMatchesItem(c.name, input.course))
     if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
     const slug = courseEntry.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
     const label = (input.label || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -114,7 +116,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge, input.only, input.reader)
       : this.replayCourseGrounding(dir, input.ai !== false, input.ids, Boolean(input.sequential), judge)
     run
-      .catch((err: unknown) => this.log('warn', `[Bench] ${input.mode} failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
+      .catch((err: unknown) => this.ctx.log('warn', `[Bench] ${input.mode} failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
       .finally(() => {
         this.courseBenchRunning = false
       })
@@ -139,7 +141,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     // The course's home address: the one given (an eval case carries it), else the saved course map's
     const given = /^https:\/\//i.test(input.courseUrl || '') ? { name: input.course, courseUrl: input.courseUrl as string } : null
-    const courseEntry = given ?? this.courseModel.routes.list().find((c) => this.courseNameMatchesItem(c.name, input.course))
+    const courseEntry = given ?? this.ctx.courseModel.routes.list().find((c) => this.ctx.courseNameMatchesItem(c.name, input.course))
     if (!courseEntry?.courseUrl) return { ok: false, error: `no course home link saved for "${input.course}"` }
     const assignments = input.assignments || []
     if (!assignments.length && !input.look) return { ok: false, error: 'assignments are required' }
@@ -149,7 +151,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     this.courseBenchRunning = true
     const run = async (): Promise<void> => {
       const ctl = new AbortController()
-      const appStart = await this.appBrowserStart(ctl.signal, 'Bench')
+      const appStart = await this.ctx.appBrowserStart(ctl.signal, 'Bench')
       if (appStart && 'error' in appStart) throw new Error(appStart.error)
       const fromTab = appStart ? appStart.tab : await detectActiveBrowserTab()
       if (!fromTab) throw new Error('no browser tab to open background tabs from')
@@ -163,19 +165,19 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         )
         mkdirSync(outDir, { recursive: true, mode: 0o700 })
         writeFileSync(out, JSON.stringify({ course: courseEntry.name, at: new Date().toISOString(), look, log: seen }), { mode: 0o600 })
-        this.log('success', `[Bench] Outline look saved: ${look ? `${look.entries.length} entr${look.entries.length === 1 ? 'y' : 'ies'} in the table of contents, ${look.groups.length} group(s), ${look.sections} headed unit(s)` : 'the course page could not be read'} (nothing clicked)`)
+        this.ctx.log('success', `[Bench] Outline look saved: ${look ? `${look.entries.length} entr${look.entries.length === 1 ? 'y' : 'ies'} in the table of contents, ${look.groups.length} group(s), ${look.sections} headed unit(s)` : 'the course page could not be read'} (nothing clicked)`)
         return
       }
       const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-probe-'))
       const cases: CourseFirstProbeCase[] = []
       try {
         const store = new CourseModel(storeDir).tree
-        this.log('info', `[Bench] Course-first probe: ${assignments.length} assignment(s) of ${courseEntry.name} (read-only, tabs never shown, ${appStart ? "the app's own browser" : "the student's browser"})`)
+        this.ctx.log('info', `[Bench] Course-first probe: ${assignments.length} assignment(s) of ${courseEntry.name} (read-only, tabs never shown, ${appStart ? "the app's own browser" : "the student's browser"})`)
         for (const [i, a] of assignments.entries()) {
           const res = await runCourseFirstProbeCase({ browser: liveGroundingBrowser, fromTab, assignment: a, course: courseEntry.name, courseUrl: courseEntry.courseUrl as string, store, signal: ctl.signal, reader: input.reader })
           cases.push(res)
           const size = (res.packed || []).reduce((n, s) => n + s.chars, 0)
-          this.log('info', `[Bench]   ${i + 1}/${assignments.length} ${res.outcome}: ${(res.packed || []).length} source(s), ${size} chars, ${(res.left || []).length} left (${Math.round(res.ms / 1000)}s)`)
+          this.ctx.log('info', `[Bench]   ${i + 1}/${assignments.length} ${res.outcome}: ${(res.packed || []).length} source(s), ${size} chars, ${(res.left || []).length} left (${Math.round(res.ms / 1000)}s)`)
           if (res.outcome === 'signed-out') break
         }
       } finally {
@@ -183,10 +185,10 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         mkdirSync(outDir, { recursive: true, mode: 0o700 })
         writeFileSync(out, JSON.stringify({ course: courseEntry.name, transport: appStart ? 'app-browser' : 'student-browser', ...(input.reader ? { reader: input.reader } : {}), at: new Date().toISOString(), cases }), { mode: 0o600 })
       }
-      this.log('success', `[Bench] Course-first probe saved: ${cases.filter((c) => c.outcome === 'ok').length}/${assignments.length} read`)
+      this.ctx.log('success', `[Bench] Course-first probe saved: ${cases.filter((c) => c.outcome === 'ok').length}/${assignments.length} read`)
     }
     run()
-      .catch((err: unknown) => this.log('warn', `[Bench] course-first probe failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
+      .catch((err: unknown) => this.ctx.log('warn', `[Bench] course-first probe failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
       .finally(() => {
         this.courseBenchRunning = false
       })
@@ -223,7 +225,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     this.courseBenchRunning = true
     try {
       const ctl = new AbortController()
-      const appStart = await this.appBrowserStart(ctl.signal, 'Bench')
+      const appStart = await this.ctx.appBrowserStart(ctl.signal, 'Bench')
       if (appStart && 'error' in appStart) return { ok: false, error: appStart.error }
       const tab = appStart ? appStart.tab : await detectActiveBrowserTab()
       if (!tab) return { ok: false, error: 'no browser tab to read through' }
@@ -237,7 +239,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         served: boolean
         items: Array<{ kind: string; title: string; dueAt: string | null; hidden: boolean; state: string; canSubmit: boolean | null; closesAt: string | null; listed: boolean }>
       }> = []
-      for (const c of this.courseModel.routes.list()) {
+      for (const c of this.ctx.courseModel.routes.list()) {
         if (!c.enabled || !c.courseUrl) continue
         const source = courseSourceFor(c.courseUrl)
         if (!source) {
@@ -256,7 +258,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
             tally[k] = (tally[k] ?? 0) + 1
           }
           evidence[c.name] = tally
-          this.log('info', `[Bench] ${c.name}: states against the student's own results — ${Object.entries(tally).map(([k, n]) => `${k}: ${n}`).join(' | ') || 'nothing to compare'}`)
+          this.ctx.log('info', `[Bench] ${c.name}: states against the student's own results — ${Object.entries(tally).map(([k, n]) => `${k}: ${n}`).join(' | ') || 'nothing to compare'}`)
         }
         detail.push({
           course: c.name,
@@ -307,24 +309,24 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
   }
 
   /** Reading one class's course data through the student's tab or session (GET only, no file read). */
-  protected courseDueContext(tab: BrowserTabTarget, courseUrl: string, signal: AbortSignal): CourseSourceContext {
+  courseDueContext(tab: BrowserTabTarget, courseUrl: string, signal: AbortSignal): CourseSourceContext {
     return {
       // The course's own site, wherever the tab is at the moment (session reads go by this origin)
       fetch: portalFetchForTab({ ...tab, url: courseUrl }, (js) => liveGroundingBrowser.read(tab, js), courseUrl),
       readDocument: async (bytes) => ({ text: '', quality: 'empty', kind: 'unknown', byteLength: bytes.length }),
       signal,
-      onLog: (level, msg) => this.log(level, `[Course data] ${msg}`)
+      onLog: (level, msg) => this.ctx.log(level, `[Course data] ${msg}`)
     }
   }
 
   /** What one class's own data says is due (portal/mission/course-due.ts); null when no connector serves it. */
-  protected async readClassDueFor(tab: BrowserTabTarget, name: string, courseUrl: string, signal: AbortSignal): Promise<ClassDueResult | null> {
+  async readClassDueFor(tab: BrowserTabTarget, name: string, courseUrl: string, signal: AbortSignal): Promise<ClassDueResult | null> {
     const source = courseSourceFor(courseUrl)
     if (!source || signal.aborted) return null
     const due = await readClassDue(source, { name, courseUrl }, this.courseDueContext(tab, courseUrl, signal))
     // Grades the portal gives are kept in the Course Model, where Study reads them back
-    if (due.read.items) this.courseModel.recordResults(name, due.read.items)
-    this.log(
+    if (due.read.items) this.ctx.courseModel.recordResults(name, due.read.items)
+    this.ctx.log(
       'info',
       `[Course data] ${name}: ${
         due.read.items === null
@@ -338,35 +340,35 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
   }
 
   /** The course-data part of the checklist for these classes: one annotation call for all of them. */
-  protected courseDuePlanFor(classes: ClassDueResult[], base: PortalMissionPlan, apiKey: string, model: string, signal: AbortSignal, label: string): Promise<PortalMissionPlan | null> {
+  courseDuePlanFor(classes: ClassDueResult[], base: PortalMissionPlan, apiKey: string, model: string, signal: AbortSignal, label: string): Promise<PortalMissionPlan | null> {
     return courseDuePlan(
       classes,
       base,
-      this.nextMissionId++,
+      this.ctx.nextMissionId++,
       {
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model,
         signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec, `${label} · resuming in ${formatWaitDuration(sec)}`, this.aiPauseReason(), 0, 0, true)
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec, `${label} · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)
         }
       },
-      (level, msg) => this.log(level, `[Course data] ${msg}`)
+      (level, msg) => this.ctx.log(level, `[Course data] ${msg}`)
     )
   }
 
   /** Scouted items that are a class's own self-tracking list (tree kind `checklist`) are not work. */
-  protected dropSelfTrackingFrom(plan: PortalMissionPlan, classes: ClassDueResult[]): void {
+  dropSelfTrackingFrom(plan: PortalMissionPlan, classes: ClassDueResult[]): void {
     const { items, dropped } = dropSelfTrackingItems(plan.items, classes.flatMap((c) => c.checklistAddresses))
     for (const d of dropped) {
-      this.log('info', `[Course data] dropped "${d.title.slice(0, 60)}" (${d.course}): the class's own self-tracking list, not work to do`)
+      this.ctx.log('info', `[Course data] dropped "${d.title.slice(0, 60)}" (${d.course}): the class's own self-tracking list, not work to do`)
     }
     // The same for an activity the class's own data holds and does not list (done, closed, hidden)
     const settled = dropSettledItems(items, classes.filter((c) => c.served).flatMap((c) => c.settledAddresses))
     for (const d of settled.dropped) {
-      this.log('info', `[Course data] dropped "${d.title.slice(0, 60)}" (${d.course}): the class's own data says it is done, closed or not open`)
+      this.ctx.log('info', `[Course data] dropped "${d.title.slice(0, 60)}" (${d.course}): the class's own data says it is done, closed or not open`)
     }
     plan.items = settled.items
   }
@@ -379,11 +381,11 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
   async portalGetShape(path: string): Promise<{ ok: boolean; error?: string; status?: number; mime?: string; bytes?: number; shape?: unknown }> {
     try {
       const ctl = new AbortController()
-      const appStart = await this.appBrowserStart(ctl.signal, 'Bench')
+      const appStart = await this.ctx.appBrowserStart(ctl.signal, 'Bench')
       if (appStart && 'error' in appStart) return { ok: false, error: appStart.error }
       const tab = appStart ? appStart.tab : await detectActiveBrowserTab()
       if (!tab) return { ok: false, error: 'no browser tab to read through' }
-      const home = this.store.getSettings().portalHomeUrl || tab.url
+      const home = this.ctx.store.getSettings().portalHomeUrl || tab.url
       const url = new URL(path, new URL(home).origin)
       if (url.origin !== new URL(home).origin) return { ok: false, error: 'only the portal\'s own site' }
       const res = await portalFetchForTab(tab, (js) => liveGroundingBrowser.read(tab, js), home).get(url.toString(), ctl.signal)
@@ -415,13 +417,13 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     ai: boolean,
     judge = false
   ): { relevanceRanker?: RelevanceRanker; aiNavigator?: AiCourseNavigator; readScannedDocument?: ScannedDocumentReader; groundingJudge?: GroundingJudge } {
-    const key = this.store.getApiKey().key
+    const key = this.ctx.store.getApiKey().key
     if (!ai || !key) return {}
     return {
-      relevanceRanker: createRelevanceRanker(key, this.getBackupKey()),
-      aiNavigator: createAiCourseNavigator(key, this.getBackupKey()),
-      readScannedDocument: createScannedDocumentReader(key, this.getBackupKey()),
-      groundingJudge: judge ? createGroundingJudge(key, this.getBackupKey()) : undefined
+      relevanceRanker: createRelevanceRanker(key, this.ctx.getBackupKey()),
+      aiNavigator: createAiCourseNavigator(key, this.ctx.getBackupKey()),
+      readScannedDocument: createScannedDocumentReader(key, this.ctx.getBackupKey()),
+      groundingJudge: judge ? createGroundingJudge(key, this.ctx.getBackupKey()) : undefined
     }
   }
 
@@ -435,16 +437,16 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     if (!existsSync(serializePath)) throw new Error('page serializer (scripts/page-corpus/capture-page.js) not found')
     const serializeJs = readFileSync(serializePath, 'utf8')
     // App-browser mode: the app's own tab on the portal (or a new one), never the student's browser
-    const appStart = await this.appBrowserStart(new AbortController().signal, 'Bench')
+    const appStart = await this.ctx.appBrowserStart(new AbortController().signal, 'Bench')
     if (appStart && 'error' in appStart) throw new Error(appStart.error)
     const fromTab = appStart ? appStart.tab : await detectActiveBrowserTab()
     if (!fromTab) throw new Error('no Chrome window to open background tabs in')
     const capture = new CourseCaptureStore(dir, { course, courseUrl, assignments })
-    const browser = createRecordingBrowser(liveGroundingBrowser, capture, serializeJs, (m) => this.log('warn', `[Bench] ${m}`))
+    const browser = createRecordingBrowser(liveGroundingBrowser, capture, serializeJs, (m) => this.ctx.log('warn', `[Bench] ${m}`))
     const ctl = new AbortController()
-    this.log('info', `[Bench] Capturing ${assignments.length} assignment(s) of ${course} (read-only, background tabs${only === 'item-acts' ? ', editor states only' : ''})`)
+    this.ctx.log('info', `[Bench] Capturing ${assignments.length} assignment(s) of ${course} (read-only, background tabs${only === 'item-acts' ? ', editor states only' : ''})`)
     for (const [i, a] of assignments.entries()) {
-      this.log('info', `[Bench] ${i + 1}/${assignments.length} "${a.title.slice(0, 70)}"`)
+      this.ctx.log('info', `[Bench] ${i + 1}/${assignments.length} "${a.title.slice(0, 70)}"`)
       const mode = this.benchMode(ai, judge)
       capture.scope = `${mode}:${a.id}`
       if (only === 'item-acts') {
@@ -463,19 +465,19 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         otherAssignmentTitles: assignments.map((x) => x.title),
         ...this.benchAi(ai, judge)
       }).catch((err: unknown) => {
-        this.log('warn', `[Bench] "${a.title.slice(0, 60)}" failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
+        this.ctx.log('warn', `[Bench] "${a.title.slice(0, 60)}" failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
         return null
       })
       if (res?.signedOut) {
         capture.dropScope(capture.scope)
         capture.save()
-        this.log('warn', '[Bench] Signed out of the portal (its sign-in page came back) — capture stopped, nothing from this run kept. Sign in and run it again.')
+        this.ctx.log('warn', '[Bench] Signed out of the portal (its sign-in page came back) — capture stopped, nothing from this run kept. Sign in and run it again.')
         return
       }
       if (res) {
         capture.index.live = capture.index.live ?? {}
         capture.index.live[mode] = { ...(capture.index.live[mode] ?? {}), [a.id]: { verdict: res.verdict, sources: res.sources.map((s) => s.title), log: res.log } }
-        this.log('info', `[Bench]   live (${mode}): ${res.verdict} — ${res.reasons.join('; ')} (${res.sources.length} source(s), ${Math.round(res.ms / 1000)}s)`)
+        this.ctx.log('info', `[Bench]   live (${mode}): ${res.verdict} — ${res.reasons.join('; ')} (${res.sources.length} source(s), ${Math.round(res.ms / 1000)}s)`)
       }
       capture.save()
       // The course-first lookup reads pages the click-navigation above never visits (an outside page
@@ -486,9 +488,9 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         const storeDir = mkdtempSync(join(tmpdir(), 'af-cf-capture-'))
         try {
           const cf = await runCourseFirstProbeCase({ browser, fromTab, assignment: a, course, courseUrl, store: new CourseModel(storeDir).tree, signal: ctl.signal, reader })
-          this.log('info', `[Bench]   course-first: ${cf.outcome} — ${(cf.packed || []).length} source(s) (its pages saved)`)
+          this.ctx.log('info', `[Bench]   course-first: ${cf.outcome} — ${(cf.packed || []).length} source(s) (its pages saved)`)
         } catch (err: unknown) {
-          this.log('warn', `[Bench]   course-first pass failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
+          this.ctx.log('warn', `[Bench]   course-first pass failed: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
         } finally {
           rmSync(storeDir, { recursive: true, force: true })
         }
@@ -499,7 +501,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       capture.save()
     }
     capture.save()
-    this.log('success', `[Bench] Capture saved: ${Object.keys(capture.index.pages).length} page state(s), ${Object.keys(capture.index.fetchInTab).length + Object.keys(capture.index.fetchPublic).length} document(s)`)
+    this.ctx.log('success', `[Bench] Capture saved: ${Object.keys(capture.index.pages).length} page state(s), ${Object.keys(capture.index.fetchInTab).length + Object.keys(capture.index.fetchPublic).length} document(s)`)
   }
 
   /**
@@ -532,7 +534,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     let saved = false
     let leftOpen = 0
     let chooserNote = ''
-    const chooserKey = p.ai ? this.store.getApiKey().key : ''
+    const chooserKey = p.ai ? this.ctx.store.getApiKey().key : ''
     const attempt = async (inFront: boolean): Promise<'revealed' | 'not-writing' | 'has-editor' | 'no-control' | 'gate-stop' | 'not-found' | 'no-tab'> => {
       const tab = await p.browser.open(p.fromTab, a.url, signal, 30_000)
       if (!tab) return 'no-tab'
@@ -600,7 +602,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         let revealed = rev.outcome === 'revealed'
         if (rev.outcome === 'no-reveal-control') {
           // No word rule knows a compose control: the product asks the task chooser (only with `ai`)
-          const settings = this.store.getSettings()
+          const settings = this.ctx.store.getSettings()
           const res = await openEditorByChooserForCapture({
             ai: Boolean(chooserKey),
             task,
@@ -609,7 +611,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
             decide: ({ actionMap, goal, unansweredCount }) =>
               decideUniversalTaskStep({
                 apiKey: chooserKey,
-                backupApiKey: this.getBackupKey(),
+                backupApiKey: this.ctx.getBackupKey(),
                 model: settings.model,
                 actionMap,
                 taskTitle: `${capture.index.course} — ${a.title}`,
@@ -651,7 +653,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
           }
           // Some editors finish loading only in a visible tab (the product shows the tab for a writing
           // task). No editor among the settled fields = not captured: the caller retries in front.
-          this.log('info', `[Bench]   item acts: settled fields — ${lastSig.slice(0, 160) || 'none'}`)
+          this.ctx.log('info', `[Bench]   item acts: settled fields — ${lastSig.slice(0, 160) || 'none'}`)
           if (!editorReady) return 'not-found'
           const raw = await executeInLockedTab(tabNow, p.serializeJs).catch(() => '')
           // Keyed by the address the student's tab showed and the one the checklist links to
@@ -684,9 +686,9 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       'not-found': 'editor captured: no (no editor appeared)'
     }
     const what = `${WHAT[outcome]}${outcome === 'not-writing' || outcome === 'has-editor' ? '' : chooserNote}`
-    this.log(outcome === 'revealed' || outcome === 'not-writing' || outcome === 'has-editor' ? 'info' : 'warn', `[Bench]   item acts: ${what}; ${clicks} click(s)${saved ? ', state saved' : ''}`)
+    this.ctx.log(outcome === 'revealed' || outcome === 'not-writing' || outcome === 'has-editor' ? 'info' : 'warn', `[Bench]   item acts: ${what}; ${clicks} click(s)${saved ? ', state saved' : ''}`)
     if (leftOpen) {
-      this.log('warn', `[Bench]   ${leftOpen} capture tab(s) stayed open — the page may be asking before it closes (a pop-up). AutoFill never answers it: close that tab yourself.`)
+      this.ctx.log('warn', `[Bench]   ${leftOpen} capture tab(s) stayed open — the page may be asking before it closes (a pop-up). AutoFill never answers it: close that tab yourself.`)
     }
   }
 
@@ -699,7 +701,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     const results: Array<GroundingCaseResult & { misses: ReplayMiss[]; live: { verdict: string; sources: string[] } | null; sameAsLive: boolean | null }> = []
     const mode = this.benchMode(ai, judge)
     const otherAssignmentTitles = capture.index.assignments.map((x) => x.title)
-    this.log('info', `[Bench] Replaying grounding for ${cases.length} assignment(s) of ${course} offline (${mode === 'judged' ? 'AI ranking + grounding judge' : ai ? 'with AI ranking' : 'rules only'}${sequential ? ', shared store' : ''})`)
+    this.ctx.log('info', `[Bench] Replaying grounding for ${cases.length} assignment(s) of ${course} offline (${mode === 'judged' ? 'AI ranking + grounding judge' : ai ? 'with AI ranking' : 'rules only'}${sequential ? ', shared store' : ''})`)
     clearReplayServing()
     for (const a of cases) {
       const misses: ReplayMiss[] = []
@@ -723,7 +725,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         results.push({ ...res, misses, live: live ?? null, sameAsLive })
         const src = res.sources.map((s) => `"${s.title.slice(0, 40)}"${s.noise ? ` [${s.noise}]` : s.admin ? ' [admin]' : ''}`).join(', ') || '—'
         const judged = res.judge ? ` | judge: ${res.judge.enough ? 'enough' : `missing ${res.judge.lookFor.map((x) => `"${x.slice(0, 40)}"`).join(', ') || '?'}`} (${res.judge.calls} call(s), ${res.judge.lookups} lookup(s))` : ''
-        this.log(res.verdict === 'FAIL' ? 'warn' : 'info', `[Bench] ${res.verdict.padEnd(4)} ${a.title.slice(0, 60)} — ${res.reasons.join('; ')} | writer got: ${src}${judged}${misses.length ? ` | ${misses.filter((m) => m.kind !== 'page-approx').length} not captured, ${misses.filter((m) => m.kind === 'page-approx').length} approx` : ''}${sameAsLive === null ? '' : sameAsLive ? ' | = live' : ` | live was ${live?.verdict}: ${live?.sources.map((t) => `"${t.slice(0, 30)}"`).join(', ') || '—'}`}`)
+        this.ctx.log(res.verdict === 'FAIL' ? 'warn' : 'info', `[Bench] ${res.verdict.padEnd(4)} ${a.title.slice(0, 60)} — ${res.reasons.join('; ')} | writer got: ${src}${judged}${misses.length ? ` | ${misses.filter((m) => m.kind !== 'page-approx').length} not captured, ${misses.filter((m) => m.kind === 'page-approx').length} approx` : ''}${sameAsLive === null ? '' : sameAsLive ? ' | = live' : ` | live was ${live?.verdict}: ${live?.sources.map((t) => `"${t.slice(0, 30)}"`).join(', ') || '—'}`}`)
       } finally {
         browser.closeAll()
         clearReplayServing()
@@ -736,7 +738,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     const sent = results.reduce((n, r) => n + r.sources.length, 0)
     const compared = results.filter((r) => r.sameAsLive !== null)
     const fidelity = compared.length ? ` · replay = live on ${compared.filter((r) => r.sameAsLive).length}/${compared.length}` : ''
-    this.log('success', `[Bench] Grounding replay (${mode}): ${tally('PASS')} PASS · ${tally('WARN')} WARN · ${tally('FAIL')} FAIL of ${results.length} · noise ${noise}/${sent} source(s) sent · ${results.reduce((n, r) => n + r.misses.filter((m) => m.kind !== 'page-approx').length, 0)} uncaptured${fidelity} — details in ${out.split('/').slice(-2).join('/')}`)
+    this.ctx.log('success', `[Bench] Grounding replay (${mode}): ${tally('PASS')} PASS · ${tally('WARN')} WARN · ${tally('FAIL')} FAIL of ${results.length} · noise ${noise}/${sent} source(s) sent · ${results.reduce((n, r) => n + r.misses.filter((m) => m.kind !== 'page-approx').length, 0)} uncaptured${fidelity} — details in ${out.split('/').slice(-2).join('/')}`)
   }
 
   /**
@@ -748,7 +750,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     prompt: string
     taskRole?: 'solve-turbo' | 'deliverable'
   }): Promise<{ ok: boolean; text?: string; model?: string; error?: string }> {
-    const key = this.store.getApiKey().key
+    const key = this.ctx.store.getApiKey().key
     if (!key) return { ok: false, error: 'No API key saved in the app' }
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), 180_000)
@@ -757,7 +759,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         () =>
           generateStructuredJson({
             apiKey: key,
-            backupApiKey: this.getBackupKey(),
+            backupApiKey: this.ctx.getBackupKey(),
             tier: 'turbo',
             taskRole: input.taskRole || 'solve-turbo',
             systemInstruction:
@@ -784,49 +786,49 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
   }
 
   async analyzeVoice(): Promise<{ ok: boolean; state: AutoFillState; error?: string }> {
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
       return {
         ok: false,
-        state: this.getState(),
+        state: this.ctx.getState(),
         error: 'Add an API key under Settings → Advanced first to generate your Voice Blueprint.'
       }
     }
-    const settings = this.store.getSettings()
-    const profile = this.voiceStore.getProfile()
+    const settings = this.ctx.store.getSettings()
+    const profile = this.ctx.voiceStore.getProfile()
     try {
       const { summary, avoidWords } = await analyzeVoiceProfile({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         samples: profile.samples,
         metrics: profile.metrics
       })
-      this.voiceStore.saveAnalysis(summary, avoidWords)
-      return { ok: true, state: this.getState() }
+      this.ctx.voiceStore.saveAnalysis(summary, avoidWords)
+      return { ok: true, state: this.ctx.getState() }
     } catch (error) {
       return {
         ok: false,
-        state: this.getState(),
+        state: this.ctx.getState(),
         error: error instanceof Error ? error.message : 'Could not analyze writing voice.'
       }
     }
   }
 
   async testVoice(prompt: string): Promise<WritingVoiceTestResult> {
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
       return {
         ok: false,
         error: 'Add an API key under Settings → Advanced first to preview your writing voice.'
       }
     }
-    const settings = this.store.getSettings()
-    const profile = this.voiceStore.getProfile()
+    const settings = this.ctx.store.getSettings()
+    const profile = this.ctx.voiceStore.getProfile()
     try {
       return await testWritingVoice({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         profile,
         prompt
@@ -846,7 +848,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
 
   /** The tab the last task worked in, for the dev harness (null before any task ran). */
   getLastTaskTab(): BrowserTabTarget | null {
-    return this.lastTaskTab
+    return this.ctx.lastTaskTab
   }
 
   openLocalPath(filePath: string): void {
@@ -860,7 +862,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       return
     }
     void shell.openPath(resolved).then((errStr) => {
-      if (errStr) this.log('warn', `Could not open "${resolved}": ${errStr}`)
+      if (errStr) this.ctx.log('warn', `Could not open "${resolved}": ${errStr}`)
     })
   }
 
@@ -870,7 +872,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
    * no copy-pasting, no re-grounding — the whole point is to beat ChatGPT's back-and-forth.
    */
   async refineDeliverable(input: RefineDeliverableInput): Promise<RefineDeliverableResult> {
-    if (this.run) {
+    if (this.ctx.run) {
       return { ok: false, error: 'Another task is currently running — stop or wait for it first.' }
     }
     const folderPath = (input.folderPath || '').trim()
@@ -891,14 +893,14 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     if (!refinementPrompt) {
       return { ok: false, error: 'Type a one-line tweak describing what to change.' }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
       return {
         ok: false,
         error: 'Add an API key under Settings → Advanced first to refine deliverables.'
       }
     }
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const refineStarted = Date.now()
     const countBlueprintWords = (folder: string): number => {
       const stored = loadStoredBlueprint(folder)?.blueprint
@@ -917,11 +919,11 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     }
     const wordsBefore = countBlueprintWords(resolved)
     const ac = new AbortController()
-    this.run = ac
-    this.registerAbortKey()
-    this.setStatus('thinking')
-    this.emitHud('Refining deliverable…', 'working')
-    this.emitOverlay(
+    this.ctx.run = ac
+    this.ctx.registerAbortKey()
+    this.ctx.setStatus('thinking')
+    this.ctx.emitHud('Refining deliverable…', 'working')
+    this.ctx.emitOverlay(
       'solving',
       'Refining deliverable',
       'Rebuilding files in place from your tweak…',
@@ -933,7 +935,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     try {
       const summary = await refineDeliverableFromFeedback({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         folderPath: resolved,
         course: (input.course || '').trim(),
@@ -944,17 +946,17 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
           input.groundedSources && input.groundedSources.length > 0
             ? input.groundedSources
             : undefined,
-        writingVoice: this.voiceStore.getProfile(),
+        writingVoice: this.ctx.voiceStore.getProfile(),
         saveUndoBackup: true,
         onReceipt: (r) => {
           refineReceipt = r
         },
         signal: ac.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec,
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec,
             `Resuming in ${formatWaitDuration(sec)}…`,
-            this.aiPauseReason(),
+            this.ctx.aiPauseReason(),
             0,
             1,
             true
@@ -964,7 +966,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       if (ac.signal.aborted) {
         return { ok: false, error: 'Stopped refining deliverable.' }
       }
-      this.logDeliverableIntegrity(summary.folderPath)
+      this.ctx.logDeliverableIntegrity(summary.folderPath)
       // Preserve the grounded-sources badge if the refine pass didn't re-attach it.
       if (input.groundedSources && input.groundedSources.length > 0 && !summary.groundedSources) {
         summary.groundedSources = input.groundedSources
@@ -972,29 +974,29 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       this.applyRefinedDeliverable(resolved, summary)
       const wordsAfter = countBlueprintWords(resolved)
       const lengthDeltaRatio = wordsBefore > 0 && wordsAfter > 0 ? wordsAfter / wordsBefore : undefined
-      const round = (this.refineRoundsByFolder.get(resolved) ?? 0) + 1
-      this.refineRoundsByFolder.set(resolved, round)
+      const round = (this.ctx.refineRoundsByFolder.get(resolved) ?? 0) + 1
+      this.ctx.refineRoundsByFolder.set(resolved, round)
       const critiqueTags = Array.isArray(input.critiqueTags) ? input.critiqueTags : []
       if (critiqueTags.length > 0) {
-        const biasResult = this.voiceStore.recordCritiqueTags(
+        const biasResult = this.ctx.voiceStore.recordCritiqueTags(
           input.taskType || summary.kind || 'paper',
           resolved,
           critiqueTags
         )
         if (biasResult.newlyApplied.length > 0) {
-          this.log(
+          this.ctx.log(
             'info',
             `[Voice] Auto-learned style preference from repeat feedback: ${biasResult.newlyApplied.join(' · ')}`
           )
         }
       }
       if (settings.engagementLogEnabled) {
-        const profile = this.voiceStore.getProfile()
-        this.engagementLog.append(true, {
-          installId: this.store.getRotatingEngagementInstallId(),
+        const profile = this.ctx.voiceStore.getProfile()
+        this.ctx.engagementLog.append(true, {
+          installId: this.ctx.store.getRotatingEngagementInstallId(),
           taskType: input.taskType || summary.kind || 'other',
           autonomyMode: 'refine',
-          voiceSource: this.voiceSourceForEngagement(),
+          voiceSource: this.ctx.voiceSourceForEngagement(),
           styleVector: profile.styleVector,
           critiqueTags,
           freeTextUsed: Boolean(refinementPrompt),
@@ -1007,12 +1009,12 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         })
       }
       const labels = summary.files.map((f) => f.label).join(' + ')
-      this.log(
+      this.ctx.log(
         'success',
         `[Refine] Rebuilt deliverable (${labels || summary.kind}) in place → ${summary.folderPath}${refineReceipt?.changeReceipt ? ` · ${refineReceipt.changeReceipt}` : ''}`
       )
-      this.emitHud('Deliverable refined', 'success', 4000)
-      this.emitOverlay(
+      this.ctx.emitHud('Deliverable refined', 'success', 4000)
+      this.ctx.emitOverlay(
         'done',
         'Deliverable refined',
         refineReceipt?.changeReceipt || labels || 'Files updated in place',
@@ -1033,14 +1035,14 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         return { ok: false, error: 'Stopped refining deliverable.' }
       }
       const message = error instanceof Error ? error.message : 'Could not refine deliverable.'
-      this.emitHud('Refine failed', 'warn', 4000)
-      this.emitOverlay('error', 'Refine failed', message, 0, 1, false, 4500)
-      this.log('error', `[Refine] ${message}`)
+      this.ctx.emitHud('Refine failed', 'warn', 4000)
+      this.ctx.emitOverlay('error', 'Refine failed', message, 0, 1, false, 4500)
+      this.ctx.log('error', `[Refine] ${message}`)
       return { ok: false, error: message }
     } finally {
-      this.unregisterAbortKey()
-      if (this.run === ac) this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      this.ctx.unregisterAbortKey()
+      if (this.ctx.run === ac) this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -1048,14 +1050,14 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
   protected applyRefinedDeliverable(folderPath: string, summary: PortalDeliverableSummary): void {
     const norm = resolve(folderPath)
     if (
-      this.lastDeliverable &&
-      resolve(this.lastDeliverable.summary.folderPath) === norm
+      this.ctx.lastDeliverable &&
+      resolve(this.ctx.lastDeliverable.summary.folderPath) === norm
     ) {
-      this.lastDeliverable = { ...this.lastDeliverable, summary }
+      this.ctx.lastDeliverable = { ...this.ctx.lastDeliverable, summary }
     }
     let missionChanged = false
-    if (this.mission) {
-      for (const item of this.mission.items) {
+    if (this.ctx.mission) {
+      for (const item of this.ctx.mission.items) {
         const matchDeliverable = item.deliverable && resolve(item.deliverable.folderPath) === norm
         const matchResult = item.result?.folderPath && resolve(item.result.folderPath) === norm
         if (matchDeliverable || matchResult) {
@@ -1071,12 +1073,12 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         }
       }
     }
-    if (missionChanged) this.broadcastMission()
+    if (missionChanged) this.ctx.broadcastMission()
   }
 
   /** Restores the previous deliverable version backed up right before Refine. */
   async undoRefineDeliverable(folderPath: string): Promise<UndoRefineDeliverableResult> {
-    if (this.run) {
+    if (this.ctx.run) {
       return { ok: false, error: 'Wait for the current task to finish first.' }
     }
     const trimmed = (folderPath || '').trim()
@@ -1095,13 +1097,13 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
       return { ok: false, error: 'No earlier version is saved to undo.' }
     }
     this.applyRefinedDeliverable(resolved, restored)
-    this.log('info', `[Refine] Restored previous deliverable version → ${resolved}`)
+    this.ctx.log('info', `[Refine] Restored previous deliverable version → ${resolved}`)
     return { ok: true, summary: restored }
   }
 
   /** Targeted in-place revision for a finished discussion post or open-writing draft. */
   async refineWritingDraft(input: RefineWritingDraftInput): Promise<RefineWritingDraftResult> {
-    if (this.run) {
+    if (this.ctx.run) {
       return { ok: false, error: 'Another task is currently running — stop or wait for it first.' }
     }
     const itemId = (input.itemId || '').trim()
@@ -1109,27 +1111,27 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
     if (!itemId || !refinementPrompt) {
       return { ok: false, error: 'Pick a quick fix or type what you want changed.' }
     }
-    const item = this.mission?.items.find((i) => i.id === itemId)
+    const item = this.ctx.mission?.items.find((i) => i.id === itemId)
     const existing = item?.result?.written
     if (!item || !item.result || !existing || existing.length === 0) {
       return { ok: false, error: 'No drafted text found for this task.' }
     }
-    const { key: apiKey } = this.store.getApiKey()
+    const { key: apiKey } = this.ctx.store.getApiKey()
     if (!apiKey) {
       return { ok: false, error: 'Add an API key under Settings → Advanced first.' }
     }
 
-    const settings = this.store.getSettings()
+    const settings = this.ctx.store.getSettings()
     const refineStarted = Date.now()
     const wordsBefore = countWrittenWords(existing)
     const ac = new AbortController()
-    this.run = ac
-    this.registerAbortKey()
-    this.setStatus('thinking')
-    this.emitHud('Revising draft…', 'working')
-    this.emitOverlay('solving', 'Revising draft', 'Applying your fix…', 0, 1, true)
+    this.ctx.run = ac
+    this.ctx.registerAbortKey()
+    this.ctx.setStatus('thinking')
+    this.ctx.emitHud('Revising draft…', 'working')
+    this.ctx.emitOverlay('solving', 'Revising draft', 'Applying your fix…', 0, 1, true)
     try {
-      const courseSnippets = this.courseModel.sources.listForCourse(item.course || '')
+      const courseSnippets = this.ctx.courseModel.sources.listForCourse(item.course || '')
       const courseContextBlock = courseSnippets
         .slice(0, 6)
         .map((s) => `### ${s.title}\n${s.excerpt.slice(0, 2_500)}`)
@@ -1137,7 +1139,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
 
       const guarded = await refineWritingDraftText({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         course: item.course || '',
         title: item.title,
@@ -1145,7 +1147,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         refinementPrompt,
         critiqueTags: Array.isArray(input.critiqueTags) ? input.critiqueTags : undefined,
         courseContextBlock: courseContextBlock || undefined,
-        writingVoice: this.voiceStore.getProfile(),
+        writingVoice: this.ctx.voiceStore.getProfile(),
         signal: ac.signal
       })
       if (ac.signal.aborted) {
@@ -1167,7 +1169,7 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
           // Best effort
         }
       }
-      this.writingUndoSnapshots.set(item.id, {
+      this.ctx.writingUndoSnapshots.set(item.id, {
         written: existing.map((w) => ({ ...w })),
         draftStart: item.result.draftStart,
         fileBackups
@@ -1193,31 +1195,31 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
           // Best effort
         }
       }
-      this.broadcastMission()
+      this.ctx.broadcastMission()
 
       const wordsAfter = countWrittenWords(guarded.written)
       const lengthDeltaRatio = wordsBefore > 0 && wordsAfter > 0 ? wordsAfter / wordsBefore : undefined
       const critiqueTags = Array.isArray(input.critiqueTags) ? input.critiqueTags : []
       if (critiqueTags.length > 0) {
-        const biasResult = this.voiceStore.recordCritiqueTags(
+        const biasResult = this.ctx.voiceStore.recordCritiqueTags(
           item.itemType || 'discussion',
           item.id,
           critiqueTags
         )
         if (biasResult.newlyApplied.length > 0) {
-          this.log(
+          this.ctx.log(
             'info',
             `[Voice] Auto-learned style preference from repeat feedback: ${biasResult.newlyApplied.join(' · ')}`
           )
         }
       }
       if (settings.engagementLogEnabled) {
-        const profile = this.voiceStore.getProfile()
-        this.engagementLog.append(true, {
-          installId: this.store.getRotatingEngagementInstallId(),
+        const profile = this.ctx.voiceStore.getProfile()
+        this.ctx.engagementLog.append(true, {
+          installId: this.ctx.store.getRotatingEngagementInstallId(),
           taskType: 'discussion',
           autonomyMode: 'refine',
-          voiceSource: this.voiceSourceForEngagement(),
+          voiceSource: this.ctx.voiceSourceForEngagement(),
           styleVector: profile.styleVector,
           critiqueTags,
           freeTextUsed: Boolean(refinementPrompt),
@@ -1230,12 +1232,12 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         })
       }
 
-      this.log('success', `[Refine] Updated draft for "${item.title}" · ${guarded.changeReceipt}`)
-      this.emitHud('Draft updated', 'success', 3500)
-      this.emitOverlay('done', 'Draft updated', guarded.changeReceipt, 1, 1, false, 4000)
+      this.ctx.log('success', `[Refine] Updated draft for "${item.title}" · ${guarded.changeReceipt}`)
+      this.ctx.emitHud('Draft updated', 'success', 3500)
+      this.ctx.emitOverlay('done', 'Draft updated', guarded.changeReceipt, 1, 1, false, 4000)
       return {
         ok: true,
-        mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
+        mission: this.ctx.mission ? { ...this.ctx.mission, items: this.ctx.mission.items.map((i) => ({ ...i })) } : null,
         changeReceipt: guarded.changeReceipt,
         canUndo: true,
         guardNote: guarded.guardNote
@@ -1245,21 +1247,21 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         return { ok: false, error: 'Stopped revising draft.' }
       }
       const message = error instanceof Error ? error.message : 'Could not revise draft.'
-      this.emitHud('Revision failed', 'warn', 3500)
-      this.emitOverlay('error', 'Revision failed', message, 0, 1, false, 4000)
-      this.log('error', `[Refine] ${message}`)
+      this.ctx.emitHud('Revision failed', 'warn', 3500)
+      this.ctx.emitOverlay('error', 'Revision failed', message, 0, 1, false, 4000)
+      this.ctx.log('error', `[Refine] ${message}`)
       return { ok: false, error: message }
     } finally {
-      this.unregisterAbortKey()
-      if (this.run === ac) this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      this.ctx.unregisterAbortKey()
+      if (this.ctx.run === ac) this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
   /** Restores the previous text of an open-writing / discussion draft before its last Refine. */
   async undoRefineWritingDraft(itemId: string): Promise<RefineWritingDraftResult> {
-    const snap = this.writingUndoSnapshots.get(itemId)
-    const item = this.mission?.items.find((i) => i.id === itemId)
+    const snap = this.ctx.writingUndoSnapshots.get(itemId)
+    const item = this.ctx.mission?.items.find((i) => i.id === itemId)
     if (!snap || !item || !item.result) {
       return { ok: false, error: 'No earlier draft is saved to undo.' }
     }
@@ -1275,12 +1277,12 @@ export abstract class ControllerBenchAndRefine extends ControllerCore {
         // Best effort
       }
     }
-    this.writingUndoSnapshots.delete(itemId)
-    this.broadcastMission()
-    this.log('info', `[Refine] Restored previous draft for "${item.title}"`)
+    this.ctx.writingUndoSnapshots.delete(itemId)
+    this.ctx.broadcastMission()
+    this.ctx.log('info', `[Refine] Restored previous draft for "${item.title}"`)
     return {
       ok: true,
-      mission: this.mission ? { ...this.mission, items: this.mission.items.map((i) => ({ ...i })) } : null,
+      mission: this.ctx.mission ? { ...this.ctx.mission, items: this.ctx.mission.items.map((i) => ({ ...i })) } : null,
       changeReceipt: 'Restored previous draft.',
       canUndo: false
     }

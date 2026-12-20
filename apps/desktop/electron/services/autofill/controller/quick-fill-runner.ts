@@ -20,29 +20,34 @@ import { looksLikePortalDashboard } from '../portal-autopilot'
 import { computeRateLimitWaitMs, formatWaitDuration, isRateLimitError, MAX_RATE_LIMIT_WAITS, waitWithCountdown } from '../rate-limit'
 import { detectFormFields, type DetectedField } from '../vision'
 import { buildWritingVoiceBlock } from '../voice-engine'
-import { ControllerMissionRunner } from './mission-runner'
+import type { PortalScanner, QuickFillContext } from './contexts'
 import { CAPTURE_MAX_EDGE, HIDE_SETTLE_MS, MAX_SCROLL_PASSES, VIEWPORT_SCROLL_FRACTION, SCROLL_SETTLE_MS, END_OF_PAGE_MAD_THRESHOLD, END_OF_PAGE_CHANGED_RATIO_THRESHOLD, MAX_PAGE_MEMORY_CHARS, STALE_SCREEN_MAD_THRESHOLD, STALE_SCREEN_CHANGED_RATIO_THRESHOLD, OVERLOAD_RETRY_DELAYS_MS, FALLBACK_FAST_MODEL, delay, isTransientOverload, engineTierLabel, describeError, shortHudError, preview } from './helpers'
 
-export class ControllerQuickFillRunner extends ControllerMissionRunner {
+export class QuickFillRunner {
+  constructor(
+    private readonly ctx: QuickFillContext,
+    private readonly sweep: PortalScanner
+  ) {}
+
   // ---------------------------------------------------------------------------
   // Capture → Gemini → type pipeline
   // ---------------------------------------------------------------------------
 
   async fillScreen(): Promise<void> {
-    if (this.run) return
+    if (this.ctx.run) return
 
-    const { key: apiKey } = this.store.getApiKey()
-    const settings = this.store.getSettings()
+    const { key: apiKey } = this.ctx.store.getApiKey()
+    const settings = this.ctx.store.getSettings()
 
     if (!apiKey) {
-      this.fail('No API key configured — add one under Settings → Advanced.', 'No API key')
+      this.ctx.fail('No API key configured — add one under Settings → Advanced.', 'No API key')
       return
     }
 
     const run = new AbortController()
-    this.run = run
-    this.registerAbortKey()
-    this.overlay.clearDismissed()
+    this.ctx.run = run
+    this.ctx.registerAbortKey()
+    this.ctx.overlay.clearDismissed()
 
     // -------------------------------------------------------------------------
     // Tier 1 (macOS Direct Browser): Direct Webpage HTML/DOM extraction & filling
@@ -52,14 +57,14 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
     // -------------------------------------------------------------------------
     if (process.platform === 'darwin') {
       try {
-        this.setStatus('capturing')
-        this.emitHud('Reading HTML…', 'working')
-        this.emitOverlay('reading', 'Connecting to browser…', 'Checking live webpage HTML', 0, 0, true)
+        this.ctx.setStatus('capturing')
+        this.ctx.emitHud('Reading HTML…', 'working')
+        this.ctx.emitOverlay('reading', 'Connecting to browser…', 'Checking live webpage HTML', 0, 0, true)
         const domResult = await captureBrowserDomSnapshot()
         if (run.signal.aborted) {
-          this.unregisterAbortKey()
-          this.run = null
-          this.setStatus(this.listening ? 'listening' : 'idle')
+          this.ctx.unregisterAbortKey()
+          this.ctx.run = null
+          this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
           return
         }
 
@@ -86,9 +91,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           }
           const captured = await captureExternalPortalScout(snapshot.target)
           if (captured && looksLikePortalDashboard(snapshot, captured.scout)) {
-            this.unregisterAbortKey()
-            this.run = null
-            const hasMappedDestinations = this.courseModel.routes
+            this.ctx.unregisterAbortKey()
+            this.ctx.run = null
+            const hasMappedDestinations = this.ctx.courseModel.routes
               .list()
               .some(
                 (c) =>
@@ -98,9 +103,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
                   Boolean(c.workUrl)
               )
             if (hasMappedDestinations) {
-              await this.runDailySweep()
+              await this.sweep.runDailySweep()
             } else {
-              await this.scanPortal(captured)
+              await this.sweep.scanPortal(captured)
             }
             return
           }
@@ -112,7 +117,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             await this.runDomFill(snapshot, apiKey, settings, run)
             return
           }
-          this.log(
+          this.ctx.log(
             'info',
             `HTML mode (${snapshot.target.appName}) found 0 standard DOM inputs — falling back to screenshot mode.`
           )
@@ -120,16 +125,16 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           domResult.reason === 'js-apple-events-disabled' ||
           domResult.reason === 'automation-denied'
         ) {
-          this.log('warn', `${domResult.message} Falling back to screenshot mode.`)
+          this.ctx.log('warn', `${domResult.message} Falling back to screenshot mode.`)
         }
       } catch (error) {
         if (run.signal.aborted) {
-          this.unregisterAbortKey()
-          this.run = null
-          this.setStatus(this.listening ? 'listening' : 'idle')
+          this.ctx.unregisterAbortKey()
+          this.ctx.run = null
+          this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
           return
         }
-        this.log(
+        this.ctx.log(
           'warn',
           `HTML mode unavailable (${error instanceof Error ? error.message : String(error)}) — falling back to screenshot mode.`
         )
@@ -140,24 +145,24 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
     // Mode 2 (Fallback): Screenshot + Auto-Scroll with stale-screen guard
     // -------------------------------------------------------------------------
     if (!isInputAutomationSupported()) {
-      this.unregisterAbortKey()
-      this.run = null
-      this.fail(`Typing automation isn't supported on ${process.platform}.`, 'Unsupported')
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      this.ctx.fail(`Typing automation isn't supported on ${process.platform}.`, 'Unsupported')
       return
     }
     if (process.platform === 'darwin' && !systemPreferences.isTrustedAccessibilityClient(false)) {
-      this.unregisterAbortKey()
-      this.run = null
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
       systemPreferences.isTrustedAccessibilityClient(true)
-      this.refreshPermissions()
-      this.fail(
+      this.ctx.refreshPermissions()
+      this.ctx.fail(
         'Grant Accessibility permission (System Settings → Privacy & Security), then retry.',
         'Need access'
       )
       return
     }
 
-    const hideWindow = settings.hideWindowWhileFilling && this.window.isVisible()
+    const hideWindow = settings.hideWindowWhileFilling && this.ctx.window.isVisible()
     const maxPasses = settings.autoScrollFullPage ? MAX_SCROLL_PASSES : 1
 
     const captureFull = async (fingerprintOnly = false): Promise<PrimaryScreenCapture> => {
@@ -173,17 +178,17 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
 
     try {
       // 1. Initial capture
-      this.setStatus('capturing')
-      this.emitHud('Scanning…', 'working')
-      this.emitOverlay('reading', 'Scanning screen…', 'Preparing full-page capture', 0, 0, true)
-      this.log(
+      this.ctx.setStatus('capturing')
+      this.ctx.emitHud('Scanning…', 'working')
+      this.ctx.emitOverlay('reading', 'Scanning screen…', 'Preparing full-page capture', 0, 0, true)
+      this.ctx.log(
         'info',
         settings.autoScrollFullPage
           ? 'Starting full-page AutoFill sweep (move mouse to a corner or press Esc to abort)…'
           : 'Capturing primary screen…'
       )
       if (hideWindow) {
-        this.window.hide()
+        this.ctx.window.hide()
         await delay(HIDE_SETTLE_MS, run.signal)
         if (run.signal.aborted) return
       }
@@ -193,16 +198,16 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
       if (settings.autoScrollFullPage) {
         const topOutcome = await this.scrollToPageTop(run.signal)
         if (topOutcome === 'failsafe') {
-          this.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
-          this.emitHud('Stopped', 'warn', 2000)
+          this.ctx.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
+          this.ctx.emitHud('Stopped', 'warn', 2000)
           return
         }
         if (topOutcome === 'cancelled' || run.signal.aborted) return
       }
 
-      this.setStatus('capturing')
-      this.emitHud('Scanning…', 'working')
-      this.emitOverlay('reading', 'Capturing screen…', 'Section 1 snapshot', 0, 0, true)
+      this.ctx.setStatus('capturing')
+      this.ctx.emitHud('Scanning…', 'working')
+      this.ctx.emitOverlay('reading', 'Capturing screen…', 'Section 1 snapshot', 0, 0, true)
       let currentCapture = await captureFull()
       if (run.signal.aborted) return
 
@@ -219,9 +224,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         const passPrefix = settings.autoScrollFullPage ? `[Section ${pass}] ` : ''
 
         // 2. Analyze single current screenshot with Gemini (single-image grounding gives best box_2d accuracy)
-        this.setStatus('thinking')
-        this.emitHud(pass > 1 ? `Working (p${pass})…` : 'Working…', 'working')
-        this.emitOverlay(
+        this.ctx.setStatus('thinking')
+        this.ctx.emitHud(pass > 1 ? `Working (p${pass})…` : 'Working…', 'working')
+        this.ctx.emitOverlay(
           'solving',
           pass > 1 ? `Analyzing section ${pass}…` : 'Analyzing screen…',
           totalAnswered > 0 ? `${totalAnswered} answered so far` : engineTierLabel(settings.model),
@@ -229,10 +234,10 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           0,
           true
         )
-        this.log('info', `${passPrefix}Analyzing ${currentCapture.width}×${currentCapture.height} (${engineTierLabel(settings.model)})…`)
+        this.ctx.log('info', `${passPrefix}Analyzing ${currentCapture.width}×${currentCapture.height} (${engineTierLabel(settings.model)})…`)
         const started = Date.now()
         const { block: voiceBlock } = buildWritingVoiceBlock(
-          this.voiceStore.getProfile(),
+          this.ctx.voiceStore.getProfile(),
           pageMemory.join('\n') || settings.profile
         )
         const { fields, pageContext } = await this.detectWithRetry(
@@ -257,7 +262,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           }
         }
 
-        this.log(
+        this.ctx.log(
           'info',
           `${passPrefix}Found ${fields.length} field(s) in ${((Date.now() - started) / 1000).toFixed(1)}s.`
         )
@@ -272,7 +277,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           else {
             totalSkipped += 1
             runItems.push({ label: f.label, value: '', outcome: 'skipped', reason: g.reason })
-            this.log('info', `${passPrefix}${g.reason}`)
+            this.ctx.log('info', `${passPrefix}${g.reason}`)
           }
           return g.allowed
         })
@@ -280,7 +285,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           if (field.action === 'skip') {
             totalSkipped += 1
             runItems.push({ label: field.label, value: '', outcome: 'skipped', reason: field.reason })
-            this.log('info', `${passPrefix}Skip "${field.label}"${field.reason ? ` — ${field.reason}` : ''}`)
+            this.ctx.log('info', `${passPrefix}Skip "${field.label}"${field.reason ? ` — ${field.reason}` : ''}`)
           }
         }
 
@@ -296,20 +301,20 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             stale.changedRatio >= STALE_SCREEN_CHANGED_RATIO_THRESHOLD
           ) {
             hitFailsafe = true
-            this.log(
+            this.ctx.log(
               'warn',
               `Screen/tab changed while thinking (mad=${stale.mad.toFixed(1)}, changed=${(stale.changedRatio * 100).toFixed(1)}%) — stopped to avoid clicking the wrong place.`
             )
-            this.emitHud('Tab changed', 'warn', 3000)
-            this.emitOverlay('stopped', 'Screen changed', 'Stopped safely to avoid clicking wrong tab', totalAnswered, 0, false, 3000)
+            this.ctx.emitHud('Tab changed', 'warn', 3000)
+            this.ctx.emitOverlay('stopped', 'Screen changed', 'Stopped safely to avoid clicking wrong tab', totalAnswered, 0, false, 3000)
             break
           }
 
           const { steps, screenRect } = this.toFillSteps(actionable, currentCapture.display)
-          this.setStatus('typing')
-          this.emitHud(`Answering 1/${steps.length}`, 'working')
-          this.emitOverlay('filling', `Filling section ${pass}`, actionable[0]?.label ?? '', 0, steps.length, true)
-          this.log('info', `${passPrefix}Filling ${steps.length} answer(s)…`)
+          this.ctx.setStatus('typing')
+          this.ctx.emitHud(`Answering 1/${steps.length}`, 'working')
+          this.ctx.emitOverlay('filling', `Filling section ${pass}`, actionable[0]?.label ?? '', 0, steps.length, true)
+          this.ctx.log('info', `${passPrefix}Filling ${steps.length} answer(s)…`)
 
           const outcome = await runFillSteps({
             ticket: screenTicket!,
@@ -318,8 +323,8 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             signal: run.signal,
             startDelayMs: pass === 1 ? 750 : 200,
             onStepStart: (index) => {
-              this.emitHud(`Answering ${index + 1}/${steps.length}`, 'working')
-              this.emitOverlay(
+              this.ctx.emitHud(`Answering ${index + 1}/${steps.length}`, 'working')
+              this.ctx.emitOverlay(
                 'filling',
                 `Filling section ${pass}`,
                 actionable[index]?.label ?? '',
@@ -334,7 +339,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
               if (!step || !field) return
               totalAnswered += 1
               runItems.push({ label: field.label, value: field.value || 'clicked', outcome: 'verified' })
-              this.log(
+              this.ctx.log(
                 'success',
                 field.action === 'click'
                   ? `Clicked "${field.label}"${field.value ? ` → ${preview(field.value)}` : ''}`
@@ -345,8 +350,8 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
 
           if (outcome === 'failsafe') {
             hitFailsafe = true
-            this.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
-            this.emitHud('Stopped', 'warn', 2000)
+            this.ctx.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
+            this.ctx.emitHud('Stopped', 'warn', 2000)
             break
           }
           if (outcome === 'cancelled' || run.signal.aborted) break
@@ -369,9 +374,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
 
         let nextCapture: PrimaryScreenCapture | null = null
         for (const anchor of anchors) {
-          this.setStatus('scrolling')
-          this.emitHud(totalAnswered > 0 ? `Scroll (${totalAnswered})…` : 'Scrolling…', 'working')
-          this.emitOverlay(
+          this.ctx.setStatus('scrolling')
+          this.ctx.emitHud(totalAnswered > 0 ? `Scroll (${totalAnswered})…` : 'Scrolling…', 'working')
+          this.ctx.emitOverlay(
             'scrolling',
             `Moving to section ${pass + 1}…`,
             totalAnswered > 0 ? `${totalAnswered} answered so far` : 'Advancing down the page',
@@ -394,8 +399,8 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           })
           if (scrollOutcome === 'failsafe') {
             hitFailsafe = true
-            this.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
-            this.emitHud('Stopped', 'warn', 2000)
+            this.ctx.log('warn', 'Failsafe triggered (mouse in a corner) — stopped.')
+            this.ctx.emitHud('Stopped', 'warn', 2000)
             break
           }
           if (scrollOutcome === 'cancelled' || run.signal.aborted) break
@@ -403,9 +408,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           await delay(SCROLL_SETTLE_MS, run.signal)
           if (run.signal.aborted) break
 
-          this.setStatus('capturing')
-          this.emitHud('Scanning…', 'working')
-          this.emitOverlay(
+          this.ctx.setStatus('capturing')
+          this.ctx.emitHud('Scanning…', 'working')
+          this.ctx.emitOverlay(
             'reading',
             `Scanning section ${pass + 1}…`,
             totalAnswered > 0 ? `${totalAnswered} answered so far` : 'Capturing next viewport',
@@ -423,7 +428,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             nextCapture = candidate
             break
           }
-          this.log(
+          this.ctx.log(
             'info',
             `${passPrefix}Scroll check: minimal change (mad=${mad.toFixed(2)}, changed=${(changedRatio * 100).toFixed(2)}%)`
           )
@@ -431,7 +436,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
 
         if (hitFailsafe || run.signal.aborted) break
         if (!nextCapture) {
-          this.log('info', 'Reached the bottom of the webpage.')
+          this.ctx.log('info', 'Reached the bottom of the webpage.')
           break
         }
 
@@ -439,7 +444,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
       }
 
       if (!hitFailsafe && !run.signal.aborted) {
-        this.recordHistory({
+        this.ctx.recordHistory({
           title: 'Screen Capture Fill',
           url: '',
           mode: 'screenshot',
@@ -452,27 +457,27 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           items: runItems
         })
         if (totalAnswered > 0) {
-          this.log(
+          this.ctx.log(
             'success',
             `Done — answered ${totalAnswered} field(s)${passesRun > 1 ? ` across ${passesRun} page sections` : ''}.`
           )
-          this.emitHud(`Done (${totalAnswered})`, 'success', 3000)
-          this.emitOverlay('done', `Completed · ${totalAnswered} filled`, `Across ${passesRun} screen section(s)`, totalAnswered, totalAnswered, false, 4000)
+          this.ctx.emitHud(`Done (${totalAnswered})`, 'success', 3000)
+          this.ctx.emitOverlay('done', `Completed · ${totalAnswered} filled`, `Across ${passesRun} screen section(s)`, totalAnswered, totalAnswered, false, 4000)
         } else {
-          this.log('warn', 'No unanswered fields detected on this webpage.')
-          this.emitHud('No fields', 'warn', 2500)
-          this.emitOverlay('stopped', 'No unanswered fields found', 'Everything visible appears filled', 0, 0, false, 3000)
+          this.ctx.log('warn', 'No unanswered fields detected on this webpage.')
+          this.ctx.emitHud('No fields', 'warn', 2500)
+          this.ctx.emitOverlay('stopped', 'No unanswered fields found', 'Everything visible appears filled', 0, 0, false, 3000)
         }
       }
     } catch (error) {
       if (run.signal.aborted) return
-      this.fail(describeError(error, settings.model), shortHudError(error))
+      this.ctx.fail(describeError(error, settings.model), shortHudError(error))
       return
     } finally {
-      this.unregisterAbortKey()
-      this.run = null
-      if (hideWindow) this.window.showInactive()
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (hideWindow) this.ctx.window.showInactive()
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -485,15 +490,15 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
   ): Promise<void> {
     try {
       const isStudyGuide = deliv.kind === 'study-guide' || deliv.isProctoredExam
-      this.log(
+      this.ctx.log(
         isStudyGuide ? 'warn' : 'info',
         isStudyGuide
           ? `[Quick-Fill] ${deliv.reason} Proctored exam left untouched — preparing Study Guide & Quick-Review Cues…`
           : `[Quick-Fill] ${deliv.reason} Building deliverable files…`
       )
-      this.setStatus('thinking')
-      this.emitHud(isStudyGuide ? 'Study guide…' : `Building ${deliv.kind}…`, 'working')
-      this.emitOverlay(
+      this.ctx.setStatus('thinking')
+      this.ctx.emitHud(isStudyGuide ? 'Study guide…' : `Building ${deliv.kind}…`, 'working')
+      this.ctx.emitOverlay(
         'solving',
         isStudyGuide ? 'Preparing study guide' : 'Building deliverable',
         isStudyGuide
@@ -505,7 +510,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
       )
       // App-browser mode: the app's own tab on the portal (never the student's browser); signed out →
       // the files are still built, without course material
-      const quickStart = await this.appBrowserStart(run.signal, 'Building files', true).catch(() => null)
+      const quickStart = await this.ctx.appBrowserStart(run.signal, 'Building files', true).catch(() => null)
       const quickTab =
         quickStart && 'tab' in quickStart
           ? quickStart.tab
@@ -514,7 +519,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             : await detectActiveBrowserTab().catch(() => null)
       const quickScout = quickTab ? await captureExternalPortalScout(quickTab).catch(() => null) : null
       const quickGrounding = quickTab
-        ? await this.gatherCourseContext({
+        ? await this.ctx.gatherCourseContext({
             tabTarget: quickTab,
             courseName: '',
             assignmentTitle: snapshot.title || 'Assignment Deliverable',
@@ -522,26 +527,26 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             pageUrl: snapshot.url,
             pageLinks: quickScout?.scout.links,
             isDeliverable: true,
-            store: this.courseModel.sources,
+            store: this.ctx.courseModel.sources,
             signal: run.signal,
-            onLog: (lvl, msg) => this.log(lvl, msg),
-            readScannedDocument: createScannedDocumentReader(this.store.getApiKey().key, this.getBackupKey()),
-                  aiNavigator: createAiCourseNavigator(this.store.getApiKey().key, this.getBackupKey()),
-                  relevanceRanker: createRelevanceRanker(this.store.getApiKey().key, this.getBackupKey())
+            onLog: (lvl, msg) => this.ctx.log(lvl, msg),
+            readScannedDocument: createScannedDocumentReader(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  aiNavigator: createAiCourseNavigator(this.ctx.store.getApiKey().key, this.ctx.getBackupKey()),
+                  relevanceRanker: createRelevanceRanker(this.ctx.store.getApiKey().key, this.ctx.getBackupKey())
           }).catch((err: unknown) => {
-            this.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
+            this.ctx.log('warn', `[Grounding] Course lookup failed (${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}) — continuing with the assignment page alone`)
             return { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
           })
         : { block: '', sources: [] as Array<{ title: string; sourceKind: string }>, fetchedCount: 0 }
       const specPlan = isStudyGuide ? null : await prepareSpecPlan({
-        ...this.specCoverageDeps(run.signal, 'Deliverable'),
+        ...this.ctx.specCoverageDeps(run.signal, 'Deliverable'),
         assignmentTitle: snapshot.title || 'Assignment Deliverable',
         pageText: snapshot.documentText,
-        snippets: this.specSnippets(''),
+        snippets: this.ctx.specSnippets(''),
         groundedTitles: quickGrounding.sources.map((s) => s.title),
         readStatedFormat: true
       })
-      const quickWriting = await this.withOutsideResearch({
+      const quickWriting = await this.ctx.withOutsideResearch({
         grounding: quickGrounding,
         instructions: specPlan?.selection.specText || snapshot.documentText,
         assignmentTitle: snapshot.title || 'Assignment Deliverable',
@@ -552,13 +557,13 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
 
       const quickDraft = await generateDeliverableFromPage({
         apiKey,
-        backupApiKey: this.getBackupKey(),
+        backupApiKey: this.ctx.getBackupKey(),
         model: settings.model,
         course: '',
         assignmentTitle: snapshot.title || 'Assignment Deliverable',
         detection: deliv,
         snapshot,
-        writingVoice: this.voiceStore.getProfile(),
+        writingVoice: this.ctx.voiceStore.getProfile(),
         userContext: settings.profile,
         courseContextBlock: quickWriting.block || undefined,
         courseSources: quickWriting.sources.length > 0 ? quickWriting.sources : undefined,
@@ -566,10 +571,10 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         statedFormat: specPlan?.statedFormat,
         signal: run.signal,
         onRateLimitWait: (sec) => {
-          this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-          this.emitPause(sec,
+          this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+          this.ctx.emitPause(sec,
             `Resuming in ${formatWaitDuration(sec)}…`,
-            this.aiPauseReason(),
+            this.ctx.aiPauseReason(),
             0,
             1,
             true
@@ -580,7 +585,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         quickDraft.groundedSources = quickGrounding.sources
       }
       if (run.signal.aborted) return
-      const { built, coverage: quickCoverage } = await this.checkAndRepairCoverage({
+      const { built, coverage: quickCoverage } = await this.ctx.checkAndRepairCoverage({
         built: quickDraft,
         plan: specPlan,
         course: '',
@@ -591,32 +596,32 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         progressLabel: 'Deliverable'
       })
       if (quickWriting.missingStep) built.humanSteps = [quickWriting.missingStep, ...built.humanSteps]
-      if (quickCoverage) this.flightRecorder.record('spec_coverage', { title: snapshot.title, ...quickCoverage })
+      if (quickCoverage) this.ctx.flightRecorder.record('spec_coverage', { title: snapshot.title, ...quickCoverage })
 
       const title = snapshot.title || 'Assignment Deliverable'
-      this.lastDeliverable = {
+      this.ctx.lastDeliverable = {
         title,
         course: '',
         summary: built,
         createdAt: Date.now()
       }
-      this.logDeliverableIntegrity(built.folderPath)
+      this.ctx.logDeliverableIntegrity(built.folderPath)
       const labels = built.files.map((f) => f.label).join(' + ')
-      this.flightRecorder.record('deliverable_built', {
+      this.ctx.flightRecorder.record('deliverable_built', {
         source: 'quick-fill',
         title,
         kind: built.kind,
         proctoredUntouched: isStudyGuide,
         files: built.files.map((f) => f.label)
       })
-      this.log(
+      this.ctx.log(
         'success',
         isStudyGuide
           ? `[Quick-Fill] Study guide ready (${labels || built.kind}) → ${built.folderPath} (proctored exam page left untouched).`
           : `[Quick-Fill] Deliverable ready (${labels || built.kind}) → ${built.folderPath} (Comments box untouched).`
       )
-      this.emitHud(isStudyGuide ? 'Study guide ready' : 'Deliverable ready', 'success', 4500)
-      this.emitOverlay(
+      this.ctx.emitHud(isStudyGuide ? 'Study guide ready' : 'Deliverable ready', 'success', 4500)
+      this.ctx.emitOverlay(
         'done',
         isStudyGuide ? 'Study guide ready' : 'Deliverable ready',
         labels || 'Ready-to-use files saved to Documents/AutoFill Deliverables',
@@ -628,12 +633,12 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
       )
     } catch (error) {
       if (run.signal.aborted) return
-      this.fail(describeError(error, settings.model), shortHudError(error))
+      this.ctx.fail(describeError(error, settings.model), shortHudError(error))
     } finally {
-      if (settleScanningStatus(this.mission, run.signal.aborted)) this.broadcastMission()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      if (settleScanningStatus(this.ctx.mission, run.signal.aborted)) this.ctx.broadcastMission()
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -657,15 +662,15 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
     try {
       const figNote =
         snapshot.figures.length > 0 ? `, ${snapshot.figures.length} figure(s)` : ''
-      this.log(
+      this.ctx.log(
         'info',
         `HTML mode (${snapshot.target.appName}): ${snapshot.fields.length} unanswered field(s)${figNote}, ${snapshot.alreadyAnsweredCount} already answered on "${snapshot.title || snapshot.url}".`
       )
 
       if (snapshot.fields.length === 0) {
-        this.log('info', 'All fields on this webpage are already answered.')
-        this.emitHud('All filled', 'success', 2500)
-        this.emitOverlay(
+        this.ctx.log('info', 'All fields on this webpage are already answered.')
+        this.ctx.emitHud('All filled', 'success', 2500)
+        this.ctx.emitOverlay(
           'done',
           'All fields already answered',
           snapshot.title || snapshot.url,
@@ -696,11 +701,11 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         const res = await typingWatch.restoreAndStop()
         const verdict = runtimeAutosaveVerdict(res)
         runtimeNotRestored = res.notRestored.map((n) => n.label)
-        const rememberedPattern = this.courseModel.portals.recordAutosaveRoute(activeSnapshot.target.url || snapshot.url || '')
+        const rememberedPattern = this.ctx.courseModel.portals.recordAutosaveRoute(activeSnapshot.target.url || snapshot.url || '')
         if (rememberedPattern) {
-          this.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
+          this.ctx.log('info', `[Safety] Remembered autosave route (${rememberedPattern}) so future runs skip live typing here.`)
         }
-        this.flightRecorder.record('autosave_check', {
+        this.ctx.flightRecorder.record('autosave_check', {
           autosave: true,
           signals: verdict.signals,
           runtime: true,
@@ -708,11 +713,11 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           restored: res.restored.length,
           notRestored: res.notRestored.length
         })
-        this.log(
+        this.ctx.log(
           'warn',
           `[Safety] "${snapshot.title || snapshot.url}": ${verdict.signals.join('; ')} (${res.held.map((h) => `${h.method} ${h.url}`).join(', ')}) — put back ${res.restored.length} field(s); preparing the answers in a file instead (nothing is saved on the page).`
         )
-        for (const n of res.notRestored) this.log('warn', `[Safety] Could not put back "${n.label}": ${n.reason}. It still holds what the app typed.`)
+        for (const n of res.notRestored) this.ctx.log('warn', `[Safety] Could not put back "${n.label}": ${n.reason}. It still holds what the app typed.`)
         for (const w of watchedWrites) {
           preparedAnswers.push({ label: w.label, value: w.prepared })
           w.row.outcome = 'skipped'
@@ -750,7 +755,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
               totalSkipped += 1
               skippedLabels.add(item.label)
               runItems.push({ label: item.label, value: '', outcome: 'skipped', reason: item.reason })
-              this.log(
+              this.ctx.log(
                 'info',
                 `${passPrefix}[Batch ${batchIndex}/${totalBatches}] Skip "${item.label}"${item.reason ? ` — ${item.reason}` : ''}`
               )
@@ -760,7 +765,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             const lbl = labelById.get(item.id) ?? item.label
             if (autosaveHold === undefined) {
               // The fill-this-page hotkey fills and never submits: it runs under the Review First policy
-              autosaveHold = await this.detectAutosaveHold(activeSnapshot.target, snapshot.title || snapshot.url, executionPolicy('fill-and-review'))
+              autosaveHold = await this.ctx.detectAutosaveHold(activeSnapshot.target, snapshot.title || snapshot.url, executionPolicy('fill-and-review'))
               // Not a saving page by its look: in the app's own browser the save watch sees what the page sends
               if (autosaveHold === null) typingWatch = TypingSaveWatch.forFill(executionPolicy('fill-and-review'), activeSnapshot.target, run.signal)
             }
@@ -772,9 +777,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
               runItems.push({ label: lbl, value: item.value, outcome: 'skipped', reason: 'Not entered — this page saves answers as they are typed' })
               continue
             }
-            this.setStatus('typing')
-            this.emitHud(`Filling ${totalFilled + 1}/${totalTarget}`, 'working')
-            this.emitOverlay(
+            this.ctx.setStatus('typing')
+            this.ctx.emitHud(`Filling ${totalFilled + 1}/${totalTarget}`, 'working')
+            this.ctx.emitOverlay(
               'filling',
               `Filling · ${snapshot.target.appName}`,
               `${lbl}${item.value ? ` → ${preview(item.value)}` : ''}`,
@@ -811,13 +816,13 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             if (result.ok) {
               totalFilled += 1
               filledThisPass += 1
-              this.log('success', `Verified "${lbl}" → ${preview(result.value)}`)
+              this.ctx.log('success', `Verified "${lbl}" → ${preview(result.value)}`)
             } else {
               totalFailed += 1
-              this.log('warn', `Unverified "${lbl}" — ${result.reason || 'Failed'}`)
+              this.ctx.log('warn', `Unverified "${lbl}" — ${result.reason || 'Failed'}`)
             }
-            this.emitHud(`Filled ${totalFilled}/${totalTarget}`, 'working')
-            this.emitOverlay(
+            this.ctx.emitHud(`Filled ${totalFilled}/${totalTarget}`, 'working')
+            this.ctx.emitOverlay(
               'filling',
               `Filling · ${snapshot.target.appName}`,
               `${lbl} → ${preview(result.value || item.value)}`,
@@ -839,11 +844,11 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           })
         }
 
-        this.setStatus('thinking')
-        const voiceProfile = this.voiceStore.getProfile()
+        this.ctx.setStatus('thinking')
+        const voiceProfile = this.ctx.voiceStore.getProfile()
         await solveDomSnapshot({
           apiKey,
-          backupApiKey: this.getBackupKey(),
+          backupApiKey: this.ctx.getBackupKey(),
           model: settings.model,
           context: settings.profile,
           answerStyle: settings.answerStyle,
@@ -852,15 +857,15 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           signal: run.signal,
           onChunkStart: ({ chunkIndex, totalChunks, chunkFields }) => {
             if (totalFilled === 0) {
-              this.setStatus('thinking')
+              this.ctx.setStatus('thinking')
               const hudLabel =
                 domPass > 1
                   ? 'Re-checking…'
                   : totalChunks > 1
                     ? `Solving ${chunkIndex}/${totalChunks}…`
                     : 'Solving HTML…'
-              this.emitHud(hudLabel, 'working')
-              this.emitOverlay(
+              this.ctx.emitHud(hudLabel, 'working')
+              this.ctx.emitOverlay(
                 'solving',
                 domPass > 1 ? 'Checking follow-up fields…' : `Solving ${totalTarget} fields…`,
                 `${snapshot.title || snapshot.url} · Batch ${chunkIndex}/${totalChunks}`,
@@ -869,16 +874,16 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
                 true
               )
             }
-            this.log(
+            this.ctx.log(
               'info',
               `${passPrefix}[Batch ${chunkIndex}/${totalChunks}] Solving ${chunkFields} field(s) (${engineTierLabel(settings.model)})…`
             )
           },
           onChunkRetry: (attempt, total) => {
-            this.log('warn', `Solver busy — retrying (${attempt}/${total})…`)
+            this.ctx.log('warn', `Solver busy — retrying (${attempt}/${total})…`)
             if (totalFilled === 0) {
-              this.emitHud(`Retrying (${attempt}/${total})…`, 'warn')
-              this.emitOverlay(
+              this.ctx.emitHud(`Retrying (${attempt}/${total})…`, 'warn')
+              this.ctx.emitOverlay(
                 'retrying',
                 `High load — retrying (${attempt}/${total})`,
                 'Switching to backup solver automatically…',
@@ -889,8 +894,8 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
             }
           },
           onRateLimitWait: (sec) => {
-            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitPause(sec,
+            this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+            this.ctx.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               'Paused cleanly on current question — progress preserved',
               totalFilled,
@@ -911,7 +916,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         // changes (or a moment after) shows now. Nothing sent: the watch stops, the fill stands.
         if (!run.signal.aborted && !autosaveHold && typingWatch && typingWatch.hasUnsettledWrites()) {
           if (await typingWatch.settle()) await holdOnRuntimeSave()
-          else this.flightRecorder.record('autosave_check', { autosave: false, signals: [], runtime: true, watched: watchedWrites.length })
+          else this.ctx.flightRecorder.record('autosave_check', { autosave: false, signals: [], runtime: true, watched: watchedWrites.length })
         }
         if (autosaveHold) break
 
@@ -925,7 +930,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         const genuinelyRemaining = refreshed.fields.filter((f) => !skippedLabels.has(f.label))
         if (genuinelyRemaining.length === 0) break
         totalTarget += genuinelyRemaining.length
-        this.log(
+        this.ctx.log(
           'info',
           `Re-scan found ${genuinelyRemaining.length} remaining unanswered field(s) — running pass ${domPass + 1}…`
         )
@@ -933,7 +938,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
       }
 
       if (run.signal.aborted) {
-        this.recordHistory({
+        this.ctx.recordHistory({
           title: snapshot.title || snapshot.url,
           url: snapshot.url,
           mode: 'html',
@@ -948,7 +953,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         return
       }
 
-      this.recordHistory({
+      this.ctx.recordHistory({
         title: snapshot.title || snapshot.url,
         url: snapshot.url,
         mode: 'html',
@@ -970,9 +975,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         })
         const savedPath = saved.files[0]?.path ?? saved.folderPath
         const holdNote = runtimeNotRestored ? runtimeHoldNote(preparedAnswers.length, false, runtimeNotRestored) : autosaveHoldNote(preparedAnswers.length, false)
-        this.log('warn', `[Safety] ${holdNote} Saved to "${savedPath}".`)
-        this.emitHud(runtimeNotRestored ? 'Answers prepared — the page tried to save while typing' : 'Answers prepared — page saves as you type', 'warn', 6000)
-        this.emitOverlay(
+        this.ctx.log('warn', `[Safety] ${holdNote} Saved to "${savedPath}".`)
+        this.ctx.emitHud(runtimeNotRestored ? 'Answers prepared — the page tried to save while typing' : 'Answers prepared — page saves as you type', 'warn', 6000)
+        this.ctx.emitOverlay(
           'done',
           `Prepared ${preparedAnswers.length} answer${preparedAnswers.length === 1 ? '' : 's'}`,
           'Page saves as you type — open your prepared answers file',
@@ -989,12 +994,12 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         ]
           .filter(Boolean)
           .join(', ')
-        this.log(
+        this.ctx.log(
           'success',
           `Done (HTML mode) — verified ${totalFilled}/${totalTarget} field(s)${extra ? ` (${extra})` : ''}.`
         )
-        this.emitHud(`Done (${totalFilled})`, 'success', 3500)
-        this.emitOverlay(
+        this.ctx.emitHud(`Done (${totalFilled})`, 'success', 3500)
+        this.ctx.emitOverlay(
           'done',
           `Done · ${totalFilled} verified`,
           `${snapshot.title || snapshot.url} · ${((Date.now() - runStarted) / 1000).toFixed(1)}s`,
@@ -1004,14 +1009,14 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
           4500
         )
       } else {
-        this.log('warn', 'No fields could be verified/filled on this webpage.')
-        this.emitHud('No fields', 'warn', 2500)
-        this.emitOverlay('stopped', 'No fields filled', snapshot.title || snapshot.url, 0, 0, false, 3000)
+        this.ctx.log('warn', 'No fields could be verified/filled on this webpage.')
+        this.ctx.emitHud('No fields', 'warn', 2500)
+        this.ctx.emitOverlay('stopped', 'No fields filled', snapshot.title || snapshot.url, 0, 0, false, 3000)
       }
     } catch (error) {
       if (run.signal.aborted) return
       const errMsg = describeError(error, settings.model)
-      this.recordHistory({
+      this.ctx.recordHistory({
         title: snapshot.title || snapshot.url,
         url: snapshot.url,
         mode: 'html',
@@ -1024,13 +1029,13 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         error: errMsg,
         items: runItems
       })
-      this.fail(errMsg, shortHudError(error))
+      this.ctx.fail(errMsg, shortHudError(error))
     } finally {
       // The save watch never outlives this fill (stop, error or done)
       typingWatch?.stop()
-      this.unregisterAbortKey()
-      this.run = null
-      if (this.status !== 'error') this.setStatus(this.listening ? 'listening' : 'idle')
+      this.ctx.unregisterAbortKey()
+      this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
     }
   }
 
@@ -1045,7 +1050,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
       try {
         return await detectFormFields({
           ...params,
-          backupApiKey: params.backupApiKey ?? this.getBackupKey(),
+          backupApiKey: params.backupApiKey ?? this.ctx.getBackupKey(),
           model: activeModel
         })
       } catch (error) {
@@ -1053,13 +1058,13 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
 
         if (isRateLimitError(error) && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
           const waitMs = computeRateLimitWaitMs(error, rateLimitWaits++)
-          this.log(
+          this.ctx.log(
             'warn',
             `Rate limit reached — pausing cleanly for ${Math.ceil(waitMs / 1000)}s before continuing section ${pass}…`
           )
           await waitWithCountdown(waitMs, params.signal, (sec) => {
-            this.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
-            this.emitPause(sec,
+            this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
+            this.ctx.emitPause(sec,
               `Paused · resuming in ${formatWaitDuration(sec)}`,
               `Paused cleanly on section ${pass} — will continue automatically`,
               0,
@@ -1077,13 +1082,13 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         const waitMs = OVERLOAD_RETRY_DELAYS_MS[attempt++]
         // If a heavier engine stalled or returned 503, switch to Turbo Engine on retry
         if (activeModel !== FALLBACK_FAST_MODEL) {
-          this.log('warn', `${engineTierLabel(activeModel)} busy — retrying with Turbo Engine…`)
+          this.ctx.log('warn', `${engineTierLabel(activeModel)} busy — retrying with Turbo Engine…`)
           activeModel = FALLBACK_FAST_MODEL
         } else {
-          this.log('warn', `Solver busy — retrying in ${(waitMs / 1000).toFixed(1)}s…`)
+          this.ctx.log('warn', `Solver busy — retrying in ${(waitMs / 1000).toFixed(1)}s…`)
         }
-        this.emitHud(`Retrying (${attempt}/${OVERLOAD_RETRY_DELAYS_MS.length})…`, 'warn')
-        this.emitOverlay(
+        this.ctx.emitHud(`Retrying (${attempt}/${OVERLOAD_RETRY_DELAYS_MS.length})…`, 'warn')
+        this.ctx.emitOverlay(
           'retrying',
           `High load — retry ${attempt}/${OVERLOAD_RETRY_DELAYS_MS.length}`,
           `Waiting ${(waitMs / 1000).toFixed(1)}s before retrying section ${pass}…`,
@@ -1093,8 +1098,8 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
         )
         await delay(waitMs, params.signal)
         if (params.signal.aborted) throw error
-        this.emitHud(pass > 1 ? `Working (p${pass})…` : 'Working…', 'working')
-        this.emitOverlay(
+        this.ctx.emitHud(pass > 1 ? `Working (p${pass})…` : 'Working…', 'working')
+        this.ctx.emitOverlay(
           'solving',
           pass > 1 ? `Analyzing section ${pass}…` : 'Analyzing screen…',
           `Retrying with ${engineTierLabel(activeModel)}`,
@@ -1146,9 +1151,9 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
 
     let movedAny = false
     for (let i = 0; i < maxUpSweeps; i++) {
-      this.setStatus('scrolling')
-      this.emitHud('To top…', 'working')
-      this.emitOverlay('scrolling', 'Scrolling to top…', 'Checking from the beginning of the page', 0, 0, true)
+      this.ctx.setStatus('scrolling')
+      this.ctx.emitHud('To top…', 'working')
+      this.ctx.emitOverlay('scrolling', 'Scrolling to top…', 'Checking from the beginning of the page', 0, 0, true)
       const { scrollPoint, screenRect } = this.toScrollTarget(display, 0.5, 0.55, 1.0)
       const outcome = await scrollPageUp({
         x: scrollPoint.x,
@@ -1171,7 +1176,7 @@ export class ControllerQuickFillRunner extends ControllerMissionRunner {
       const moved =
         mad >= END_OF_PAGE_MAD_THRESHOLD || changedRatio >= END_OF_PAGE_CHANGED_RATIO_THRESHOLD
       if (!moved) {
-        if (movedAny) this.log('info', 'Scrolled to top of webpage — starting full-page sweep.')
+        if (movedAny) this.ctx.log('info', 'Scrolled to top of webpage — starting full-page sweep.')
         return 'completed'
       }
       movedAny = true

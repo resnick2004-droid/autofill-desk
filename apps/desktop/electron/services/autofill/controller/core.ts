@@ -71,15 +71,15 @@ import type { AutoFillWindowManager } from '../window'
 import { MAX_LOG_ENTRIES, MAX_HISTORY_ENTRIES, ABORT_ACCELERATOR, formatTeleprompterText, type StealthHudBridge } from './helpers'
 
 export abstract class ControllerCore {
-  protected status: AutoFillStatus = 'idle'
-  protected listening = false
+  status: AutoFillStatus = 'idle'
+  listening = false
   protected registeredHotkey: string | null = null
   protected hotkeySuspended = false
   protected logs: AutoFillLogEntry[] = []
   protected nextLogId = 1
   protected history: AutoFillRunRecord[] = []
   protected nextRunId = 1
-  protected run: AbortController | null = null
+  run: AbortController | null = null
   protected hudClearTimer: ReturnType<typeof setTimeout> | null = null
   protected stealthBridge: StealthHudBridge | null = null
   protected progress: AutoFillProgressPayload = {
@@ -91,7 +91,7 @@ export abstract class ControllerCore {
     total: 0
   }
   /** Where a run or sweep is, for the student (progress-position.ts); attached to every progress update */
-  protected readonly position = new ProgressPosition()
+  readonly position = new ProgressPosition()
   /** At most about four progress updates a second reach the windows; a step's last one always does */
   protected readonly progressOut = new ProgressThrottle({ intervalMs: 250 })
   /** The work in progress when a rate-limit pause began, put back when the pause is over */
@@ -102,15 +102,15 @@ export abstract class ControllerCore {
   protected lastWorkEmit: [AutoFillOverlayState['stage'], string, string, number, number] | null = null
   /** True while `resendProgress` sends the last update again: the position is not touched */
   protected resending = false
-  protected lastDeliverable: QuickDeliverableRecord | null = null
-  protected readonly voiceStore = new WritingVoiceStore()
+  lastDeliverable: QuickDeliverableRecord | null = null
+  readonly voiceStore = new WritingVoiceStore()
   /**
    * Everything the app knows about the student's courses, in one place (portal/course-model): the courses
    * read once as data and saved on this computer, the sources read outside them, what each says
    * (concepts, objectives, links to assignments and exams, the student's notes), where each class's work
    * lives, and what is learned per school site. Automate and Study read the same one.
    */
-  protected readonly courseModel = new CourseModel(app.getPath('userData'))
+  readonly courseModel = new CourseModel(app.getPath('userData'))
   /** Aborted when the app closes: model calls that outlive a window (the course model's background distilling) stop with it. */
   private readonly shutdown = new AbortController()
   /**
@@ -168,18 +168,18 @@ export abstract class ControllerCore {
    * The checklist item being worked on now: its title, the address the checklist listed, and the
    * question the student gave for it (portal/writing/question-ask.ts), if any.
    */
-  protected courseFirstItem: { title: string; url: string; studentQuestion?: string } | null = null
-  protected readonly flightRecorder = new FlightRecorder()
+  courseFirstItem: { title: string; url: string; studentQuestion?: string } | null = null
+  readonly flightRecorder = new FlightRecorder()
   /** Sanitized local per-task cost, cache-savings & quality ledger (<userData>/task-telemetry.jsonl). */
-  protected readonly telemetry = new TaskTelemetryTracker(
+  readonly telemetry = new TaskTelemetryTracker(
     isEvalMode() ? null : join(app.getPath('userData'), 'task-telemetry.jsonl')
   )
   /** Opt-in, zero-PII local engagement log (<userData>/engagement-log.jsonl). Disabled by default. */
-  protected readonly engagementLog = new EngagementLogStore(
+  readonly engagementLog = new EngagementLogStore(
     isEvalMode() ? null : join(app.getPath('userData'), 'engagement-log.jsonl')
   )
-  protected readonly refineRoundsByFolder = new Map<string, number>()
-  protected readonly writingUndoSnapshots = new Map<
+  readonly refineRoundsByFolder = new Map<string, number>()
+  readonly writingUndoSnapshots = new Map<
     string,
     { written: PortalTaskWrittenText[]; draftStart?: string; fileBackups: Array<{ path: string; content: string }> }
   >()
@@ -189,42 +189,42 @@ export abstract class ControllerCore {
     getMission: () => this.mission,
     onOpenApp: () => this.window.show()
   })
-  protected mission: PortalMissionPlan | null = null
+  mission: PortalMissionPlan | null = null
   /** Checklist items the list has already given a mode (new ones take the saved default: task-outcome.ts) */
   protected readonly modeKnownItemIds = new Set<string>()
-  protected missionTabTarget: BrowserTabTarget | null = null
+  missionTabTarget: BrowserTabTarget | null = null
   /** The tab the last task worked in (the dev harness reads it: `portal-tab`, `/browser/tab-fields`) */
-  protected lastTaskTab: BrowserTabTarget | null = null
+  lastTaskTab: BrowserTabTarget | null = null
   /**
    * What the checks after writing found for each running task (requirement coverage, a post's
    * other findings), by item id: kept with the task's result when it ends (`buildTaskResult`).
    */
-  protected readonly taskChecks = new Map<string, Pick<TaskOutcomeFacts, 'coverage' | 'checkNotes'>>()
+  readonly taskChecks = new Map<string, Pick<TaskOutcomeFacts, 'coverage' | 'checkNotes'>>()
   /** Signed in to the school in the app's own browser (browser/app-browser-start.ts) */
-  protected schoolSignIn: SchoolSignInPayload = { state: 'not-set-up', checking: false }
+  schoolSignIn: SchoolSignInPayload = { state: 'not-set-up', checking: false }
   protected schoolSignInCheck: Promise<SchoolSignInState> | null = null
   protected schoolSignInAbort: AbortController | null = null
   /** The sign-in window the student signs in by hand (watched until it closes) */
-  protected signInWindowTab: BrowserTabTarget | null = null
+  signInWindowTab: BrowserTabTarget | null = null
   protected signInNavWake: (() => void) | null = null
   /** Callbacks woken immediately whenever schoolSignIn flips to 'signed-in' (e.g. mid-run wait). */
-  protected readonly signInWaiters = new Set<() => void>()
+  readonly signInWaiters = new Set<() => void>()
   /** Page pop-ups in the app's own browser, shown on the status bar (never answered by the app) */
   protected popupRelay: PagePopupRelay | null = null
-  protected nextMissionId = 1
-  protected missionPaused = false
-  protected skipCurrentTask = false
-  protected currentTaskAbort: AbortController | null = null
+  nextMissionId = 1
+  missionPaused = false
+  skipCurrentTask = false
+  currentTaskAbort: AbortController | null = null
   /**
    * eval seam (docs/quality/process.md §0): set only by the offline eval runner (eval/runner.ts)
    * through `evalAccess()`, which returns null outside eval mode. Always null in the product.
    */
-  protected evalOverrides: EvalOverrides | null = null
+  evalOverrides: EvalOverrides | null = null
 
   constructor(
-    protected readonly store: AutoFillConfigStore,
-    protected readonly window: AutoFillWindowManager,
-    protected readonly overlay: AssignmentOverlayManager,
+    readonly store: AutoFillConfigStore,
+    readonly window: AutoFillWindowManager,
+    readonly overlay: AssignmentOverlayManager,
     protected readonly onHudActivity?: (payload: HudActivityPayload) => void,
     protected readonly onModeOrListenerChanged?: (mode: AppOperatingMode, listening: boolean) => void,
     protected readonly onKeybindsChanged?: (keybinds: KeybindMap) => void,
@@ -295,7 +295,7 @@ export abstract class ControllerCore {
   }
 
   /** Status-bar wording for a pause, from the most recent AI wait. */
-  protected aiPauseReason(): string {
+  aiPauseReason(): string {
     const w = this.lastAiWait && Date.now() - this.lastAiWait.at < 5 * 60_000 ? this.lastAiWait : null
     if (!w) return 'Paused — AI service busy, resuming automatically'
     if (w.kind === 'daily-cap' || w.kind === 'skipped-daily-cap') {
@@ -384,7 +384,7 @@ export abstract class ControllerCore {
   // ---------------------------------------------------------------------------
 
   /** The app's own browser is chosen and actually drives untargeted work (not the mock, not an eval). */
-  protected appBrowserSelected(): boolean {
+  appBrowserSelected(): boolean {
     return getActiveBrowserTransport() === 'app-browser' && !isMockBrowserEnabled() && !isEvalMode()
   }
 
@@ -392,7 +392,7 @@ export abstract class ControllerCore {
     return { ...this.schoolSignIn }
   }
 
-  protected setSchoolSignIn(state: SchoolSignInState, checking = false): void {
+  setSchoolSignIn(state: SchoolSignInState, checking = false): void {
     const becameSignedIn = state === 'signed-in' && this.schoolSignIn.state !== 'signed-in'
     if (this.schoolSignIn.state === state && this.schoolSignIn.checking === checking) return
     this.schoolSignIn = { state, checking }
@@ -426,7 +426,7 @@ export abstract class ControllerCore {
     }
   }
 
-  protected appStartHost(): AppBrowserStartHost {
+  appStartHost(): AppBrowserStartHost {
     return createAppBrowserStartHost()
   }
 
@@ -543,7 +543,7 @@ export abstract class ControllerCore {
    * where callers keep today's path unchanged. A signed-out start does not open the sign-in window:
    * the status bar says to sign in and offers the button.
    */
-  protected async appBrowserStart(
+  async appBrowserStart(
     signal: AbortSignal,
     what: string,
     quiet = false
@@ -573,7 +573,7 @@ export abstract class ControllerCore {
    * Work could not start from a page: the status bar says why in the words of the browser in use, and
    * the log and flight record keep it. Returns the message for the caller's result.
    */
-  protected noPortalPage(what: string, where: string, appBrowserTab: BrowserTabTarget | null): string {
+  noPortalPage(what: string, where: string, appBrowserTab: BrowserTabTarget | null): string {
     const { title, detail } = noPortalPageMessage({ appBrowserTab, where, platform: process.platform })
     this.log('warn', `[${what}] ${title}: ${detail}`)
     this.flightRecorder.record('no_portal_page', { what, appBrowser: Boolean(appBrowserTab) })
@@ -582,7 +582,7 @@ export abstract class ControllerCore {
   }
 
   /** Status bar: says what the student needs to do; a "Sign in" button when signing in is the step. */
-  protected offerSchoolSignIn(title: string, what: string, withButton: boolean): void {
+  offerSchoolSignIn(title: string, what: string, withButton: boolean): void {
     this.emitHud(title, 'warn', 6000)
     const settings = this.store.getSettings()
     if (settings.operatingMode === 'stealth') return
@@ -736,7 +736,7 @@ export abstract class ControllerCore {
   }
 
   /** Logs the output-integrity check saved beside a deliverable (bucket A context / D output). */
-  protected logDeliverableIntegrity(folderPath: string): void {
+  logDeliverableIntegrity(folderPath: string): void {
     const report = readDeliverableIntegrityReport(folderPath)
     if (!report) return
     this.log(report.findings.length === 0 ? 'info' : 'warn', `[Integrity] ${summarizeIntegrityReport(report)}`)
@@ -747,7 +747,7 @@ export abstract class ControllerCore {
   }
 
   /** Wiring for spec-coverage model calls (requirement list + coverage judge): pause, log, cache dir. */
-  protected specCoverageDeps(signal: AbortSignal, progressLabel: string) {
+  specCoverageDeps(signal: AbortSignal, progressLabel: string) {
     return {
       apiKey: this.store.getApiKey().key,
       backupApiKey: this.getBackupKey(),
@@ -767,7 +767,7 @@ export abstract class ControllerCore {
    * so the writer's size cap never cuts it) and a note for the student when research was asked for
    * but none could be added. Study guides and mock runs never search.
    */
-  protected async withOutsideResearch(params: {
+  async withOutsideResearch(params: {
     grounding: { block: string; sources: Array<{ title: string; sourceKind: string }> }
     instructions: string
     assignmentTitle: string
@@ -805,7 +805,7 @@ export abstract class ControllerCore {
    * Runs the requirement check on a finished deliverable and, if it finds a few gaps, one targeted
    * revision (kept only if it covers more; otherwise the original files are restored).
    */
-  protected async checkAndRepairCoverage(params: {
+  async checkAndRepairCoverage(params: {
     built: PortalDeliverableSummary
     plan: Awaited<ReturnType<typeof prepareSpecPlan>>
     course: string
@@ -975,7 +975,7 @@ export abstract class ControllerCore {
    * course-first has handed over a package none of them may be called; the eval fails a case that
    * does (`fallback-helper`, eval/runner.ts).
    */
-  protected async gatherCourseContext(
+  async gatherCourseContext(
     args: Parameters<typeof gatherReactiveCourseContext>[0]
   ): Promise<ReactiveGroundingResult & { courseInstructions?: string }> {
     const cf = await this.courseFirstFor(args)
@@ -1046,7 +1046,7 @@ export abstract class ControllerCore {
   }
 
   /** The page's text plus the instructions the course itself holds for this assignment, when any. */
-  protected withCourseInstructions(pageText: string, grounding: unknown): string {
+  withCourseInstructions(pageText: string, grounding: unknown): string {
     const instr = String((grounding as { courseInstructions?: string } | null)?.courseInstructions || '').trim()
     return instr ? `${pageText}\n\nInstructions for this assignment, from the course:\n${instr}` : pageText
   }
@@ -1056,7 +1056,7 @@ export abstract class ControllerCore {
    * sit in the module's description, the upload folder, an earlier item of the series). '' when the
    * portal has no connector or nothing was found.
    */
-  protected async courseInstructionsFor(item: PortalMissionPlan['items'][number], snap: DomPageSnapshot, tab: BrowserTabTarget, signal: AbortSignal): Promise<string> {
+  async courseInstructionsFor(item: PortalMissionPlan['items'][number], snap: DomPageSnapshot, tab: BrowserTabTarget, signal: AbortSignal): Promise<string> {
     const entry = this.courseModel.routes.list().find((c) => this.courseNameMatchesItem(c.name, item.course))
     if (!entry?.courseUrl) return ''
     const cf = await this.courseFirstFor({
@@ -1075,7 +1075,7 @@ export abstract class ControllerCore {
   }
 
   /** Course material grounding has saved for a course, as spec-source candidates. */
-  protected specSnippets(courseName: string) {
+  specSnippets(courseName: string) {
     return this.courseModel.sources.listForCourse(courseName).filter((sn) => !isLowSubstanceSnippet(sn))
   }
 
@@ -1085,7 +1085,7 @@ export abstract class ControllerCore {
    * null to fill normally.
    */
   /** A dialog the page has open over itself in this tab, or null (also when the tab cannot be asked). */
-  protected async openModalDialogOn(tab: BrowserTabTarget): Promise<OpenModalDialog | null> {
+  async openModalDialogOn(tab: BrowserTabTarget): Promise<OpenModalDialog | null> {
     try {
       const found = parseOpenModalDialog(await executeInLockedTab(tab, buildOpenModalDialogScript()))
       return found.open ? found : null
@@ -1099,7 +1099,7 @@ export abstract class ControllerCore {
    * to single questions (Step by step) may press that control, and it saves more than the draft a
    * saving page keeps, so it types there; without such a control it still holds.
    */
-  protected async detectAutosaveHold(
+  async detectAutosaveHold(
     tab: BrowserTabTarget,
     title: string,
     policy: ExecutionPolicy,
@@ -1156,7 +1156,7 @@ export abstract class ControllerCore {
    * Open-writing task whose editor couldn't be reached: draft the post anyway from the page's prompt
    * (+ course grounding), save it as a file, and flag the task with a plain note. Never "Filled N".
    */
-  protected async draftOpenWritingWithoutEditor(p: {
+  async draftOpenWritingWithoutEditor(p: {
     item: PortalMissionPlan['items'][number]
     task: OpenWritingTask
     snapshot: DomPageSnapshot
@@ -1284,7 +1284,7 @@ export abstract class ControllerCore {
   }
 
   /** Writing task's requirement list, length target and course sources to reference (portal/writing/writing-coverage.ts). */
-  protected async prepareOpenWritingPlan(
+  async prepareOpenWritingPlan(
     item: PortalMissionPlan['items'][number],
     task: OpenWritingTask,
     pageText: string,
@@ -1308,7 +1308,7 @@ export abstract class ControllerCore {
    * Checks a written post (coverage + specificity + length), logs it, records `spec_coverage` /
    * `writing_check` for the scorecard, adds steps to a saved draft, and returns the note suffix.
    */
-  protected async checkOpenWritingOutput(
+  async checkOpenWritingOutput(
     item: PortalMissionPlan['items'][number],
     task: OpenWritingTask,
     plan: WritingPlan | null,
@@ -1342,7 +1342,7 @@ export abstract class ControllerCore {
    * or posted; cached per course with a refresh interval), then build the writing-style block — the
    * template for this kind of writing + the student's voice. Never throws; '' for other tasks.
    */
-  protected async writingStyleFor(p: {
+  async writingStyleFor(p: {
     item: PortalMissionPlan['items'][number]
     task: OpenWritingTask
     tab: BrowserTabTarget
@@ -1441,7 +1441,7 @@ export abstract class ControllerCore {
   }
   // ── end zero-setup voice + writing style ──────────────────────────────────────────────────────────
 
-  protected getBackupKey(): string | undefined {
+  getBackupKey(): string | undefined {
     const keys = this.store.getBackupApiKeys().map((entry) => entry.key.trim()).filter(Boolean)
     return keys.length > 0 ? keys.join('\n') : undefined
   }
@@ -1925,7 +1925,7 @@ export abstract class ControllerCore {
     return this.getState()
   }
 
-  protected voiceSourceForEngagement(): EngagementVoiceSource {
+  voiceSourceForEngagement(): EngagementVoiceSource {
     const profile = this.voiceStore.getProfile()
     const hasManual = profile.samples.length > 0
     const hasPortal = (profile.learning?.samples.length ?? 0) > 0
@@ -1977,7 +1977,7 @@ export abstract class ControllerCore {
     this.missionStore.save(this.mission)
   }
 
-  protected broadcastMission(): void {
+  broadcastMission(): void {
     // Work found after the student chose how far the app goes starts in that mode (Settings)
     if (this.mission) {
       applyDefaultCompletionMode(this.mission.items, this.modeKnownItemIds, () => this.store.getSettings().defaultCompletionMode)
@@ -2461,7 +2461,7 @@ export abstract class ControllerCore {
     return this.getState()
   }
 
-  protected getHostname(url: string): string {
+  getHostname(url: string): string {
     try {
       return new URL(url).hostname.replace(/^www\./, '').toLowerCase()
     } catch {
@@ -2469,13 +2469,13 @@ export abstract class ControllerCore {
     }
   }
 
-  protected isStaleAuthUrl(url: string): boolean {
+  isStaleAuthUrl(url: string): boolean {
     return /\/(logout|logged[-_]?out|signout|sign[-_]?out|signed[-_]?out|login|signin|sign[-_]?in|session[-_]?expired|session[-_]?timeout|sso\/error)\b/i.test(
       url
     )
   }
 
-  protected normalizeCourseTag(name: string): string {
+  normalizeCourseTag(name: string): string {
     return name
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
@@ -2483,14 +2483,14 @@ export abstract class ControllerCore {
       .trim()
   }
 
-  protected courseNameMatchesItem(courseName: string, itemCourse: string): boolean {
+  courseNameMatchesItem(courseName: string, itemCourse: string): boolean {
     const a = this.normalizeCourseTag(courseName)
     const b = this.normalizeCourseTag(itemCourse)
     if (!a || !b) return false
     return a === b || (a.length >= 5 && b.startsWith(`${a} `)) || (b.length >= 5 && a.startsWith(`${b} `))
   }
 
-  protected computeSilentCourses(
+  computeSilentCourses(
     discoveredCourses: Array<{ name: string; courseUrl: string }> | undefined,
     items: PortalMissionPlan['items'],
     portalUrl: string
@@ -2701,7 +2701,7 @@ export abstract class ControllerCore {
     this.registeredHotkey = null
   }
 
-  protected registerAbortKey(): void {
+  registerAbortKey(): void {
     // eval seam (docs/quality/process.md §0): a background eval run never takes the global Esc key
     if (isEvalMode()) return
     try {
@@ -2711,7 +2711,7 @@ export abstract class ControllerCore {
     }
   }
 
-  protected unregisterAbortKey(): void {
+  unregisterAbortKey(): void {
     if (globalShortcut.isRegistered(ABORT_ACCELERATOR)) globalShortcut.unregister(ABORT_ACCELERATOR)
   }
 
@@ -2752,7 +2752,7 @@ export abstract class ControllerCore {
   // Status + log
   // ---------------------------------------------------------------------------
 
-  protected fail(message: string, hudLabel = 'Failed'): void {
+  fail(message: string, hudLabel = 'Failed'): void {
     this.log('error', message)
     this.setStatus('error')
     this.emitHud(hudLabel, 'error', 4500)
@@ -2763,7 +2763,7 @@ export abstract class ControllerCore {
     }, 4000)
   }
 
-  protected recordHistory(entry: Omit<AutoFillRunRecord, 'id' | 'timestamp'>): void {
+  recordHistory(entry: Omit<AutoFillRunRecord, 'id' | 'timestamp'>): void {
     const record: AutoFillRunRecord = {
       id: this.nextRunId++,
       timestamp: Date.now(),
@@ -2783,7 +2783,7 @@ export abstract class ControllerCore {
    * it. Throttled to about four updates a second; the last update of a step always arrives, and an
    * update that ends the run (not `running`) goes at once.
    */
-  protected emitOverlay(
+  emitOverlay(
     stage: AutoFillOverlayState['stage'],
     title: string,
     detail: string,
@@ -2862,7 +2862,7 @@ export abstract class ControllerCore {
    * A rate-limit pause of `sec` seconds: the step is `waiting` (slow because of the rate limit) and,
    * when the pause is over, the work it interrupted is shown again (the same step, its start time).
    */
-  protected emitPause(sec: number, title: string, detail: string, completed: number, total: number, running: boolean): void {
+  emitPause(sec: number, title: string, detail: string, completed: number, total: number, running: boolean): void {
     if (this.position.active && this.position.stepNow !== 'waiting') {
       const at = this.position.current()
       if (at) {
@@ -2917,7 +2917,7 @@ export abstract class ControllerCore {
   }
 
   /** The run or sweep is over: no position on later updates. */
-  protected endPosition(): void {
+  endPosition(): void {
     this.endPause()
     this.beforeUserPause = null
     this.lastWorkEmit = null
@@ -2941,7 +2941,7 @@ export abstract class ControllerCore {
     }
   }
 
-  protected emitHud(text: string | null, tone?: HudActivityTone, autoClearMs?: number): void {
+  emitHud(text: string | null, tone?: HudActivityTone, autoClearMs?: number): void {
     this.clearHudTimer()
     const settings = this.store.getSettings()
     // Only send Assignment status into the Stealth bookmark strip if Both modes are active
@@ -2958,7 +2958,7 @@ export abstract class ControllerCore {
     }
   }
 
-  protected setStatus(status: AutoFillStatus): void {
+  setStatus(status: AutoFillStatus): void {
     this.status = status
     if (!this.run && this.progress.active && (status === 'idle' || status === 'listening' || status === 'error')) {
       this.progress = {
@@ -2976,7 +2976,7 @@ export abstract class ControllerCore {
     this.window.send(AUTOFILL_CHANNELS.STATUS, payload)
   }
 
-  protected log(level: AutoFillLogLevel, message: string): void {
+  log(level: AutoFillLogLevel, message: string): void {
     const entry: AutoFillLogEntry = { id: this.nextLogId++, timestamp: Date.now(), level, message }
     this.logs.push(entry)
     if (this.logs.length > MAX_LOG_ENTRIES) this.logs.splice(0, this.logs.length - MAX_LOG_ENTRIES)

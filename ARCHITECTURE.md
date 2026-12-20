@@ -56,13 +56,18 @@ Paths under `apps/desktop/electron/services/autofill/` unless noted. New code go
 
 ## 5. Controller Modularization & Guardrails
 
-- `controller.ts` (15-line entry) is the last link of one class split across six files under `controller/`.
-  The split is by file, not yet by dependency: each file's class extends the one before it
-  (`core` ← `bench-and-refine` ← `sweep-runner` ← `mission-runner` ← `quick-fill-runner`), all share
-  the state declared in `core.ts`, and three files are still over 2,000 lines. A runner that gets
-  real work next should be pulled out to take a narrow context object instead of `this`.
+- `controller.ts` is the facade the rest of the app talks to. `AutoFillController` extends `ControllerCore`
+  (the shared state and lifecycle) and owns four runners built with `new`. Each runner takes a narrow context
+  instead of inheriting the controller: `controller/contexts.ts` lists, per runner, exactly which
+  `ControllerCore` members it may use (`Pick<ControllerCore, …>`), so a member not listed does not
+  type-check. The facade hands every runner the controller itself, so there is one set of state and
+  nothing is copied; its public methods only forward to the runner that owns them. Two runners also
+  take one narrow peer: sweep and mission read the course-due readers of bench-and-refine, and
+  quick-fill calls the sweep. Three files are still over 2,000 lines; the next split goes inside a
+  runner (its long methods), not back to inheritance.
   - `controller/helpers.ts` — pure utilities, error formatting, `StealthHudBridge`
   - `controller/core.ts` — shared state, lifecycle, app-browser auth, grounding/writing helpers, mission & course-map CRUD
+  - `controller/contexts.ts` — the narrow context type of each runner
   - `controller/bench-and-refine.ts` — grounding bench capture/replay, deliverable & writing refinement
   - `controller/sweep-runner.ts` — portal discovery, class mapping, daily sweep
   - `controller/mission-runner.ts` — autonomous multi-step mission execution
