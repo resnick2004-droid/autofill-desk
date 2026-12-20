@@ -37,6 +37,11 @@ function run(cmd, cmdArgs, opts = {}) {
 }
 
 if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) fail('give a version such as 1.2.0 or 1.2.0-test.1')
+if (publish && skipWindows && !version.includes('-')) {
+  // The update address reads the newest release's latest.yml, so a full release without Windows
+  // would leave every installed Windows copy unable to check and offer Windows students nothing.
+  fail('--skip-windows with --publish is only for a pre-release (a version with a dash)')
+}
 const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).stdout.trim()
 if (dirty) fail('the working copy has uncommitted changes; release a committed version')
 
@@ -67,6 +72,9 @@ if (!publish) {
   process.exit(0)
 }
 
+// The version is injected at build time (package.json stays 1.0.0), so the release names the commit
+// it was built from; a reported version can then be traced to its code.
+const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
 const notes = join(mkdtempSync(join(tmpdir(), 'autofill-release-')), 'notes.md')
 writeFileSync(
   notes,
@@ -79,6 +87,8 @@ writeFileSync(
     'This build is not yet signed by Apple or Microsoft, so your computer warns you the first time.',
     'On a Mac: open the app once, then System Settings, Privacy & Security, scroll down and choose **Open Anyway**.',
     'On Windows: choose More info, then Run anyway.',
+    `Built from source commit ${commit}.`,
+    '',
     'Download only from this page. The `.zip`, `.blockmap` and `.yml` files are for the app\'s own update check.'
   ].join('\n')
 )
