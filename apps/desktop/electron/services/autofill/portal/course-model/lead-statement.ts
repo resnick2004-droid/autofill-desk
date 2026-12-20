@@ -2,33 +2,34 @@
  * What a document's own idea says when the rule distiller finds nothing else in it (no definition, claim, heading,
  * formula or example): the idea is named by the document, and says the document's first statement that reads as
  * one. It said the document's first 280 characters, and on a real course's documents (2026-12-20) those were a
- * running header ("WGSS/ECON 361 | University of Hawai'i | Prof. Lasky"), a citation printed on every page ("Barker,
- * Drucilla, and Feiner, Susan F.. Advances In…"), a link ("https://doi.org/…") or digits misread from a page's
- * picture ("CHAPTER 1 0800000000…"), and Study made practice cards that hid a word of them. A document with no
- * statement that reads as one gives no idea.
+ * running header (course code | university | professor), a citation printed on every page, a link or digits
+ * misread from a page's picture ("CHAPTER 1" then runs of zeros), and Study made practice cards that hid a word of
+ * them. A document with no statement that reads as one gives no idea.
  *
- * Punctuation, letter case, digits and repetition only: no words of any language.
+ * Punctuation, letter case, digits and repetition only: no words of any language. The examples below are made up
+ * in the shape of what those documents held.
  */
 import { EMAIL_RE, URL_RE } from '../study/knowledge-statements'
 import { whyNotAStatement, withoutListMark, type NotAStatement } from './claim-statement'
 
 /**
  * A lead says something whole: this many words at least (in writing with no spaces between words, this many
- * characters). Fewer is a line of an epigraph ("Se hace el camino al andar."), a copyright line or a slide's label.
+ * characters). Fewer is a line of an epigraph ("La tierra es de quien la trabaja."), a copyright line or a
+ * slide's label.
  */
 const LEAD_MIN_WORDS = 8
 const LEAD_MIN_CHARS_UNSPACED = 20
 
 /**
  * Opens on a quotation mark or a bracket, or holds a bracket it does not close or close one it does not open:
- * someone else's words (an epigraph) or a part of an aside ("(Searcher, there is no road. We make the road by
- * walking.)"), not the document's own.
+ * someone else's words (an epigraph) or a part of an aside ("(Land and liberty. The land belongs to the
+ * ones who work it.)"), not the document's own.
  */
 const QUOTED_RE = /^["'“”„«»‘’‹›「『([]/u
 const bracketsBalance = (s: string): boolean => ['()', '[]'].every(([open, close]) => s.split(open).length === s.split(close).length)
 /**
- * An address without its scheme ("sagepub.com/journals-permissions"), the path of one cut from its host
- * ("org/topic/child-protection/"), or a DOI ("10.1177/1473095218820460").
+ * An address without its scheme ("publisher.example.com/reuse-terms"), the path of one cut from its host
+ * ("org/topic/land-tenure/"), or a DOI ("10.1177/1473000000000000").
  */
 const ADDRESS_RE = /[\p{L}\p{N}-]\.\p{L}{2,}\/\S|\p{L}\/[\p{L}\p{N}-]+\/|\b10\.\d{4,9}\/\S/u
 /** Starts with a small letter: the sentence started on a page before it, or its first letters were lost. */
@@ -36,17 +37,17 @@ const MID_SENTENCE_RE = /^\p{Ll}/u
 /**
  * At least this share of a statement's characters (spaces aside) are letters or digits, or it was misread from a
  * page's picture. On a real course's documents (2026-12-20) every statement of prose had 0.79 or more; the lines of
- * a misread page ("A: •,U ' Ar _u -- --tP U- di Vu") had 0.72 or less. Digits misread from a picture stand on lines
+ * a misread page ("D: •,X ' Du _x -- --wS X- gl Yx") had 0.72 or less. Digits misread from a picture stand on lines
  * of their own ("0800000000 000000000000080006…"), which do not start as a statement does.
  */
 const MIN_WORD_CHARACTERS = 0.75
 /**
  * A statement standing this many times in its document is printed on its pages, not said by it: a running footer
- * ("Created from uhm on 2019-05-22 09:18:47." on every page of a real course's e-book chapter). Twice is not
+ * ("Created from nlib on 2016-03-02 10:41:07." at the foot of every page of an e-book chapter). Twice is not
  * enough: some documents were read with their whole text twice.
  */
 const MIN_TIMES_REPEATED = 3
-/** A list's next item glued to the end of a sentence ("…the economic developers constituencies.2. Practice with…"). */
+/** A list's next item glued to the end of a sentence ("…paid in kind.2. Rents set by custom…"). */
 const GLUED_ITEM_RE = /(?<=[\p{L}\p{N}][.!?…])(?=\d{1,3}[.)]\s+\p{L})/u
 
 export type NotALead = NotAStatement | 'mid-sentence' | 'short' | 'quotation' | 'link' | 'repeated' | 'letter-spaced' | 'misread'
@@ -69,7 +70,7 @@ export function whyNotALead(text: string, onPointsPage: boolean, timesInDocument
   if (/\s/.test(t) ? words.length < LEAD_MIN_WORDS : [...t].length < LEAD_MIN_CHARS_UNSPACED) return 'short'
   if (URL_RE.test(t) || EMAIL_RE.test(t) || ADDRESS_RE.test(t)) return 'link'
   if (timesInDocument >= MIN_TIMES_REPEATED) return 'repeated'
-  // Text read from a page whose letters are spaced apart ("S h o u l d P a r e n t s S t a y")
+  // Text read from a page whose letters are spaced apart ("W h o o w n s t h e f i e l d s")
   if (words.filter((w) => [...w].length === 1).length * 2 > words.length) return 'letter-spaced'
   const characters = t.replace(/\s+/g, '')
   if ((characters.match(/[\p{L}\p{N}]/gu) ?? []).length < characters.length * MIN_WORD_CHARACTERS) return 'misread'

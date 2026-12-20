@@ -1,11 +1,11 @@
 /**
  * A document in which the rule distiller finds nothing else (no definition, claim, heading, formula or example)
  * gives one idea, named by the document. That idea said the document's first 280 characters, and on a real
- * course's documents (2026-12-20) those were a running header ("WGSS/ECON 361 | University of Hawai'i | Prof.
- * Lasky"), a citation printed on every page, a link ("https://doi.org/…") or digits misread from a page's picture
- * ("CHAPTER 1 0800000000…"); Study's practice cards hid a word of them, one a run of 93 digits. The idea now says the
- * document's first statement that reads as one, and a document with none gives no idea, so Study shows nothing
- * for it. The text below is made up in the shape of each case. Local only: no window, no network, no model.
+ * course's documents (2026-12-20) those were a running header (course code | university | professor), a citation
+ * printed on every page, a link or digits misread from a page's picture ("CHAPTER 1" then runs of zeros); Study's
+ * practice cards hid a word of them, one a run of 93 digits. The idea now says the document's first statement that
+ * reads as one, and a document with none gives no idea, so Study shows nothing for it. The text below is made up in
+ * the shape of each case. Local only: no window, no network, no model.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -80,15 +80,16 @@ const DOCS: Doc[] = [
     says: { summary: 'Reform programmes are usually judged by how much land changed hands, and much less often by who kept it a decade later.', page: 1 }
   },
   {
-    // An article whose first lines are its link, its journal's address and its author's email
+    // An article whose first lines are its links (one without its scheme), its journal's line and its author's email
     id: 'file:article',
     title: 'Commons and Enclosure - Brandt (2020)',
     text: [
       'https://doi.org/10.1177/1473000000000000',
-      'Land Studies 2020, Vol. 7(2) 101 118 © The Author(s) 2020 Article reuse guidelines: sagepub.com/journals-permissions DOI: 10.1177/1473000000000000',
+      'Land Studies 2020, Vol. 7(2) 101 118 © The Author(s) 2020 Article reuse guidelines: publisher.example.com/reuse-terms DOI: 10.1177/1473000000000000',
       'Corresponding author: Lena Brandt, Department of Geography, Northfield University, 12 Mill Road, Northfield, USA.',
       'Email: lbrandt@northfield.example.edu',
-      'Published online on 12 May 2020 at https://journals.example.org/land-studies with open access for all readers.',
+      'Terms for reusing this article are given at publisher.example.com/reuse-terms for all of its readers.',
+      'Published online on 12 May 2020 at https://journals.example.org with open access for all of its readers.',
       '',
       'Enclosure is usually told as a story of fences and sheep. This essay follows the commons that were never enclosed, and asks what the households that kept them did differently.'
     ].join('\n'),
@@ -123,9 +124,9 @@ const DOCS: Doc[] = [
     id: 'file:scan',
     title: 'Land tenure handout (scan)',
     text: [
-      "''T'Ar qbfdxt cUeext GFHT _ ?tB-G ? -- ' - --,Bd -c' di V,' -=-k?'",
-      "A: •,U ' Ar _u -- --tP U- di Vu --, PB ul -,-l:'t al:Bee rr.",
-      "F--,F'--RW ,--' e, -- e-- ,P ''ff-- ri' ',G-- ,e '--'I' ,--',Is",
+      "''W'Du teigaw fXhhaw JIKW _ ?wE-J ? -- ' - --,Eg -f' gl Y,' -=-n?'",
+      "D: •,X ' Du _x -- --wS X- gl Yx --, SE xo -,-o:'w do:Ehh uu.",
+      "I--,I'--UZ ,--' h, -- h-- ,S ''ii-- ul' ',J-- ,h '--'L' ,--',Lv",
       'W h o  o w n s  t h e  f i e l d s  a n d  w h o  w o r k s  t h e m ?'
     ].join('\n'),
     says: null
