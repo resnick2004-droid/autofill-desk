@@ -21,7 +21,7 @@ A cross-platform (macOS & Windows) desktop AI copilot structured for commercial 
 │   ├── shared/         # Shared IPC types, Zod API schemas & plan limits
 │   └── db/             # Supabase PostgreSQL schema & RLS migration (0001_init.sql)
 └── .github/workflows/
-    └── release.yml     # Automated macOS (notarized DMG/ZIP) & Windows (NSIS EXE) release pipeline
+    └── release.yml     # Unsigned macOS (DMG/ZIP) & Windows (NSIS EXE) installers from a version tag, published to the public downloads repository
 ```
 
 ## Running Locally
@@ -103,4 +103,4 @@ No setup is needed. Input runs through PowerShell and `SendInput`, which comes w
 
 - **Database & Auth:** Run `packages/db/supabase/migrations/0001_init.sql` in Supabase and set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `API_DEV_BYPASS_AUTH=false` on `apps/api`.
 - **Billing:** Create Pro/Power products in Polar.sh or Lemon Squeezy and point webhooks to `POST https://your-api/v1/webhooks/billing`.
-- **Desktop Installers:** Run `npm run package:mac` or `npm run package:win`, or push a git tag (`v1.0.0`) to trigger `.github/workflows/release.yml` with Apple Developer notarization and Windows Azure Trusted Signing.
+- **Desktop Installers:** Run `npm run package:mac` or `npm run package:win`, To publish for students, run `npm run release:local -- 1.2.0 --publish` (builds here, uploads to the public downloads repository) or push a git tag (`v1.2.0`) to trigger `.github/workflows/release.yml` when GitHub Actions minutes are available. Builds are not yet signed or notarized.

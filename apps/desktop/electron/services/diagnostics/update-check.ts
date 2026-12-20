@@ -10,8 +10,8 @@
 import type { UpdateCheckResult } from '@copilot/shared/diagnostics'
 
 /**
- * The update address of this build: the newest release of the public releases repository (the
- * source repository is private, so students could not read its own releases). GitHub answers
+ * The update address of this build: the newest release of the public releases repository, which
+ * holds only installers and version files, apart from the source repository. GitHub answers
  * `/releases/latest/download/<file>` with the newest release's file. `AUTOFILL_UPDATE_FEED_URL`
  * stands in for it in tests and release rehearsals. electron-builder.yml names the same address.
  */
@@ -77,11 +77,11 @@ export function parseFeed(yml: string): FeedRelease | null {
 }
 
 /**
- * The installer a student opens: the .dmg built for their processor on a Mac, the .exe on Windows.
- * The version file's own `path` is an update archive, which is not something to double-click.
+ * The installer a student opens on a Mac: the .dmg built for their processor. The Mac version
+ * file's own `path` is an update archive, which is not something to double-click; on Windows it
+ * is already the installer.
  */
 export function installerFor(files: string[], platform: string, arch: string | undefined): string | undefined {
-  if (platform === 'win32') return files.find((f) => /\.exe$/i.test(f))
   if (platform !== 'darwin') return undefined
   const dmgs = files.filter((f) => /\.dmg$/i.test(f))
   const arm = (f: string) => /arm64/i.test(f)
@@ -163,12 +163,14 @@ export async function checkForUpdate(opts: UpdateCheckOptions): Promise<UpdateCh
   }
 }
 
-/** The download inside the feed's own site; the feed itself when the file names none or another site. */
+/** The download under the update address itself; the address when the file names anything else. */
 function downloadUrlFor(feed: string, path: string | undefined): string {
   if (!path) return feed
   try {
     const u = new URL(path, feed)
-    return u.origin === new URL(feed).origin && (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : feed
+    // Not just the same site: the feed's site hosts every repository, so a path like ../../other/repo
+    // must not be offered.
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.href.startsWith(feed) ? u.href : feed
   } catch {
     return feed
   }

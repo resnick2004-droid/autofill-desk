@@ -1,11 +1,13 @@
 name: Release Desktop Installers
 
-# A version tag (v1.2.3) builds the installers and publishes them to the public releases repository,
-# because this repository is private and students cannot read its own releases. The app's update
-# check reads latest-mac.yml from that repository's newest release (UPDATE_FEED_URL).
+# A version tag (v1.2.3) builds the installers and publishes them to the public downloads repository
+# (UPDATE_FEED_URL points at its newest release). `npm run release:local` does the same from a
+# Mac without Actions minutes, which this account currently lacks; use either path, not both for
+# one version.
 #
-# Builds are not yet signed or notarized (PLAN.md mac-signing), so macOS shows its unidentified
-# developer warning on first open, and the app only offers the download; it does not self-install.
+# Builds are not signed or notarized (PLAN.md mac-signing): the Mac app gets an ad-hoc signature, so
+# a downloaded copy opens through System Settings > Privacy & Security > Open Anyway, and the app
+# only offers the download; it does not self-install.
 
 on:
   push:
@@ -33,11 +35,12 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          ELECTRON_VERSION="$(node -p "require('electron/package.json').version")"
           npm run package:mac --workspace=@copilot/desktop -- \
             --publish never \
+            -c.detectUpdateChannel=false \
             -c.mac.notarize=false \
-            -c.electronVersion="$ELECTRON_VERSION" \
+            -c.mac.identity=- \
+            -c.mac.hardenedRuntime=false \
             -c.extraMetadata.version="$VERSION"
       - uses: actions/upload-artifact@v4
         with:
@@ -49,10 +52,38 @@ jobs:
             apps/desktop/release/latest-mac.yml
           if-no-files-found: error
 
-  # The Windows installer job is added by the windows-build work; every artifact named
-  # installers-* is published here.
+  build-win:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:shared
+      - name: Build the unsigned Windows installer
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm run package:win --workspace=@copilot/desktop -- \
+            --publish never \
+            -c.detectUpdateChannel=false \
+            -c.extraMetadata.version="${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-win
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest.yml
+          if-no-files-found: error
+
+  # Every artifact named installers-* is published.
   publish:
-    needs: [build-mac]
+    needs: [build-mac, build-win]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -76,5 +107,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$RELEASES_REPO" \
             --title "AutoFill Desk ${GITHUB_REF_NAME#v}" \
-            --notes "Download the .dmg for your Mac: arm64 for Apple silicon (M1 or newer), x64 for Intel. Open it and drag AutoFill Desk to Applications. This build is not yet signed, so macOS asks you to confirm opening it the first time." \
+            --notes "Mac: download the arm64 .dmg for Apple silicon (M1 or newer) or the x64 .dmg for Intel, open it and drag AutoFill Desk to Applications. Windows: download the Setup .exe. These builds are not yet signed, so the first time your computer warns you: on a Mac, open System Settings, Privacy & Security and choose Open Anyway; on Windows, choose More info, then Run anyway." \
             $PRERELEASE

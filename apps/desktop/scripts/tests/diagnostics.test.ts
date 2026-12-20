@@ -115,6 +115,12 @@ export const suite: TestSuite = {
       const builderYml = readFileSync(desktopFile('electron-builder.yml'), 'utf8')
       assert.equal(/^publish:\s*\n(?:\s+.*\n)*?\s+url:\s*(\S+)/m.exec(builderYml)?.[1], UPDATE_FEED_URL)
 
+      step('a download elsewhere on the same site is never offered: another repository, an absolute address')
+      for (const path of ['../../someone-else/repo/releases/download/v9/app.dmg', 'https://127.0.0.1:1/real/x.dmg', '/other/app.dmg']) {
+        const hostile = await checkForUpdate({ feedUrl: `${srv.base}/newer`, currentVersion: '1.0.0', platform: 'darwin', fetchImpl: async () => ({ ok: true, status: 200, text: async () => yml('9.0.0', path) }) })
+        assert.equal(hostile.downloadUrl, `${srv.base}/newer/`, path)
+      }
+
       step('the same version, or a pre-release of it: up to date')
       assert.equal((await run(`${srv.base}/same`)).result.status, 'current')
       assert.equal((await run(`${srv.base}/beta`)).result.status, 'current')
@@ -159,6 +165,17 @@ export const suite: TestSuite = {
       await h[DIAGNOSTICS_CHANNELS.CHECK_FOR_UPDATE]()
       assert.equal(await h[DIAGNOSTICS_CHANNELS.OPEN_UPDATE](), true)
       assert.deepEqual(opened, [`${srv.base}/newer/AutoFill-Desk-1.4.0-arm64-mac.zip`])
+      step('a release published after the last check: the download opened is the newest, not a missing file')
+      let calls = 0
+      const moving: FetchLike = async () => ({ ok: true, status: 200, text: async () => yml(calls++ === 0 ? '1.4.0' : '1.5.0') })
+      const stale = diagnosticsRequestHandlers({
+        crashLogDir: join(tmpdir(), 'none'), appVersion: '1.0.0', platform: 'darwin', arch: 'arm64', feedUrl: `${srv.base}/newer`,
+        fetchImpl: moving, logs: () => [], privateNames: () => [], downloadsDir: () => tmpdir(),
+        openExternal: async (u) => { opened.push(u) }, showInFolder: () => undefined
+      })
+      await stale[DIAGNOSTICS_CHANNELS.CHECK_FOR_UPDATE]()
+      assert.equal(await stale[DIAGNOSTICS_CHANNELS.OPEN_UPDATE](), true)
+      assert.equal(opened[opened.length - 1], `${srv.base}/newer/AutoFill-Desk-1.5.0-arm64-mac.zip`)
       const same = makeHandlers(`${srv.base}/same`)
       await same[DIAGNOSTICS_CHANNELS.CHECK_FOR_UPDATE]()
       assert.equal(await same[DIAGNOSTICS_CHANNELS.OPEN_UPDATE](), false)

@@ -1,12 +1,13 @@
 /**
  * Updates & help bridge (PLAN.md G3): the update check, opening a newer version's download, and
  * the problem report. The only request that leaves the computer is the update check, to this
- * build's update address (none until releases are published); the report is saved, never sent.
+ * build's update address; the report is saved, never sent.
  * Every request carries no input: nothing the page sends is read.
  */
 import { app, ipcMain, shell, Notification } from 'electron'
 import { DIAGNOSTICS_CHANNELS, type AutoFillLogEntry, type AutoFillState, type UpdateCheckResult } from '@copilot/shared'
 import { buildProblemReport, saveProblemReport } from '../services/diagnostics/problem-report'
+import { isEvalMode } from '../services/autofill/eval/eval-mode'
 import { UPDATE_FEED_URL, checkForUpdate, type FetchLike } from '../services/diagnostics/update-check'
 
 export interface DiagnosticsDeps {
@@ -50,6 +51,9 @@ export function diagnosticsRequestHandlers(deps: DiagnosticsDeps): Record<string
     [DIAGNOSTICS_CHANNELS.CHECK_FOR_UPDATE]: checkNow,
     [DIAGNOSTICS_CHANNELS.LAST_UPDATE_CHECK]: () => last,
     [DIAGNOSTICS_CHANNELS.OPEN_UPDATE]: async () => {
+      if (last?.status !== 'newer' || !downloadUrl) return false
+      // A release published since the last check would make the old versioned file a 404 page
+      await checkNow()
       if (last?.status !== 'newer' || !downloadUrl) return false
       await deps.openExternal(downloadUrl)
       return true
@@ -100,7 +104,8 @@ export function registerDiagnosticsIpcHandlers(opts: {
     crashLogDir: opts.crashLogDir,
     appVersion: app.getVersion(),
     platform: process.platform,
-    arch: process.arch,
+    // An Intel build running translated on Apple silicon should be offered the Apple silicon installer
+    arch: app.runningUnderARM64Translation ? 'arm64' : process.arch,
     feedUrl: updateFeedUrl(),
     fetchImpl: (url, init) => fetch(url, init),
     logs: opts.logs,
@@ -113,7 +118,8 @@ export function registerDiagnosticsIpcHandlers(opts: {
     const handler = handlers[channel]
     ipcMain.handle(channel, () => handler())
   }
-  if (!updateFeedUrl()) return
+  // Dev, eval and simulated-student runs never contact the update address on their own
+  if (!updateFeedUrl() || !app.isPackaged || isEvalMode()) return
   setTimeout(() => {
     void handlers.checkNow().then((result) => {
       if (result.status !== 'newer' || !Notification.isSupported()) return

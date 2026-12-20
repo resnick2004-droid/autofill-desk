@@ -6,15 +6,18 @@ owner's to fill or decide.
 
 ## Privacy note (plain words)
 
-**AutoFill Desk keeps your schoolwork on your computer.** Your courses, assignments, answers, notes,
-writing samples and history are saved only on the computer you installed it on. We run no servers that
-receive them, and there are no accounts, ads or usage tracking in the app.
+**AutoFill Desk saves your schoolwork on your computer.** Your courses, assignments, answers, notes,
+writing samples and history are saved on the computer you installed it on. We run no servers that
+receive them, and there are no accounts, ads or usage tracking in the app. Some of it is sent to your
+AI service when you run a task, as point 1 says.
 
 **What does leave your computer:**
 
 1. **Your AI service.** You paste in a key from an AI service (Gemini, Groq, OpenRouter, OpenAI or
    Claude). For each task, the assignment page and the course material it needs are sent to that
-   service so it can write the answer. That service's own privacy rules apply to what it receives; pick
+   service so it can write the answer. So can your pinned notes and your writing samples (past posts
+   the app learned your voice from), when a task uses them. With Stealth, pictures of your screen are
+   sent too. That service's own privacy rules apply to what it receives; pick
    one you are comfortable with.
 2. **Your school's website.** The app opens your school's portal in its own window, as you would. Your
    school password is typed into your school's sign-in page and goes nowhere else.
@@ -30,7 +33,8 @@ receive them, and there are no accounts, ads or usage tracking in the app.
    name, course and task names, and quoted text.
 
 **What we do not do:** we do not sell or share your data, we do not read your coursework, and the app
-does not send your coursework anywhere except as in point 1.
+sends it only to the AI service you chose (point 1) and the public lookups above, which carry topic
+words only.
 
 **Your control:** delete the app and its data folder and everything is gone. Remove your AI key in
 Settings at any time. The optional local activity log is off by default and never leaves your computer.
@@ -43,8 +47,8 @@ Settings at any time. The optional local activity log is off by default and neve
 2. **You follow your school's rules.** Your school and instructors decide what help is allowed. Check
    the rules for each course before you use the app on a graded task. You are responsible for what you
    hand in.
-3. **Not for proctored exams.** The app refuses proctored exams and does nothing to hide its use or to
-   get around monitoring.
+3. **Not for proctored exams.** The app refuses proctored exams. Its optional Stealth window hides itself
+   from screen capture, so do not use it where your school or instructor does not allow that.
 4. **Check the work.** AI can be wrong. Read every answer before you hand it in; the app shows where
    each answer came from so you can check.
 5. **Your AI service, your cost.** The app does not charge you and does not provide an AI service. Your
@@ -71,12 +75,15 @@ Settings at any time. The optional local activity log is off by default and neve
 | Problem report saved, never sent; hides keys, names, quotes | `services/diagnostics/problem-report.ts`, tested in `diagnostics.test.ts` |
 | No analytics or accounts | no analytics, telemetry or error-reporting library in `electron/` (searched; the "telemetry" in `llm-router.ts` is a local cost log) |
 | Submit only on the student's choice per task; Review first default | AGENTS.md hard limit 1; `policy/execution-policy.ts` |
-| Proctored exams refused | AGENTS.md hard limits 1 and 4 |
+| Proctored exams refused | AGENTS.md hard limit 1 |
+| Stealth hides its window from screen capture; screen pictures go to the AI service | `services/window.ts`, `services/capture.ts` (`setContentProtection`) |
+| Writing samples and pinned notes go to the AI service | `portal/writing` and `voice-engine.ts` (`<writing_voice>` block), study grounding |
 | Crossref and Semantic Scholar lookups | NOT claimed: the functions exist in `citation-engine.ts` but nothing calls them |
 
 ## Gaps found while drafting
 
-- Settings, "What leaves this computer", says only the AI service, school sign-in and problem report.
-  It omits the public lookups (point 3) and the update check (point 4), so it should be extended to
-  match this note once the owner approves it. (Done in the same change: the Settings text now lists
-  them.)
+- Settings, "What leaves this computer", used to omit the public lookups, the update check, writing
+  samples, pinned notes and Stealth screen pictures. The Settings text now lists them, matching this
+  note.
+- The captain approves the final words. After approval they are published as the releases repository's
+  README, linked from each release's notes. That step is not done yet.
