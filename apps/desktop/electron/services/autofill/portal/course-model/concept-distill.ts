@@ -6,7 +6,8 @@ import { createHash } from 'crypto'
 import type { DistilledDraftEntry, KnowledgeEntry, KnowledgeItemKind, KnowledgeSourceInput } from './concept-types'
 import { hasDefinitionWords, isLinkLine, isTitleCased, linkKeyOf, placedStatementsOf, SENTENCE_END_RE, statementsOf, URL_RE } from '../study/knowledge-statements'
 import { namedAgainIn, onNumberedPagesIn, whyNotAHeading, whyNotATerm, type DefinitionStatement } from './definition-term'
-import { CLAIM_TITLE_MAX, claimTextOf, isPointsPage, whyNotAClaim } from './claim-statement'
+import { CLAIM_TITLE_MAX, isPointsPage, whyNotAStatement, withoutListMark } from './claim-statement'
+import { leadStatementOf, type StatementPage } from './lead-statement'
 
 export { statementsOf }
 
@@ -159,6 +160,7 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
   const linkKeys = new Set((source.linkTexts || []).map(linkKeyOf).filter((k) => k.length >= 3))
   const namedAgain = namedAgainIn(source.text)
   const onNumberedPages = onNumberedPagesIn(source.text)
+  const read: StatementPage[] = []
   for (const p of pages) {
     const placed = placedStatementsOf(
       p.text
@@ -168,6 +170,7 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
     )
     const lines = placed.map((s) => s.text)
     const pointsPage = isPointsPage(lines)
+    read.push({ page: p.page, statements: lines, pointsPage })
     // Whether the source line before or after statement i (from the statement that starts it) is a definition
     const lineNextToIsDefinition = (i: number): boolean =>
       [-1, 1].some((step) => {
@@ -266,8 +269,8 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
 
       // 5. Core arguments / reading claims (humanities & social science), listed by their own first words: the
       // citation names the reading. A line the cues match that is no claim (a heading, a reference) is read on
-      const claim = ARGUMENT_CUE_RE.test(line) && line.length >= 35 ? claimTextOf(line) : ''
-      if (claim && !whyNotAClaim(claim, pointsPage)) {
+      const claim = ARGUMENT_CUE_RE.test(line) && line.length >= 35 ? withoutListMark(line) : ''
+      if (claim && !whyNotAStatement(claim, pointsPage)) {
         pushDraft({
           kind: 'argument',
           title: clipAtWord(claim, CLAIM_TITLE_MAX),
@@ -297,21 +300,16 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
     }
   }
 
-  // Fallback: if the source has real prose but no headings/definitions matched, record a concise source-level concept
-  const withoutLinkLines = (text: string): string =>
-    text
-      .split('\n')
-      .filter((l) => !isLinkLine(l.trim(), linkKeys))
-      .join('\n')
-  if (drafts.length === 0 && withoutLinkLines(source.text).trim().length >= 120) {
-    const firstPage = { page: pages[0].page, text: withoutLinkLines(pages[0].text) }
-    const snippet = cleanText(firstPage.text, 280)
+  // Nothing else found in a source of some length: the source's own idea, named by the source and saying its lead
+  // statement (`lead-statement.ts`)
+  const lead = drafts.length === 0 && read.reduce((n, p) => n + p.statements.join(' ').length, 0) >= 120 ? leadStatementOf(read) : null
+  if (lead) {
     pushDraft({
       kind: 'concept',
       title: cleanText(source.title, 76),
-      summary: snippet,
-      page: firstPage.page,
-      anchor: cleanText(firstPage.text, 130)
+      summary: clipAtWord(lead.text, 280),
+      page: lead.page,
+      anchor: cleanText(lead.text, 130)
     })
   }
 

@@ -28,10 +28,10 @@ const JOINS_ON_RE = /[,;:([\-–—]$/u
 /** Authors, then the year in brackets, at the start: "Wegner G, Pascual U (2011)", "Luria, Zella (1986),". */
 const AUTHORS_AND_YEAR_RE = /^([^()]{2,80}?)\s*\(\s*\d{4}[a-z]?\s*\)/u
 
-export type NotAClaim = 'not-a-statement' | 'few-words' | 'title' | 'reference' | 'cut-off'
+export type NotAStatement = 'not-a-statement' | 'few-words' | 'title' | 'reference' | 'cut-off'
 
-/** A claim's statement with the mark of its list taken off. */
-export function claimTextOf(statement: string): string {
+/** A statement with the mark of its list taken off: a claim, or a slide's point a document's lead is read from. */
+export function withoutListMark(statement: string): string {
   return statement.trim().replace(LIST_MARK_RE, '').trim()
 }
 
@@ -50,10 +50,11 @@ function isReferenceEntry(text: string): boolean {
 }
 
 /**
- * Why a statement the claim cues matched is not a claim, or null when it is one. `onPointsPage`: it stands among
- * a slide's or a list's points (`isPointsPage`), where a point says its claim without a full stop.
+ * Why a statement does not read as one, or null when it does: a claim the cue words matched passes this, and so
+ * does a document's lead statement (`lead-statement.ts`). `onPointsPage`: it stands among a slide's or a list's
+ * points (`isPointsPage`), where a point says its claim without a full stop.
  */
-export function whyNotAClaim(text: string, onPointsPage: boolean): NotAClaim | null {
+export function whyNotAStatement(text: string, onPointsPage: boolean): NotAStatement | null {
   const t = text.trim()
   // A page number or a running header's number glued to the line ("201237 This critique…"), or a scrap ("\) argue that…")
   if (!STATEMENT_START_RE.test(t)) return 'not-a-statement'
