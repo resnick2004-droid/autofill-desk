@@ -61,8 +61,10 @@ const SCREENS: Screen[] = [
   { name: 'homework-submit-asks', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Lab 6 pre-lab quiz' }, { press: '.side-panel .panel-main' }, { see: 'Lab 6 pre-lab quiz' }, { see: 'Cancel' }] },
   { name: 'homework-start-all-asks', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Start all' }, { see: 'Lab 6 pre-lab quiz' }] },
   { name: 'homework-panel-running', variant: 'running', steps: [{ nav: 'Homework' }, { open: 'Problem Set 5' }, { expect: 'Question 3' }] },
-  // The Check page: every answer with its source, unsure ones first, and what the app did
+  // The Check page: every answer, unsure ones first, and what the app did
   { name: 'homework-check', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'Not sure' }, { expect: 'Open the portal to hand it in' }, { expect: 'I handed it in' }, { expect: 'What the app did' }, { expect: 'Course material the app was given' }, { expect: 'Elastic, because' }, { expect: 'Copy the text' }, { expect: 'Do it again' }, { expect: 'You chose' }] },
+  // Do it again on a Submit for me task asks once, on the Check page itself
+  { name: 'homework-check-redo-asks', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { click: 'Do it again' }, { see: 'Cancel' }] },
   // Nothing they could do before is lost: a finished task can be reopened or run again, a task says why it stopped, Check works while another task runs
   { name: 'homework-check-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'Marked done' }, { expect: 'Reopen' }, { expect: 'Do it again' }] },
   { name: 'homework-panel-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { open: 'Problem Set 4' }, { expect: 'Reopen' }, { expect: 'Do it again' }] },

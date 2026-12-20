@@ -46,9 +46,9 @@ export function checkCountWords(answers: readonly CheckAnswer[]): string {
  * sent it; a task the student skipped or pressed Mark done on is never called handed in.
  */
 export function handInChipOf(item: PortalMissionItem): { label: string; tone: 'ok' | 'neutral' } | null {
-  if (item.result?.submitted) return { label: 'The app handed it in', tone: 'ok' }
   if (item.status === 'skipped') return { label: 'Skipped', tone: 'neutral' }
-  if (item.status === 'completed') return { label: 'Marked done', tone: 'ok' }
+  // Step by step sets submitted for a question's own Check too, then stops ready to check: only a finished task was handed in
+  if (item.status === 'completed') return item.result?.submitted ? { label: 'The app handed it in', tone: 'ok' } : { label: 'Marked done', tone: 'ok' }
   return null
 }
 

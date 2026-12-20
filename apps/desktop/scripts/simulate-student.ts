@@ -105,7 +105,7 @@ async function clickButtonByText(
   )
 }
 
-/** A side-menu page, by its label (a page's own buttons may carry the same word, such as the week strip's "Today"). */
+/** A side-menu page, by its label (a page's own buttons may carry the same word, such as a page's own "Today" button). */
 async function openTab(label: 'Today' | 'Homework' | 'Study' | 'Courses' | 'Calendar' | 'My Voice' | 'Stealth' | 'Settings'): Promise<boolean> {
   return uiEval<boolean>(
     `(() => {

@@ -78,12 +78,12 @@ export interface HomeworkRow {
 }
 
 /**
- * Work only the student can do (anything proctored or in person; an exam the schedule found that
- * the app cannot fill): its button opens practice, never Start. A fillable task keeps its Start
- * even when the schedule calls it an exam, because the student may choose to run it.
+ * Work the app cannot run (anything proctored or in person, or an exam with no link to open): its
+ * button opens practice, never Start. Any other task keeps Start even when the schedule calls it
+ * an exam, because the student may choose to run work the app can do or prepare.
  */
 export const isStudentOnly = (item: PortalMissionItem, scheduleKind?: 'exam' | 'quiz'): boolean =>
-  laneOf(item) === 'student-only' || (scheduleKind === 'exam' && laneOf(item) !== 'fillable')
+  laneOf(item) === 'student-only' || (scheduleKind === 'exam' && !item.url)
 
 /**
  * One row: a type badge, the title, the course code and the due time, one pill and one button.

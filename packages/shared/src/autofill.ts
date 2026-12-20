@@ -817,7 +817,7 @@ export interface AutoFillRunItem {
   value: string
   outcome: 'verified' | 'unverified' | 'skipped'
   reason?: string
-  /** The answer in the option's words when the question is a choice (`value` holds its internal id); absent for typed answers */
+  /** The answer in the option's words when the question is a choice (`value` holds its internal id); the runner sets it on every row */
   shown?: string
   /** Why a skipped row is still an answer: worked out and kept off the page, or typed and left in the field by a hold */
   held?: 'prepared' | 'left-in-field'

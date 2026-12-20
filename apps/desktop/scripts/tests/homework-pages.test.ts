@@ -79,7 +79,8 @@ function rowCases(): void {
   assert.deepEqual([row({ id: 'c', status: 'ready-review' }).button.label, row({ id: 'c', status: 'ready-review' }).pill.label], ['Check', 'Ready to check'])
   assert.equal(row({ id: 'd', workLane: 'student-only' }).button.label, 'Practice', 'work only the student can do never offers Start')
   assert.equal(row({ id: 'e' }, 'exam').button.kind, 'start', 'a test the app can fill keeps its Start: the student may choose to run it')
-  assert.equal(row({ id: 'e2', workLane: 'copilot-prep' }, 'exam').button.kind, 'practice', 'a test the app can only prepare for is practised')
+  assert.equal(row({ id: 'e2', workLane: 'copilot-prep' }, 'exam').button.kind, 'start', 'a take-home exam the app prepares a file for keeps its Start')
+  assert.equal(row({ id: 'e3', url: '' }, 'exam').button.kind, 'practice', 'an exam with no link to open is practised')
   assert.equal(row({ id: 'f', url: '' }).button.disabled, true, 'nothing to open without a link')
 }
 
@@ -167,6 +168,7 @@ function checkPageCases(): void {
   assert.equal(handInChipOf(withResult('completed', false))!.label, 'Marked done', 'a Submit for me run that found no hand-in button was not handed in')
   assert.equal(handInChipOf(task({ id: 'm', status: 'completed' }))!.label, 'Marked done')
   assert.equal(handInChipOf(task({ id: 's', status: 'skipped' }))!.label, 'Skipped')
+  assert.equal(handInChipOf(withResult('ready-review', true)), null, 'Step by step checked questions and stopped before the final hand-in: nothing was handed in yet')
   assert.equal(handInChipOf(done), null, 'a task waiting to be checked has no hand-in chip yet')
 }
 
