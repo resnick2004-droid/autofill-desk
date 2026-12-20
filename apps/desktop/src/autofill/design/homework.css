@@ -491,7 +491,7 @@
   font-size: var(--fs-sm);
 }
 
-/* The buttons under the answer list sit apart from the last answer card instead of touching it */
-.dash .check-page .deliv-actions {
-  margin-top: var(--sp-3);
+/* The button rows inside the answers section sit apart from the answer cards above and the note lines below; adjacent rows collapse to one gap */
+.dash .check-answers .deliv-actions {
+  margin: var(--sp-3) 0;
 }
