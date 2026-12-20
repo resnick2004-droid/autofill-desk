@@ -43,6 +43,24 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   gate for changes to `eval/` or its seams) · `--case <id>` · `--record` once per new case, to save
   the helper-call replies with the app's free key · `--keep` keep a synthetic run folder ·
   `--messy` formatted stand-in answers (below; combines with `--synthetic` and `--case`).
+- **Real-AI replay (`--real-ai --case <id> [--strong-baseline]`).** Bucket B measured on one saved real
+  assignment: the saved page and course snapshot replay offline (no portal request; the fetch guard lets
+  only the model providers through), but the `answer` call goes to the real writer model on the key saved in
+  the app (free tier) instead of the stand-in. Helper calls still replay from the cassette. The same
+  assignment text, as the page shows it, is then pasted to the same model as the copy-paste baseline
+  (`--strong-baseline` adds the strongest free model, `gemini-3.5-flash`). One case at a time, no other
+  option with it, refused without the key (never printed). Output, in the run folder
+  `<runs>/<run-id>/<case>/` and its `real-ai/` subfolder: `drafts/answer-NN.txt` (the writer's answers),
+  `out/` (the files the app built), `baseline.md`, `baseline-strong.md`, `scorecard.txt` (context, write,
+  render, status, safety, the time-to-ready line and the request count by kind) and `real-ai.json`.
+  Delivery is **not scored** (the stand-in's markers are absent); read the drafts and files.
+  **Daily limit and resume.** Every real request is saved in `<runs>/real-ai/<case>/ledger.json` the moment
+  it answers. At the free tier's daily limit the run stops cleanly (the scorecard says so and when to run
+  again); the same command the next day reads finished answers from the ledger and asks only for what is
+  missing. A ledger key leaves out the baseline voice and student angle the app draws anew each run
+  (`replayStablePrompt`). Time to ready counts the working time plus what reused answers took when first
+  made, less rate-limit waits. The requests counted are calls to the model router; the router may try a
+  second model inside one call, which the free tier also counts.
 - **Messy stand-in (`--messy`).** A real model answers with markdown, lists, curly quotes and LaTeX
   even when told not to; the plain stand-in hides every fault in how the app carries that into a
   field or file. In messy mode every free-text unit (textarea, rich-text editor, post body, paper

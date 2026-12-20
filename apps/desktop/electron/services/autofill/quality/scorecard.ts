@@ -727,7 +727,7 @@ export function formatDuration(ms: number): string {
  * minutes are the student's and are recorded by hand (benchmark.md Part 2), so this line can only
  * fail the bar when the app alone has already used it up.
  */
-function scoreSpeed(e: StageEvidence): ScorecardLine {
+export function scoreSpeed(e: Pick<StageEvidence, 'speed'>): ScorecardLine {
   if (!e.speed) return { stage: 'speed', result: 'n/a', reason: 'time not measured (offline replay)' }
   const t = formatDuration(e.speed.wallClockMs)
   if (e.speed.wallClockMs > READY_BAR_MS) return { stage: 'speed', result: 'warn', bucket: 'D', reason: `ready in ${t} — past the 30-minute bar before any review` }

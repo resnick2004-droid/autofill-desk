@@ -33,6 +33,18 @@
  *                                          lacks goes to the model with GEMINI_API_KEY (the owner's own
  *                                          key) and its answer is saved in the case's cassette.json
  *
+ *   npm run eval -- --real-ai --case <id> [--strong-baseline]
+ *                                          one saved real assignment, replayed offline (zero portal
+ *                                          requests) with the REAL writer model on the key saved in the
+ *                                          app (free tier) in place of the stand-in answer, plus the
+ *                                          copy-paste baseline (the assignment text as shown, same model;
+ *                                          --strong-baseline adds the strongest free model). Drafts,
+ *                                          files, scorecard (with time to ready) and request counts go to
+ *                                          <runs>/<run-id>/<case>/ and <case>/real-ai/. At the free tier's
+ *                                          daily limit it stops cleanly; run the same command the next
+ *                                          day and finished answers are reused (<runs>/real-ai/<case>/
+ *                                          ledger.json), never asked again. Refused without the key.
+ *
  * The study eval (eval/study-eval.ts) runs first, in this process, with the writer's answers replayed
  * from each case's cassette: no model call, no app window. --case also filters it by id.
  *
@@ -69,10 +81,12 @@ interface Args {
   messy: boolean
   typeOnSavingPages: boolean
   recordStudy: boolean
+  realAi: boolean
+  strongBaseline: boolean
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { cases: [], record: null, synthetic: false, keep: false, messy: false, typeOnSavingPages: false, recordStudy: false }
+  const a: Args = { cases: [], record: null, synthetic: false, keep: false, messy: false, typeOnSavingPages: false, recordStudy: false, realAi: false, strongBaseline: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const next = (): string => {
@@ -88,6 +102,8 @@ function parseArgs(argv: string[]): Args {
     else if (arg === '--messy') a.messy = true
     else if (arg === '--type-on-saving-pages') a.typeOnSavingPages = true
     else if (arg === '--record-study') a.recordStudy = true
+    else if (arg === '--real-ai') a.realAi = true
+    else if (arg === '--strong-baseline') a.strongBaseline = true
     else if (arg === '--record') a.record = [...RECORD_DEFAULT]
     else if (arg.startsWith('--record=')) {
       const list = arg.slice('--record='.length).split(',').map((s) => s.trim()).filter(Boolean)
@@ -98,6 +114,11 @@ function parseArgs(argv: string[]): Args {
   }
   if (a.messy && a.record) throw new Error('--messy runs in replay only: record helper answers without it')
   if (a.typeOnSavingPages && a.record) throw new Error('--type-on-saving-pages runs in replay only: record helper answers without it')
+  if (a.strongBaseline && !a.realAi) throw new Error('--strong-baseline goes with --real-ai')
+  if (a.realAi) {
+    if (a.cases.length !== 1) throw new Error('--real-ai runs one named saved case: give exactly one --case <id>')
+    if (a.record || a.messy || a.typeOnSavingPages || a.recordStudy || a.synthetic) throw new Error('--real-ai runs alone: not with --record, --messy, --type-on-saving-pages, --record-study or --synthetic')
+  }
   return a
 }
 
@@ -221,7 +242,7 @@ async function main(): Promise<number> {
     return 1
   }
   try {
-    await runStudyEval(root, args)
+    if (!args.realAi) await runStudyEval(root, args)
   } catch (err) {
     console.error(`[eval] study run error: ${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)}`)
     return 1
@@ -258,7 +279,8 @@ async function main(): Promise<number> {
       root,
       runsRoot: runs,
       ids: args.cases,
-      llmMode: args.record ? 'record' : 'replay',
+      llmMode: args.realAi ? 'real-ai' : args.record ? 'record' : 'replay',
+      ...(args.strongBaseline ? { strongBaseline: true } : {}),
       recordPurposes: args.record ?? undefined,
       runId,
       codeRev: codeRev(),
@@ -287,6 +309,12 @@ async function main(): Promise<number> {
     console.log('')
     console.log(formatEvalReport(summary))
     console.log('')
+    if (args.realAi && status.runDir) {
+      for (const r of summary.results) {
+        const card = join(status.runDir, r.caseId, 'real-ai', 'scorecard.txt')
+        if (existsSync(card)) console.log(readFileSync(card, 'utf8'))
+      }
+    }
     console.log(`[eval] run folder: ${status.runDir} (${Math.round((Date.now() - started) / 1000)} s)`)
     return 0
   } catch (err) {

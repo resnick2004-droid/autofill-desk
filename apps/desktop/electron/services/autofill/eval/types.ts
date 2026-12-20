@@ -353,7 +353,8 @@ export interface LlmCassette {
 }
 
 /** `replay`: no network; a helper call missing from the cassette gets a neutral stand-in and is counted. */
-export type EvalLlmMode = 'replay' | 'record'
+/** `real-ai`: helper calls replay as in `replay`; the writer's `answer` call goes to the real model (eval/real-ai.ts). */
+export type EvalLlmMode = 'replay' | 'record' | 'real-ai'
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Stand-in answer: what replaces the model on `answer` calls

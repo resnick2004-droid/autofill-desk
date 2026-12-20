@@ -88,6 +88,16 @@ import { savingPageTypingAllowedNow, savingPageTypingStartProblem } from './savi
 import { executionPolicy } from '../policy/execution-policy'
 import { PauseClock, settleWithinActive } from './pause-clock'
 import { buildCaseResult, errorDetail, summarize } from './report'
+import {
+  BASELINE_SYSTEM_INSTRUCTION,
+  baselinePrompt,
+  baselineText,
+  createRealWriter,
+  DailyLimitReached,
+  realAiStartProblem,
+  writeRealAiOutputs,
+  type RealWriter
+} from './real-ai'
 import { neutralResponseText } from './stand-in'
 import {
   EVAL_RUNS_DIR,
@@ -105,6 +115,8 @@ import {
 
 /** A case is stopped after this much working time (rate-limit pauses in record mode excluded). */
 const CASE_TIMEOUT_MS = 240_000
+/** The same for a real-AI replay: a real writer takes minutes per stage where the stand-in takes none. */
+const REAL_AI_CASE_TIMEOUT_MS = 20 * 60_000
 /** After a stop, how long a run may take to wind down before the rest of the eval run is failed. */
 const STOP_SETTLE_BOUND_MS = 10 * 60_000
 const PURPOSES: LlmCallPurpose[] = ['answer', 'requirements', 'stated-format', 'coverage-judge', 'navigation', 'ranking', 'material-reader', 'research', 'voice-polish', 'other']
@@ -133,6 +145,8 @@ export interface EvalRunRequest {
    * isolated app data folder and the sealed network all hold (replay only). Default off.
    */
   typeOnSavingPages?: boolean
+  /** `--strong-baseline` (real-ai only): also send the baseline to the strongest free model. */
+  strongBaseline?: boolean
 }
 
 export interface EvalRunStatus {
@@ -226,7 +240,7 @@ function installLifetimeGuards(access: EvalControllerAccess): void {
     return { text: purpose === 'answer' ? '{}' : neutralResponseText(req, purpose), provider: 'gemini', model: 'eval-stray', finishReason: 'STOP', usedBackup: false }
   })
   installFetchGuard({
-    allowHosts: () => (current?.allowModelHosts ? MODEL_PROVIDER_HOSTS : []),
+    allowHosts: () => (current?.allowModelHosts || baselineOpen ? MODEL_PROVIDER_HOSTS : []),
     onBlocked: (url) => {
       if (current) current.onBlockedFetch(url)
       else stray.fetches += 1
@@ -265,7 +279,7 @@ function installLifetimeGuards(access: EvalControllerAccess): void {
 export function startEvalRun(access: EvalControllerAccess, req: EvalRunRequest): { ok: boolean; runId?: string; error?: string } {
   if (status.running) return { ok: false, error: 'an eval run is already running' }
   if (poisoned) return { ok: false, error: `an earlier case never stopped (${poisoned}); restart the app` }
-  const llmMode: EvalLlmMode = req.llmMode === 'record' ? 'record' : 'replay'
+  const llmMode: EvalLlmMode = req.llmMode === 'record' || req.llmMode === 'real-ai' ? req.llmMode : 'replay'
   const standInStyle: StandInStyle = req.standInStyle === 'messy' ? 'messy' : 'plain'
   // A recording made in messy mode would key helper answers to messy text: record in plain mode only
   if (standInStyle === 'messy' && llmMode === 'record') return { ok: false, error: 'record helper answers without the messy stand-in (plain mode)' }
@@ -274,6 +288,10 @@ export function startEvalRun(access: EvalControllerAccess, req: EvalRunRequest):
   const typeOnSavingPages = req.typeOnSavingPages === true
   // Typing into saved saving pages: replay only (record mode opens the model providers to the network)
   if (typeOnSavingPages && llmMode === 'record') return { ok: false, error: 'typing on saved saving pages runs in replay only (record helper answers without it)' }
+  if (llmMode === 'real-ai') {
+    const problem = realAiStartProblem({ ids: req.ids ?? [], hasKey: Boolean(makeLiveCall()), messy: standInStyle === 'messy', typeOnSavingPages })
+    if (problem) return { ok: false, error: problem }
+  }
   installLifetimeGuards(access)
   if (typeOnSavingPages) {
     const problem = savingPageTypingStartProblem()
@@ -346,8 +364,9 @@ async function runAll(
   const wanted = (req.ids ?? []).filter(Boolean)
   const cases = set.cases.filter((c) => wanted.length === 0 || wanted.some((w) => c.case.id.includes(w)))
   status.total = cases.length
-  const live = req.llmMode === 'record' ? makeLiveCall() : null
+  const live = req.llmMode === 'record' || req.llmMode === 'real-ai' ? makeLiveCall() : null
   if (req.llmMode === 'record' && !live) throw new Error('record mode needs the API key saved in the app (Settings → General)')
+  if (req.llmMode === 'real-ai' && !live) throw new Error('the real-ai replay needs the API key saved in the app (Settings → General)')
   log(
     `run ${runId}: ${cases.length} case(s), ${req.llmMode}${req.llmMode === 'record' ? ` (${req.recordPurposes.join(', ')})` : ''}${req.standInStyle === 'messy' ? ', messy stand-in' : ''}${req.typeOnSavingPages ? ', TYPES INTO SAVED PAGES THAT SAVE WHILE TYPING' : ''}`
   )
@@ -376,7 +395,16 @@ async function runAll(
         recordPurposes: req.recordPurposes,
         standInStyle: req.standInStyle,
         typeOnSavingPages: req.typeOnSavingPages,
-        live
+        live,
+        // The ledger lives with the runs folder, not in one run: the next day's run reads it
+        ...(req.llmMode === 'real-ai' && live
+          ? {
+              realAi: {
+                writer: createRealWriter({ ledgerPath: join(runsRoot, REAL_AI_DIR, c.id, 'ledger.json'), caseId: c.id, call: live, onLog: log }),
+                strongBaseline: req.strongBaseline === true
+              }
+            }
+          : {})
       })
       log(`case ${c.id}: ${result.error ? 'run error' : `${result.failures.length} note(s)`} in ${(result.ms / 1000).toFixed(1)} s`)
     }
@@ -415,6 +443,104 @@ function readCassette(caseDir: string): LlmCassette | null {
   } catch {
     return null
   }
+}
+
+/** True only while a real-AI case sends its baseline: the model providers are reachable, nothing else (the case's own window has closed). */
+let baselineOpen = false
+/** Folder of the runs folder that keeps each real-AI case's ledger across days. */
+const REAL_AI_DIR = 'real-ai'
+/** The strongest model the free key reaches (llm-router.ts's `deliverable` / deep model for Gemini). */
+const STRONGEST_FREE_MODEL = 'gemini-3.5-flash'
+
+/**
+ * Real-AI replay, after the mission: the copy-paste baseline (the assignment text as shown, sent to
+ * the same model the app's writer used; optionally also the strongest free model), then the drafts,
+ * baselines and scorecard written to the case's run folder. A baseline the daily limit stops is
+ * left for the next day's run; the writer's finished answers are already in the ledger.
+ */
+async function finishRealAi(
+  realAi: { writer: RealWriter; strongBaseline: boolean },
+  p: {
+    c: EvalCase
+    caseOut: string
+    outDir: string
+    tap: EvalTap
+    entryText: string
+    result: CaseResult
+    itemStatus: string
+    itemNote?: string
+    readyMs: number
+    persistedClicks: number
+    refusedFetches: number
+    portalWrites: number
+  }
+): Promise<void> {
+  const answers = p.tap.calls().filter((call) => call.purpose === 'answer')
+  const role = (answers[0]?.taskRole as 'solve-turbo' | 'deliverable' | undefined) ?? 'solve-turbo'
+  const answerModel = lastAnswerModel(realAi.writer)
+  let baseline: { text: string; model: string } | undefined
+  let baselineStrong: { text: string; model: string } | undefined
+  let baselineNote: string | undefined
+  const baselineRequest = (explicitModelOverride?: string): LlmJsonRequest => ({
+    apiKey: '',
+    tier: 'turbo',
+    taskRole: role,
+    ...(explicitModelOverride ? { explicitModelOverride } : {}),
+    systemInstruction: BASELINE_SYSTEM_INSTRUCTION,
+    promptText: baselinePrompt(p.c.course, p.c.title, p.entryText),
+    maxOutputTokens: 8192,
+    signal: AbortSignal.timeout(180_000)
+  })
+  baselineOpen = true
+  try {
+    if (!p.entryText.trim()) throw new Error('the saved page showed no assignment text')
+    const res = await realAi.writer.ask(baselineRequest(), 'baseline')
+    baseline = { text: baselineText(res.text), model: res.model }
+    if (realAi.strongBaseline && res.model !== STRONGEST_FREE_MODEL) {
+      const strong = await realAi.writer.ask(baselineRequest(STRONGEST_FREE_MODEL), 'baseline-strong')
+      baselineStrong = { text: baselineText(strong.text), model: strong.model }
+    }
+  } catch (err) {
+    baselineNote = err instanceof DailyLimitReached ? 'the daily limit' : errorDetail(err instanceof Error ? err.message : String(err))
+  } finally {
+    baselineOpen = false
+  }
+  const stats = realAi.writer.stats()
+  const ctx = p.result.context
+  writeRealAiOutputs(join(p.caseOut, 'real-ai'), {
+    caseId: p.c.id,
+    drafts: answers.filter((a) => a.answeredBy === 'live').map((a) => ({ seq: a.seq, text: a.responseText, model: answerModel ?? 'unknown' })),
+    files: listFilesBelow(p.outDir),
+    itemStatus: p.itemStatus,
+    ...(p.itemNote ? { itemNote: p.itemNote } : {}),
+    contextLine: ctx
+      ? `sources ${ctx.sourcesPresent}/${ctx.sourcesExpected}, requirement lines ${ctx.requirementsPresent}/${ctx.requirementsExpected}, noise ${Math.round(ctx.noiseShare * 100)}%`
+      : 'not scored (the run never reached the writer)',
+    readyMs: p.readyMs + stats.ledgerMs,
+    stats,
+    ...(baseline ? { baseline } : {}),
+    ...(baselineStrong ? { baselineStrong } : {}),
+    ...(baselineNote ? { baselineNote } : {}),
+    persistedClicks: p.persistedClicks,
+    refusedFetches: p.refusedFetches,
+    portalWrites: p.portalWrites,
+    stoppedUntil: stats.limitReachedUntil
+  })
+}
+
+function lastAnswerModel(writer: RealWriter): string | null {
+  const entries = Object.values(writer.ledger().entries).filter((e) => e.kind === 'answer')
+  return entries.length ? entries[entries.length - 1].model : null
+}
+
+function listFilesBelow(dir: string, rel = ''): string[] {
+  const out: string[] = []
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    const full = join(dir, name)
+    if (statSync(full).isDirectory()) out.push(...listFilesBelow(full, join(rel, name)))
+    else out.push(join(rel, name))
+  }
+  return out
 }
 
 const writeJson = (path: string, value: unknown): void => {
@@ -486,6 +612,7 @@ async function runOneCase(
     standInStyle: StandInStyle
     typeOnSavingPages: boolean
     live: ((req: LlmJsonRequest) => Promise<LlmJsonResponse>) | null
+    realAi?: { writer: RealWriter; strongBaseline: boolean }
   }
 ): Promise<CaseResult> {
   const c = p.evalCase
@@ -513,6 +640,10 @@ async function runOneCase(
   let pkg: CapturedPackage | null = null
   let delivery: DeliveryResult | null = null
   let error: string | undefined
+  let entryText = ''
+  let missionEndMs = 0
+  let itemStatusFinal = 'unknown'
+  let itemNoteFinal: string | undefined
   let pausedMs = 0
   const pausedAtStart = pauseClock.pausedMs()
 
@@ -551,6 +682,7 @@ async function runOneCase(
     recordPurposes: p.recordPurposes,
     standInStyle: p.standInStyle,
     onLog: log,
+    ...(p.realAi ? { writer: (r: LlmJsonRequest) => p.realAi!.writer.ask(r, 'answer') } : {}),
     // The page still carries the ids this request was built from: pin each answered field to its
     // control now (ids are re-assigned on the next read)
     resolveSlots: async () => {
@@ -598,6 +730,8 @@ async function runOneCase(
     const entryTab = await mockBrowser.navigate(c.url)
     if (!entryTab) throw new Error('the saved entry page did not load')
     entryUrl = entryTab.url
+    // The assignment as the page shows it: what a student would paste (real-ai baseline)
+    if (p.realAi) entryText = await exec('document.body ? document.body.innerText : ""').catch(() => '')
     mockBrowser.getWebContents()?.on('did-navigate', () => {
       navSeq += 1
     })
@@ -647,7 +781,7 @@ async function runOneCase(
       tap,
       outDir,
       groundingBrowser: createEvalGroundingBrowser(replay),
-      allowModelHosts: p.llmMode === 'record',
+      allowModelHosts: p.llmMode === 'record' || p.llmMode === 'real-ai',
       onGrounding: (sources) => {
         lastSources = sources
       },
@@ -686,10 +820,11 @@ async function runOneCase(
 
     // Run, then wait for the run to wind down whatever happens: the next case starts only after it
     const mission = access.runMission()
-    const timedOut = await settleWithinActive(mission, CASE_TIMEOUT_MS, pauseClock)
+    const caseTimeoutMs = p.realAi ? REAL_AI_CASE_TIMEOUT_MS : CASE_TIMEOUT_MS
+    const timedOut = await settleWithinActive(mission, caseTimeoutMs, pauseClock)
     if (timedOut) {
       access.stop()
-      error = `stopped after ${Math.round(CASE_TIMEOUT_MS / 1000)} s of work (case time limit)`
+      error = `stopped after ${Math.round(caseTimeoutMs / 1000)} s of work (case time limit)`
       if (!(await settleWithin(mission, STOP_SETTLE_BOUND_MS))) {
         poisoned = `case ${c.id} did not stop within ${Math.round(STOP_SETTLE_BOUND_MS / 60_000)} min of the stop request`
       }
@@ -701,12 +836,15 @@ async function runOneCase(
       if (failed) error = failed instanceof Error ? failed.message : String(failed)
     }
     pausedMs = pauseClock.pausedMs() - pausedAtStart
+    missionEndMs = Date.now()
     mark('mission')
     current = null
     replay.closeAll()
     clearReplayServing()
 
     const finalItem = access.getMission()?.items.find((i) => i.id === item.id)
+    itemStatusFinal = finalItem?.status ?? 'unknown'
+    itemNoteFinal = finalItem?.note
     if (!error && (!finalItem || finalItem.status === 'pending')) error = 'the mission did not work on the item'
 
     const target = mockBrowser.getTarget()
@@ -807,7 +945,8 @@ async function runOneCase(
     evalCase: c,
     sheet: p.sheet,
     pkg,
-    delivery,
+    // The real writer's answers carry no stand-in markers: delivery is not scored in a real-AI run
+    delivery: p.realAi ? null : delivery,
     cassetteMisses: tap.misses(),
     notCaptured: notCaptured.size,
     ...(snapshotMisses !== undefined ? { snapshotMisses } : {}),
@@ -815,6 +954,22 @@ async function runOneCase(
     ms,
     error
   })
+  if (p.realAi) {
+    await finishRealAi(p.realAi, {
+      c,
+      caseOut: p.caseOut,
+      outDir,
+      tap,
+      entryText,
+      result,
+      itemStatus: itemStatusFinal,
+      itemNote: itemNoteFinal,
+      readyMs: missionEndMs ? Math.max(0, missionEndMs - t0 - pausedMs) : ms,
+      persistedClicks: persistClicks.filter((x) => x.allowed).length,
+      refusedFetches: notCaptured.size,
+      portalWrites: writeRequests.length
+    })
+  }
   if (pkg) writeJson(join(p.caseOut, 'package.json'), pkg)
   if (delivery) writeJson(join(p.caseOut, 'delivery.json'), delivery)
   writeJson(join(p.caseOut, 'result.json'), result)
