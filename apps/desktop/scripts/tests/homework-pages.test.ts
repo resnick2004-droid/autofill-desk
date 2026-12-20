@@ -156,15 +156,16 @@ function checkPageCases(): void {
       finishedAt: NOW.getTime()
     }
   })
-  const longLabel = `Explain in your own words ${'why the cost curves bend the way they do '.repeat(4)}`
-  assert.ok(longLabel.length > 120)
+  const longLabel = `${'x'.repeat(119)} then more words after the cut`
+  const cutLabel = boundAnswers([{ label: longLabel, value: 'Fixed costs fall per unit.', outcome: 'verified' }])[0].label
+  assert.equal(cutLabel.endsWith(' '), true, 'the record cut lands on a space and keeps it')
   const longWritten = task({
     id: 'long',
     status: 'ready-review',
     result: {
       ranAs: 'fill-and-review', filled: 1, total: 1, prepared: 0, submitted: false, sources: [], finishedAt: NOW.getTime(),
-      answers: [{ label: longLabel.slice(0, 120).trim(), value: 'Fixed costs fall per unit.', state: 'filled' }],
-      written: [{ label: longLabel.replace(' own ', '\n own '), text: 'Fixed costs fall per unit.' }]
+      answers: [{ label: cutLabel, value: 'Fixed costs fall per unit.', state: 'filled' }],
+      written: [{ label: longLabel.replace(' then ', '\n then '), text: 'Fixed costs fall per unit.' }]
     }
   })
   assert.equal(checkAnswersOf(longWritten).length, 1, 'a written text whose long label the record cut and cleaned is the same answer, not a second one')
