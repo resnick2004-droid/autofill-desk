@@ -457,7 +457,9 @@ export function SettingsTab({
                   Your courses, answers, notes, writing samples and history are saved on this computer. For a task, its
                   page, the course material it needs, your pinned notes and your writing samples can go to the AI service
                   that writes the answer, and with Stealth, so can pictures of your screen. When a task asks for outside
-                  sources, only its topic words go to open public databases (OpenAlex, Wikipedia), and the app asks
+                  sources, or the Study page looks for them in the background, only topic words go to open public
+                  databases (OpenAlex, Wikipedia, MIT OpenCourseWare), and the app opens each link it finds
+                  (OpenStax, MIT OpenCourseWare, Wikipedia, open-paper sites) to check it works. The app asks
                   GitHub for the newest version number each time it starts. Your school password never leaves the
                   sign-in page, and a problem report goes only where you send it.
                 </small>

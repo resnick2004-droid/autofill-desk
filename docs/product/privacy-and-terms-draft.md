@@ -21,8 +21,10 @@ AI service when you run a task, as point 1 says.
    one you are comfortable with.
 2. **Your school's website.** The app opens your school's portal in its own window, as you would. Your
    school password is typed into your school's sign-in page and goes nowhere else.
-3. **Public lookups for outside sources.** When an assignment asks for outside sources, the app searches
-   open databases (OpenAlex and Wikipedia) using only the assignment's topic words, and may fetch a
+3. **Public lookups for outside sources.** When an assignment asks for outside sources, and in the
+   background on the Study page for concepts your course covers thinly, the app searches open databases
+   (OpenAlex, Wikipedia and MIT OpenCourseWare) using only topic words. It then opens each link it finds
+   (on openstax.org, ocw.mit.edu, Wikipedia and open-paper sites) to check that it works. It may also fetch a
    lead picture from Wikipedia for slides. If a course page links a Google Doc or Slides that is shared
    publicly, the app downloads that file to read it. No name, course name or answer is sent in these
    requests.
@@ -33,8 +35,8 @@ AI service when you run a task, as point 1 says.
    name, course and task names, and quoted text.
 
 **What we do not do:** we do not sell or share your data, we do not read your coursework, and the app
-sends it only to the AI service you chose (point 1) and the public lookups above, which carry topic
-words only.
+sends it only to the AI service you chose (point 1) and the public lookups and link checks above, which
+carry topic words only.
 
 **Your control:** delete the app and its data folder and everything is gone. Remove your AI key in
 Settings at any time. The optional local activity log is off by default and never leaves your computer.
@@ -68,7 +70,7 @@ Settings at any time. The optional local activity log is off by default and neve
 | Data saved on this computer only | Settings, "What leaves this computer" text; no upload code in `electron/` for state, history or voice samples |
 | AI key from Gemini, Groq, OpenRouter, OpenAI or Claude; page and course material sent to it | `services/autofill/llm-router.ts`, `services/ai/local-gemini.ts` (direct calls to each provider) |
 | Hosted AI not offered | `hosted-proxy` runs only for a key beginning `afd_live_`/`afd_test_`; none is issued yet |
-| Outside sources: only topic words to OpenAlex and Wikipedia | `portal/writing/open-research.ts` header ("no student data sent, only the assignment's topic words") |
+| Outside sources: only topic words to OpenAlex, Wikipedia and MIT OpenCourseWare; each found link opened to check it is live | `portal/writing/open-research.ts` header ("no student data sent, only the assignment's topic words"); `portal/study/outside/` (Study page background look-ups and link checks, see `docs/decisions.md`) |
 | Wikipedia lead picture lookup for slides | `portal/deliver/visual-renderer.ts` `fetchWikimediaFigure` |
 | Public Google Docs/Slides/Drive file downloaded | `portal/course/connectors/shared-documents.ts` |
 | Update check asks only for the version file | `services/diagnostics/update-check.ts` (no body; the header says it carries nothing about the student) |
