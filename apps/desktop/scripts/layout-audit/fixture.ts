@@ -4,7 +4,7 @@
  * Nothing here is real coursework.
  */
 import { DEFAULT_KEYBINDS } from '@copilot/shared'
-import type { AutoFillState, CoursePageView, PortalMissionItem, PortalMissionPlan, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview } from '@copilot/shared'
+import type { AutoFillState, CoursePageView, PortalMissionItem, PortalMissionPlan, StudyAnswerResult, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview, StudyPracticeCourseView, StudyQuestionView } from '@copilot/shared'
 
 /** full: every list at its fullest · empty: nothing due · unread: a course the app has not read ·
  * signed-out: AutoFill Desk's own browser, signed out of the school · first-run: a new install */
@@ -41,10 +41,10 @@ function exams(): StudyExamView[] {
 }
 
 function overview(variant: AuditVariant): StudyOverview {
-  if (variant === 'empty') return { today: TODAY, dailyMinutes: 60, exams: [], agenda: [], courses: [] }
+  if (variant === 'empty') return { today: TODAY, habit: { streakDays: 0, practicedToday: false, paused: true, minutesToday: 0, goalMinutes: 60 }, dailyMinutes: 60, exams: [], agenda: [], courses: [] }
   const all = exams()
   const agenda = all[0].plan!.blocks.filter((b) => b.day === TODAY).map((block) => ({ examId: 'e1', examTitle: all[0].title, course: COURSE, block }))
-  return { today: TODAY, dailyMinutes: 60, exams: all, agenda, courses: [COURSE, 'HIST 152', 'BIO 110', 'PHIL 230 — Social and Political Philosophy'] }
+  return { today: TODAY, habit: { streakDays: 12, practicedToday: true, paused: false, minutesToday: 35, goalMinutes: 60 }, dailyMinutes: 60, exams: all, agenda, courses: [COURSE, 'HIST 152', 'BIO 110', 'PHIL 230 — Social and Political Philosophy'] }
 }
 
 const NOTES: StudyNoteView[] = [
@@ -145,6 +145,55 @@ function coursePage(variant: AuditVariant, name: string): CoursePageView {
   }
 }
 
+// ---------------------------------------------------------------- practice
+
+const IDEAS = ['Price elasticity of demand and its midpoint formula', 'Elastic, inelastic and unit-elastic demand', 'Total revenue test', 'Cross-price and income elasticity', 'Who bears a tax: statutory and economic incidence']
+
+function practiceView(variant: AuditVariant): StudyPracticeCourseView {
+  if (variant === 'unread') return { course: COURSE, answered: 0, dueNow: 0, grades: [], outside: [], concepts: [], units: [] }
+  const levels = ['shaky', 'unseen', 'solid', 'shaky', 'solid'] as const
+  return {
+    course: COURSE,
+    answered: 31,
+    dueNow: 0,
+    nextReviewAt: new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 1, 9).toISOString(),
+    grades: [
+      { title: 'Quiz 3: Elasticity (Cengage MindTap)', earned: 7, possible: 10, gradedAt: new Date(NOW.getTime() - 2 * 86_400_000).toISOString() },
+      { title: 'Problem Set 4', earned: 18, possible: 20, gradedAt: new Date(NOW.getTime() - 6 * 86_400_000).toISOString() }
+    ],
+    outside: [{ title: 'Elasticity explained with the midpoint method (free video lecture from an open university course)', url: 'https://open.example.edu/econ/elasticity', about: 'Walks through the same formula with two worked examples.' }],
+    examUnits: { e1: ['m1', 'm2', 'm3', 'm4'] },
+    concepts: UNITS.flatMap((unit, u) => IDEAS.slice(0, u === 1 ? 5 : 2).map((title, i) => ({ conceptId: `c${u}-${i}`, title, unitTitle: unit, level: levels[(u + i) % 5], retrievability: levels[(u + i) % 5] === 'solid' ? 0.92 : levels[(u + i) % 5] === 'shaky' ? 0.55 : 0 }))),
+    units: UNITS.map((title, u) => ({ unitId: `m${u + 1}`, title, questions: 8, checked: 8, droppedNoAnchor: 0, droppedOther: 0 })),
+    formats: []
+  }
+}
+
+const q = (id: string, format: StudyQuestionView['format'], stem: string, choices?: string[]): StudyQuestionView => ({ id, unitTitle: UNITS[1], conceptTitle: IDEAS[0], format, stem, ...(choices ? { choices } : {}), madeBy: 'model', why: 'due' })
+const QUESTIONS: StudyQuestionView[] = [
+  q('q1', 'multiple-choice', 'A price rise from 10 to 12 cuts quantity from 100 to 80. With the midpoint method, is demand elastic, inelastic or unit elastic?', ['Inelastic, because quantity fell by less than half', 'Elastic, because the elasticity is about −1.22', 'Unit elastic, because price and quantity both moved by about 20 percent']),
+  q('q2', 'numeric', 'What is the midpoint elasticity, to two decimal places, when price rises from 10 to 12 and quantity falls from 100 to 80?'),
+  q('q3', 'short-answer', 'In your own words, why does the total revenue test say a price rise lowers revenue when demand is elastic?'),
+  q('q4', 'true-false', 'True or false: the less elastic side of a market bears more of a tax, whoever pays it.')
+]
+const FOLLOW_UP: StudyQuestionView = q('q5', 'multiple-choice', 'Demand is elastic and the price rises. What happens to total revenue?', ['It rises', 'It falls'])
+const ANSWERS: Record<string, string> = { q1: 'Elastic, because the elasticity is about −1.22', q2: '-1.22', q4: 'true', q5: 'It falls' }
+const CITE = { sourceTitle: 'Unit 2 slides — Elasticity and Its Applications (Week 5 lecture deck)', page: 4, quote: 'Demand is elastic when the percentage change in quantity is larger than the percentage change in price.' }
+
+function check(itemId: string, response: string): StudyAnswerResult {
+  const written = itemId === 'q3'
+  const right = written || response.trim().toLowerCase() === ANSWERS[itemId].toLowerCase()
+  return {
+    correct: right,
+    needsSelfRating: false,
+    answer: written ? 'Revenue is price times quantity; when quantity falls by more than price rises, revenue falls.' : ANSWERS[itemId],
+    explanation: 'Elasticity is the percentage change in quantity divided by the percentage change in price, both measured at the midpoint, so the sign and size tell you which side of one it falls on.',
+    cite: CITE,
+    ...(written ? { feedback: 'You covered quantity falling by more than price rises.' } : {}),
+    ...(!right && itemId === 'q1' ? { followUp: FOLLOW_UP } : {})
+  }
+}
+
 export function makeFakeStudyApi(variant: AuditVariant): StudyBridgeApi {
   let o = overview(variant)
   let c = course(variant)
@@ -171,7 +220,10 @@ export function makeFakeStudyApi(variant: AuditVariant): StudyBridgeApi {
     saveNote: async (n) => (c = { ...c, notes: [...c.notes.filter((x) => x.id !== n.id), { id: n.id || `n${c.notes.length + 1}`, title: n.title || n.body.slice(0, 40), body: n.body, topicId: n.topicId || '*', topicTitle: '', useInAssignments: n.useInAssignments }] }),
     deleteNote: async (n) => (c = { ...c, notes: c.notes.filter((x) => x.id !== n.id) }),
     star: async (s) => ({ starred: s.starred }),
-    coursePage: async (name) => coursePage(variant, name)
+    coursePage: async (name) => coursePage(variant, name),
+    practice: async () => practiceView(variant),
+    practiceQuiz: async (input) => ({ course: COURSE, ...(input.examId ? { examId: input.examId } : {}), title: 'Midterm exam 2: practice', questions: QUESTIONS, notes: [] }),
+    practiceAnswer: async (input) => check(input.itemId, input.response)
   }
 }
 

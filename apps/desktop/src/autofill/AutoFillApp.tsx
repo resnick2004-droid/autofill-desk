@@ -39,7 +39,7 @@ import { CalendarTab } from './tabs/CalendarTab'
 import { toDoCountsOf } from './today-model'
 import { useUnifiedSchedule } from './useUnifiedSchedule'
 import type { ScheduleEntry } from './schedule-model'
-import { StudyHomeTab } from './tabs/StudyHomeTab'
+import { StudyHomeTab, type StudyFocus } from './tabs/StudyHomeTab'
 import { TodayTab, type TodayTabProps } from './tabs/TodayTab'
 import { FirstRunSetup, useFirstRunGate } from './setup/FirstRunSetup'
 
@@ -270,11 +270,12 @@ export default function AutoFillApp(): React.JSX.Element {
     setCoursesFocus({ ...focus, n: Date.now() })
     setTab('courses')
   }, [])
-  /** Start on a study block (Home, Calendar): its session in Courses */
-  const openStudy = useCallback(
-    (entry: ScheduleEntry) => openCourses({ course: entry.exam?.course ?? entry.course, examId: entry.exam?.id, view: 'session' }),
-    [openCourses]
-  )
+  /** Start on a study block (Home, Calendar): that test on the Study page */
+  const [studyFocus, setStudyFocus] = useState<StudyFocus | null>(null)
+  const openStudy = useCallback((entry: ScheduleEntry) => {
+    setStudyFocus({ examId: entry.exam?.id, course: entry.exam?.course ?? entry.course, n: Date.now() })
+    setTab('study')
+  }, [])
 
   const saveApiKey = async (): Promise<void> => {
     if (!api || !apiKeyDraft.trim()) return
@@ -650,7 +651,7 @@ export default function AutoFillApp(): React.JSX.Element {
         {tab === 'homework' && <TodayTab {...listProps} heading="Homework" />}
 
         {tab === 'study' && (
-          <StudyHomeTab schedule={schedule} onOverview={setStudyOverview} openStudy={openStudy} openCourse={(course) => openCourses(course ? { course } : {})} />
+          <StudyHomeTab overview={studyOverview} onOverview={setStudyOverview} focus={studyFocus} openCourse={(course) => openCourses(course ? { course } : {})} />
         )}
 
         {tab === 'courses' && (

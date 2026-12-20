@@ -57,6 +57,7 @@ import {
   type StudyTopic
 } from './study-planner'
 import { buildCoursePage } from '../course-model/course-page'
+import { answersByDay, habitOf } from './practice/habit'
 import { PracticeService, WARM_WITHIN_DAYS } from './practice/practice-service'
 import type { PracticeWriterFn, WrittenGraderFn } from './practice/question-writer'
 import { courseActivityTitles, courseDataItems, studyCourseNames } from './study-courses'
@@ -205,7 +206,10 @@ export class StudyService {
     })
     const agenda = agendaFor(t, today).map(({ plan, block }) => ({ examId: plan.examId, examTitle: plan.title, course: plan.course, block: this.blockView(plan, block) }))
     const courses = studyCourseNames([this.deps.checklist().map((i) => i.course), t.exams.map((e) => e.course), this.deps.model.tree.listTrees().map((tree) => tree.courseName)])
-    return { today, dailyMinutes: t.dailyMinutes, exams, agenda, courses, ...(error ? { error } : {}) }
+    // A day is due when any exam's plan puts a block on it; a day with none pauses the streak
+    const dueDays = new Set(exams.flatMap((e) => e.plan?.blocks.map((b) => b.day) ?? []))
+    const habit = habitOf({ answers: answersByDay(this.practiceSvc.answerTimes(courses)), today, dueOn: (d) => dueDays.has(d), goalMinutes: t.dailyMinutes })
+    return { today, habit, dailyMinutes: t.dailyMinutes, exams, agenda, courses, ...(error ? { error } : {}) }
   }
 
   async overview(): Promise<StudyOverview> {
@@ -431,16 +435,22 @@ export class StudyService {
 
   // ── practice ────────────────────────────────────────────────────────────────────────────────
 
-  practice(course: string): Promise<StudyPracticeCourseView> {
-    return this.practiceSvc.practice(course)
+  async practice(course: string): Promise<StudyPracticeCourseView> {
+    const view = await this.practiceSvc.practice(course)
+    const index = this.knowledge.load(course)
+    if (!index) return view
+    const examUnits: Record<string, string[]> = {}
+    for (const e of this.timeline.load(this.now()).exams) if (sameCourse(e.course, course)) examUnits[e.id] = this.examTopics(index, e.id, false)
+    return { ...view, examUnits }
   }
 
   /** A practice quiz for an upcoming test (its units and concepts), or for the course when no test is named. */
-  async practiceQuiz(input: { course: string; examId?: string; size?: number }): Promise<StudyPracticeQuizView> {
+  async practiceQuiz(input: { course: string; examId?: string; unitId?: string; size?: number }): Promise<StudyPracticeQuizView> {
     const index = this.knowledge.load(input.course)
     const exam = input.examId ? this.timeline.load(this.now()).exams.find((e) => e.id === input.examId && sameCourse(e.course, input.course)) : undefined
     return this.practiceSvc.quiz({
       course: input.course,
+      ...(input.unitId ? { unitId: input.unitId } : {}),
       ...(exam && index ? { exam: { id: exam.id, title: exam.title, unitKeys: this.examTopics(index, exam.id, false) } } : {}),
       ...(input.size ? { size: input.size } : {})
     })
