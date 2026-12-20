@@ -177,6 +177,17 @@ ${text}
 `.trim();
 }
 
+/** Prompt builders and pure helpers, exported for unit tests. */
+export const humanizerPrompts = { buildRestructurePrompt, buildNaturalizePrompt };
+export const humanizerInternals = {
+  maskProtectedContent,
+  restoreProtectedContent,
+  computeMetrics,
+  isValidRewrite,
+  SAMPLING_BY_STRENGTH,
+  BANNED_AI_PHRASES,
+};
+
 /**
  * Main multi-pass humanizer with validation & retry loop.
  */

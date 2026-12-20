@@ -15,7 +15,7 @@ import { parseSolverJsonWithRepair } from '../../calc-engine'
 import { isMockSolverEnabled } from '../../mock-solver'
 import { buildWritingVoiceBlock, detectWritingRegister } from '../../voice-engine'
 import { buildBaselineHumanVoiceBlock } from './baseline-voice'
-import { humanizeText } from '../../humanizer'
+import { humanizeText, type AICallParams } from '../../humanizer'
 import { countWrittenWords, guardRefinedWriting, type GuardedWritingResult } from './draft-refine'
 
 const HUMANIZE_SCHEMA: Schema = {
@@ -94,7 +94,9 @@ export async function humanizeWritingDraftText(params: {
     ? `<course_terms_to_preserve>\n${courseContextBlock.trim().slice(0, 2_500)}\n</course_terms_to_preserve>`
     : ''
 
-  const callAI = async (prompt: string): Promise<string> => {
+  // The humanizer picks sampling per strength (and raises it on its one retry); pass it through so
+  // the provider call actually varies. Deterministic callers never set `sampling`.
+  const callAI = async (prompt: string, sampling: AICallParams): Promise<string> => {
     const promptText = [voiceBlock, courseTermsBlock, prompt].filter(Boolean).join('\n\n')
     const res = await generateStructuredJson({
       apiKey,
@@ -107,6 +109,7 @@ export async function humanizeWritingDraftText(params: {
       geminiSchema: HUMANIZE_SCHEMA,
       thinkingLevel: 'LOW',
       maxOutputTokens: Math.min(8_000, Math.max(1_024, Math.ceil(prompt.length * 0.5) + 500)),
+      sampling,
       signal
     })
     const { parsed } = parseSolverJsonWithRepair(res.text)

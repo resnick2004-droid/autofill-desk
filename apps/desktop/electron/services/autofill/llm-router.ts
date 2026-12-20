@@ -14,6 +14,13 @@ import {
   parseRetryDelayMs,
   recordProviderRateLimit
 } from './rate-limit'
+import {
+  anthropicTemperature,
+  geminiSamplingConfig,
+  openAiSamplingBody,
+  proxySamplingPayload,
+  type LlmSampling
+} from './llm-sampling'
 
 /** Why one model call failed (or was skipped), for the run log and the status bar. */
 export type LlmAttemptKind = 'daily-cap' | 'rate-limit' | 'busy' | 'network' | 'skipped-daily-cap' | 'other'
@@ -246,6 +253,11 @@ export interface LlmJsonRequest {
    * ignore it and return no `webSources`, so callers must treat a missing list as "no research".
    */
   webSearch?: boolean
+  /**
+   * Optional sampling for varied-output tasks (the Humanizer). Omit for deterministic work: unset
+   * keeps temperature 0. Each provider gets only the knobs it accepts (see llm-sampling.ts).
+   */
+  sampling?: LlmSampling
 }
 
 /** A page Google Search returned to the model (uri is Google's redirect link to the page). */
@@ -453,7 +465,7 @@ async function callGemini(req: LlmJsonRequest, apiKey: string, model: string): P
       contents: [{ role: 'user', parts }],
       config: {
         systemInstruction: req.systemInstruction,
-        temperature: 0,
+        ...geminiSamplingConfig(req.sampling),
         maxOutputTokens: req.maxOutputTokens ?? 16384,
         ...(req.webSearch
           ? { tools: [{ googleSearch: {} }] }
@@ -555,7 +567,7 @@ async function callOpenAiCompatible(
     signal: req.signal,
     body: JSON.stringify({
       model,
-      temperature: 0,
+      ...openAiSamplingBody(provider, req.sampling),
       max_tokens: Math.min(req.maxOutputTokens ?? 8192, 16384),
       response_format: { type: 'json_object' },
       messages: [
@@ -643,7 +655,7 @@ async function callAnthropic(
     body: JSON.stringify({
       model,
       max_tokens: Math.min(req.maxOutputTokens ?? 8192, 8192),
-      temperature: 0,
+      temperature: anthropicTemperature(req.sampling),
       system: systemPayload,
       messages: [{ role: 'user', content }]
     })
@@ -718,7 +730,8 @@ async function callHostedProxy(
     promptText: req.promptText,
     ...(req.images && req.images.length > 0 ? { images: req.images } : {}),
     ...(req.thinkingLevel ? { thinkingLevel: req.thinkingLevel } : {}),
-    maxOutputTokens: req.maxOutputTokens ?? 16384
+    maxOutputTokens: req.maxOutputTokens ?? 16384,
+    ...proxySamplingPayload(req.sampling)
   }
 
   const res = await fetch(url, {
