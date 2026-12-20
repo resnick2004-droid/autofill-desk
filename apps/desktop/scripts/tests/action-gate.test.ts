@@ -47,6 +47,20 @@ async function main(): Promise<void> {
     assert.ok(ok.ticket)
   })
 
+  await test('Step by step resumes a started attempt before any answer exists, and never starts one, finishes one or submits all', () => {
+    // A Moodle quiz's resume button is a POST form button: persist by structure, no label that names saving
+    const resume = { id: 'E7', label: 'Continue your attempt', role: 'button', sendsChange: true }
+    const at = (c: typeof resume, mode: 'submit-steps' | 'fill-and-review' | 'prepare-only', stage: string) => gateControlClick(c, mode, { stage }).allowed
+    assert.equal(at(resume, 'submit-steps', 'before-solve'), true, 'resuming the student\'s own attempt is allowed')
+    assert.equal(at(resume, 'submit-steps', 'after-solve'), false, 'once answers exist it is a whole-assignment control')
+    assert.equal(at({ ...resume, label: 'Attempt quiz' }, 'submit-steps', 'before-solve'), false, 'starting a graded attempt is the student\'s')
+    assert.equal(at({ ...resume, label: 'Start attempt' }, 'submit-steps', 'before-solve'), false)
+    assert.equal(at({ ...resume, label: 'Finish attempt ...' }, 'submit-steps', 'before-solve'), false, 'finishing is the student\'s')
+    assert.equal(at({ ...resume, label: 'Submit all and finish' }, 'submit-steps', 'before-solve'), false, 'submit all is the student\'s')
+    for (const m of ['prepare-only', 'fill-and-review'] as const) assert.equal(at(resume, m, 'before-solve'), false, m)
+    assert.equal(gateControlClick({ ...resume, paymentForm: true }, 'submit-steps', { stage: 'before-solve' }).allowed, false, 'a payment is never pressed')
+  })
+
   await test('a control the classifier cannot place is blocked in Prepare Only and Review First, allowed where the mode may persist', () => {
     const unplaced = { id: 'E4', label: 'Widget', role: 'button' }
     assert.equal(gateControlClick(unplaced, 'prepare-only').allowed, false)
