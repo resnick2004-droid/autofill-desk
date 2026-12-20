@@ -41,6 +41,7 @@
     "bench:quality": "npx tsx apps/desktop/scripts/bench/quality-benchmark.ts",
     "bench:prose": "npx tsx apps/desktop/scripts/bench-prose.ts",
     "package:mac": "npm run build:shared && npm run package:mac --workspace=@copilot/desktop",
-    "package:win": "npm run build:shared && npm run package:win --workspace=@copilot/desktop"
+    "package:win": "npm run build:shared && npm run package:win --workspace=@copilot/desktop",
+    "package:win:check": "node apps/desktop/scripts/windows-install-check/run.mjs"
   }
 }

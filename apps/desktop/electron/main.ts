@@ -48,6 +48,10 @@ import { runSelfCheck } from './self-check'
 // `--self-check` (electron/self-check.ts) works in a data folder of its own, made for the run and
 // removed after it: a packaged app's default folder is the student's, and the check reads and
 // writes nothing of theirs. Set before anything below opens a file.
+// Windows shows a toast (deadline reminders) only for an app whose id matches the installed
+// shortcut's: electron-builder stamps the shortcut with the appId of electron-builder.yml.
+if (process.platform === 'win32') app.setAppUserModelId('com.autofilldesk.desktop')
+
 const SELF_CHECK = process.argv.includes('--self-check')
 const selfCheckDataDir = SELF_CHECK ? mkdtempSync(join(tmpdir(), 'autofill-self-check-')) : null
 if (selfCheckDataDir) {

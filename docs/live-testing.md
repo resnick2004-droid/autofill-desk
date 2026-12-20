@@ -354,3 +354,9 @@ curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: applicatio
 Compare the new deliverable with the previous ones: real course material used (which docs, how many
 characters), citation accuracy (no invented publishers/years), the case drawn from course material,
 no fabricated statistics, layout variety. Classify remaining problems by bucket (A–D, see AGENTS.md).
+
+## Windows build
+
+- **Build (works on a Mac, no Windows needed):** `npm run package:win` makes the unsigned NSIS installer in `apps/desktop/release/`. Check its contents anywhere with `node apps/desktop/scripts/windows-install-check/run.mjs --layout apps/desktop/release/win-unpacked` (exe present, text-recognition engine, English model, page-picture thread and pdf.js files unpacked).
+- **Install and run (Windows only):** `npm run package:win:check` installs the installer silently into a throwaway folder, runs the installed app's `--self-check`, and uninstalls. `npm run sim:student` (set `SIM_REQUIRE_CLEAN=1` to fail on friction) runs the mock-portal student on the unpackaged app: the packaged app deliberately has no test harness. `.github/workflows/windows.yml` runs all three; it is manual until the account has free Actions minutes.
+- **Not possible free on a Mac:** Wine runs the NSIS installer's file steps but not Electron's Chromium (no D3D11), and a Windows VM needs a Windows image and sign-in. Real Windows confirmation is the owner's PC.

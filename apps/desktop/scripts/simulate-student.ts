@@ -207,7 +207,10 @@ async function waitForIdle(timeoutMs = 45_000): Promise<AutoFillState> {
 }
 
 function launchElectronApp(userDataDir: string): ChildProcess {
-  const electronBin = resolve(process.cwd(), 'node_modules/.bin/electron')
+  // The electron package records its program's path; node_modules/.bin/electron is a .cmd file on
+  // Windows, which Node cannot start without a shell
+  const electronDir = resolve(process.cwd(), 'node_modules/electron')
+  const electronBin = join(electronDir, 'dist', readFileSync(join(electronDir, 'path.txt'), 'utf8').trim())
   const appDir = resolve(process.cwd(), 'apps/desktop')
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
@@ -817,6 +820,8 @@ async function run(): Promise<void> {
     writeFileSync(jsonOut, JSON.stringify(summary, null, 2), 'utf8')
     console.log(`\n[SimStudent] Complete: ${summary.passedSteps}/${summary.totalSteps} clean steps.`)
     console.log(`[SimStudent] Results written to: ${jsonOut}`)
+    // CI sets this so a step with friction fails the job; a developer run only reports it
+    if (process.env.SIM_REQUIRE_CLEAN === '1' && summary.passedSteps !== summary.totalSteps) process.exitCode = 1
   } finally {
     if (child && !child.killed) {
       child.kill('SIGTERM')

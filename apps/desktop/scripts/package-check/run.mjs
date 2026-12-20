@@ -31,11 +31,13 @@ function fail(message) {
 const electronVersion = JSON.parse(readFileSync(join(root, 'node_modules', 'electron', 'package.json'), 'utf8')).version
 const platformFlag = process.platform === 'darwin' ? '--mac' : process.platform === 'win32' ? '--win' : null
 if (!platformFlag) fail(`not set up for ${process.platform}`)
+// Node refuses to start a .cmd file on Windows without a shell (EINVAL since the 2024 security fix)
+const shell = process.platform === 'win32'
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const builder = join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder')
 
 console.log('building the app…')
-execFileSync(npm, ['run', 'build:desktop'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] })
+execFileSync(npm, ['run', 'build:desktop'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], shell })
 
 // A package folded into the bundle that asks for an optional add-on which is not installed gets a
 // stand-in from the build: empty in this build, and a line that stops the app at start in the dev
@@ -50,7 +52,7 @@ try {
   execFileSync(
     builder,
     [platformFlag, '--dir', `--${process.arch}`, '--config', 'electron-builder.yml', `-c.electronVersion=${electronVersion}`, '-c.mac.notarize=false', '-c.mac.identity=null', `-c.directories.output=${out}`, '--publish', 'never'],
-    { cwd: desktop, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } }
+    { cwd: desktop, stdio: ['ignore', 'ignore', 'inherit'], shell, env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } }
   )
 } catch {
   fail('the app could not be packed')
