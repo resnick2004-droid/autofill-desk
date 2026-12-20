@@ -7,8 +7,8 @@ import { DEFAULT_KEYBINDS } from '@copilot/shared'
 import type { AutoFillActionLogEntry, AutoFillState, CoursePageView, PortalMissionItem, PortalMissionPlan, StudyAnswerResult, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview, StudyPracticeCourseView, StudyQuestionView } from '@copilot/shared'
 
 /** full: every list at its fullest · empty: nothing due · unread: a course the app has not read ·
- * signed-out: AutoFill Desk's own browser, signed out of the school · first-run: a new install */
-export type AuditVariant = 'full' | 'empty' | 'unread' | 'signed-out' | 'first-run' | 'running'
+ * signed-out: AutoFill Desk's own browser, signed out of the school · first-run: a new install · first-run-ai: a new install at the connect-the-AI step (school set, own browser, no key) */
+export type AuditVariant = 'full' | 'empty' | 'unread' | 'signed-out' | 'first-run' | 'first-run-ai' | 'running'
 
 // Days count from the real today: Home and Calendar place work against the computer's clock
 const NOW = new Date()
@@ -299,10 +299,11 @@ function mission(variant: AuditVariant): PortalMissionPlan {
 /** What the main window's bridge hands the app at start: a made-up student, every list as full as it gets. */
 export function fakeState(variant: AuditVariant, theme: string): AutoFillState {
   const keys = { ...DEFAULT_KEYBINDS }
-  const classes = variant === 'first-run' ? [] : [COURSE, 'HIST 152', 'BIO 110'].map((name, i) => ({ id: `c${i}`, name, portalDomain: 'learn.example.edu', courseUrl: '', location: 'course-page', workUrl: 'https://learn.example.edu/d2l/home/1', workLabel: 'Class page', enabled: true, lastCheckedAt: NOW.getTime() - 3_600_000 }))
+  const newInstall = variant === 'first-run' || variant === 'first-run-ai'
+  const classes = newInstall ? [] : [COURSE, 'HIST 152', 'BIO 110'].map((name, i) => ({ id: `c${i}`, name, portalDomain: 'learn.example.edu', courseUrl: '', location: 'course-page', workUrl: 'https://learn.example.edu/d2l/home/1', workLabel: 'Class page', enabled: true, lastCheckedAt: NOW.getTime() - 3_600_000 }))
   return {
     platform: 'darwin',
-    apiKey: { source: 'config', hint: '' },
+    apiKey: variant === 'first-run-ai' ? { source: 'none', hint: '' } : { source: 'config', hint: '' },
     profile: '',
     profileName: 'A Student',
     theme,
@@ -344,7 +345,7 @@ export function fakeState(variant: AuditVariant, theme: string): AutoFillState {
     schoolSignIn: { state: variant === 'signed-out' ? 'signed-out' : 'signed-in', checking: false },
     courseMap: classes,
     courseContextCounts: {},
-    mission: variant === 'first-run' ? null : mission(variant),
+    mission: newInstall ? null : mission(variant),
     defaultCompletionMode: 'fill-and-review',
     submitOff: true,
     lastDeliverable: null,

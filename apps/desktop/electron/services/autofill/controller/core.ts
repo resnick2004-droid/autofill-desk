@@ -5,6 +5,7 @@ import { MissionStore } from '../storage/mission-store'
 import { DeadlineNotifier } from '../deadline-notifier'
 import { courseReadSummary, ProgressPosition, ProgressThrottle, stepOfCourseRead, type StepDetail } from '../progress-position'
 import type { CourseReadProgress } from '../portal/course/course-source'
+import { checkAiKey } from '../key-check'
 import { detectProviderFromKey, providerDisplayName, setLlmAttemptObserver, setLlmUsageObserver, type LlmAttemptEvent } from '../llm-router'
 import { isLowSubstanceSnippet, normalizeCourseKey } from '../portal/course-model/source-store'
 import { applySpecCoverage, prepareSpecPlan } from '../portal/deliver/spec-coverage'
@@ -38,7 +39,7 @@ import { applyDefaultCompletionMode, isDefaultCompletionMode, type TaskOutcomeFa
 import { stopMissionImmediately } from '../portal/mission/run-control'
 import { DRAFT_BODY_ID, DRAFT_SUBJECT_ID, buildDraftOnlySnapshot, buildWritingSolverContext, saveWritingDraft, writingBehindDialogNote, writingBodyHeldNote, writingNoEditorNote, writingNoun, type OpenWritingTask } from '../portal/writing/open-writing'
 import { buildWritingRequirementsContext, checkWrittenPost, prepareWritingPlan, type WritingPlan } from '../portal/writing/writing-coverage'
-import { AUTOFILL_CHANNELS, AUTOFILL_DEFAULT_HOTKEY, DEFAULT_KEYBINDS, type AppOperatingMode, type BrowserTransport, type SchoolSignInPayload, type SchoolSignInState, type AutoFillAccent, type AutoFillAnswerStyle, type AutoFillLogEntry, type AutoFillLogLevel, type AutoFillOptionsPatch, type AutoFillOverlayPosition, type AutoFillOverlayState, type AutoFillPermissionKind, type AutoFillPermissions, type AutoFillProgressPayload, type AutoFillProgressStep, type AutoFillProgressWhere, type AutoFillResult, type AutoFillRunRecord, type AutoFillSpeed, type AutoFillState, type AutoFillStatus, type AutoFillStatusPayload, type AutoFillTheme, type CourseMapPatch, type CourseWorkLocation, type HudActivityPayload, type HudActivityTone, type HudBookmarkPayload, type AutoFillAttentionItem, PORTAL_UNCHECKED_ITEM_TYPE, type KeybindActionId, type KeybindMap, type PortalItemPatch, type PortalRunMissionOptions, type PortalDeliverableSummary, type PortalMissionPlan, type PortalPacingMode, type PortalSource, type PortalSourceKind, type PortalTaskWrittenText, type QuickDeliverableRecord, type SilentCourseHint, type StealthBookmarkTheme, type WritingVoiceSampleInput, type WritingVoiceSettingsPatch } from '@copilot/shared'
+import { AUTOFILL_CHANNELS, AUTOFILL_DEFAULT_HOTKEY, DEFAULT_KEYBINDS, type AiKeyConnectResult, type AppOperatingMode, type BrowserTransport, type SchoolSignInPayload, type SchoolSignInState, type AutoFillAccent, type AutoFillAnswerStyle, type AutoFillLogEntry, type AutoFillLogLevel, type AutoFillOptionsPatch, type AutoFillOverlayPosition, type AutoFillOverlayState, type AutoFillPermissionKind, type AutoFillPermissions, type AutoFillProgressPayload, type AutoFillProgressStep, type AutoFillProgressWhere, type AutoFillResult, type AutoFillRunRecord, type AutoFillSpeed, type AutoFillState, type AutoFillStatus, type AutoFillStatusPayload, type AutoFillTheme, type CourseMapPatch, type CourseWorkLocation, type HudActivityPayload, type HudActivityTone, type HudBookmarkPayload, type AutoFillAttentionItem, PORTAL_UNCHECKED_ITEM_TYPE, type KeybindActionId, type KeybindMap, type PortalItemPatch, type PortalRunMissionOptions, type PortalDeliverableSummary, type PortalMissionPlan, type PortalPacingMode, type PortalSource, type PortalSourceKind, type PortalTaskWrittenText, type QuickDeliverableRecord, type SilentCourseHint, type StealthBookmarkTheme, type WritingVoiceSampleInput, type WritingVoiceSettingsPatch } from '@copilot/shared'
 import { capturePrimaryScreenJpegBase64 } from '../../capture'
 import { validateCustomKeybind } from '../../shortcuts'
 import { captureExternalPortalScout, bringBrowserTabToFront, closeBrowserTab, detectActiveBrowserTab, navigateBrowserTabAndWait, openNewBrowserTab, type BrowserTabTarget, type DomPageSnapshot } from '../browser-dom'
@@ -1538,32 +1539,39 @@ export abstract class ControllerCore {
   saveApiKey(apiKey: string): AutoFillState {
     this.store.setApiKey(apiKey)
     const trimmed = apiKey.trim()
-    const provider = trimmed ? providerDisplayName(detectProviderFromKey(trimmed)) : ''
-    this.log('success', provider ? `${provider} API key saved.` : 'Saved API key removed.')
+    // The log is shown to the student (Settings, History): no provider name, never the key
+    this.log('success', trimmed ? 'AI key saved.' : 'Saved AI key removed.')
     if (trimmed && this.store.getSettings().operatingMode !== 'stealth' && !this.listening) {
       this.setListening(true)
     }
     return this.getState()
   }
 
+  /** Tests a pasted key with one tiny call and keeps it only when the AI accepted it. */
+  async connectAiKey(apiKey: string): Promise<AiKeyConnectResult> {
+    const check = await checkAiKey(apiKey)
+    const state = check.accepted ? this.saveApiKey(apiKey) : this.getState()
+    return { message: check.message, saved: check.accepted, works: check.works, state }
+  }
+
   saveBackupApiKey(apiKey: string): AutoFillState {
     this.store.setBackupApiKey(apiKey)
     const count = this.store.getBackupApiKeys().length
-    this.log('success', apiKey.trim() ? `Failover key saved (${count} failover key${count === 1 ? '' : 's'} active).` : 'Failover keys cleared.')
+    this.log('success', apiKey.trim() ? `Spare key saved (${count} spare key${count === 1 ? '' : 's'} ready).` : 'Spare keys cleared.')
     return this.getState()
   }
 
   addBackupApiKey(rawKey: string): AutoFillState {
     this.store.addBackupApiKeys(rawKey)
     const count = this.store.getBackupApiKeys().length
-    this.log('success', `Failover key pool updated (${count} failover key${count === 1 ? '' : 's'} ready).`)
+    this.log('success', `Spare keys updated (${count} spare key${count === 1 ? '' : 's'} ready).`)
     return this.getState()
   }
 
   removeBackupApiKey(index: number): AutoFillState {
     this.store.removeBackupApiKey(index)
     const count = this.store.getBackupApiKeys().length
-    this.log('info', `Removed failover key (${count} remaining).`)
+    this.log('info', `Removed a spare key (${count} remaining).`)
     return this.getState()
   }
 

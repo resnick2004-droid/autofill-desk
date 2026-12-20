@@ -102,7 +102,7 @@ export function PageNotices({
   list: TaskListProps
   actions: MissionActions
   now: number
-  /** The page's empty state already carries "Set up engine" */
+  /** The page's empty state already carries "Connect the AI" */
   engineFirst: boolean
 }): React.JSX.Element {
   const api = window.autofillApi!
@@ -150,9 +150,9 @@ export function PageNotices({
       />
       {noKey && !engineFirst && (
         <div className="notice notice--warn">
-          <span>The app’s engine isn’t set up yet, so it can’t read or write anything.</span>
+          <span>The AI isn’t connected yet, so the app can’t read or write anything.</span>
           <button type="button" className="af-btn af-btn--sm" onClick={() => openSettings('advanced')}>
-            Set up engine
+            Connect the AI
           </button>
         </div>
       )}

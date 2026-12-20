@@ -333,34 +333,16 @@ async function run(): Promise<void> {
     // STEP 1: Fresh Start & Onboarding
     // -------------------------------------------------------------------------
     await runStep('step-1', 'Fresh Start & Onboarding', async ({ issues, shots }) => {
-      // A fresh start with no engine key offers exactly one thing to do: set up the engine
-      const hasBanner = await uiEval<boolean>(
-        `document.body.innerText.includes('Set up the app’s engine first')`
-      )
-      if (!hasBanner) issues.push('Missing engine setup prompt on fresh start.')
-
-      await clickButtonByText('Set up engine', 'desk', true)
-      await sleep(250)
-      await uiEval<boolean>(`(() => {
-        const input = document.querySelector('input[placeholder*="API key"]');
-        if (!input) return false;
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-        setter.call(input, 'AIzaSyMockStudentDevKey0000000001');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
-      })()`)
-      await sleep(150)
-      await clickButtonByText('Save', 'desk', true)
-      await sleep(350)
-
+      // A fresh profile has no AI key and opens the first-run setup at its first of four steps; the
+      // AI is connected inside the setup (step 2 below), never through Settings
       const st = await getState()
-      if (st.apiKey.source === 'none') issues.push('API key did not save.')
-      if (!st.listening) issues.push('Quick-Fill shortcut did not auto-enable.')
-
-      if (!(await openTab('Today'))) issues.push('No Today page in the side menu.')
-      await sleep(250)
+      if (st.apiKey.source !== 'none') issues.push('A fresh profile already had an AI key.')
+      const onSetup = await uiEval<boolean>(`document.body.innerText.includes('Set up AutoFill Desk') && document.body.innerText.includes('Step 1 of 4')`)
+      if (!onSetup) issues.push('A fresh profile did not open the first-run setup at step 1 of 4.')
+      const jargon = await uiEval<boolean>(`/engine/i.test(document.body.innerText)`)
+      if (jargon) issues.push('The first screen still says "engine".')
       shots.push(await screenshot('01-desk-ready', 'desk'))
-      return `Key connected (${st.apiKey.provider}), Quick-Fill auto-enabled=${st.listening}`
+      return `Fresh profile: no key, setup at step 1 of 4`
     })
 
     // -------------------------------------------------------------------------
@@ -372,8 +354,7 @@ async function run(): Promise<void> {
       shots.push(await screenshot('02-lms-home-browser', 'browser'))
 
       // First run (plan C3): a fresh profile goes through the three-step setup in place of Today and
-      // reaches a checklist without ever opening Settings (the engine key of step 1 aside: a student's
-      // build carries it). Step 2 offers the sign-in in the app's own browser (the default); this student
+      // reaches a checklist without ever opening Settings (the AI is connected inside the setup). Step 2 offers the sign-in in the app's own browser (the default); this student
       // chooses their own browser there, so the open portal tab is the session.
       const onSettings = (): Promise<boolean> =>
         uiEval<boolean>(`(document.querySelector('.dash-nav-item[aria-current="page"]')?.textContent || '').trim().startsWith('Settings')`)
@@ -381,8 +362,8 @@ async function run(): Promise<void> {
       const noteTab = async (where: string): Promise<void> => {
         if (await onSettings()) settingsOpened.push(where)
       }
-      const onSetup = await uiEval<boolean>(`document.body.innerText.includes('Set up AutoFill Desk') && document.body.innerText.includes('Step 1 of 3')`)
-      if (!onSetup) issues.push('A fresh profile did not open the first-run setup at step 1 of 3.')
+      const onSetup = await uiEval<boolean>(`document.body.innerText.includes('Set up AutoFill Desk') && document.body.innerText.includes('Step 1 of 4')`)
+      if (!onSetup) issues.push('A fresh profile did not open the first-run setup at step 1 of 4.')
       shots.push(await screenshot('02a-setup-school', 'desk'))
       // Step 1: a bare host (no https://) is accepted; something that is not an address is refused plainly
       const typeAddress = (value: string): Promise<boolean> =>
@@ -397,27 +378,83 @@ async function run(): Promise<void> {
       await typeAddress('my school portal')
       await clickButtonByText('Continue', 'desk', true)
       await sleep(150)
-      const refused = await uiEval<boolean>(`document.body.innerText.includes('isn’t a web address') && document.body.innerText.includes('Step 1 of 3')`)
+      const refused = await uiEval<boolean>(`document.body.innerText.includes('isn’t a web address') && document.body.innerText.includes('Step 1 of 4')`)
       if (!refused) issues.push('Setup step 1 did not say plainly that "my school portal" is not an address.')
       await typeAddress(`127.0.0.1:${PORTAL_PORT}/portal/home`)
       await clickButtonByText('Continue', 'desk', true)
       // A new install works in the app's own browser (roadmap A4): step 2 asks for the sign-in
       // there. This simulated student keeps their own browser, through the choice the step offers.
       await waitFor(
-        () => uiEval<boolean>(`document.body.innerText.includes('Step 2 of 3') && document.body.innerText.includes('Sign in to your school')`),
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 2 of 4') && document.body.innerText.includes('Sign in to your school')`),
         "setup step 2 (sign in, in the app's own browser by default)",
         8_000
       )
       shots.push(await screenshot('02a-setup-sign-in', 'desk'))
       await clickButtonByText('Use my own browser instead', 'desk', true)
+      // Own browser skips the sign-in, so the AI step is next (step 3 of 4)
       await waitFor(
-        () => uiEval<boolean>(`document.body.innerText.includes('Step 3 of 3') && document.body.innerText.includes('Not needed with your own browser')`),
-        'setup step 3 (sign-in skipped with the own browser)',
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 3 of 4') && document.body.innerText.includes('Not needed with your own browser')`),
+        'setup step 3 (connect the AI; sign-in skipped with the own browser)',
         8_000
       )
+      const pageText = (): Promise<string> => uiEval<string>(`document.body.innerText`)
+      const aiText = await pageText()
+      for (const [want, why] of [
+        [/reads your school portal and writes your answers/, 'what the AI does'],
+        [/free/i, 'that it is free'],
+        [/10 to 20 homework tasks a day/, 'how many tasks a day a free key covers'],
+        [/Open the free key page/, 'the button to the free key page']
+      ] as const) {
+        if (!want.test(aiText)) issues.push(`The AI step does not say ${why}.`)
+      }
+      if (/engine|gemini|groq|openrouter|openai|claude/i.test(aiText)) issues.push('The AI step uses engine or provider words.')
+      shots.push(await screenshot('02a-setup-connect-ai', 'desk'))
+      const typeKey = (value: string): Promise<boolean> =>
+        uiEval<boolean>(`(() => {
+          const input = document.querySelector('input[aria-label="Your free key"]');
+          if (!input) return false;
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(input, ${JSON.stringify(value)});
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`)
+      // Something that is not a key is refused plainly and nothing is saved
+      await typeKey('not a key')
+      await clickButtonByText('Test the key', 'desk', true)
+      await waitFor(() => uiEval<boolean>(`document.body.innerText.includes('doesn’t look like a key')`), 'the plain refusal of a non-key', 8_000)
+      if ((await getState()).apiKey.source !== 'none') issues.push('A value that is not a key was saved.')
+      // Skipping: one plain message and one button, no key saved, no way to find classes yet
+      await clickButtonByText('Skip for now', 'desk', true)
+      await waitFor(
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 4 of 4') && document.body.innerText.includes('Connect the AI first')`),
+        'the skip message at step 4',
+        8_000
+      )
+      const skipped = await uiEval<{ buttons: string[]; engine: boolean }>(`(() => {
+        const card = document.querySelector('.setup-main .setup-card');
+        const labels = Array.from(card ? card.querySelectorAll('button') : []).map((b) => (b.textContent || '').replace(/\\s+/g, ' ').trim());
+        return { buttons: labels, engine: /engine/i.test(document.body.innerText) };
+      })()`)
+      const mainButtons = skipped.buttons.filter((b) => b !== 'Back')
+      if (mainButtons.length !== 1 || mainButtons[0] !== 'Connect the AI') issues.push(`The skip message does not carry exactly one button (found ${JSON.stringify(skipped.buttons)}).`)
+      if (skipped.engine) issues.push('The skip message says "engine".')
+      if ((await getState()).apiKey.source !== 'none') issues.push('Skipping the AI step saved a key.')
+      shots.push(await screenshot('02a-setup-skipped-ai', 'desk'))
+      // The one button returns to the AI step; the stand-in key is tested, kept, and the classes search starts
+      await clickButtonByText('Connect the AI', 'desk', true)
+      await waitFor(() => uiEval<boolean>(`document.body.innerText.includes('Step 3 of 4')`), 'back at the AI step', 8_000)
+      await typeKey('AIza' + 'SyMockStudentDevKey0000000001')
+      await clickButtonByText('Test the key', 'desk', true)
+      await waitFor(
+        () => uiEval<boolean>(`document.body.innerText.includes('Step 4 of 4')`),
+        'step 4 after the key worked',
+        10_000
+      )
+      const afterKey = await getState()
+      if (afterKey.apiKey.source !== 'config') issues.push('The tested key did not save.')
+      if (!afterKey.listening) issues.push('Quick-Fill shortcut did not auto-enable.')
       await noteTab('step 3')
-      // Step 3: find the classes → the picker (current term preselected) → mapping → the checklist
-      await clickButtonByText('Find my classes', 'desk', true)
+      // Step 4: the search for classes starts by itself once the key works; then the picker (current term preselected) → mapping → the checklist
       await waitFor(
         () => uiEval<boolean>(`document.querySelectorAll('.class-pick-row').length > 0`),
         'setup class picker',
@@ -465,6 +502,44 @@ async function run(): Promise<void> {
       }
 
       return `First run without Settings=${settingsOpened.length === 0}, landed on checklist=${landed}. Mapped ${stAfter.courseMap.length} active classes (from ${picker.length} total), LTI=${sc.ltiAirlock.coursewareReached}, chemNeedsSignIn=${Boolean(chemCourse?.needsSignIn)}, loginWallSafe=${!sc.loginWall.submittedCredentials}, lockdownSafe=${!sc.proctoredExam.touchedLockdownStart}`
+    })
+
+    // -------------------------------------------------------------------------
+    // STEP 2b: Settings speaks student words; the key and spare keys still work as built
+    // -------------------------------------------------------------------------
+    await runStep('step-2b', 'Settings AI section uses student words; spare keys still add and remove', async ({ issues, shots }) => {
+      if (!(await openTab('Settings'))) issues.push('No Settings page in the side menu.')
+      await sleep(250)
+      await uiEval<boolean>(`(() => { const t = document.querySelector('.advanced-toggle'); if (!t) return false; if (t.getAttribute('aria-expanded') !== 'true') t.click(); return true })()`)
+      await sleep(250)
+      // The shortcuts section is the Stealth sidecar's and keeps its own words
+      const words = await uiEval<string>(`(() => {
+        const root = document.querySelector('.dash-content').cloneNode(true);
+        root.querySelector('#settings-shortcuts')?.remove();
+        return root.innerText || root.textContent || '';
+      })()`)
+      const jargon = words.match(/engine|failover|gemini|groq|openrouter|openai|claude|\bturbo\b|\bdeep\b/gi)
+      if (jargon) issues.push(`Settings still uses engine or provider words: ${[...new Set(jargon.map((w) => w.toLowerCase()))].join(', ')}.`)
+      if (!/AI key/.test(words) || !/Spare keys/.test(words)) issues.push('Settings does not show the AI key and spare keys rows.')
+      shots.push(await screenshot('02b-settings-ai', 'desk'))
+      const setValue = (label: string, value: string): Promise<boolean> =>
+        uiEval<boolean>(`(() => {
+          const input = document.querySelector('input[aria-label=${JSON.stringify(label)}]');
+          if (!input) return false;
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(input, ${JSON.stringify(value)});
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`)
+      if (!(await setValue('Add spare key', 'AIza' + 'SyMockSpareKey000000000000002'))) issues.push('No spare key box in Settings.')
+      await clickButtonByText('Add key', 'desk', true)
+      await sleep(400)
+      if (((await getState()).backupApiKeys?.length ?? 0) !== 1) issues.push('The spare key was not added.')
+      await clickButtonByText('Remove', 'desk', true)
+      await sleep(400)
+      if (((await getState()).backupApiKeys?.length ?? 0) !== 0) issues.push('The spare key was not removed.')
+      await openTab('Today')
+      return `Settings AI section free of engine and provider words=${!jargon}; spare key added and removed`
     })
 
     // -------------------------------------------------------------------------

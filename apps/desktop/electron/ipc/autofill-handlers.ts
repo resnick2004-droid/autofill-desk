@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain, shell } from 'electron'
 import {
   AUTOFILL_CHANNELS,
   AUTOFILL_OVERLAY_CHANNELS,
@@ -19,6 +19,8 @@ import {
   type WritingVoiceSampleInput,
   type WritingVoiceSettingsPatch
 } from '@copilot/shared'
+import { FREE_KEY_PAGE_URL } from '../services/autofill/key-check'
+import { isMockSolverEnabled } from '../services/autofill/mock-solver'
 import type { AutoFillController } from '../services/autofill/controller'
 import type { AssignmentOverlayManager } from '../services/autofill/overlay-window'
 import { createStudentPopupAnswerHandler } from './page-popup-ipc'
@@ -34,6 +36,15 @@ export function registerAutoFillIpcHandlers(
   ipcMain.handle(AUTOFILL_CHANNELS.SAVE_API_KEY, (_event, apiKey: unknown) =>
     controller.saveApiKey(typeof apiKey === 'string' ? apiKey : '')
   )
+
+  ipcMain.handle(AUTOFILL_CHANNELS.CONNECT_AI_KEY, (_event, apiKey: unknown) =>
+    controller.connectAiKey(typeof apiKey === 'string' ? apiKey : '')
+  )
+
+  ipcMain.handle(AUTOFILL_CHANNELS.OPEN_FREE_KEY_PAGE, async () => {
+    // The stand-in model runs (sim, tests) never open a real browser window
+    if (!isMockSolverEnabled()) await shell.openExternal(FREE_KEY_PAGE_URL)
+  })
 
   ipcMain.handle(AUTOFILL_CHANNELS.CLEAR_API_KEY, () => controller.saveApiKey(''))
 

@@ -114,10 +114,13 @@ const SCREENS: Screen[] = [
   { name: 'stealth', variant: 'full', steps: [{ nav: 'Stealth' }, { expect: 'Live Preview' }, { expect: 'Quick Controls' }] },
   { name: 'settings', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'New homework starts on' }, { expect: 'Notifications & privacy' }] },
   { name: 'settings-help', variant: 'full', steps: [{ nav: 'Settings' }, { expect: 'Updates & help' }, { expect: 'Version 1.1.0 is out.' }, { click: 'Make a report' }, { expect: 'Save as file' }] },
-  { name: 'settings-advanced', variant: 'full', steps: [{ nav: 'Settings' }, { press: '.advanced-toggle' }, { expect: 'Engine key' }, { expect: 'Ways around your portal' }] },
+  { name: 'settings-advanced', variant: 'full', steps: [{ nav: 'Settings' }, { press: '.advanced-toggle' }, { expect: 'AI key' }, { expect: 'Ways around your portal' }] },
   // AutoFill Desk's own browser, signed out: Sign in is the main action (Reconnect once signed in)
   { name: 'settings-signed-out', variant: 'signed-out', steps: [{ nav: 'Settings' }, { expect: 'Sign in to your school' }] },
-  { name: 'first-run', variant: 'first-run', steps: [{ expect: 'Set up AutoFill Desk' }] }
+  { name: 'first-run', variant: 'first-run', steps: [{ expect: 'Set up AutoFill Desk' }] },
+  // The AI step, then a student who skips it: one sentence and one button
+  { name: 'first-run-ai', variant: 'first-run-ai', steps: [{ expect: 'Step 3 of 4' }, { expect: 'free' }, { expect: 'Open the free key page' }] },
+  { name: 'first-run-ai-skipped', variant: 'first-run-ai', steps: [{ click: 'Skip for now' }, { expect: 'Connect the AI first' }] }
 ]
 
 const navScript = (label: string): string => `(() => {
