@@ -10,10 +10,12 @@
 import type { UpdateCheckResult } from '@copilot/shared/diagnostics'
 
 /**
- * The update address of this build: '' until releases are published somewhere students can reach
- * (the owner's call, with signing). `AUTOFILL_UPDATE_FEED_URL` stands in for it in tests and builds.
+ * The update address of this build: the newest release of the public releases repository (the
+ * source repository is private, so students could not read its own releases). GitHub answers
+ * `/releases/latest/download/<file>` with the newest release's file. `AUTOFILL_UPDATE_FEED_URL`
+ * stands in for it in tests and release rehearsals. electron-builder.yml names the same address.
  */
-export const UPDATE_FEED_URL = ''
+export const UPDATE_FEED_URL = 'https://github.com/resnick2004-droid/autofill-desk-releases/releases/latest/download/'
 
 const CHECK_TIMEOUT_MS = 8000
 /** A version file is a few hundred bytes; anything far larger is not one. */
@@ -55,6 +57,8 @@ export interface FeedRelease {
   /** The download, relative to the feed (or absolute) */
   path?: string
   releaseDate?: string
+  /** Every download the version file lists (installers and update archives) */
+  files: string[]
 }
 
 /** The top-level `version`, `path` and `releaseDate` of a version file. null without a version. */
@@ -67,7 +71,21 @@ export function parseFeed(yml: string): FeedRelease | null {
   const parsed = parseVersion(top.version || '')
   if (!parsed) return null
   // Rebuilt from its parts: the version is shown to the student and in a system notice
-  return { version: parsed.shown, path: top.path || undefined, releaseDate: top.releaseDate || undefined }
+  const files: string[] = []
+  for (const m of yml.matchAll(/^\s+-\s+url:\s*(.*?)\s*$/gm)) files.push(m[1].replace(/^(['"])(.*)\1$/, '$2'))
+  return { version: parsed.shown, path: top.path || undefined, releaseDate: top.releaseDate || undefined, files }
+}
+
+/**
+ * The installer a student opens: the .dmg built for their processor on a Mac, the .exe on Windows.
+ * The version file's own `path` is an update archive, which is not something to double-click.
+ */
+export function installerFor(files: string[], platform: string, arch: string | undefined): string | undefined {
+  if (platform === 'win32') return files.find((f) => /\.exe$/i.test(f))
+  if (platform !== 'darwin') return undefined
+  const dmgs = files.filter((f) => /\.dmg$/i.test(f))
+  const arm = (f: string) => /arm64/i.test(f)
+  return dmgs.find((f) => arm(f) === (arch === 'arm64')) ?? dmgs[0]
 }
 
 /** Longest version shown; a version file's own text past it is not a version. */
@@ -95,6 +113,8 @@ export interface UpdateCheckOptions {
   feedUrl: string | undefined
   currentVersion: string
   platform: string
+  /** process.arch: picks the Mac installer built for this processor */
+  arch?: string
   fetchImpl: FetchLike
   now?: () => Date
   timeoutMs?: number
@@ -139,7 +159,7 @@ export async function checkForUpdate(opts: UpdateCheckOptions): Promise<UpdateCh
   }
   return {
     result: { status: 'newer', currentVersion, latestVersion: release.version, releaseDate: release.releaseDate, checkedAt },
-    downloadUrl: downloadUrlFor(feed, release.path)
+    downloadUrl: downloadUrlFor(feed, installerFor(release.files, opts.platform, opts.arch) ?? release.path)
   }
 }
 

@@ -1,13 +1,24 @@
 name: Release Desktop Installers
 
+# A version tag (v1.2.3) builds the installers and publishes them to the public releases repository,
+# because this repository is private and students cannot read its own releases. The app's update
+# check reads latest-mac.yml from that repository's newest release (UPDATE_FEED_URL).
+#
+# Builds are not yet signed or notarized (PLAN.md mac-signing), so macOS shows its unidentified
+# developer warning on first open, and the app only offers the download; it does not self-install.
+
 on:
   push:
     tags:
       - 'v*'
 
+env:
+  RELEASES_REPO: resnick2004-droid/autofill-desk-releases
+
 jobs:
   build-mac:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,35 +27,54 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:shared
-      - name: Build, Sign & Notarize macOS DMG/ZIP
+      # The tag names the version; the installers and latest-mac.yml carry it.
+      - name: Build the Mac installers (DMG for people, ZIP for the update file)
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.MAC_CERTS_BASE64 }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          HUD_MODE: cloud
-          API_BASE_URL: ${{ secrets.PROD_API_BASE_URL }}
-          WEB_APP_URL: ${{ secrets.PROD_WEB_APP_URL }}
-        run: npm run package:mac
-
-  build-win:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ELECTRON_VERSION="$(node -p "require('electron/package.json').version")"
+          npm run package:mac --workspace=@copilot/desktop -- \
+            --publish never \
+            -c.mac.notarize=false \
+            -c.electronVersion="$ELECTRON_VERSION" \
+            -c.extraMetadata.version="$VERSION"
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build:shared
-      - name: Build & Sign Windows NSIS Installer
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Configure Azure Trusted Signing or EV cert secrets here before production release
-          HUD_MODE: cloud
-          API_BASE_URL: ${{ secrets.PROD_API_BASE_URL }}
-          WEB_APP_URL: ${{ secrets.PROD_WEB_APP_URL }}
-        run: npm run package:win
+          name: installers-mac
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest-mac.yml
+          if-no-files-found: error
 
+  # The Windows installer job is added by the windows-build work; every artifact named
+  # installers-* is published here.
+  publish:
+    needs: [build-mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: dist
+      - name: Publish to the public releases repository
+        env:
+          # A token that can create releases in the releases repository only; the default
+          # GITHUB_TOKEN cannot write to another repository.
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "RELEASES_REPO_TOKEN is not set: nothing can be published to $RELEASES_REPO." >&2
+            exit 1
+          fi
+          ls -l dist
+          PRERELEASE=""
+          case "$GITHUB_REF_NAME" in *-*) PRERELEASE="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$RELEASES_REPO" \
+            --title "AutoFill Desk ${GITHUB_REF_NAME#v}" \
+            --notes "Download the .dmg for your Mac: arm64 for Apple silicon (M1 or newer), x64 for Intel. Open it and drag AutoFill Desk to Applications. This build is not yet signed, so macOS asks you to confirm opening it the first time." \
+            $PRERELEASE

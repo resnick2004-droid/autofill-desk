@@ -13,6 +13,7 @@ export interface DiagnosticsDeps {
   crashLogDir: string
   appVersion: string
   platform: string
+  arch?: string
   feedUrl: string | undefined
   fetchImpl: FetchLike
   logs: () => readonly AutoFillLogEntry[]
@@ -36,6 +37,7 @@ export function diagnosticsRequestHandlers(deps: DiagnosticsDeps): Record<string
       feedUrl: deps.feedUrl,
       currentVersion: deps.appVersion,
       platform: deps.platform,
+      arch: deps.arch,
       fetchImpl: deps.fetchImpl
     })
     last = outcome.result
@@ -98,6 +100,7 @@ export function registerDiagnosticsIpcHandlers(opts: {
     crashLogDir: opts.crashLogDir,
     appVersion: app.getVersion(),
     platform: process.platform,
+    arch: process.arch,
     feedUrl: updateFeedUrl(),
     fetchImpl: (url, init) => fetch(url, init),
     logs: opts.logs,

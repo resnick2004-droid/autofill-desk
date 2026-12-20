@@ -6,14 +6,18 @@
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DIAGNOSTICS_CHANNELS, type AutoFillLogEntry, type UpdateCheckResult } from '@copilot/shared'
 import { diagnosticsRequestHandlers } from '../../electron/ipc/diagnostics-handlers'
 import { buildProblemReport, problemReportFileName, saveProblemReport, shownPath, withoutQuotedText } from '../../electron/services/diagnostics/problem-report'
-import { checkForUpdate, cleanFeedUrl, compareVersions, feedFileFor, parseFeed, type FetchLike } from '../../electron/services/diagnostics/update-check'
+import { UPDATE_FEED_URL, checkForUpdate, cleanFeedUrl, installerFor, compareVersions, feedFileFor, parseFeed, type FetchLike } from '../../electron/services/diagnostics/update-check'
 import type { TestSuite } from './suites'
+
+/** A file of the desktop app: tests run from the repository root or from apps/desktop. */
+const desktopFile = (...parts: string[]): string =>
+  [join(process.cwd(), 'apps/desktop', ...parts), join(process.cwd(), ...parts)].find((f) => existsSync(f)) ?? join(process.cwd(), ...parts)
 
 const realFetch: FetchLike = (url, init) => fetch(url, init)
 
@@ -69,6 +73,7 @@ export const suite: TestSuite = {
 
     const srv = await releaseServer({
       '/newer/latest-mac.yml': [200, yml('1.4.0')],
+      '/real/latest-mac.yml': [200, readFileSync(desktopFile('scripts/tests/fixtures/latest-mac.real.yml'), 'utf8')],
       '/newer/latest.yml': [200, yml('1.4.0', 'AutoFill-Desk-Setup-1.4.0.exe')],
       '/same/latest-mac.yml': [200, yml('1.0.0')],
       '/beta/latest-mac.yml': [200, yml('1.0.0-beta.3')],
@@ -97,6 +102,18 @@ export const suite: TestSuite = {
       assert.equal(newer.downloadUrl, `${srv.base}/newer/AutoFill-Desk-1.4.0-arm64-mac.zip`)
       const win = await run(`${srv.base}/newer`, 'win32')
       assert.equal(win.downloadUrl, `${srv.base}/newer/AutoFill-Desk-Setup-1.4.0.exe`)
+
+      step('a version file electron-builder really wrote: the installer for this Mac, not the update archive')
+      const real = (arch: string) =>
+        checkForUpdate({ feedUrl: `${srv.base}/real`, currentVersion: '1.0.0', platform: 'darwin', arch, fetchImpl: realFetch })
+      assert.equal((await real('arm64')).downloadUrl, `${srv.base}/real/AutoFill-Desk-1.1.0-arm64.dmg`)
+      assert.equal((await real('x64')).downloadUrl, `${srv.base}/real/AutoFill-Desk-1.1.0-x64.dmg`)
+      assert.equal(installerFor(['a-x64.zip'], 'darwin', 'arm64'), undefined, 'an archive alone is never an installer')
+
+      step('the built-in update address is the public releases address electron-builder writes into its version files')
+      assert.equal(cleanFeedUrl(UPDATE_FEED_URL), UPDATE_FEED_URL, 'https, ends in a slash, no query')
+      const builderYml = readFileSync(desktopFile('electron-builder.yml'), 'utf8')
+      assert.equal(/^publish:\s*\n(?:\s+.*\n)*?\s+url:\s*(\S+)/m.exec(builderYml)?.[1], UPDATE_FEED_URL)
 
       step('the same version, or a pre-release of it: up to date')
       assert.equal((await run(`${srv.base}/same`)).result.status, 'current')

@@ -1,0 +1,17 @@
+version: 1.1.0
+files:
+  - url: AutoFill-Desk-1.1.0-x64.zip
+    sha512: 3s4InwXKNJc0x+BYTDu8ZzsuhS/ItKbjQYbwTRp0Pik/ybsaByYQPEBySWub73czJU57Bevn18v0ljMKD0EJhQ==
+    size: 139517581
+  - url: AutoFill-Desk-1.1.0-arm64.zip
+    sha512: Vw4wtFPGAOeo6ftpg+7Qk3Mt7mIpjNqxS233u7DlGRHIHs8/NCLhiTBLhM/jEJn9kSy5YS/nPKtYms8MGhbPQw==
+    size: 135167027
+  - url: AutoFill-Desk-1.1.0-x64.dmg
+    sha512: FyrrpJewY+66bSkY8IuE3xe/3IrgvObdnrdgwStaAw6dLII0YSykUlcVDB+mqYShR5FZbr2OS4nN3yK3k2lU8A==
+    size: 144608153
+  - url: AutoFill-Desk-1.1.0-arm64.dmg
+    sha512: ria4EQgHzm93CY2nf0mb1GF8D5VL0RqZMqBxp2ep+HjRDXDRe0nEEc+HF5CtJT3qklvKiDrWzzj9Y7TAlTEyHw==
+    size: 140222921
+path: AutoFill-Desk-1.1.0-x64.zip
+sha512: 3s4InwXKNJc0x+BYTDu8ZzsuhS/ItKbjQYbwTRp0Pik/ybsaByYQPEBySWub73czJU57Bevn18v0ljMKD0EJhQ==
+releaseDate: '2026-12-20T15:29:31.462Z'

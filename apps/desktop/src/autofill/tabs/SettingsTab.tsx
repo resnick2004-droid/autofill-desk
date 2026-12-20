@@ -455,8 +455,10 @@ export function SettingsTab({
                 <span>What leaves this computer</span>
                 <small>
                   Your courses, answers, notes, voice samples and history stay here. For a task, its page and the course
-                  material it needs go to the AI service that writes the answer. Your school password never leaves the
-                  sign-in page, and a problem report goes only where you send it.
+                  material it needs go to the AI service that writes the answer. When a task asks for outside sources,
+                  only its topic words go to open public databases (OpenAlex, Wikipedia), and the app asks GitHub for the
+                  newest version number each time it starts. Your school password never leaves the sign-in page, and a problem
+                  report goes only where you send it.
                 </small>
               </div>
             </div>
