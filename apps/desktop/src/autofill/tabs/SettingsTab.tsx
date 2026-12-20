@@ -565,7 +565,7 @@ export function SettingsTab({
                   </form>
                   {state.apiKey.source === 'config' && (
                     <p className="af-hint">
-                      Kept in your system keychain.{' '}
+                      Kept encrypted on this computer.{' '}
                       <button type="button" className="af-link" onClick={() => void removeApiKey()} disabled={apiKeyBusy}>
                         Remove saved key
                       </button>

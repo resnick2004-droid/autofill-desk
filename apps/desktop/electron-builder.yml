@@ -64,5 +64,7 @@ nsis:
 
 publish:
   provider: github
+  owner: resnick2004-droid
+  repo: autofill-desk
   releaseType: draft
 
