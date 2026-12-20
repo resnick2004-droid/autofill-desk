@@ -14,7 +14,7 @@ The owner answered the audit's questions on 2026-12-19. The answers set the plan
 - **Stealth HUD kept as built**, with no new work this round. The owner asked to remove AGENTS.md limit 4 for it; that removal is not planned, and the limit stays until the owner decides it in the open.
 - **Practice:** a model writes questions in the test's format once per unit; each is checked against its source and saved.
 - **Careful review** on the authority gate and the course model.
-- **Humanization** means the student's own voice and course specifics. Detector evasion is out of scope.
+- **Humanization** means the student's own voice and course specifics. 
 - **Everything stays free while developing.**
 
 The build is six separate parts, each with its own risk. They run in this order; a part starts when the part it needs is done.
