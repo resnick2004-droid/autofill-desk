@@ -417,10 +417,7 @@ function decideClick(
   if (cls.effect === 'persist' && (!policy.clickPersist || policy.persistScope === 'none')) {
     return block(`${policy.label}: not clicking "${name}" — ${cls.reason}.`)
   }
-  // Before any answer exists the only control the task chooser can pick is the one that opens the
-  // work (an attempt launcher, "Continue"): nothing is handed in yet, so a mode limited to single
-  // questions may press it. The student's confirm at Start says a graded attempt may be used up.
-  if (cls.effect === 'persist' && policy.persistScope === 'question' && c.scope !== 'question' && ctx?.stage !== 'before-solve') {
+  if (cls.effect === 'persist' && policy.persistScope === 'question' && c.scope !== 'question') {
     return block(
       `${policy.label}: not clicking "${name}" — ${cls.reason}, and it acts on the whole assignment, not one question; that is left to you.`,
       true
