@@ -221,7 +221,8 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
     <ol className="setup-steps" aria-label="Setup steps">
       {SETUP_STEPS.map((s) => {
         const n = stepNumber(s)
-        const skipped = s === 'sign-in' && !appBrowser
+        const aiLeftOut = s === 'connect-ai' && aiSkipped && !facts.hasKey
+        const skipped = (s === 'sign-in' && !appBrowser) || (aiLeftOut && s !== step)
         const status = s === step ? 'current' : skipped ? 'skipped' : n < stepNumber(step) ? 'done' : 'upcoming'
         return (
           <li key={s} className={`setup-step is-${status}`} aria-current={s === step ? 'step' : undefined}>
@@ -230,7 +231,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
             </span>
             <span className="setup-step-text">
               <span className="setup-step-title">{SETUP_STEP_TITLES[s]}</span>
-              {skipped && <span className="setup-step-note">Not needed with your own browser</span>}
+              {skipped && <span className="setup-step-note">{aiLeftOut ? 'Skipped for now' : 'Not needed with your own browser'}</span>}
             </span>
           </li>
         )
