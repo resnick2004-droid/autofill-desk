@@ -486,7 +486,12 @@
 }
 
 .dash .check-material {
-  margin: 0;
+  margin: 0 0 var(--sp-2);
   color: var(--ink-2);
   font-size: var(--fs-sm);
+}
+
+/* The buttons under the answer list sit apart from the last answer card instead of touching it */
+.dash .check-page .deliv-actions {
+  margin-top: var(--sp-3);
 }
