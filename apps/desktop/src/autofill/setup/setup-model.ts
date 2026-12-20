@@ -123,7 +123,7 @@ export function checkSchoolAddress(raw: string): AddressCheck {
   return { ok: true, url: u.href }
 }
 
-/** Daily allowance of a free key, in homework tasks: 20 model requests a day at 1 to 12 a task (docs/quality/benchmark.md "Model use"). */
+/** What a free key covers a day, in homework tasks: the benchmark's estimate from the writer model's 20-requests-a-day free cap (docs/quality/benchmark.md "Model use"). */
 export const FREE_KEY_TASKS_PER_DAY = '10 to 20'
 
 export const AI_STEP_WORDS = {

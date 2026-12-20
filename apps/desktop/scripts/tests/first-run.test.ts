@@ -44,9 +44,8 @@ function setupSteps(): void {
   assert.equal(setupStepOf(signedIn), 'connect-ai')
   assert.equal(setupStepOf({ ...signedIn, hasKey: true }), 'find-work')
 
-  // Skipping the AI step moves on with no key; the skip never saves one
+  // Skipping the AI step moves on to finding the work
   assert.equal(setupStepOf({ ...signedIn, aiSkipped: true }), 'find-work')
-  assert.equal(setupStepOf({ ...signedIn, aiSkipped: true }) === 'find-work' && !signedIn.hasKey, true)
   // A saved key shows no AI step whatever the skip flag says, and a later sign-out still comes first
   assert.equal(setupStepOf({ ...signedIn, hasKey: true, aiSkipped: true }), 'find-work')
   assert.equal(setupStepOf({ ...addressed, aiSkipped: true }), 'sign-in')
@@ -135,7 +134,7 @@ function problemStates(): void {
   const [pause] = problemsOf({ signedOut: false, running: true, where, items: [], now })
   assert.equal(pause.kind, 'rate-limit')
   assert.equal(pause.action, 'stop')
-  assert.equal(pause.sentence, 'Paused because the free engine asked the app to slow down; it resumes by itself in 42 s.')
+  assert.equal(pause.sentence, 'Paused because the free AI asked the app to slow down; it resumes by itself in 42 s.')
   oneSentence(pause.sentence)
   assert.match(problemsOf({ signedOut: false, running: true, where: { ...where, resumesAt: undefined }, items: [], now })[0].sentence, /in a moment\.$/)
   assert.deepEqual(problemsOf({ signedOut: false, running: false, where, items: [], now }), [], 'no pause when nothing runs')

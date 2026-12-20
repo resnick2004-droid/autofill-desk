@@ -8,7 +8,8 @@ import {
 /**
  * The first-run "does my key work?" test: one tiny model call with the pasted key. Every message is
  * fixed text in a student's words; nothing from the provider's error (which can echo the key) is
- * ever copied into a message or a log.
+ * ever copied into a message. The router still writes its own redacted provider-error line to the
+ * activity log for a failed call; that line has the key prefixes masked.
  */
 
 export interface AiKeyCheck {
@@ -28,6 +29,7 @@ export const KEY_CHECK_TIMEOUT_MS = 20_000
 const NOT_A_KEY = 'That doesn’t look like a key. Copy the whole key from the key page and paste it again.'
 const REFUSED = 'The AI turned that key down. Check that you copied all of it, then paste it again.'
 const USED_UP = 'The key is real, but its free allowance for today is used up. It is saved and works again tomorrow.'
+const SLOW_DOWN = 'The key is real and saved, but the AI asked the app to slow down. Try again in a minute.'
 const OFFLINE = 'The app could not reach the AI. Check your internet connection, then try again.'
 const OTHER = 'The test did not work. Try again, or paste a different key.'
 const WORKS = 'It works. The AI answered, and your key is saved on this computer.'
@@ -52,7 +54,8 @@ export async function checkAiKey(rawKey: string, call: KeyCall = generateStructu
     await call({
       apiKey: key,
       tier: 'turbo',
-      taskRole: 'scan',
+      // No taskRole: 'scan' replies are cached by prompt, not by key, so a second key would be
+      // "tested" against the first key's cached answer
       systemInstruction: 'Reply with the single word ok.',
       promptText: 'Say ok.',
       maxOutputTokens: 16,
@@ -62,7 +65,8 @@ export async function checkAiKey(rawKey: string, call: KeyCall = generateStructu
   } catch (err) {
     if (wasRefused(err)) return { message: REFUSED, accepted: false, works: false }
     const kind = classifyLlmError(err)
-    if (kind === 'daily-cap' || kind === 'rate-limit') return { message: USED_UP, accepted: true, works: false }
+    if (kind === 'daily-cap') return { message: USED_UP, accepted: true, works: false }
+    if (kind === 'rate-limit') return { message: SLOW_DOWN, accepted: true, works: false }
     if (kind === 'network') return { message: OFFLINE, accepted: false, works: false }
     return { message: OTHER, accepted: false, works: false }
   }

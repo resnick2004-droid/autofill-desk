@@ -118,6 +118,8 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
   const [showKey, setShowKey] = useState(false)
   const [keyBusy, setKeyBusy] = useState(false)
   const [keyResult, setKeyResult] = useState<{ saved: boolean; message: string } | null>(null)
+  // The verdict on a kept key, shown on the step the student lands on (the AI step is already gone)
+  const [keptVerdict, setKeptVerdict] = useState<{ works: boolean; message: string } | null>(null)
 
   // ---------------------------------------------------------------- actions
 
@@ -133,9 +135,11 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
         setShowKey(false)
         setAiSkipped(false)
         setBackTo(null)
+        setKeptVerdict({ works: res.works, message: res.message })
         applyState(res.state)
-        // A student who skipped the step is already on the next one, so nothing else starts the search
-        if (aiSkipped && !classCandidates && !working) void findClasses()
+        // A student who skipped the step is already on the next one, so nothing else starts the search;
+        // a key that did not answer (over its limit) leaves the search to the student's button
+        if (aiSkipped && res.works && !classCandidates && !working) void findClasses()
       }
     } finally {
       setKeyBusy(false)
@@ -197,13 +201,14 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
   useEffect(() => {
     const was = lastDerived.current
     lastDerived.current = derived
-    if ((was === 'sign-in' || was === 'connect-ai') && derived === 'find-work' && !backTo && !noKey && !working && !classCandidates) void findClasses()
+    if ((was === 'sign-in' || was === 'connect-ai') && derived === 'find-work' && !backTo && !noKey && !working && !classCandidates && keptVerdict?.works !== false) void findClasses()
   }, [derived]) // only the step changing starts it
 
   const back = (): void => {
     const prev = previousStep(step, state.browserTransport)
     if (!prev) return
     setError('')
+    setKeptVerdict(null)
     setClassCandidates(null)
     setBackTo(prev)
   }
@@ -470,6 +475,12 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
             </li>
           ))}
         </ol>
+
+        {keptVerdict && (
+          <p className={keptVerdict.works ? 'af-hint' : 'af-error'} role="status">
+            {keptVerdict.message}
+          </p>
+        )}
 
         {working && renderProgress()}
 

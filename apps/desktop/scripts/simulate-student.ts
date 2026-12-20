@@ -452,6 +452,7 @@ async function run(): Promise<void> {
       )
       const afterKey = await getState()
       if (afterKey.apiKey.source !== 'config') issues.push('The tested key did not save.')
+      if (!(await uiEval<boolean>(`document.body.innerText.includes('It works. The AI answered')`))) issues.push('The step the student lands on does not say the key works.')
       if (!afterKey.listening) issues.push('Quick-Fill shortcut did not auto-enable.')
       await noteTab('step 3')
       // Step 4: the search for classes starts by itself once the key works; then the picker (current term preselected) → mapping → the checklist

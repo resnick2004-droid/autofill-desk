@@ -36,6 +36,7 @@ async function verdicts(): Promise<void> {
   assert.match(ok.message, /^It works\./)
   assert.equal(seen.length, 1, 'one test call')
   assert.equal(seen[0].apiKey, KEY, 'the pasted key is trimmed')
+  assert.equal(seen[0].taskRole, undefined, 'a scan role would answer a second key from the first key\'s cache')
   assert.ok(seen[0].maxOutputTokens && seen[0].maxOutputTokens <= 32, 'a tiny reply, so a free key spends almost nothing')
 
   // The AI refuses the key: not kept, and the message says what to do — without echoing the key
@@ -50,6 +51,12 @@ async function verdicts(): Promise<void> {
   assert.deepEqual({ accepted: r2.accepted, works: r2.works }, { accepted: true, works: false })
   assert.match(r2.message, /allowance for today is used up/)
 
+  // A limit that clears in a minute is not "used up for today": kept, with its own words
+  const perMinute = failing('{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}')
+  const r2b = await checkAiKey(KEY, perMinute.call)
+  assert.deepEqual({ accepted: r2b.accepted, works: r2b.works }, { accepted: true, works: false })
+  assert.match(r2b.message, /slow down\. Try again in a minute/)
+
   // No internet: not kept, and the message blames the connection
   const r3 = await checkAiKey(KEY, failing('TypeError: fetch failed').call)
   assert.equal(r3.accepted, false)
@@ -61,7 +68,7 @@ async function verdicts(): Promise<void> {
   assert.match(r4.message, /did not work/)
 
   // A key never appears in what the student reads
-  for (const r of [ok, r1, r2, r3, r4]) assert.ok(!r.message.includes(KEY.slice(0, 12)), r.message)
+  for (const r of [ok, r1, r2, r2b, r3, r4]) assert.ok(!r.message.includes(KEY.slice(0, 12)), r.message)
 }
 
 async function notAKey(): Promise<void> {
