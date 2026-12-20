@@ -47,6 +47,15 @@ async function main(): Promise<void> {
     assert.ok(ok.ticket)
   })
 
+  await test('Step by step presses the control that opens the work before any answer exists, and still leaves whole-assignment submits to the student after', () => {
+    // A Moodle quiz's resume button: a POST form button, so it changes something on the site
+    const resume = { id: 'E7', label: 'Continue your attempt', role: 'button', sendsChange: true }
+    assert.equal(gateControlClick(resume, 'submit-steps', { stage: 'before-solve' }).allowed, true, 'the launcher opens the work')
+    assert.equal(gateControlClick(resume, 'submit-steps', { stage: 'after-solve' }).allowed, false, 'after answers exist it is a whole-assignment control')
+    for (const m of ['prepare-only', 'fill-and-review'] as const) assert.equal(gateControlClick(resume, m, { stage: 'before-solve' }).allowed, false, m)
+    assert.equal(gateControlClick({ ...resume, label: 'Pay now', paymentForm: true }, 'submit-steps', { stage: 'before-solve' }).allowed, false, 'a payment is never pressed')
+  })
+
   await test('a control the classifier cannot place is blocked in Prepare Only and Review First, allowed where the mode may persist', () => {
     const unplaced = { id: 'E4', label: 'Widget', role: 'button' }
     assert.equal(gateControlClick(unplaced, 'prepare-only').allowed, false)
