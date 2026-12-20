@@ -182,6 +182,14 @@ const MULTI = shell(
   <div><button type="submit">Submit Assignment</button><button type="button">Save draft</button></div></form>`
 )
 
+/** A quiz whose questions each carry their own "Check" (a label no list names), then the page's own controls. */
+const blockSubmit = (n: number): string =>
+  `<div><h3>Question ${n}</h3><p><label for="q${n}">${n}. What is ${n} + ${n}?</label><input type="text" id="q${n}" name="q${n}"></p><div><input type="submit" value="Check"></div></div>`
+const CHECK_QUIZ = shell(
+  'Quiz 4',
+  `<form method="POST" onsubmit="return false">${blockSubmit(1)}${blockSubmit(2)}${blockSubmit(3)}<div><input type="submit" value="Next page"></div></form>`
+)
+
 /** One question with its check button: the block covers every answer field on the page. */
 const SINGLE = shell('Question 5 of 20', `<form onsubmit="return false">${block(5, 'Check Answer')}</form>`)
 
@@ -262,6 +270,14 @@ async function pageCases(win: BrowserWindow): Promise<void> {
       const none = await walk(win, MULTI, m)
       assert.deepEqual(persisting(none.clicks), [], `${m}: no persisting control`)
     }
+  }
+
+  // A per-question control under a label no list names: found by structure (two or more blocks that each hold answer fields and one submit)
+  {
+    const r = await walk(win, CHECK_QUIZ, 'submit-steps')
+    assert.deepEqual(r.groups.map((g) => [g.label, g.scope]), [['Check', 'question'], ['Check', 'question'], ['Check', 'question']])
+    assert.equal(r.clicks['Check'], 3, 'Step by step checks each question')
+    assert.ok(!r.clicks['Next page'], `the page's own submit is left to the student: ${JSON.stringify(r.clicks)}`)
   }
 
   // Pages whose submit control covers the whole page: nothing persisting clicked in Step by step

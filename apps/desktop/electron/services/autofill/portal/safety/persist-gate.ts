@@ -419,9 +419,15 @@ function decideClick(
   }
   // Before any answer exists, a mode limited to single questions may press the control that
   // reopens work the student already started (a quiz's "Continue your attempt": a form button, so
-  // persist by structure alone). It never presses one the label names as starting a graded attempt
-  // or saving, finishing or submitting: the student starts and hands in, never this mode.
-  const resumesStartedWork = ctx?.stage === 'before-solve' && classifyByLabel(c).effect !== 'persist'
+  // persist by structure alone). Fail closed: only a plain form button whose own label reads as
+  // continuing; a label the rules do not know ("Re-attempt quiz", another language), a toggle, an
+  // item command or a form of answers stays the student's, because the same POST form also starts a graded attempt.
+  const resumesStartedWork =
+    ctx?.stage === 'before-solve' &&
+    !c.postsAnswers &&
+    c.evidence !== 'toggle' &&
+    c.evidence !== 'item-command' &&
+    classifyByLabel(c).effect === 'navigate'
   if (cls.effect === 'persist' && policy.persistScope === 'question' && c.scope !== 'question' && !resumesStartedWork) {
     return block(
       `${policy.label}: not clicking "${name}" — ${cls.reason}, and it acts on the whole assignment, not one question; that is left to you.`,

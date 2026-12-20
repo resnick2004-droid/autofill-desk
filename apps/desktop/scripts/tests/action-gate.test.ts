@@ -57,6 +57,12 @@ async function main(): Promise<void> {
     assert.equal(at({ ...resume, label: 'Start attempt' }, 'submit-steps', 'before-solve'), false)
     assert.equal(at({ ...resume, label: 'Finish attempt ...' }, 'submit-steps', 'before-solve'), false, 'finishing is the student\'s')
     assert.equal(at({ ...resume, label: 'Submit all and finish' }, 'submit-steps', 'before-solve'), false, 'submit all is the student\'s')
+    // Fail closed: anything whose label does not read as continuing is the student's
+    assert.equal(at({ ...resume, label: 'Re-attempt quiz' }, 'submit-steps', 'before-solve'), false, 'a new graded attempt on the same form')
+    assert.equal(at({ ...resume, label: 'Nouvel essai du test' }, 'submit-steps', 'before-solve'), false, 'a start label in another language')
+    assert.equal(at({ ...resume, label: '' , evidence: 'item-command' } as typeof resume, 'submit-steps', 'before-solve'), false, 'an unlabelled item command')
+    assert.equal(at({ ...resume, evidence: 'toggle' } as typeof resume, 'submit-steps', 'before-solve'), false, 'a toggle')
+    assert.equal(at({ ...resume, postsAnswers: true } as typeof resume, 'submit-steps', 'before-solve'), false, 'a form of answers')
     for (const m of ['prepare-only', 'fill-and-review'] as const) assert.equal(at(resume, m, 'before-solve'), false, m)
     assert.equal(gateControlClick({ ...resume, paymentForm: true }, 'submit-steps', { stage: 'before-solve' }).allowed, false, 'a payment is never pressed')
   })

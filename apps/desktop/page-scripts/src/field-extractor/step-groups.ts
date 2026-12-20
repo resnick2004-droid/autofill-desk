@@ -191,6 +191,47 @@ export function isAnswerSubmitLabel(label: string): boolean {
   return FINAL_SUBMIT_RE.test(label) || STEP_SUBMIT_RE.test(label)
 }
 
+/** Submit-type controls that each sit alone in a block holding answer fields; none unless at least two do. */
+function structuralQuestionSubmits(doc: Document, allRoots: Root[]): StepButton[] {
+  const cands: StepButton[] = []
+  const seen = new WeakSet<Element>()
+  for (let ri = 0; ri < allRoots.length; ri++) {
+    const r = allRoots[ri]
+    if (!r.querySelectorAll) continue
+    const btns = r.querySelectorAll('input[type="submit"], button[type="submit"]')
+    for (let bi = 0; bi < btns.length; bi++) {
+      const b = btns[bi] as HTMLButtonElement & HTMLInputElement
+      if (seen.has(b) || b.disabled || isHidden(b)) continue
+      seen.add(b)
+      const rect = b.getBoundingClientRect ? b.getBoundingClientRect() : { width: 0, height: 0 }
+      if (rect.width < 14 || rect.height < 12) continue
+      const label = clean(b.innerText || b.value || b.getAttribute('aria-label') || '')
+      if (!label || label.length > 56 || EXCLUDE_BTN_RE.test(label) || FINAL_SUBMIT_RE.test(label)) continue
+      cands.push({ el: b, label })
+    }
+  }
+  if (cands.length < 2) return []
+  const withFields: StepButton[] = []
+  for (let ci = 0; ci < cands.length; ci++) {
+    let box = cands[ci].el.parentElement
+    let holds = false
+    while (box && box !== doc.body && box !== doc.documentElement) {
+      let containsOther = false
+      for (let oj = 0; oj < cands.length; oj++) {
+        if (oj !== ci && box.contains(cands[oj].el)) {
+          containsOther = true
+          break
+        }
+      }
+      if (containsOther) break
+      if (box.querySelector(SCOPE_FIELD_SEL)) holds = true
+      box = box.parentElement
+    }
+    if (holds) withFields.push(cands[ci])
+  }
+  return withFields.length >= 2 ? withFields : []
+}
+
 export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroupsResult {
   const fields = ctx.fields
   const allRoots = collectRoots(doc)
@@ -218,6 +259,14 @@ export function findStepGroups(ctx: ExtractorContext, doc: Document): StepGroups
         stepBtnEls.push({ el: b, label: bTxt })
       }
     }
+  }
+
+  // A page whose questions each carry their own submit control under a label this list does not
+  // know (a quiz's per-question "Check", in any language): structure alone says so when at least two
+  // submit-type controls each sit alone in a block that holds answer fields. Only used when no
+  // control matched by label, so a page the lists already read is unchanged.
+  if (stepBtnEls.length === 0) {
+    for (const g of structuralQuestionSubmits(doc, allRoots)) stepBtnEls.push(g)
   }
 
   // Build map of fieldId -> representative DOM element for fast ancestor containment check
