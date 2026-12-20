@@ -4,11 +4,11 @@
  * Nothing here is real coursework.
  */
 import { DEFAULT_KEYBINDS } from '@copilot/shared'
-import type { AutoFillState, CoursePageView, PortalMissionItem, PortalMissionPlan, StudyAnswerResult, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview, StudyPracticeCourseView, StudyQuestionView } from '@copilot/shared'
+import type { AutoFillActionLogEntry, AutoFillState, CoursePageView, PortalMissionItem, PortalMissionPlan, StudyAnswerResult, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview, StudyPracticeCourseView, StudyQuestionView } from '@copilot/shared'
 
 /** full: every list at its fullest · empty: nothing due · unread: a course the app has not read ·
  * signed-out: AutoFill Desk's own browser, signed out of the school · first-run: a new install */
-export type AuditVariant = 'full' | 'empty' | 'unread' | 'signed-out' | 'first-run'
+export type AuditVariant = 'full' | 'empty' | 'unread' | 'signed-out' | 'first-run' | 'running'
 
 // Days count from the real today: Home and Calendar place work against the computer's clock
 const NOW = new Date()
@@ -258,9 +258,36 @@ function mission(variant: AuditVariant): PortalMissionPlan {
           task({ id: 'ps4', title: 'Problem Set 4', course: COURSE, dueAt: `${day(-5)}T23:59`, status: 'completed', selected: false }),
           task({ id: 'essay', title: 'Primary source essay: Federalist No. 10 and No. 51', course: 'HIST 152', dueAt: `${day(2)}T17:00`, workLane: 'copilot-prep', itemType: 'Essay' }),
           task({ id: 'lab', title: 'Lab 6 pre-lab quiz', course: 'BIO 110', dueAt: `${day(3)}T08:00`, completionMode: 'fill-and-submit' }),
+          // Finished and waiting to be checked: answers with an unsure one, and the sources the writing was given
+          task({
+            id: 'ready',
+            title: 'Problem Set 6: Costs of Production (Cengage MindTap, 12 questions)',
+            course: COURSE,
+            dueAt: `${day(1)}T23:59`,
+            status: 'ready-review',
+            filledCount: 4,
+            totalFields: 4,
+            result: {
+              ranAs: 'fill-and-review',
+              filled: 3,
+              total: 4,
+              prepared: 0,
+              submitted: false,
+              sources: [{ title: 'Unit 3 slides — Costs of Production (Week 7 lecture deck)', sourceKind: 'slides' }, { title: 'Mankiw, Principles of Economics, Chapter 13', sourceKind: 'textbook' }],
+              answers: [
+                { label: '1. Marginal cost at 40 units', value: '$12.50', state: 'filled' },
+                { label: '2. Average total cost at 40 units', value: '$18.25', state: 'filled' },
+                { label: '3. Explain why average cost falls then rises, in your own words and with the shape of the curve', value: 'Fixed costs spread over more units at first, then diminishing returns push marginal cost up past average cost.', state: 'unsure', reason: 'The page did not show this answer as saved' },
+                { label: '4. Shut-down rule', value: 'Shut down when price is below average variable cost.', state: 'filled' }
+              ],
+              finishedAt: NOW.getTime() - 20 * 60_000
+            }
+          } as Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id' | 'title' | 'course'>),
+          // A graded quiz: the label informs and never blocks
+          task({ id: 'quiz', title: 'Chapter 7 graded quiz', course: 'BIO 110', dueAt: `${day(4)}T08:00`, assessment: { kind: 'quiz', proctored: false, signals: ['timer'] }, aiUseRule: 'Generative AI tools are not allowed on graded quizzes.' }),
           task({ id: 'note', title: 'Office hours move to Thursday', course: 'HIST 152', bucket: 'note', url: '' })
         ]
-  return { id: 1, portalTitle: 'Learn', portalUrl: 'https://learn.example.edu/d2l/home', scannedAt: NOW.getTime() - 12 * 60_000, pacingMode: 'balanced', status: 'awaiting-approval', summary: '', currentItemId: null, items }
+  return { id: 1, portalTitle: 'Learn', portalUrl: 'https://learn.example.edu/d2l/home', scannedAt: NOW.getTime() - 12 * 60_000, pacingMode: 'balanced', status: variant === 'running' ? 'running' : 'awaiting-approval', summary: '', currentItemId: variant === 'running' ? 'ps5' : null, items }
 }
 
 /** What the main window's bridge hands the app at start: a made-up student, every list as full as it gets. */
@@ -317,11 +344,21 @@ export function fakeState(variant: AuditVariant, theme: string): AutoFillState {
     lastDeliverable: null,
     listening: false,
     status: 'idle',
-    running: false,
+    running: variant === 'running',
     permissions: { screen: 'granted', accessibility: true },
     history: [],
     logs: [],
-    progress: { active: false, stage: 'idle', title: '', detail: '', completed: 0, total: 0 },
+    progress:
+      variant === 'running'
+        ? { active: true, stage: 'filling', title: 'Filling', detail: '', completed: 2, total: 5, where: { step: 'filling', course: 'ECON 210', task: 'Problem Set 5', taskIndex: 1, taskTotal: 1, item: 'Question 3', itemIndex: 3, itemTotal: 10, taskStartedAt: NOW.getTime() - 90_000, stepStartedAt: NOW.getTime() - 20_000 } }
+        : { active: false, stage: 'idle', title: '', detail: '', completed: 0, total: 0 },
     portalSources: []
   } as unknown as AutoFillState
 }
+
+/** The gate's decisions for a task, newest first: what the app did, and one thing it would not do */
+export const AUDIT_ACTION_LOG: AutoFillActionLogEntry[] = [
+  { ts: new Date(NOW.getTime() - 25 * 60_000).toISOString(), action: 'final-submit', path: 'submit', mode: 'fill-and-review', outcome: 'refused', reason: 'Review first never hands anything in', label: 'Submit', taskId: 'ready', taskTitle: 'Problem Set 6' },
+  { ts: new Date(NOW.getTime() - 26 * 60_000).toISOString(), action: 'answer', path: 'fill', mode: 'fill-and-review', outcome: 'allowed', reason: 'Typing an answer', label: '1. Marginal cost at 40 units', taskId: 'ready', taskTitle: 'Problem Set 6' },
+  { ts: new Date(NOW.getTime() - 27 * 60_000).toISOString(), action: 'click', path: 'navigate', mode: 'fill-and-review', outcome: 'allowed', reason: 'A link to the assignment page', label: 'Problem Set 6', taskId: 'ready', taskTitle: 'Problem Set 6' }
+]

@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import type React from 'react'
 import type { PortalMissionItem } from '@copilot/shared'
-import { laneOf } from '../today-model'
-import { sendsOnRun } from '../task-view-model'
+import { handsInOnRun } from '../homework/homework-model'
 import { ModeConfirm } from './ModeConfirm'
 
 /** A task Start would send for the student (Submit for me, or Step-by-Step) on a page the app fills: the one that asks first. */
-export const startSubmits = (item: PortalMissionItem): boolean => sendsOnRun(item.completionMode) && laneOf(item) === 'fillable'
+export const startSubmits = handsInOnRun
 
 /**
  * The one way a single task is started from Home, Courses or Calendar: `runMission` with exactly

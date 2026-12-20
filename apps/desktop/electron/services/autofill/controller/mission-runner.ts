@@ -2126,7 +2126,7 @@ export class MissionRunner {
           if (taskRanToAnEnd(item.status)) {
             item.result = buildTaskResult(
               item,
-              { ...outcome, ...this.ctx.taskChecks.get(item.id), ranAs: policy.mode, heldBack: runMode.downgraded || runMode.unconfirmed, notConfirmed: runMode.unconfirmed && !runMode.downgraded, filled: taskFilled, total: taskTotal },
+              { ...outcome, ...this.ctx.taskChecks.get(item.id), answerRows: taskItems, ranAs: policy.mode, heldBack: runMode.downgraded || runMode.unconfirmed, notConfirmed: runMode.unconfirmed && !runMode.downgraded, filled: taskFilled, total: taskTotal },
               Date.now()
             )
             this.ctx.broadcastMission()

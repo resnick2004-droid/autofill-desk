@@ -56,6 +56,7 @@ import { suite as courseReadAgainSuite } from './course-read-again.test'
 import { suite as courseDueSuite } from './course-due.test'
 import { suite as firstRunSuite } from './first-run.test'
 import { suite as taskModesSuite } from './task-modes.test'
+import { suite as homeworkPagesSuite } from './homework-pages.test'
 import { suite as reviewRunSuite } from './review-run.test'
 import { suite as genericReaderSuite } from './generic-reader.test'
 import { suite as statedFormatSuite } from './stated-format.test'
@@ -151,6 +152,7 @@ export const SUITES: TestSuite[] = [
   courseDueSuite,
   firstRunSuite,
   taskModesSuite,
+  homeworkPagesSuite,
   reviewRunSuite,
   genericReaderSuite,
   statedFormatSuite,

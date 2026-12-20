@@ -20,6 +20,7 @@ import {
   type PortalDeliverableSummary,
   type PortalMissionItem,
   studentStepSentences,
+  type PortalTaskAnswer,
   type PortalTaskCoverage,
   type PortalTaskResult,
   type PortalTaskWrittenText
@@ -90,6 +91,31 @@ export interface TaskOutcomeFacts {
   coverage?: PortalTaskCoverage | null
   /** A written post's other check findings, one sentence each (`PortalTaskResult.checkNotes`) */
   checkNotes?: string[]
+  /** What the run did with each question of the page (the runner's own rows) */
+  answerRows?: Array<{ label: string; value: string; outcome: 'verified' | 'unverified' | 'skipped'; reason?: string }>
+}
+
+const ANSWERS_MAX = 60
+const ANSWER_VALUE_CHARS = 300
+
+/**
+ * The Check page's answers from the runner's rows: typed and confirmed → filled; typed but not
+ * confirmed → unsure; kept out of the page only because the mode or the page's saving held it →
+ * prepared. A question the run passed over (no answer, or a repeat of a wrong one) is not an answer.
+ */
+export function boundAnswers(rows: TaskOutcomeFacts['answerRows']): PortalTaskAnswer[] {
+  const out: PortalTaskAnswer[] = []
+  for (const r of rows ?? []) {
+    const label = String(r.label || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const value = String(r.value || '').trim()
+    if (!label || !value) continue
+    const state: PortalTaskAnswer['state'] | null =
+      r.outcome === 'verified' ? 'filled' : r.outcome === 'unverified' ? 'unsure' : /^Not entered/.test(r.reason || '') ? 'prepared' : null
+    if (!state) continue
+    out.push({ label, value: value.slice(0, ANSWER_VALUE_CHARS), state, ...(r.reason && state !== 'filled' ? { reason: String(r.reason).slice(0, 160) } : {}) })
+    if (out.length >= ANSWERS_MAX) break
+  }
+  return out
 }
 
 /** Most missing requirements kept with a result, and the most characters of each. */
@@ -195,6 +221,7 @@ export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts
   const coverage = boundCoverage(facts.coverage)
   const steps = made?.studentSteps?.length ? made.studentSteps.map((st) => ({ ...st })) : null
   const checkNotes = (facts.checkNotes ?? []).map((n) => String(n || '').trim()).filter(Boolean).slice(0, 6)
+  const answers = boundAnswers(facts.answerRows)
   return {
     ranAs: facts.ranAs,
     ...(facts.heldBack ? { heldBack: true } : {}),
@@ -205,6 +232,7 @@ export function buildTaskResult(item: PortalMissionItem, facts: TaskOutcomeFacts
     submitted: facts.submitted,
     sources,
     ...(draftStart ? { draftStart } : {}),
+    ...(answers.length > 0 ? { answers } : {}),
     ...(made ? { files: made.files.map((f) => ({ ...f })), folderPath: made.folderPath, fileKind: made.kind } : {}),
     ...(written && written.written.length > 0 ? { written: written.written, ...(written.cut ? { writtenCut: true } : {}) } : {}),
     ...(coverage ? { coverage } : {}),

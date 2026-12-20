@@ -1,0 +1,69 @@
+/**
+ * What the Check page shows for one finished task: every answer the run left, the unsure ones
+ * first, and the action log's lines for it in plain words. The answers are the task's own record
+ * (`PortalTaskResult.answers`, or the text the app wrote into a writing box); the log is NOT-4's,
+ * read through the service layer (`getActionLog`). Nothing here decides what the app may do.
+ */
+import type { AutoFillActionLogEntry, PortalMissionItem, PortalTaskAnswer } from '@copilot/shared'
+import { sourcesLine, writtenTextsOf } from '../task-view-model'
+
+export interface CheckAnswer {
+  label: string
+  value: string
+  state: PortalTaskAnswer['state']
+  /** Why it needs a look, in plain words */
+  note?: string
+}
+
+const STATE_ORDER: Record<PortalTaskAnswer['state'], number> = { unsure: 0, prepared: 1, filled: 2 }
+
+/** Unsure answers first, then the ones only prepared, then the filled ones; the page's order inside each */
+export function checkAnswersOf(item: PortalMissionItem): CheckAnswer[] {
+  const recorded: CheckAnswer[] = (item.result?.answers ?? []).map((a) => ({
+    label: a.label,
+    value: a.value,
+    state: a.state,
+    ...(a.state === 'unsure' ? { note: a.reason || 'The page did not confirm this answer.' } : a.state === 'prepared' ? { note: a.reason || 'Worked out but not typed into the page.' } : {})
+  }))
+  // A writing task keeps the whole text it wrote in the page's box; show it when no per-question row says so
+  const known = new Set(recorded.map((a) => a.label.toLowerCase()))
+  const writing: CheckAnswer[] = writtenTextsOf(item)
+    .filter((w) => !known.has((w.label || '').toLowerCase()))
+    .map((w) => ({ label: w.label || 'Your text', value: w.text, state: 'filled' as const }))
+  return [...recorded, ...writing].map((a, i) => ({ a, i })).sort((x, y) => STATE_ORDER[x.a.state] - STATE_ORDER[y.a.state] || x.i - y.i).map((x) => x.a)
+}
+
+/** "6 answers · 2 need a look" */
+export function checkCountWords(answers: readonly CheckAnswer[]): string {
+  if (answers.length === 0) return 'No answers were typed into the page'
+  const unsure = answers.filter((a) => a.state !== 'filled').length
+  const total = `${answers.length} answer${answers.length === 1 ? '' : 's'}`
+  return unsure > 0 ? `${total} · ${unsure} need${unsure === 1 ? 's' : ''} a look` : `${total} · all confirmed by the page`
+}
+
+/** Where the answers came from: the course material the app was given for this task */
+export function checkSourceOf(item: PortalMissionItem): string {
+  return sourcesLine(item) || 'The assignment page itself'
+}
+
+/** done / held back, so a refused hand-in never reads as "Handed in" */
+const ACTION_WORDS: Array<[RegExp, string, string]> = [
+  [/final.?submit|submit/i, 'Handed in', 'Did not hand in'],
+  [/type|answer|fill/i, 'Typed an answer', 'Did not type an answer'],
+  [/click|press|tap/i, 'Clicked a control', 'Did not click a control'],
+  [/screen|input/i, 'Used the keyboard on the screen', 'Did not use the keyboard on the screen'],
+  [/quiz/i, 'Started a quiz', 'Did not start a quiz']
+]
+
+/** One action-log line in plain words: "Typed an answer · Question 3" */
+export function actionLineOf(e: AutoFillActionLogEntry): string {
+  const words = ACTION_WORDS.find(([re]) => re.test(e.action))
+  const what = words ? (e.outcome === 'refused' ? words[2] : words[1]) : e.action
+  const target = e.label ? ` · ${e.label}` : ''
+  return `${what}${target}`
+}
+
+export const actionOutcomeWords = (e: AutoFillActionLogEntry): string => (e.outcome === 'refused' ? 'Not done' : 'Done')
+
+/** Oldest first for reading top to bottom; the service returns newest first */
+export const actionLogInOrder = (entries: readonly AutoFillActionLogEntry[]): AutoFillActionLogEntry[] => [...entries].reverse()

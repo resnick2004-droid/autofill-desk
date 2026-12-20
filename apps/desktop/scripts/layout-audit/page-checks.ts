@@ -38,10 +38,15 @@ export function pageChecks(): LayoutProblem[] {
     const cs = getComputedStyle(el)
     return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'
   }
-  const all = [...page.querySelectorAll('*')].filter(visible)
+  // A dialog stops the page behind it: its box is measured, the dimmed page and its scrim are not
+  const dialog = document.querySelector('.modal-box')
+  const measured = (el: Element): boolean => !dialog || dialog.contains(el)
+  const all = [...page.querySelectorAll('*')].filter(visible).filter(measured)
   for (const el of all) {
     const r = el.getBoundingClientRect()
-    if (r.right > bounds.right - pad + 1 || r.left < bounds.left - 1) problems.push({ check: 'overflow', what: name(el), detail: `spans ${Math.round(r.left)}–${Math.round(r.right)}px, column ends at ${Math.round(bounds.right - pad)}px` })
+    // A dialog sits over the whole window, not inside the page's column
+    const [lo, hi] = dialog ? [0, window.innerWidth] : [bounds.left, bounds.right - pad]
+    if (r.right > hi + 1 || r.left < lo - 1) problems.push({ check: 'overflow', what: name(el), detail: `spans ${Math.round(r.left)}–${Math.round(r.right)}px, column ends at ${Math.round(hi)}px` })
   }
 
   // 2. No words cut off inside their box
@@ -51,13 +56,13 @@ export function pageChecks(): LayoutProblem[] {
     // Cut short on purpose is fine when the whole text is a hover away (its title), e.g. a bookmark preview
     const whole = (el.textContent || '').trim()
     const onHover = whole !== '' && (el.getAttribute('title') || '').trim() === whole
-    if (hides && el.scrollWidth > el.clientWidth + 1 && !el.classList.contains('progress-track') && whole && !onHover) problems.push({ check: 'clipped', what: name(el), detail: `${el.scrollWidth}px of text in ${el.clientWidth}px` })
+    if (hides && el.scrollWidth > el.clientWidth + 1 && !el.classList.contains('progress-track') && !el.classList.contains('visually-hidden') && whole && !onHover) problems.push({ check: 'clipped', what: name(el), detail: `${el.scrollWidth}px of text in ${el.clientWidth}px` })
   }
 
   // 3. Things to click are big enough to hit and do not sit on each other. 24px is the smallest
   // target (WCAG 2.2, 2.5.8); a smaller one passes only when a 24px box around its middle touches
   // no other control, and nothing is under 14px
-  const controls = [...page.querySelectorAll('button, input, select, textarea, a[href]')].filter(visible)
+  const controls = [...page.querySelectorAll('button, input, select, textarea, a[href]')].filter(visible).filter(measured)
   const TARGET = 24
   const around = (r: DOMRect): { left: number; right: number; top: number; bottom: number } => {
     const cx = (r.left + r.right) / 2
@@ -98,7 +103,7 @@ export function pageChecks(): LayoutProblem[] {
   if (mains.length > 1) problems.push({ check: 'main-button', what: name(mains[1]), detail: `${mains.length} main buttons on one screen: ${mains.map((b) => `"${(b.textContent || '').trim().slice(0, 24)}"`).join(', ')}` })
 
   // 6. A list row holds at most 3 controls; the rest belongs in the side panel or under More ways
-  for (const row of [...page.querySelectorAll('.task-row, .bento-row, .alert-row, .af-row')].filter(visible)) {
+  for (const row of [...page.querySelectorAll('.task-row, .bento-row, .alert-row, .af-row, .hw-row')].filter(visible)) {
     const inside = [...row.querySelectorAll('button, input, select, textarea, a[href]')].filter(visible)
     if (inside.length > 3) problems.push({ check: 'row-controls', what: name(row), detail: `${inside.length} controls in one row` })
   }

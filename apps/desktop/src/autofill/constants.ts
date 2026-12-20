@@ -10,8 +10,8 @@ import type {
 export type NavTab = 'home' | 'homework' | 'study' | 'courses' | 'calendar' | 'voice' | 'stealth' | 'settings'
 /** The four groups of Settings (polish plan C8) */
 export type SettingsSection = 'school' | 'modes' | 'writing' | 'advanced'
-/** The views of Home's task list (Calendar and Classes are tabs of their own) */
-export type TodayView = 'list' | 'alerts' | 'done'
+/** The Homework page's tabs: To do, Ready to check, Done */
+export type TodayView = 'list' | 'ready' | 'done'
 /**
  * What another tab asks Courses to open: a course, optionally one exam's plan or a study session
  * (Start on a study block), or the class list. `n` makes each request new.

@@ -10,6 +10,7 @@ import {
   type AutoFillStatus,
   type DiscoveredClassCandidate,
   type KeybindActionId,
+  type PortalMissionItem,
   type PortalMissionPlan,
   type StudyOverview,
   type WritingVoiceRegister,
@@ -40,7 +41,9 @@ import { toDoCountsOf } from './today-model'
 import { useUnifiedSchedule } from './useUnifiedSchedule'
 import type { ScheduleEntry } from './schedule-model'
 import { StudyHomeTab, type StudyFocus } from './tabs/StudyHomeTab'
-import { TodayTab, type TodayTabProps } from './tabs/TodayTab'
+import { HomeworkTab } from './tabs/HomeworkTab'
+import type { TaskListProps } from './homework/task-list-props'
+import { examOfTask, scheduleKindsOf } from './homework/task-links'
 import { FirstRunSetup, useFirstRunGate } from './setup/FirstRunSetup'
 
 export default function AutoFillApp(): React.JSX.Element {
@@ -53,8 +56,7 @@ export default function AutoFillApp(): React.JSX.Element {
   /** What Courses should open when another tab sends the student there */
   const [coursesFocus, setCoursesFocus] = useState<CoursesFocus | null>(null)
   const [todayView, setTodayView] = useState<TodayView>('list')
-  /** The day Calendar opens on when Home's week strip sent the student there (null: today) */
-  const [calendarDay, setCalendarDay] = useState<string | null>(null)
+  const [homeworkFocus, setHomeworkFocus] = useState<{ id: string; check: boolean; n: number } | null>(null)
   /** Which Settings group to show when Settings is opened from elsewhere (n makes each request new) */
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; n: number } | null>(null)
   const [state, setState] = useState<AutoFillState | null>(null)
@@ -270,12 +272,21 @@ export default function AutoFillApp(): React.JSX.Element {
     setCoursesFocus({ ...focus, n: Date.now() })
     setTab('courses')
   }, [])
-  /** Start on a study block (Home, Calendar): that test on the Study page */
+  /** The Study page on a test (a study block, a task that is a test, Up next) */
   const [studyFocus, setStudyFocus] = useState<StudyFocus | null>(null)
-  const openStudy = useCallback((entry: ScheduleEntry) => {
-    setStudyFocus({ examId: entry.exam?.id, course: entry.exam?.course ?? entry.course, n: Date.now() })
+  const openStudyExam = useCallback((examId?: string, course?: string) => {
+    setStudyFocus({ examId, course, n: Date.now() })
     setTab('study')
   }, [])
+  const openStudy = useCallback((entry: ScheduleEntry) => openStudyExam(entry.exam?.id, entry.exam?.course ?? entry.course), [openStudyExam])
+  const openPractice = useCallback(
+    (item: PortalMissionItem) => {
+      const exam = examOfTask(studyOverview?.exams ?? [], item)
+      openStudyExam(exam?.id, exam?.course ?? item.course)
+    },
+    [studyOverview, openStudyExam]
+  )
+  const scheduleKinds = useMemo(() => scheduleKindsOf(schedule.entries), [schedule.entries])
 
   const saveApiKey = async (): Promise<void> => {
     if (!api || !apiKeyDraft.trim()) return
@@ -564,7 +575,7 @@ export default function AutoFillApp(): React.JSX.Element {
   }
 
   /** What Today's and Homework's task lists both read */
-  const listProps: Omit<TodayTabProps, 'side' | 'heading' | 'scheduleKinds'> = {
+  const listProps: TaskListProps = {
     state,
     mission,
     setMission,
@@ -599,11 +610,7 @@ export default function AutoFillApp(): React.JSX.Element {
         state={state}
         mission={mission}
         tab={tab}
-        onTab={(next) => {
-          setSettingsFocus(null)
-          setCalendarDay(null)
-          setTab(next)
-        }}
+        onTab={(next) => { setSettingsFocus(null); setTab(next) }}
         toDo={openTaskCount}
         status={status}
         running={running}
@@ -636,19 +643,15 @@ export default function AutoFillApp(): React.JSX.Element {
         {tab === 'home' && !showSetup && (
           <HomeTab
             {...listProps}
-            schedule={schedule}
-            onOverview={setStudyOverview}
-            openStudy={openStudy}
-            openCourse={(course) => openCourses(course ? { course } : {})}
-            openCalendar={(day) => {
-              setCalendarDay(day ?? null)
-              setTab('calendar')
-            }}
-            openVoice={() => setTab('voice')}
+            overview={studyOverview}
+            scheduleKinds={scheduleKinds}
+            openHomework={(focus) => { setHomeworkFocus(focus ? { ...focus, n: Date.now() } : null); setTab('homework') }}
+            openStudy={openStudyExam}
+            openPractice={openPractice}
           />
         )}
 
-        {tab === 'homework' && <TodayTab {...listProps} heading="Homework" />}
+        {tab === 'homework' && <HomeworkTab {...listProps} scheduleKinds={scheduleKinds} openPractice={openPractice} focus={homeworkFocus} />}
 
         {tab === 'study' && (
           <StudyHomeTab overview={studyOverview} onOverview={setStudyOverview} focus={studyFocus} openCourse={(course) => openCourses(course ? { course } : {})} />
@@ -675,10 +678,7 @@ export default function AutoFillApp(): React.JSX.Element {
             setPortalErr={setPortalErr}
             classCandidates={classCandidates}
             setClassCandidates={setClassCandidates}
-            openHome={() => {
-              setTodayView('list')
-              setTab('homework')
-            }}
+            openHome={() => { setTodayView('list'); setTab('homework') }}
           />
         )}
 
@@ -691,7 +691,6 @@ export default function AutoFillApp(): React.JSX.Element {
             openStudy={openStudy}
             openTask={() => { setTodayView('list'); setTab('homework') }}
             openCourse={(course) => openCourses({ course })}
-            initialDay={calendarDay}
           />
         )}
 

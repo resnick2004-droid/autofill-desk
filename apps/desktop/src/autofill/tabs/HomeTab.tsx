@@ -1,192 +1,240 @@
 /**
- * Home (UI v2): a two-column Bento page. The left column is the to-do list with a Start on each
- * row (TodayTab.tsx, the list's engine); the right column holds four cards read from the one
- * schedule (useUnifiedSchedule): Today's Study Plan, This Week, Active Courses, Autopilot & Voice.
+ * Today: a greeting, one Up next card, a short Homework list, a Study card with readiness and
+ * Practise, the daily goal and streak, and announcements. The one main button is Up next's; the
+ * list's buttons and Practise are quiet (docs/product/ux-rules.md).
  */
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type React from 'react'
-import { PORTAL_COMPLETION_MODES, type StudyOverview } from '@copilot/shared'
-import { buildDayStrip } from '../calendar-model'
-import { countdownWords, minutesWords, BLOCK_WORDS } from '../study-words'
-import type { ScheduleEntry, UnifiedSchedule } from '../schedule-model'
+import type { PortalMissionItem, StudyExamView, StudyOverview } from '@copilot/shared'
+import { relativeTime } from '../today-model'
+import { countdownWords, minutesWords } from '../study-words'
 import { BentoCard, Pill } from '../components/UiPrimitives'
-import { TodayTab, type TodayTabProps } from './TodayTab'
+import { Announcements } from '../homework/Announcements'
+import { HomeworkRows } from '../homework/HomeworkRows'
+import { homeworkTabsOf, isStudentOnly } from '../homework/homework-model'
+import { isMissionRunningOf, PageNotices, UndoToast, useNow } from '../homework/PageNotices'
+import type { TaskListProps } from '../homework/task-list-props'
+import { announcementsOf, greetingOf, todayListOf, upNextOf, type UpNext } from '../homework/today-page-model'
+import { useMissionActions } from '../homework/use-mission-actions'
+import { useTaskRunner } from '../homework/use-task-runner'
+import { readinessPercent, streakWords, unitRows } from './study/practice-model'
 
-export interface HomeTabProps extends Omit<TodayTabProps, 'side'> {
-  schedule: UnifiedSchedule
-  /** A study block was ticked off: the new overview. */
-  onOverview: (overview: StudyOverview) => void
-  openStudy: (entry: ScheduleEntry) => void
-  openCourse: (course: string) => void
-  /** The Calendar, on `day` (local "YYYY-MM-DD") when one was clicked */
-  openCalendar: (day?: string) => void
-  openVoice: () => void
+export interface HomeTabProps extends TaskListProps {
+  overview: StudyOverview | null
+  scheduleKinds: ReadonlyMap<string, 'exam' | 'quiz'>
+  /** The Homework page; with a task, that task's panel (or its Check page) */
+  openHomework: (focus?: { id: string; check: boolean }) => void
+  /** The Study page on a test */
+  openStudy: (examId?: string, course?: string) => void
+  /** Practice for work only the student can do: its test on the Study page */
+  openPractice: (item: PortalMissionItem) => void
 }
 
-export function HomeTab({ schedule, onOverview, openStudy, openCourse, openCalendar, openVoice, ...list }: HomeTabProps): React.JSX.Element {
-  // The schedule's exam / quiz tasks: the list's type chip names them as the Calendar does
-  const scheduleKinds = useMemo(() => {
-    const out = new Map<string, 'exam' | 'quiz'>()
-    for (const e of schedule.entries) if (e.task && (e.kind === 'exam' || e.kind === 'quiz')) out.set(e.task.id, e.kind)
-    return out
-  }, [schedule.entries])
-  const side = (
-    <>
-      <StudyPlanCard schedule={schedule} onOverview={onOverview} openStudy={openStudy} openCourses={() => openCourse('')} />
-      <WeekStripCard schedule={schedule} openCalendar={openCalendar} />
-      <ActiveCoursesCard schedule={schedule} openCourse={openCourse} />
-      <AutopilotCard state={list.state} openSettings={list.openSettings} openVoice={openVoice} />
-    </>
-  )
-  return <TodayTab {...list} side={side} scheduleKinds={scheduleKinds} />
+/** How ready the student is for a test: the share of its ideas they should recall now (study practice view) */
+function useReadiness(exam: StudyExamView | undefined): number | null {
+  const [ready, setReady] = useState<number | null>(null)
+  const course = exam?.course
+  const examId = exam?.id
+  useEffect(() => {
+    const api = window.studyApi
+    setReady(null)
+    if (!api || !course) return
+    let live = true
+    void api.practice({ course }).then(
+      (view) => live && setReady(readinessPercent(unitRows(view, view.examUnits?.[examId ?? '']))),
+      () => undefined
+    )
+    return () => {
+      live = false
+    }
+  }, [course, examId])
+  return ready
 }
 
-export function StudyPlanCard({
-  schedule,
-  onOverview,
-  openStudy,
-  openCourses
-}: {
-  schedule: UnifiedSchedule
-  onOverview: (o: StudyOverview) => void
-  openStudy: (entry: ScheduleEntry) => void
-  openCourses: () => void
-}): React.JSX.Element {
-  const blocks = (schedule.byDay.get(schedule.today) ?? []).filter((e) => e.kind === 'study')
-  const left = blocks.filter((e) => !e.done).reduce((n, e) => n + (e.minutes ?? 0), 0)
-  const mark = (e: ScheduleEntry, done: boolean): void => {
-    const study = window.studyApi
-    if (!study || !e.exam || !e.block) return
-    void study.markBlock(e.exam.id, e.block.id, done).then(onOverview, () => undefined)
+export function HomeTab(props: HomeTabProps): React.JSX.Element {
+  const { state, mission, overview, scheduleKinds, noKey, running, portalScanning, busy, fillShortcutText, openSettings, openHomework, openStudy, openPractice, classCandidates } = props
+  const api = window.autofillApi!
+  const actions = useMissionActions(props)
+  const runner = useTaskRunner(state.submitOff)
+  const isMissionRunning = isMissionRunningOf(props)
+  const checking = portalScanning || mission?.status === 'scanning'
+  const now = useNow(props.progress.active || checking || isMissionRunning)
+  const nowDate = new Date(now)
+  const items = mission?.items ?? []
+  const tabs = useMemo(() => homeworkTabsOf(items), [items])
+  const next = upNextOf(items, nowDate, overview)
+  const listed = todayListOf(items, nowDate, next && 'item' in next ? next.item.id : null)
+  const announcements = announcementsOf(items)
+  const lockStart = isMissionRunning || running || portalScanning || noKey || runner.asking
+  const knowsClasses = state.courseMap.length > 0
+  const appBrowser = state.browserTransport === 'app-browser'
+  const connected = !appBrowser || Boolean(state.portalHomeUrl) || knowsClasses
+  const checkDisabled = checking || running || noKey
+  const exam = overview?.exams.filter((e) => e.daysLeft >= 0).sort((a, b) => a.at.localeCompare(b.at))[0]
+  const readiness = useReadiness(exam)
+  const habit = overview?.habit
+
+  const summary = !mission
+    ? checking
+      ? 'Checking your school portal for work…'
+      : connected
+        ? 'Not checked yet'
+        : 'Your school isn’t connected yet'
+    : `${tabs.list.length + tabs.ready.length} to do${tabs.ready.length > 0 ? ` · ${tabs.ready.length} ready to check` : ''} · checked ${relativeTime(mission.scannedAt, now)}`
+
+  const act = (n: UpNext): void => {
+    if (n.kind === 'study') openStudy(n.examId)
+    else if (n.kind === 'check') openHomework({ id: n.item.id, check: true })
+    else if (isStudentOnly(n.item, scheduleKinds.get(n.item.id))) openPractice(n.item)
+    else runner.startOne(n.item)
   }
-  const nextExam = schedule.entries.find((e) => (e.kind === 'exam' || e.kind === 'quiz') && !e.done && e.urgency !== 'overdue')
+
+  const nothing = ((): React.JSX.Element => {
+    if (noKey && !mission) {
+      return (
+        <>
+          <strong>Set up the app’s engine first</strong>
+          <p>The engine reads your school portal and writes your answers. Once it is set up, check for new work here.</p>
+          <button type="button" className="af-btn af-btn--primary" onClick={() => openSettings('advanced')}>Set up engine</button>
+        </>
+      )
+    }
+    if (!mission && !connected) {
+      return (
+        <>
+          <strong>Connect your school</strong>
+          <p>Add your school portal’s address and sign in once, and AutoFill Desk lists everything due.</p>
+          <button type="button" className="af-btn af-btn--primary" onClick={() => openSettings('school')}>Connect your school</button>
+        </>
+      )
+    }
+    if (!mission) {
+      return (
+        <>
+          <strong>Not checked yet</strong>
+          <p>The app looks through your classes and lists everything due, soonest first.</p>
+          <button type="button" className="af-btn af-btn--primary" disabled={checkDisabled} onClick={() => void actions.checkForWork()}>
+            {checking ? 'Checking…' : 'Check for new work'}
+          </button>
+        </>
+      )
+    }
+    return (
+      <>
+        <strong>You’re all caught up</strong>
+        <p>Nothing is waiting and nothing is due. Checked {relativeTime(mission.scannedAt, now)}.</p>
+        <button type="button" className="af-btn af-btn--primary" disabled={checkDisabled} onClick={() => void actions.checkForWork()}>
+          {checking ? 'Checking…' : 'Check again'}
+        </button>
+      </>
+    )
+  })()
+  // The empty Up next card carries the main button; the header does not offer the same action twice
+  const headerCheckVisible = next !== null && !classCandidates
+
   return (
-    <BentoCard title="Today’s Study Plan" subtitle={blocks.length ? `${minutesWords(left)} left` : undefined}>
-      {blocks.length === 0 ? (
-        <div className="bento-empty">
-          <p>Nothing to study today.</p>
-          {nextExam ? (
-            <p className="af-muted">
-              Next: {nextExam.title} · {nextExam.exam ? countdownWords(nextExam.exam.daysLeft) : nextExam.course}
-            </p>
-          ) : (
-            <button type="button" className="af-link-btn" onClick={openCourses}>
-              Add an exam in Courses
+    <div className="dash-page v2-page home-page today-page">
+      <header className="dash-page-head">
+        <div>
+          <h1>{greetingOf(nowDate, state.profileName)}</h1>
+          <p className="today-summary">{summary}</p>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="af-btn af-btn--quiet" disabled={busy || portalScanning || noKey} title={`Fill the assignment open in your browser (${fillShortcutText})`} onClick={() => void api.fillPage()}>
+            {busy && !isMissionRunning && !portalScanning ? 'Filling…' : 'Fill the page I’m on'}
+          </button>
+          {headerCheckVisible && (
+            <button type="button" className="af-btn" disabled={checkDisabled} onClick={() => void actions.checkForWork()}>
+              {checking ? 'Checking…' : 'Check for new work'}
             </button>
           )}
         </div>
-      ) : (
-        <div className="bento-list">
-          {blocks.map((e) => (
-            <div key={e.key} className={`bento-row ${e.done ? 'is-done' : ''}`}>
-              <input type="checkbox" checked={e.done} aria-label={`Studied: ${e.title}`} onChange={(ev) => mark(e, ev.target.checked)} />
-              <span className="course-dot" style={{ background: e.courseColor }} />
-              <span className="bento-row-text">
-                <strong>
-                  {e.block ? BLOCK_WORDS[e.block.kind] : 'Study'}
-                  {e.topics?.length ? `: ${e.topics.join(', ')}` : ''}
-                </strong>
-                <small>
-                  {e.course} · {e.title} · {minutesWords(e.minutes ?? 0)}
-                </small>
-              </span>
-              {!e.done && (
-                <button type="button" className="af-btn af-btn--sm af-btn--go study-start" onClick={() => openStudy(e)}>
-                  Start
+      </header>
+
+      <PageNotices list={props} actions={actions} now={now} engineFirst={noKey && !mission} />
+      {runner.confirm}
+
+      <div className="home-grid">
+        <div className="home-main today-main">
+          <BentoCard className="up-next" label="Up next">
+            <p className="up-next-kicker">Up next</p>
+            {next ? (
+              <div className="up-next-body">
+                <div className="up-next-text">
+                  <h2 className="up-next-title">{next.title}</h2>
+                  <p className="up-next-meta">{next.meta}</p>
+                  <p className="up-next-why">{next.why}</p>
+                </div>
+                <button type="button" className="af-btn af-btn--primary up-next-btn" disabled={next.kind === 'check' || next.kind === 'study' ? false : lockStart} onClick={() => act(next)}>
+                  {next.button}
                 </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </BentoCard>
-  )
-}
+              </div>
+            ) : (
+              <div className="empty-state empty-state--inline">{nothing}</div>
+            )}
+          </BentoCard>
 
-function WeekStripCard({ schedule, openCalendar }: { schedule: UnifiedSchedule; openCalendar: (day?: string) => void }): React.JSX.Element {
-  const days = buildDayStrip(schedule.byDay)
-  return (
-    <BentoCard
-      title="This Week"
-      action={
-        <button type="button" className="af-link-btn" onClick={() => openCalendar()}>
-          Calendar
-        </button>
-      }
-    >
-      <div className="week-strip">
-        {days.map((d) => (
-          <button key={d.key} type="button" className={`week-day ${d.isToday ? 'is-today' : ''}`} onClick={() => openCalendar(d.key)} title={d.date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}>
-            <span className="week-day-name">{d.isToday ? 'Today' : d.date.toLocaleDateString([], { weekday: 'short' })}</span>
-            <span className="week-day-num">{d.dayOfMonth}</span>
-            <span className="week-day-marks">
-              {d.overdueCount > 0 && <span className="week-mark week-mark--overdue" aria-label={`${d.overdueCount} overdue`} />}
-              {d.openCount - d.overdueCount > 0 && <span className="week-mark week-mark--due" aria-label={`${d.openCount - d.overdueCount} due`} />}
-              {d.studyCount > 0 && <span className="week-mark week-mark--study" aria-label={`${d.studyCount} to study`} />}
-            </span>
-            <span className="week-day-count">{d.openCount > 0 ? d.openCount : ''}</span>
-          </button>
-        ))}
-      </div>
-    </BentoCard>
-  )
-}
-
-export function ActiveCoursesCard({ schedule, openCourse }: { schedule: UnifiedSchedule; openCourse: (course: string) => void }): React.JSX.Element {
-  const active = schedule.courses.filter((c) => c.open > 0 || c.nextExam)
-  return (
-    <BentoCard title="Active Courses">
-      {active.length === 0 ? (
-        <p className="bento-empty af-muted">Courses with work due show up here.</p>
-      ) : (
-        <div className="bento-list">
-          {active.map((c) => (
-            <button key={c.key} type="button" className="bento-row bento-row--link" onClick={() => openCourse(c.name)}>
-              <span className="course-dot" style={{ background: c.color }} />
-              <span className="bento-row-text">
-                <strong>{c.name}</strong>
-                <small>
-                  {c.open} open
-                  {c.nextExam ? ` · ${c.nextExam.kind === 'quiz' ? 'Quiz' : 'Exam'} ${c.nextExam.exam ? countdownWords(c.nextExam.exam.daysLeft).toLowerCase() : ''}` : ''}
-                </small>
-              </span>
-              {c.overdue > 0 ? <Pill tone="overdue">{c.overdue} overdue</Pill> : c.dueToday > 0 ? <Pill tone="due">{c.dueToday} today</Pill> : null}
-            </button>
-          ))}
+          <BentoCard
+            title="Homework"
+            subtitle={listed.length === 0 && mission ? 'Nothing else is due this week.' : undefined}
+            action={
+              <button type="button" className="af-link-btn" onClick={() => openHomework()}>
+                See all homework
+              </button>
+            }
+          >
+            {listed.length > 0 && (
+              <HomeworkRows
+                items={listed}
+                now={nowDate}
+                scheduleKinds={scheduleKinds}
+                selectedId={null}
+                onOpen={(item) => openHomework({ id: item.id, check: false })}
+                onButton={(item, kind) => (kind === 'check' ? openHomework({ id: item.id, check: true }) : kind === 'practice' ? openPractice(item) : runner.startOne(item))}
+                buttonDisabled={lockStart}
+              />
+            )}
+          </BentoCard>
         </div>
-      )}
-    </BentoCard>
-  )
-}
 
-function AutopilotCard({ state, openSettings, openVoice }: { state: TodayTabProps['state']; openSettings: TodayTabProps['openSettings']; openVoice: () => void }): React.JSX.Element {
-  const mode = PORTAL_COMPLETION_MODES.find((m) => m.value === state.defaultCompletionMode)
-  const voice = state.writingVoice
-  // The samples typed or pasted on My Voice and the past posts learned from the portal, as Settings counts them
-  const samples = voice.samples.length + (voice.learning?.samples.length ?? 0)
-  const voiceWords = voice.strength === 'off' ? 'Off' : `${voice.strength === 'match' ? 'Matches your writing' : 'A light touch'} · ${samples} sample${samples === 1 ? '' : 's'}`
-  return (
-    <BentoCard title="Autopilot & Voice">
-      <div className="bento-list">
-        <div className="bento-row">
-          <span className="bento-row-text">
-            <strong>New tasks: {mode?.label ?? 'Review first'}</strong>
-            <small>{state.submitOff ? 'Submitting is turned off: nothing is sent' : (mode?.description ?? '')}</small>
-          </span>
-          <button type="button" className="af-btn af-btn--sm" onClick={() => openSettings('modes')}>
-            Change
-          </button>
-        </div>
-        <div className="bento-row">
-          <span className="bento-row-text">
-            <strong>Your voice: {voiceWords}</strong>
-            <small>How drafts sound like you</small>
-          </span>
-          <button type="button" className="af-btn af-btn--sm" onClick={openVoice}>
-            My Voice
-          </button>
+        <div className="home-side">
+          <BentoCard title="Study" subtitle={exam ? `${exam.title} · ${countdownWords(exam.daysLeft).toLowerCase()}` : undefined}>
+            {exam ? (
+              <div className="today-study">
+                <p className="study-ready-label">Ready for this test</p>
+                <p className="study-ready-pct">{readiness === null ? '…' : `${readiness}%`}</p>
+                <div className="practice-bar" role="progressbar" aria-label="Readiness" aria-valuemin={0} aria-valuemax={100} aria-valuenow={readiness ?? 0}>
+                  <span style={{ width: `${readiness ?? 0}%` }} />
+                </div>
+                <button type="button" className="af-btn af-btn--quiet" onClick={() => openStudy(exam.id, exam.course)}>
+                  Practise
+                </button>
+              </div>
+            ) : (
+              <p className="bento-empty af-muted">When a test shows up in your courses, your readiness and practice appear here.</p>
+            )}
+            {habit && (
+              <div className="today-goal" aria-label="Daily goal and streak">
+                <div className="today-goal-row">
+                  <span>Daily goal</span>
+                  <small>
+                    {habit.minutesToday} of {habit.goalMinutes} min
+                  </small>
+                </div>
+                <div className="practice-bar practice-bar--small" role="progressbar" aria-label="Minutes toward today’s goal" aria-valuemin={0} aria-valuemax={habit.goalMinutes} aria-valuenow={habit.minutesToday}>
+                  <span style={{ width: `${Math.round(Math.min(1, habit.goalMinutes > 0 ? habit.minutesToday / habit.goalMinutes : 0) * 100)}%` }} />
+                </div>
+                <div className="today-goal-row">
+                  <Pill tone="study">{streakWords(habit.streakDays)}</Pill>
+                  <small>{habit.paused ? 'Paused: nothing is due' : habit.practicedToday ? 'You practised today' : `About ${minutesWords(Math.max(0, habit.goalMinutes - habit.minutesToday))} to go`}</small>
+                </div>
+              </div>
+            )}
+          </BentoCard>
+          <Announcements items={announcements} actions={actions} now={nowDate} />
         </div>
       </div>
-    </BentoCard>
+      <UndoToast actions={actions} />
+    </div>
   )
 }

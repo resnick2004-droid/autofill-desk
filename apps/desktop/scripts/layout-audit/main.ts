@@ -1,5 +1,5 @@
 /**
- * Layout audit (UI v3): the app's pages (Today, Homework, Study, Courses with each course's plan,
+ * Layout audit (UI v3): the app's pages (Today, Homework with its side panel and Check page, Study, Courses with each course's plan,
  * session and guide inside it, Calendar, My Voice, Stealth, Settings) and the first-run setup, drawn in a hidden
  * Chromium window at each width a student's window can have, in Light, Dark and System (with the
  * computer set to dark, so System's own colours are measured), screen by screen, and measured
@@ -21,8 +21,8 @@ const WIDTHS = [720, 780, 860, 980, 1200]
 const THEMES = ['dark', 'light', 'system']
 const HEIGHT = 820
 
-/** click: a page button by its words · nav: a tab · press: the first element a selector finds · type: words into the field a selector finds · expect: words that must be on the page */
-type Step = { click: string } | { nav: string } | { press: string } | { expect: string } | { type: string; text: string }
+/** open: the Homework row that names a task · see: words anywhere in the window (a pop-up too) · clickAny: a button anywhere by its words · click: a page button by its words · nav: a tab · press: the first element a selector finds · type: words into the field a selector finds · expect: words that must be on the page */
+type Step = { click: string } | { open: string } | { see: string } | { clickAny: string } | { nav: string } | { press: string } | { expect: string } | { type: string; text: string }
 interface Screen {
   name: string
   variant: AuditVariant
@@ -44,13 +44,26 @@ const PRACTICE: Step[] = [{ nav: 'Study' }, { click: 'Practise · about' }, { ex
 /** Both right answers, so the third question (a written one) is up */
 const TO_WRITTEN: Step[] = [...PRACTICE, { press: '.practice-choice:nth-child(2)' }, { click: 'Check' }, { click: 'Continue' }, { type: '.practice-number', text: '-1.22' }, { click: 'Check' }, { click: 'Continue' }, { expect: 'In your own words' }]
 const SCREENS: Screen[] = [
-  { name: 'home', variant: 'full', steps: [{ expect: 'Today’s Study Plan' }, { expect: 'Problem Set 5' }] },
-  { name: 'home-nothing-due', variant: 'empty', steps: [] },
-  // Homework: the task list on its own page, with its Alerts and Done views
-  { name: 'homework', variant: 'full', steps: [{ nav: 'Homework' }, { expect: 'Problem Set 5' }] },
-  { name: 'homework-alerts', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Alerts' }] },
+  // Today: greeting, Up next (a finished task waiting for a check comes first), Homework, Study, goal and streak, announcements
+  { name: 'home', variant: 'full', steps: [{ expect: 'Up next' }, { expect: 'Problem Set 6' }, { expect: 'Daily goal' }, { expect: 'Announcements' }] },
+  { name: 'home-nothing-due', variant: 'empty', steps: [{ expect: 'Up next' }] },
+  { name: 'home-running', variant: 'running', steps: [{ expect: 'Up next' }] },
+  // Homework: tabs To do, Ready to check and Done, with rows grouped by when they are due
+  { name: 'homework', variant: 'full', steps: [{ nav: 'Homework' }, { expect: 'Problem Set 5' }, { expect: 'Overdue' }, { expect: 'Start all' }] },
+  { name: 'homework-ready', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { expect: 'Problem Set 6' }] },
   { name: 'homework-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { expect: 'Problem Set 4' }] },
   { name: 'homework-nothing-due', variant: 'empty', steps: [{ nav: 'Homework' }] },
+  // A row opens its side panel: three steps, the choice of how far the app goes, the course's notes
+  { name: 'homework-panel', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Problem Set 5' }, { expect: 'How far the app goes' }, { expect: 'Review first' }, { expect: 'Open on the portal' }, { expect: 'Mark done' }] },
+  { name: 'homework-panel-more-ways', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Problem Set 5' }, { press: '.side-panel .more-ways > summary' }, { expect: 'Prepare only' }, { expect: 'Step by step' }] },
+  { name: 'homework-panel-quiz', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Chapter 7 graded quiz' }, { expect: 'graded' }, { expect: 'AI' }, { press: '.side-panel .panel-main' }] },
+  { name: 'homework-panel-submit', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Lab 6 pre-lab quiz' }, { expect: 'Submit for me' }] },
+  { name: 'homework-submit-asks', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Lab 6 pre-lab quiz' }, { press: '.side-panel .panel-main' }, { see: 'Lab 6 pre-lab quiz' }, { see: 'Cancel' }] },
+  { name: 'homework-start-all-asks', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Start all' }, { see: 'Lab 6 pre-lab quiz' }] },
+  { name: 'homework-panel-running', variant: 'running', steps: [{ nav: 'Homework' }, { open: 'Problem Set 5' }, { expect: 'Question 3' }] },
+  // The Check page: every answer with its source, unsure ones first, and what the app did
+  { name: 'homework-check', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'Not sure' }, { expect: 'Open the portal to hand it in' }, { expect: 'I handed it in' }, { expect: 'What the app did' }] },
+  { name: 'home-check', variant: 'full', steps: [{ press: '.up-next-btn' }, { expect: 'What the app did' }] },
   // Study: chips per test, readiness, units, today's plan, grades, outside sources; then each practice state
   { name: 'study', variant: 'full', steps: [{ nav: 'Study' }, { expect: 'Ready for' }, { expect: 'Full practice test' }, { expect: 'From your grades' }, { expect: 'Outside source' }] },
   { name: 'study-unit-open', variant: 'full', steps: [{ nav: 'Study' }, { press: '.study-unit-head' }, { expect: 'Practise this unit' }, { expect: 'Shaky' }] },
@@ -64,11 +77,6 @@ const SCREENS: Screen[] = [
   { name: 'practice-number', variant: 'full', steps: [...PRACTICE, { press: '.practice-choice:nth-child(2)' }, { click: 'Check' }, { click: 'Continue' }, { expect: 'midpoint elasticity' }, { type: '.practice-number', text: '-1.22' }, { click: 'Check' }, { expect: 'Right' }] },
   { name: 'practice-written', variant: 'full', steps: [...TO_WRITTEN, { type: '.practice-written', text: 'Revenue falls because quantity drops by a bigger share than the price went up.' }, { click: 'Check' }, { expect: 'Checked against the course' }] },
   { name: 'practice-end', variant: 'full', steps: [...TO_WRITTEN, { type: '.practice-written', text: 'Revenue falls.' }, { click: 'Check' }, { click: 'Continue' }, { press: '.practice-choice' }, { click: 'Check' }, { click: 'See results' }, { expect: 'Next review' }, { expect: '12 day streak' }] },
-  // The list's other views (TodayTab's Alerts and Done)
-  { name: 'home-alerts', variant: 'full', steps: [{ click: 'Alerts' }] },
-  { name: 'home-done', variant: 'full', steps: [{ click: 'Done' }, { expect: 'Problem Set 4' }] },
-  // Start on today's study block opens that exam's session in Courses
-  { name: 'home-study-start', variant: 'full', steps: [{ press: '.home-side .study-start' }, { expect: 'Ready for' }, { expect: 'Full practice test' }] },
   // A course: its header and tabs, units by week, the next test with Practise, the AI rule; then Grades and feedback
   { name: 'courses', variant: 'full', steps: [COURSES, { expect: 'Units by week' }, { expect: 'Next test' }, { expect: 'What the course says about AI' }] },
   { name: 'courses-grades', variant: 'full', steps: [COURSES, { click: 'Grades and feedback' }, { expect: 'Used in your practice' }, { expect: 'Your graph labels are clear' }] },
@@ -78,8 +86,6 @@ const SCREENS: Screen[] = [
   { name: 'courses-classes', variant: 'full', steps: [COURSES, { click: 'Your classes' }, { expect: 'Find my classes again' }] },
   { name: 'courses-empty', variant: 'empty', steps: [COURSES] },
   { name: 'calendar', variant: 'full', steps: [{ nav: 'Calendar' }, { expect: 'Problem Set 5' }] },
-  // A day on Home's week strip opens the Calendar on that day
-  { name: 'home-week-day', variant: 'full', steps: [{ press: '.week-strip .week-day:nth-child(3)' }, { expect: dayHeading(2) }] },
   { name: 'calendar-week', variant: 'full', steps: [{ nav: 'Calendar' }, { click: 'Week' }, { expect: 'Practice' }, { expect: 'Problem Set 5' }] },
   // A pill opens what it is: practice opens its session, homework the Homework page (month and week)
   { name: 'calendar-pill-practice', variant: 'full', steps: [{ nav: 'Calendar' }, { press: '.cal-pill--practice' }, { expect: 'Ready for' }] },
@@ -133,6 +139,22 @@ const typeScript = (selector: string, text: string): string => `(() => {
 
 const expectScript = (words: string): string => `(document.querySelector('.dash-content')?.textContent || '').includes(${JSON.stringify(words)})`
 
+const openScript = (title: string): string => `(() => {
+  const hit = [...document.querySelectorAll('.hw-row-main')].find((b) => (b.textContent || '').includes(${JSON.stringify(title)}))
+  if (!hit) return false
+  hit.click()
+  return true
+})()`
+
+const seeScript = (words: string): string => `(document.body.textContent || '').includes(${JSON.stringify(words)})`
+
+const clickAnyScript = (label: string): string => `(() => {
+  const hit = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim().startsWith(${JSON.stringify(label)}) && !b.disabled)
+  if (!hit) return false
+  hit.click()
+  return true
+})()`
+
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 /** Clicks the first button whose words start with `label`, or the exam card that names it. */
@@ -152,18 +174,22 @@ const clickScript = (label: string): string => `(() => {
 async function audit(): Promise<number> {
   const shotsAt = process.argv.indexOf('--shots')
   const shots = shotsAt > 0 ? process.argv[shotsAt + 1] : ''
+  // --only <name>: the screens whose name starts with it, at 1200px and in Light, while iterating
+  const onlyAt = process.argv.indexOf('--only')
+  const only = onlyAt > 0 ? process.argv[onlyAt + 1] : ''
   if (shots) mkdirSync(shots, { recursive: true })
   const win = new BrowserWindow({ show: false, width: 1200, height: HEIGHT, useContentSize: true, webPreferences: { offscreen: true, sandbox: true, contextIsolation: false } })
+  if (only) win.webContents.on('console-message', (_e, level, message) => level >= 2 && console.log(`    page error: ${message.slice(0, 300)}`))
   await win.loadFile(join(__dirname, 'study.html'))
   const run = <T>(script: string): Promise<T> => win.webContents.executeJavaScript(script, true) as Promise<T>
   const failures: Array<{ where: string; problems: LayoutProblem[] }> = []
   let drawn = 0
-  for (const theme of THEMES) {
+  for (const theme of only ? ['light'] : THEMES) {
     nativeTheme.themeSource = theme === 'system' ? 'dark' : 'system'
-    for (const width of WIDTHS) {
+    for (const width of only ? [1200] : WIDTHS) {
       win.setContentSize(width, HEIGHT)
       await pause(60)
-      for (const screen of SCREENS) {
+      for (const screen of SCREENS.filter((sc) => !only || sc.name.startsWith(only))) {
         const where = `${screen.name} · ${width}px · ${theme}`
         await run(`window.__audit.mount(${JSON.stringify(theme)}, ${JSON.stringify(screen.variant)})`)
         await pause(160)
@@ -171,16 +197,21 @@ async function audit(): Promise<number> {
         for (const step of screen.steps) {
           const ok =
             'click' in step ? await run<boolean>(clickScript(step.click))
+            : 'open' in step ? await run<boolean>(openScript(step.open))
+            : 'see' in step ? await run<boolean>(seeScript(step.see))
+            : 'clickAny' in step ? await run<boolean>(clickAnyScript(step.clickAny))
             : 'nav' in step ? await run<boolean>(navScript(step.nav))
             : 'press' in step ? await run<boolean>(pressScript(step.press))
             : 'type' in step ? await run<boolean>(typeScript(step.type, step.text))
             : await run<boolean>(expectScript(step.expect))
           if (!ok) {
-            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : 'type' in step ? `no field at ${step.type}` : `"${step.expect}" is not on the page`
+            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'open' in step ? `no row for "${step.open}"` : 'see' in step ? `"${step.see}" is not in the window` : 'clickAny' in step ? `no button "${step.clickAny}"` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : 'type' in step ? `no field at ${step.type}` : `"${step.expect}" is not on the page`
             break
           }
           await pause(90)
+          if (process.env.AUDIT_TRACE) console.log(`    after ${JSON.stringify(step)}: ${await run<string>("(document.querySelector('.dash-content')?.textContent || '').slice(0, 120)")}`)
         }
+        if (lost && only) console.log(`    page text: ${(await run<string>("(document.querySelector('.dash-content')?.textContent || document.body.textContent || '').replace(/\\s+/g, ' ').slice(0, 600)"))}`)
         if (lost) {
           failures.push({ where, problems: [{ check: 'overflow', what: 'walk', detail: lost }] })
           continue

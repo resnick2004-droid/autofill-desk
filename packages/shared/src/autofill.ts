@@ -353,6 +353,12 @@ export interface PortalTaskResult {
   /** The first lines of the text the app wrote (a post, a reply), when it wrote prose */
   draftStart?: string
   /**
+   * Each answer the run worked out for a question of the page, for the Check page: what was typed
+   * (or only prepared), and whether the page took it. Bounded; a value is cut short. A record of
+   * what happened: nothing reads it to decide what the app may do.
+   */
+  answers?: PortalTaskAnswer[]
+  /**
    * The files this run made (a deck, a paper, a script, a post or answers saved to a file), with the
    * folder and the deliverable's kind. Absent when the run made no file.
    */
@@ -379,6 +385,18 @@ export interface PortalTaskResult {
    */
   checkNotes?: string[]
   finishedAt: number
+}
+
+/** One question's answer as the run left it (`PortalTaskResult.answers`). */
+export interface PortalTaskAnswer {
+  /** The question's label on the page */
+  label: string
+  /** The answer as worked out, cut to 300 characters */
+  value: string
+  /** filled: typed and the page holds it · unsure: typed but the page did not confirm it · prepared: worked out, not typed */
+  state: 'filled' | 'unsure' | 'prepared'
+  /** Why it is unsure or was only prepared, in plain words */
+  reason?: string
 }
 
 /** `PortalTaskResult.coverage`: covered of total requirements, and the missing ones (bounded). */

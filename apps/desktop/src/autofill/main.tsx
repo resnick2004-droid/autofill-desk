@@ -8,6 +8,7 @@ import './study.css'
 import './design/tokens.css'
 import './design/bento.css'
 import './design/courses.css'
+import './design/homework.css'
 // The Study page and its practice
 import './study-page.css'
 

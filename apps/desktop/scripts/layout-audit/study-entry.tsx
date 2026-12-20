@@ -11,9 +11,10 @@ import '../../src/autofill/study.css'
 import '../../src/autofill/design/tokens.css'
 import '../../src/autofill/design/bento.css'
 import '../../src/autofill/design/courses.css'
+import '../../src/autofill/design/homework.css'
 import '../../src/autofill/study-page.css'
 import AutoFillApp from '../../src/autofill/AutoFillApp'
-import { fakeState, makeFakeStudyApi, type AuditVariant } from './fixture'
+import { AUDIT_ACTION_LOG, fakeState, makeFakeStudyApi, type AuditVariant } from './fixture'
 
 let root: Root | null = null
 
@@ -24,6 +25,7 @@ function fakeAutofillApi(variant: AuditVariant, theme: string): AutoFillBridgeAp
       if (key === 'platform') return 'darwin'
       if (key === 'getState') return async () => state
       // Settings checks the school sign-in once when AutoFill Desk's own browser is chosen
+      if (key === 'getActionLog') return async () => AUDIT_ACTION_LOG
       if (key === 'checkSchoolSignIn') return async () => state.schoolSignIn
       if (typeof key === 'string' && /^on[A-Z]/.test(key)) return () => () => undefined
       return async () => null
