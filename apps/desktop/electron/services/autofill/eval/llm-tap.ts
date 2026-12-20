@@ -3,7 +3,8 @@
  * `setLlmInterceptor(tap.intercept)` (llm-router.ts), it sees every model request of the case run,
  * records it (the "package"), and answers it:
  *
- *   - purpose `answer`            → ALWAYS the fixed stand-in (eval/stand-in.ts), never a model
+ *   - purpose `answer`            → the fixed stand-in (eval/stand-in.ts), never a model; only a real-AI
+ *                                   replay (`writer`, eval/real-ai.ts) sends it to the real writer
  *   - a purpose in the record list → the cassette entry for the request hash; else in `record` mode
  *     the real model (`live`) and the answer is stored; else (replay) a neutral stand-in, counted as
  *     a cassette miss
@@ -159,6 +160,11 @@ export interface EvalTapOptions {
    * capture saved as the chooser's pick, or null (then the call is answered as any other).
    */
   savedChooserClick?: (req: LlmJsonRequest) => Promise<string | null>
+  /**
+   * Real-AI replay (eval/real-ai.ts): the real writer answers `answer` calls instead of the stand-in.
+   * A throw (the daily limit) leaves the tap and the app's own error path; helper calls are unchanged.
+   */
+  writer?: (req: LlmJsonRequest) => Promise<LlmJsonResponse>
 }
 
 /** Field / option id → page control, as read from the page when the solver was asked. */
@@ -203,7 +209,12 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
     let model = 'eval-stand-in'
     let webSources: LlmWebSource[] | undefined = req.webSearch ? [] : undefined
 
-    if (purpose === 'answer') {
+    if (purpose === 'answer' && opts.writer) {
+      const res = await opts.writer(req)
+      text = res.text
+      model = res.model
+      answeredBy = 'live'
+    } else if (purpose === 'answer') {
       const s = buildStandInResponse(evalReq, purpose, n, opts.standInStyle ?? 'plain')
       text = s.text
       const slotOf = s.parts.some((p) => p.fieldId) && opts.resolveSlots ? await opts.resolveSlots(evalReq).catch(() => null) : null
