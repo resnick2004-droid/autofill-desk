@@ -3,14 +3,16 @@
  * entries), the student's own notes, and the record of each source that was distilled.
  */
 
+/** How much of a source the model is shown; the rules read what is past it. */
+export const MODEL_READ_CHARS = 40_000
+
 /**
  * Part of every source's hash, so a source distilled by an older distiller is distilled again.
  * 2: link lines are not knowledge; only teaching documents are read (2026-12-17).
  * 3: a model may write the entries; each is kept only where its anchor is found in the source.
+ * 4: a definition names a term, not a sentence's first words or a scrap; a heading is not a page number, a running header or a misread word (2026-12-20).
  */
-/** How much of a source the model is shown; the rules read what is past it. */
-export const MODEL_READ_CHARS = 40_000
-export const DISTILLER_VERSION = 3
+export const DISTILLER_VERSION = 4
 
 export type KnowledgeItemKind =
   | 'concept'

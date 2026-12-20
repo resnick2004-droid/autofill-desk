@@ -7,6 +7,7 @@
  * term are counted together. A term is thin when the course says little about it. No `electron` import.
  */
 import type { CourseKnowledgeIndex, KnowledgeEntry } from '../../course-model/concept-types'
+import { CLAUSE_WORDS, QUALIFIER_WORDS } from '../../course-model/definition-term'
 
 /** A term the course holds fewer entries than this about is thin... */
 export const THIN_ENTRIES = 3
@@ -29,12 +30,6 @@ const WEEKLY_RE = /^(?:week|module|unit|chapter|lesson|session|topic|part)\s*\d+
 const GENERIC = new Set(
   ['this', 'that', 'introduction', 'intro', 'overview', 'lecture', 'lectures', 'video', 'videos', 'slides', 'slide', 'notes', 'reading', 'readings', 'assigned', 'summary', 'review', 'content', 'page', 'lesson', 'course', 'class', 'week', 'module', 'unit', 'chapter', 'assignment', 'quiz', 'exam', 'test', 'discussion', 'syllabus', 'example', 'examples', 'and', 'the', 'of', 'to', 'for', 'a', 'an', 'in', 'on', 'with', 'part', 'lo', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'first', 'second', 'third']
 )
-/**
- * Words a clause carries and a name for something does not. The distiller sometimes keeps a sentence's
- * first words as a definition's title ("His wife agrees", "These countries have several things in common");
- * those are not concepts and are not looked up. Kept to function words, so no subject word is ever refused.
- */
-const CLAUSE_WORDS = new Set(['is', 'are', 'was', 'were', 'be', 'been', 'has', 'have', 'had', 'will', 'would', 'can', 'could', 'may', 'might', 'should', 'must', 'do', 'does', 'did', 'not', 'it', 'he', 'she', 'his', 'her', 'we', 'our', 'they', 'their', 'them', 'this', 'these', 'those', 'that', 'but', 'if', 'because', 'which', 'who', 'what', 'when', 'where', 'there', 'here', 'so', 'then', 'than', 'you', 'your', 'i', 'my', 'me', 'us', 'one', 'some', 'many', 'more', 'most', 'also', 'only', 'just', 'still', 'about', 'every', 'each', 'all'])
 export const STOP_WORDS = new Set(['a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'in', 'is', 'it', 'its', 'of', 'on', 'or', 'the', 'to', 'with', 'how', 'what', 'why', 'vs'])
 
 const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []
@@ -66,7 +61,8 @@ function validTerm(t: string): boolean {
   const letters = (t.match(/\p{L}/gu) ?? []).length
   if (letters / t.replace(/\s/g, '').length < 0.85) return false
   if (words.every((w) => GENERIC.has(w) || w.length < 4)) return false
-  if (words.some((w) => CLAUSE_WORDS.has(w))) return false
+  // A sentence's words, not a name's (an entry saved before the distiller checked its terms, a model's title)
+  if (words.some((w) => CLAUSE_WORDS.has(w) || QUALIFIER_WORDS.has(w))) return false
   // Text read from a picture can come out as scraps ("CORK Piovey Fhest TE Lo 3"): too many stubs or bare numbers
   const named = words.filter((w) => !STOP_WORDS.has(w))
   if (named.filter((w) => w.length < 3 || /^\d+$/.test(w)).length / named.length > 0.25) return false

@@ -90,6 +90,7 @@ import { suite as coursePageSuite } from './course-page.test'
 import { suite as studyPageSuite } from './study-page.test'
 import { suite as studyEvalSuite } from './study-eval.test'
 import { suite as studyRealCourseSuite } from './study-real-course.test'
+import { suite as courseDefinitionTermsSuite } from './course-definition-terms.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -188,5 +189,6 @@ export const SUITES: TestSuite[] = [
   coursePageSuite,
   studyPageSuite,
   studyEvalSuite,
-  studyRealCourseSuite
+  studyRealCourseSuite,
+  courseDefinitionTermsSuite
 ]

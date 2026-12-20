@@ -4,7 +4,8 @@
  */
 import { createHash } from 'crypto'
 import type { DistilledDraftEntry, KnowledgeEntry, KnowledgeItemKind, KnowledgeSourceInput } from './concept-types'
-import { hasDefinitionWords, isLinkLine, isTitleCased, linkKeyOf, SENTENCE_END_RE, statementsOf, URL_RE } from '../study/knowledge-statements'
+import { hasDefinitionWords, isLinkLine, isTitleCased, linkKeyOf, placedStatementsOf, SENTENCE_END_RE, statementsOf, URL_RE } from '../study/knowledge-statements'
+import { namedAgainIn, onNumberedPagesIn, whyNotAHeading, whyNotATerm, type DefinitionStatement } from './definition-term'
 
 export { statementsOf }
 
@@ -109,7 +110,7 @@ const FORMULA_LINE_RE =
   /^(?:formula|equation|identity|rule)?\s*[:\-]?\s*([A-Za-z][A-Za-z0-9_ ()/ΔΣλμσβαρ%]{0,36})\s*=\s*([^\n]{3,140})$/
 const MATH_OP_RE = /[+\-*/^×÷∑√∫]|(?:\b(?:sin|cos|tan|log|ln|exp|sum|var|cov|std|avg|d\/dx|mc|mr|atc|avc|gdp|npv|irr|pv|fv)\b)/i
 const DEFINITION_COLON_RE = /^([A-Z][A-Za-z0-9\s\-/()]{2,56}):\s+(.{20,320})$/
-const DEFINITION_VERB_RE = /^([A-Z][A-Za-z0-9\s\-/()]{2,48})\s+(?:is defined as|refers to|means|denotes|is the)\s+(.{18,280})$/
+const DEFINITION_VERB_RE = /^([A-Z][A-Za-z0-9\s\-/()]{2,48})\s+(is defined as|refers to|means|denotes|is the)\s+(.{18,280})$/
 // A bare "final" is prose ("the final status of…"): a final exam is still "exam"
 const EXAM_CUE_RE = /\b(exam|midterm|quiz|learning objective|key takeaway|must know|will be tested|core question)\b/i
 const ARGUMENT_CUE_RE = /\b(argues? that|thesis|central claim|contends? that|critiques?|demonstrates? that|in contrast to)\b/i
@@ -146,13 +147,23 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
   }
 
   const linkKeys = new Set((source.linkTexts || []).map(linkKeyOf).filter((k) => k.length >= 3))
+  const namedAgain = namedAgainIn(source.text)
+  const onNumberedPages = onNumberedPagesIn(source.text)
   for (const p of pages) {
-    const lines = statementsOf(
+    const placed = placedStatementsOf(
       p.text
         .split('\n')
         .map((l) => l.replace(/^\s*[•▪▸\-*]\s*/, '').trim())
         .filter((l) => l && !isLinkLine(l, linkKeys))
     )
+    const lines = placed.map((s) => s.text)
+    // Whether the source line before or after statement i (from the statement that starts it) is a definition
+    const lineNextToIsDefinition = (i: number): boolean =>
+      [-1, 1].some((step) => {
+        let j = i + step
+        while (j >= 0 && j < placed.length && !placed[j].startsLine) j += step
+        return j >= 0 && j < placed.length && (DEFINITION_COLON_RE.test(lines[j]) || DEFINITION_VERB_RE.test(lines[j]))
+      })
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]
@@ -192,13 +203,32 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
       // 3. Explicit definitions
       const defColon = line.match(DEFINITION_COLON_RE)
       const defVerb = !defColon ? line.match(DEFINITION_VERB_RE) : null
-      const def = defColon || defVerb
-      if (def && !EXAM_CUE_RE.test(def[1]) && !/^(note|figure|table|slide|page|step|source|http)/i.test(def[1])) {
-        const term = def[1].trim()
-        const body = def[2].trim()
+      const def: Pick<DefinitionStatement, 'term' | 'body' | 'form'> | null = defColon
+        ? { term: defColon[1].trim(), body: defColon[2].trim(), form: 'label' }
+        : defVerb
+          ? { term: defVerb[1].trim(), body: defVerb[3].trim(), form: defVerb[2] === 'is the' || defVerb[2] === 'means' ? 'is' : 'defines' }
+          : null
+      if (def && !EXAM_CUE_RE.test(def.term) && !/^(note|figure|table|slide|page|step|source|http)/i.test(def.term)) {
+        const { term, body } = def
         // A definition says something: a few words at least, not an address, not a title ("If
-        // You're So Smart: The Narrative of Economic Expertise." is a book in a reading's notes)
-        if (term.split(/\s+/).length <= 7 && body.length >= 18 && hasDefinitionWords(body) && !URL_RE.test(body) && !isTitleCased(body)) {
+        // You're So Smart: The Narrative of Economic Expertise." is a book in a reading's notes),
+        // and what it defines is a term, not a sentence's first words or a scrap
+        if (
+          term.split(/\s+/).length <= 7 &&
+          body.length >= 18 &&
+          hasDefinitionWords(body) &&
+          !URL_RE.test(body) &&
+          !isTitleCased(body) &&
+          !whyNotATerm(
+            {
+              ...def,
+              startsLine: placed[i].startsLine,
+              inList: placed[i].startsLine && lineNextToIsDefinition(i),
+              before: [lines[i - 1], lines[i - 2]].filter((s): s is string => Boolean(s))
+            },
+            namedAgain
+          )
+        ) {
           pushDraft({
             kind: 'definition',
             title: cleanText(term, 72),
@@ -241,7 +271,7 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
       if (hMatch && !SENTENCE_END_RE.test(line)) {
         const heading = (hMatch[1] || hMatch[3] || '').trim()
         const body = [lines[i + 1], lines[i + 2]].filter((x) => x && !HEADING_RE.test(x)).join(' ')
-        if (heading.length >= 4 && body.length >= 30) {
+        if (heading.length >= 4 && body.length >= 30 && !whyNotAHeading(heading, hMatch[2], { namedAgain, onNumberedPages })) {
           pushDraft({
             kind: 'concept',
             title: cleanText(heading, 76),

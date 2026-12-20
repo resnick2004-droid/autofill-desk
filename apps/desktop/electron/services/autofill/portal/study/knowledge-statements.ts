@@ -6,6 +6,7 @@
  */
 
 export const URL_RE = /\b(?:https?:\/\/|www\.)\S/i
+export const EMAIL_RE = /[^\s@]+@[^\s@]+\.[\p{L}]{2,}/u
 /** Words a definition's body has at least (in writing with no spaces between words: characters). */
 const DEFINITION_MIN_WORDS = 5
 const DEFINITION_MIN_CHARS_UNSPACED = 10
@@ -31,6 +32,12 @@ const RUNS_ON_RE = /^["'“‘(]?\p{Ll}/u
 // Not after a one-letter initial ("George F. DeMartino")
 const SENTENCE_BREAK_RE = /(?<=(?:[\p{L}\p{N}]{2}|[^\p{L}\p{N}\s])[.!?…。！？]["'”’)\]]*)\s+(?=["'“‘(]?[\p{Lu}\p{N}])/u
 
+/** A statement, and whether it starts a line of the source or follows another statement on its line. */
+export interface PlacedStatement {
+  text: string
+  startsLine: boolean
+}
+
 /**
  * A page's statements: lines joined where a sentence runs on into the next line (a PDF breaks its
  * lines where the page is full, not where a sentence ends: one word broken over two lines is made
@@ -38,7 +45,7 @@ const SENTENCE_BREAK_RE = /(?<=(?:[\p{L}\p{N}]{2}|[^\p{L}\p{N}\s])[.!?…。！�
  * line leaves ("This equation: real ideological-political hegemony that over-", a real course's
  * readings, 2026-12-17). Punctuation and letter case only: no words of any language.
  */
-export function statementsOf(lines: readonly string[]): string[] {
+export function placedStatementsOf(lines: readonly string[]): PlacedStatement[] {
   const joined: string[] = []
   for (const line of lines) {
     const prev = joined[joined.length - 1]
@@ -46,7 +53,17 @@ export function statementsOf(lines: readonly string[]): string[] {
       joined[joined.length - 1] = /\p{L}-$/u.test(prev) ? `${prev.slice(0, -1)}${line}` : `${prev} ${line}`
     } else joined.push(line)
   }
-  return joined.flatMap((l) => l.split(SENTENCE_BREAK_RE)).map((l) => l.trim()).filter(Boolean)
+  return joined.flatMap((l) =>
+    l
+      .split(SENTENCE_BREAK_RE)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((text, i) => ({ text, startsLine: i === 0 }))
+  )
+}
+
+export function statementsOf(lines: readonly string[]): string[] {
+  return placedStatementsOf(lines).map((s) => s.text)
 }
 
 export const linkKeyOf = (s: string): string =>
