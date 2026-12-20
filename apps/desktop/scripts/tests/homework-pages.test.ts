@@ -124,6 +124,11 @@ function upNextCases(): void {
   assert.equal(kind([], overview(null)), undefined, 'nothing at all: no card')
   const next = upNextOf([late, today], NOW, null)!
   assert.deepEqual([next.button, 'item' in next ? next.item.id : ''], ['Start', 'today'])
+  const kinds = new Map<string, 'exam' | 'quiz'>([['nolink', 'exam']])
+  const noLinkExam = upNextOf([task({ id: 'nolink', dueAt: at(0), url: '' })], NOW, null, kinds)!
+  assert.deepEqual([noLinkExam.kind === 'study' ? '' : noLinkExam.button, noLinkExam.kind === 'study' ? null : noLinkExam.action], ['Practice', 'practice'], 'an exam with no link due today reads Practice and opens practice, as its row does')
+  const noLink = upNextOf([task({ id: 'nl2', dueAt: at(0), url: '' })], NOW, null)!
+  assert.equal(noLink.kind !== 'study' && noLink.kind !== 'check' && noLink.disabled, true, 'a task with no link cannot be started from Up next, as in its row')
 
   const shortList = todayListOf([late, today, ready, task({ id: 'far', dueAt: at(40) })], NOW, 'ready')
   assert.deepEqual(shortList.map((i) => i.id), ['late', 'today'], 'the short list leaves out the Up next task and work far off')

@@ -11,7 +11,7 @@ import { countdownWords, minutesWords } from '../study-words'
 import { BentoCard, Pill } from '../components/UiPrimitives'
 import { Announcements } from '../homework/Announcements'
 import { HomeworkRows } from '../homework/HomeworkRows'
-import { homeworkTabsOf, isStudentOnly } from '../homework/homework-model'
+import { homeworkTabsOf } from '../homework/homework-model'
 import { isMissionRunningOf, PageNotices, UndoToast, useNow } from '../homework/PageNotices'
 import type { TaskListProps } from '../homework/task-list-props'
 import { announcementsOf, greetingOf, todayListOf, upNextOf, type UpNext } from '../homework/today-page-model'
@@ -62,7 +62,7 @@ export function HomeTab(props: HomeTabProps): React.JSX.Element {
   const nowDate = new Date(now)
   const items = mission?.items ?? []
   const tabs = useMemo(() => homeworkTabsOf(items), [items])
-  const next = upNextOf(items, nowDate, overview)
+  const next = upNextOf(items, nowDate, overview, scheduleKinds)
   const listed = todayListOf(items, nowDate, next && 'item' in next ? next.item.id : null)
   const announcements = announcementsOf(items)
   const lockStart = isMissionRunning || running || portalScanning || noKey || runner.asking
@@ -85,7 +85,7 @@ export function HomeTab(props: HomeTabProps): React.JSX.Element {
   const act = (n: UpNext): void => {
     if (n.kind === 'study') openStudy(n.examId)
     else if (n.kind === 'check') openHomework({ id: n.item.id, check: true })
-    else if (isStudentOnly(n.item, scheduleKinds.get(n.item.id))) openPractice(n.item)
+    else if (n.action === 'practice') openPractice(n.item)
     else runner.startOne(n.item)
   }
 
@@ -165,7 +165,7 @@ export function HomeTab(props: HomeTabProps): React.JSX.Element {
                   <p className="up-next-meta">{next.meta}</p>
                   <p className="up-next-why">{next.why}</p>
                 </div>
-                <button type="button" className="af-btn af-btn--primary up-next-btn" disabled={next.kind === 'check' || next.kind === 'study' ? false : lockStart} onClick={() => act(next)}>
+                <button type="button" className="af-btn af-btn--primary up-next-btn" disabled={next.kind === 'check' || next.kind === 'study' ? false : next.disabled || (next.action === 'start' && lockStart)} onClick={() => act(next)}>
                   {next.button}
                 </button>
               </div>

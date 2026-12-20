@@ -22,7 +22,7 @@ import { useTaskRunner } from '../homework/use-task-runner'
 export interface HomeworkTabProps extends TaskListProps {
   /** Tasks the schedule found to be an exam or a quiz, by id */
   scheduleKinds: ReadonlyMap<string, 'exam' | 'quiz'>
-  /** Practice for work only the student can do (an exam): its test on the Study page */
+  /** Practice for work the app cannot run (only-you work, or an exam with no link): its test on the Study page */
   openPractice: (item: PortalMissionItem) => void
   /** A task to open when the page appears (from Today): its panel, or its Check page */
   focus: { id: string; check: boolean; n: number } | null
