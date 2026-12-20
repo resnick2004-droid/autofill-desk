@@ -6,6 +6,7 @@ import { createHash } from 'crypto'
 import type { DistilledDraftEntry, KnowledgeEntry, KnowledgeItemKind, KnowledgeSourceInput } from './concept-types'
 import { hasDefinitionWords, isLinkLine, isTitleCased, linkKeyOf, placedStatementsOf, SENTENCE_END_RE, statementsOf, URL_RE } from '../study/knowledge-statements'
 import { namedAgainIn, onNumberedPagesIn, whyNotAHeading, whyNotATerm, type DefinitionStatement } from './definition-term'
+import { CLAIM_TITLE_MAX, claimTextOf, isPointsPage, whyNotAClaim } from './claim-statement'
 
 export { statementsOf }
 
@@ -69,6 +70,15 @@ export function cleanText(s: string, maxLen: number): string {
   const collapsed = (s || '').replace(/\s+/g, ' ').trim()
   if (collapsed.length <= maxLen) return collapsed
   return `${collapsed.slice(0, maxLen - 1).trimEnd()}…`
+}
+
+/** Shortened at a space, not inside a word ("…" when shortened); a run with no space near the end is cut where it reaches `max`. */
+export function clipAtWord(text: string, max: number): string {
+  const t = (text || '').replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const cut = t.slice(0, max - 1)
+  const at = cut.lastIndexOf(' ')
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-–—]+$/u, '')}…`
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -157,6 +167,7 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
         .filter((l) => l && !isLinkLine(l, linkKeys))
     )
     const lines = placed.map((s) => s.text)
+    const pointsPage = isPointsPage(lines)
     // Whether the source line before or after statement i (from the statement that starts it) is a definition
     const lineNextToIsDefinition = (i: number): boolean =>
       [-1, 1].some((step) => {
@@ -253,12 +264,14 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
         continue
       }
 
-      // 5. Core arguments / reading claims (humanities & social science)
-      if (ARGUMENT_CUE_RE.test(line) && line.length >= 35) {
+      // 5. Core arguments / reading claims (humanities & social science), listed by their own first words: the
+      // citation names the reading. A line the cues match that is no claim (a heading, a reference) is read on
+      const claim = ARGUMENT_CUE_RE.test(line) && line.length >= 35 ? claimTextOf(line) : ''
+      if (claim && !whyNotAClaim(claim, pointsPage)) {
         pushDraft({
           kind: 'argument',
-          title: cleanText(`${source.title}: ${line.slice(0, 54)}`, 76),
-          summary: cleanText(line, 260),
+          title: clipAtWord(claim, CLAIM_TITLE_MAX),
+          summary: clipAtWord(claim, 260),
           page: p.page,
           anchor: cleanText(line, 130)
         })

@@ -18,6 +18,7 @@
  * Pure and local: no model, no network, no `electron` import. The files are written by
  * portal/study/study-export.ts.
  */
+import { clipAtWord } from '../course-model/concept-distill'
 import type { CourseKnowledgeIndex, KnowledgeCitation, KnowledgeEntry, KnowledgeItemKind } from '../course-model/concept-types'
 import {
   courseTypeOf,
@@ -146,16 +147,20 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** The entry's text with its detail, when the detail adds something. */
 const fullText = (e: KnowledgeEntry): string => (e.detail && !e.summary.includes(e.detail) ? `${e.summary}\n${e.detail}` : e.summary)
 
+const wordRe = (term: string, flags: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(term.trim())}(?![\\p{L}\\p{N}])`, flags)
+
 /**
  * A sentence of the entry with one telling word taken out, and that word: the entry's own title
  * when the sentence carries it, else its longest keyword of five letters or more. null when the
  * sentence carries neither (the card then asks for the whole of it, like a flashcard). The word
- * is hidden wherever it stands in the sentence.
+ * is hidden wherever it stands in the sentence. `shownAbove`: what the card shows above the
+ * question; a word it shows is never the one hidden.
  */
-export function gapOf(entry: KnowledgeEntry): { front: string; back: string } | null {
+export function gapOf(entry: KnowledgeEntry, shownAbove = ''): { front: string; back: string } | null {
   const terms = [entry.title, ...[...entry.keywords].sort((a, b) => b.length - a.length)].filter((t) => t && t.trim().length >= 5)
   for (const term of terms) {
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(term.trim())}(?![\\p{L}\\p{N}])`, 'giu')
+    if (shownAbove && wordRe(term, 'iu').test(shownAbove)) continue
+    const re = wordRe(term, 'giu')
     const found = entry.summary.match(re)
     if (!found) continue
     // Every place the word stands is hidden; what is left must still be a question
@@ -166,13 +171,15 @@ export function gapOf(entry: KnowledgeEntry): { front: string; back: string } | 
   return null
 }
 
-/**
- * A card that only shows: the title over the text. An entry whose title is the start of its own
- * text (an example is named by its first words) is shown once, not twice.
- */
-function shown(title: string, text: string): { front: string; body?: string } {
+/** The title is the start of its own text: an example, or a reading's claim, is named by its first words. */
+export function namedByOwnWords(title: string, text: string): boolean {
   const start = title.replace(/[\s.…]+$/u, '').toLowerCase()
-  return start && text.toLowerCase().startsWith(start) ? { front: text } : { front: title, body: text }
+  return start.length > 0 && text.toLowerCase().startsWith(start)
+}
+
+/** A card that only shows: the title over the text. An entry named by its own first words is shown once, not twice. */
+function shown(title: string, text: string): { front: string; body?: string } {
+  return namedByOwnWords(title, text) ? { front: text } : { front: title, body: text }
 }
 
 export function cardOf(format: StudyFormat, topicId: string, entries: KnowledgeEntry[], depth: 'plain' | 'standard'): StudyCard | null {
@@ -338,14 +345,6 @@ const SHEET_QUOTA: Record<QueuedTopic['why'], [number, number]> = { forgetting: 
 /** What goes on a sheet first within a topic. */
 const SHEET_KIND_ORDER: KnowledgeItemKind[] = ['formula', 'definition', 'exam-topic', 'concept', 'argument', 'worked-example']
 
-function clip(text: string, max: number): string {
-  const t = text.replace(/\s+/g, ' ').trim()
-  if (t.length <= max) return t
-  const cut = t.slice(0, max - 1)
-  const at = cut.lastIndexOf(' ')
-  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-–—]+$/u, '')}…`
-}
-
 /**
  * The one-page sheet. `topicIds` narrows it to an exam's topics (empty or `*`: the whole course).
  * A shaky topic not yet due still gets its line the first time round: it is a weak spot.
@@ -379,12 +378,12 @@ export function buildCheatSheet(p: { index: CourseKnowledgeIndex; profile: Cours
       .sort((a, b) => Number(Boolean(b.e.starred)) - Number(Boolean(a.e.starred)) || SHEET_KIND_ORDER.indexOf(a.e.kind) - SHEET_KIND_ORDER.indexOf(b.e.kind) || a.i - b.i)
       .map((x) => x.e)
     waiting.set(t.id, [
-      ...notes.map((n) => (): CheatSheetLine => ({ label: clip(n.title, 60), text: clip(n.body, CHEAT_SHEET_LINE_MAX), kind: 'note', source: 0 })),
+      ...notes.map((n) => (): CheatSheetLine => ({ label: clipAtWord(n.title, 60), text: clipAtWord(n.body, CHEAT_SHEET_LINE_MAX), kind: 'note', source: 0 })),
       ...entries.map((e) => (): CheatSheetLine => {
         const text = e.kind === 'formula' && e.detail ? e.detail : e.summary
         // An entry named by its own first words is written once: the line has no label
         const named = shown(e.title, text).body !== undefined
-        return { label: named ? clip(e.title, 60) : '', text: clip(text, CHEAT_SHEET_LINE_MAX), kind: e.kind, source: sourceNo(e.citations[0]), ...(e.citations[0].page ? { page: e.citations[0].page } : {}) }
+        return { label: named ? clipAtWord(e.title, 60) : '', text: clipAtWord(text, CHEAT_SHEET_LINE_MAX), kind: e.kind, source: sourceNo(e.citations[0]), ...(e.citations[0].page ? { page: e.citations[0].page } : {}) }
       })
     ])
   }

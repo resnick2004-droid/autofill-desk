@@ -11,8 +11,9 @@ export const MODEL_READ_CHARS = 40_000
  * 2: link lines are not knowledge; only teaching documents are read (2026-12-17).
  * 3: a model may write the entries; each is kept only where its anchor is found in the source.
  * 4: a definition names a term, not a sentence's first words or a scrap; a heading is not a page number, a running header or a misread word (2026-12-20).
+ * 5: a reading's claim is listed by its own first words, not its reading's name and a cut sentence; a heading, a reference or a cut-off line is not a claim (2026-12-20).
  */
-export const DISTILLER_VERSION = 4
+export const DISTILLER_VERSION = 5
 
 export type KnowledgeItemKind =
   | 'concept'

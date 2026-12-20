@@ -7,7 +7,7 @@
  */
 import { sha1 } from '../../course-model/concept-distill'
 import type { CourseKnowledgeIndex, KnowledgeEntry, KnowledgeSourceInput } from '../../course-model/concept-types'
-import { cardOf, entriesOfTopic } from '../study-engine'
+import { entriesOfTopic, gapOf, namedByOwnWords } from '../study-engine'
 import { checkDrafts } from './question-check'
 import { QUESTIONS_PER_UNIT, WRITER_VERSION, type PracticeWriterFn } from './question-writer'
 import type { PracticeItem, UnitPractice } from './practice-types'
@@ -53,7 +53,12 @@ export function unitHash(u: UnitInput): string {
   return sha1([WRITER_VERSION, u.testAbout.trim(), ...entries.map((e) => e.id).sort(), ...sources.map((s) => `${s.sourceId}:${sha1(s.text)}`)].join('|'))
 }
 
-/** Cards made by the rules from a unit's concepts: a gap in the concept's own words, or its title for a prompt. */
+/**
+ * Cards made by the rules from a unit's concepts: a gap in the concept's own words, or its title for a prompt. A
+ * practice card shows the concept's title above the question (StudyPractice.tsx), so the word hidden is never one
+ * the title shows, and a concept named by its own first words with no other word to hide gets no card: its
+ * question would only say again the title above it.
+ */
 export function ruleItems(u: UnitInput, skip: ReadonlySet<string>, limit: number): PracticeItem[] {
   const out: PracticeItem[] = []
   for (const e of groundedEntries(u)) {
@@ -61,7 +66,7 @@ export function ruleItems(u: UnitInput, skip: ReadonlySet<string>, limit: number
     if (skip.has(e.id)) continue
     const cite = e.citations.find((c) => c.anchor && u.sourceTexts.has(c.sourceId))
     if (!cite?.anchor) continue
-    const card = cardOf('quiz', u.unitKey, [e], 'standard')
+    const card = gapOf(e, e.title) ?? (namedByOwnWords(e.title, e.summary) ? null : { front: e.title, back: e.summary })
     if (!card?.back) continue
     out.push({
       id: `r:${sha1(`${u.index.courseKey}|${e.id}`).slice(0, 12)}`,

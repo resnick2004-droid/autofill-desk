@@ -109,7 +109,7 @@ Every task must belong to one bucket before work starts:
 
   Still open:
   - See the same screens in the built app once the owner's dev app runs the current code.
-  - The rule-made entries on real readings still carry a few non-terms (a slide's bare label such as "Context", a reference's subtitle).
+  - The rule-made entries on real readings still carry a few non-terms (a slide's bare label such as "Context", a reference's subtitle) and a claim led by a running header glued to its sentence.
   - One course's slides were never read, so its cards are only the weeks' overviews.
 
 ---
