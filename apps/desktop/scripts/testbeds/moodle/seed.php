@@ -181,9 +181,9 @@ $try('finished quiz', function () use ($addQuestions, $quiz0, $student, &$out) {
     $out['quizDoneAttempt'] = (int) $attempt->id;
 });
 
-// A quiz of five questions, never attempted by the seed
+// A quiz of five questions, never attempted by the seed. Interactive: each question has its own Check button (the per-question submit Step-by-Step presses)
 $quiz = $mod('quiz', ['section' => 2, 'name' => 'Week 2 Quiz: Ships', 'intro' => '<p>Five questions on Lindqvist. One attempt. Open notes.</p>',
-    'timeclose' => $when(5), 'attempts' => 1, 'grade' => 10, 'questionsperpage' => 0, 'preferredbehaviour' => 'deferredfeedback']);
+    'timeclose' => $when(5), 'attempts' => 1, 'grade' => 10, 'questionsperpage' => 0, 'preferredbehaviour' => 'interactive']);
 $out['quiz'] = (int) $quiz->cmid;
 $try('quiz questions', function () use ($addQuestions, $quiz, &$out) {
     $out['quizQuestions'] = $addQuestions($quiz, 'quiz.gift');
