@@ -43,6 +43,6 @@
     "package:mac": "npm run build:shared && npm run package:mac --workspace=@copilot/desktop",
     "package:win": "npm run build:shared && npm run package:win --workspace=@copilot/desktop",
     "package:win:check": "node apps/desktop/scripts/windows-install-check/run.mjs",
-    "release:local": "node apps/desktop/scripts/release/publish-local.mjs"
+    "release:local": "node apps/desktop/scripts/publish-release/publish-local.mjs"
   }
 }
