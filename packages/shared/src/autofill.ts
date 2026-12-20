@@ -65,6 +65,8 @@ export const AUTOFILL_CHANNELS = {
   PORTAL_REFINE_DELIVERABLE: 'autofill:portal-refine-deliverable',
   PORTAL_UNDO_REFINE_DELIVERABLE: 'autofill:portal-undo-refine-deliverable',
   PORTAL_REFINE_WRITING_DRAFT: 'autofill:portal-refine-writing-draft',
+  /** Optional one-click pass that rewrites a drafted answer to sound more natural (shares the writing-draft undo) */
+  PORTAL_HUMANIZE_WRITING_DRAFT: 'autofill:portal-humanize-writing-draft',
   PORTAL_UNDO_WRITING_DRAFT: 'autofill:portal-undo-writing-draft',
   PORTAL_RESTORE_MISSION: 'autofill:portal-restore-mission',
   /** Opens AutoFill Desk's own browser window at the school portal for the student to sign in by hand */
@@ -656,6 +658,18 @@ export interface RefineWritingDraftResult {
   error?: string
 }
 
+/** How hard the optional Humanizer rewrites a drafted answer (UI shows plain labels for each). */
+export type HumanizerStrength = 'light' | 'standard' | 'strong'
+
+/**
+ * Input for the optional one-click Humanizer. It only ever runs on the student's own click — it is
+ * never applied automatically — and it rewrites the already-drafted text in place, preserving My Voice.
+ */
+export interface HumanizeWritingDraftInput {
+  itemId: string
+  strength?: HumanizerStrength
+}
+
 export interface PortalMissionItem {
   id: string
   title: string
@@ -1200,6 +1214,8 @@ export interface AutoFillBridgeApi {
   refineDeliverable: (input: RefineDeliverableInput) => Promise<RefineDeliverableResult>
   undoRefineDeliverable: (folderPath: string) => Promise<UndoRefineDeliverableResult>
   refineWritingDraft: (input: RefineWritingDraftInput) => Promise<RefineWritingDraftResult>
+  /** Optional, student-click-only: rewrite a drafted answer to read more naturally (undo via undoRefineWritingDraft) */
+  humanizeWritingDraft: (input: HumanizeWritingDraftInput) => Promise<RefineWritingDraftResult>
   undoRefineWritingDraft: (itemId: string) => Promise<RefineWritingDraftResult>
   restoreMission: (mission: PortalMissionPlan) => Promise<PortalMissionPlan | null>
   setStealthTheme: (theme: StealthBookmarkTheme) => Promise<AutoFillState>

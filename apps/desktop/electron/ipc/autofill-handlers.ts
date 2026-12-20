@@ -12,6 +12,7 @@ import {
   type PortalMissionPlan,
   type PortalPacingMode,
   type PortalSourceKind,
+  type HumanizeWritingDraftInput,
   type RefineDeliverableInput,
   type RefineWritingDraftInput,
   type StealthBookmarkTheme,
@@ -275,6 +276,13 @@ export function registerAutoFillIpcHandlers(
       input && typeof input === 'object'
         ? (input as RefineWritingDraftInput)
         : ({ itemId: '', refinementPrompt: '' } as RefineWritingDraftInput)
+    )
+  )
+  ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_HUMANIZE_WRITING_DRAFT, (_event, input: unknown) =>
+    controller.humanizeWritingDraft(
+      input && typeof input === 'object'
+        ? (input as HumanizeWritingDraftInput)
+        : ({ itemId: '' } as HumanizeWritingDraftInput)
     )
   )
   ipcMain.handle(AUTOFILL_CHANNELS.PORTAL_UNDO_WRITING_DRAFT, (_event, itemId: unknown) =>

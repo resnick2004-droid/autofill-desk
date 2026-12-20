@@ -1,9 +1,16 @@
 import { useState } from 'react'
 import type React from 'react'
-import type { AutoFillState, PortalDeliverableSummary, PortalMissionItem, PortalMissionPlan, RefineCritiqueTag } from '@copilot/shared'
+import type { AutoFillState, HumanizerStrength, PortalDeliverableSummary, PortalMissionItem, PortalMissionPlan, RefineCritiqueTag } from '@copilot/shared'
 import { toggleCritiquePromptText } from '../today-model'
 import { fileToolsApply } from '../task-view-model'
 
+
+/** Optional Humanizer levels. Plain student labels for the humanizer's light/standard/strong. */
+const HUMANIZE_LEVELS: ReadonlyArray<{ value: HumanizerStrength; label: string }> = [
+  { value: 'light', label: 'Gentle' },
+  { value: 'standard', label: 'Natural' },
+  { value: 'strong', label: 'Stronger' }
+]
 
 const CRITIQUE_CHIPS: ReadonlyArray<{ tag: RefineCritiqueTag; label: string; prompt: string }> = [
   { tag: 'too-long', label: 'Too long', prompt: 'Make it noticeably tighter and more concise without losing key evidence.' },
@@ -39,6 +46,7 @@ export function useRefineTools({
   const [refineInput, setRefineInput] = useState<Record<string, string>>({})
   const [refineTags, setRefineTags] = useState<Record<string, RefineCritiqueTag[]>>({})
   const [refineBusy, setRefineBusy] = useState<Record<string, boolean>>({})
+  const [humanizeStrength, setHumanizeStrength] = useState<Record<string, HumanizerStrength>>({})
   const [refineReceipt, setRefineReceipt] = useState<
     Record<string, { text: string; guardNote?: string; canUndo?: boolean; isError?: boolean }>
   >({})
@@ -179,6 +187,44 @@ export function useRefineTools({
       setRefineReceipt((p) => ({
         ...p,
         [key]: { text: 'Could not revise draft — your previous version was kept.', isError: true }
+      }))
+    } finally {
+      setRefineBusy((p) => ({ ...p, [key]: false }))
+    }
+  }
+
+  /**
+   * Optional Humanizer: one student click rewrites the drafted answer to read more naturally.
+   * Never runs on its own. Shares the writing refine receipt + Undo (same key), so the student
+   * can keep the original by clicking Undo.
+   */
+  const humanize = async (key: string, item: PortalMissionItem): Promise<void> => {
+    const strength = humanizeStrength[key] ?? 'standard'
+    setRefineBusy((p) => ({ ...p, [key]: true }))
+    setRefineReceipt((p) => ({ ...p, [key]: { text: 'Making it sound more natural…' } }))
+    try {
+      const res = await api.humanizeWritingDraft({ itemId: item.id, strength })
+      if (res.ok) {
+        if (res.mission) setMission(res.mission)
+        setRefineReceipt((p) => ({
+          ...p,
+          [key]: {
+            text: res.changeReceipt ? `Updated ✓ · ${res.changeReceipt}` : 'Updated ✓',
+            guardNote: res.guardNote,
+            canUndo: Boolean(res.canUndo)
+          }
+        }))
+        void api.getState().then(applyState)
+      } else {
+        setRefineReceipt((p) => ({
+          ...p,
+          [key]: { text: res.error || 'Could not change the draft — your version was kept.', isError: true }
+        }))
+      }
+    } catch {
+      setRefineReceipt((p) => ({
+        ...p,
+        [key]: { text: 'Could not change the draft — your version was kept.', isError: true }
       }))
     } finally {
       setRefineBusy((p) => ({ ...p, [key]: false }))
@@ -349,8 +395,46 @@ export function useRefineTools({
     const rBusy = refineBusy[rKey] === true
     const activeTags = refineTags[rKey] ?? []
     const receipt = refineReceipt[rKey]
+    const hStrength = humanizeStrength[rKey] ?? 'standard'
     return (
       <div className="deliv-feedback-block">
+        <div className="humanize-block" style={{ marginBottom: '10px' }}>
+          <div className="deliv-line">
+            <strong>Sound more natural</strong> Optional — rewrite this answer to read more like you. Keeps your My Voice
+            style and every fact; you can edit or undo it after.
+          </div>
+          <div
+            className="preset-row"
+            role="radiogroup"
+            aria-label="How much to change it"
+            style={{ marginTop: '6px', marginBottom: '6px' }}
+          >
+            {HUMANIZE_LEVELS.map((lvl) => {
+              const active = hStrength === lvl.value
+              return (
+                <button
+                  key={lvl.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={rBusy}
+                  className={`preset-pill ${active ? 'is-active' : ''}`}
+                  onClick={() => setHumanizeStrength((p) => ({ ...p, [rKey]: lvl.value }))}
+                >
+                  {lvl.label}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            className="af-btn af-btn--sm"
+            disabled={rBusy || noKey || portalScanning || running}
+            onClick={() => void humanize(rKey, item)}
+          >
+            {rBusy ? 'Working…' : 'Make it sound more natural'}
+          </button>
+        </div>
         <div className="deliv-line" style={{ marginTop: '6px' }}>
           <strong>Want to fix something?</strong> Pick a quick fix or tell the app what to revise:
         </div>

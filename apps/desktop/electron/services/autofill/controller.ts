@@ -79,6 +79,10 @@ export class AutoFillController extends ControllerCore {
     return this.benchRunner.refineWritingDraft(...args)
   }
 
+  humanizeWritingDraft(...args: Parameters<BenchAndRefineRunner['humanizeWritingDraft']>): ReturnType<BenchAndRefineRunner['humanizeWritingDraft']> {
+    return this.benchRunner.humanizeWritingDraft(...args)
+  }
+
   undoRefineWritingDraft(...args: Parameters<BenchAndRefineRunner['undoRefineWritingDraft']>): ReturnType<BenchAndRefineRunner['undoRefineWritingDraft']> {
     return this.benchRunner.undoRefineWritingDraft(...args)
   }

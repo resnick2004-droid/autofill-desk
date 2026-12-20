@@ -101,6 +101,8 @@ const autofillApi: AutoFillBridgeApi = {
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UNDO_REFINE_DELIVERABLE, folderPath),
   refineWritingDraft: (input) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_REFINE_WRITING_DRAFT, input),
+  humanizeWritingDraft: (input) =>
+    ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_HUMANIZE_WRITING_DRAFT, input),
   undoRefineWritingDraft: (itemId) =>
     ipcRenderer.invoke(AUTOFILL_CHANNELS.PORTAL_UNDO_WRITING_DRAFT, itemId),
   restoreMission: (mission) =>

@@ -6,6 +6,7 @@ import { app, shell } from 'electron'
 import { generateStructuredJson } from '../llm-router'
 import { loadStoredBlueprint, refineDeliverableFromFeedback, restoreDeliverableUndoSnapshot } from '../portal/deliver/deliverable-engine'
 import { countWrittenWords, refineWritingDraftText } from '../portal/writing/draft-refine'
+import { humanizeWritingDraftText } from '../portal/writing/humanize-draft'
 import { asksForOutsideResearch, researchOutsideSources } from '../portal/writing/outside-research'
 import { courseSourceFor, portalFetchForTab } from '../portal/course/course-context'
 import { courseDuePlan, dropSelfTrackingItems, dropSettledItems, isListedOnChecklist, readClassDue, type ClassDueResult } from '../portal/mission/course-due'
@@ -26,7 +27,7 @@ import { deliverablesRoot } from '../portal/deliver/deliverables-root'
 import { classifyControl, gateControlClick, navControlDescription, previewControlClick } from '../portal/safety/persist-gate'
 import { isAbortLikeError } from '../portal/mission/run-control'
 import { detectOpenWritingTask, findWritingEditor, revealWritingEditor } from '../portal/writing/open-writing'
-import { type AutoFillState, type PortalDeliverableSummary, type PortalMissionPlan, type RefineDeliverableInput, type RefineDeliverableResult, type RefineWritingDraftInput, type RefineWritingDraftResult, type UndoRefineDeliverableResult, type WritingVoiceTestResult } from '@copilot/shared'
+import { type AutoFillState, type HumanizerStrength, type HumanizeWritingDraftInput, type PortalDeliverableSummary, type PortalMissionPlan, type RefineDeliverableInput, type RefineDeliverableResult, type RefineWritingDraftInput, type RefineWritingDraftResult, type UndoRefineDeliverableResult, type WritingVoiceTestResult } from '@copilot/shared'
 import { captureBrowserUniversalActionMap, clickAndFollowNewTab, bringBrowserTabToFront, detectActiveBrowserTab, listBrowserWindowTabs, recaptureBrowserDomSnapshot, type BrowserTabTarget } from '../browser-dom'
 import { decideUniversalTaskStep } from '../portal-autopilot'
 import { formatWaitDuration, withRateLimitPause } from '../rate-limit'
@@ -1250,6 +1251,137 @@ export class BenchAndRefineRunner {
       this.ctx.emitHud('Revision failed', 'warn', 3500)
       this.ctx.emitOverlay('error', 'Revision failed', message, 0, 1, false, 4000)
       this.ctx.log('error', `[Refine] ${message}`)
+      return { ok: false, error: message }
+    } finally {
+      this.ctx.unregisterAbortKey()
+      if (this.ctx.run === ac) this.ctx.run = null
+      if (this.ctx.status !== 'error') this.ctx.setStatus(this.ctx.listening ? 'listening' : 'idle')
+    }
+  }
+
+  /**
+   * Optional one-click Humanizer: rewrites a drafted open-writing / discussion answer so it reads
+   * more naturally, preserving My Voice and meaning. Only ever called on the student's own click —
+   * never automatically. Shares the writing-draft undo snapshot, so `undoRefineWritingDraft` undoes it.
+   */
+  async humanizeWritingDraft(input: HumanizeWritingDraftInput): Promise<RefineWritingDraftResult> {
+    if (this.ctx.run) {
+      return { ok: false, error: 'Another task is currently running — stop or wait for it first.' }
+    }
+    const itemId = (input.itemId || '').trim()
+    const item = itemId ? this.ctx.mission?.items.find((i) => i.id === itemId) : undefined
+    const existing = item?.result?.written
+    if (!item || !item.result || !existing || existing.length === 0) {
+      return { ok: false, error: 'No drafted text found for this task.' }
+    }
+    const { key: apiKey } = this.ctx.store.getApiKey()
+    if (!apiKey) {
+      return { ok: false, error: 'Add an API key under Settings → Advanced first.' }
+    }
+    const strength: HumanizerStrength =
+      input.strength === 'light' || input.strength === 'strong' ? input.strength : 'standard'
+
+    const settings = this.ctx.store.getSettings()
+    const ac = new AbortController()
+    this.ctx.run = ac
+    this.ctx.registerAbortKey()
+    this.ctx.setStatus('thinking')
+    this.ctx.emitHud('Making it sound more natural…', 'working')
+    this.ctx.emitOverlay('solving', 'Humanizing', 'Making it sound more natural…', 0, 1, true)
+    try {
+      const courseSnippets = this.ctx.courseModel.sources.listForCourse(item.course || '')
+      const courseContextBlock = courseSnippets
+        .slice(0, 6)
+        .map((s) => `### ${s.title}\n${s.excerpt.slice(0, 2_500)}`)
+        .join('\n\n')
+
+      const result = await humanizeWritingDraftText({
+        apiKey,
+        backupApiKey: this.ctx.getBackupKey(),
+        model: settings.model,
+        course: item.course || '',
+        title: item.title,
+        existing,
+        strength,
+        courseContextBlock: courseContextBlock || undefined,
+        writingVoice: this.ctx.voiceStore.getProfile(),
+        signal: ac.signal
+      })
+      if (ac.signal.aborted) {
+        return { ok: false, error: 'Stopped before changing your draft.' }
+      }
+      if (result.rejectedReason) {
+        return { ok: false, error: result.rejectedReason }
+      }
+      if (!result.anyApplied) {
+        this.ctx.emitHud('Already reads naturally', 'success', 3500)
+        this.ctx.emitOverlay('done', 'No change needed', result.changeReceipt, 1, 1, false, 4000)
+        return {
+          ok: true,
+          mission: this.ctx.mission ? { ...this.ctx.mission, items: this.ctx.mission.items.map((i) => ({ ...i })) } : null,
+          changeReceipt: result.changeReceipt,
+          canUndo: false
+        }
+      }
+
+      // Back up current text + any saved .md draft for 1-click Undo (shared writing-draft undo path).
+      const fileBackups: Array<{ path: string; content: string }> = []
+      const allowedRoot = resolve(deliverablesRoot())
+      for (const f of item.result.files || []) {
+        if (!f.path.endsWith('.md')) continue
+        const p = resolve(f.path)
+        if (!p.startsWith(`${allowedRoot}/`) && !p.startsWith(`${allowedRoot}\\`)) continue
+        try {
+          if (existsSync(p)) fileBackups.push({ path: p, content: readFileSync(p, 'utf8') })
+        } catch {
+          // Best effort
+        }
+      }
+      this.ctx.writingUndoSnapshots.set(item.id, {
+        written: existing.map((w) => ({ ...w })),
+        draftStart: item.result.draftStart,
+        fileBackups
+      })
+
+      item.result = {
+        ...item.result,
+        written: result.written,
+        draftStart: (result.written[result.written.length - 1]?.text || result.written[0]?.text || '').slice(0, 240)
+      }
+      if (fileBackups.length > 0) {
+        const mdBody = [
+          `# ${item.title}`,
+          '',
+          ...result.written.flatMap((w) => [w.label ? `## ${w.label}` : '', w.text, ''])
+        ]
+          .filter((line, idx, arr) => line !== '' || arr[idx - 1] !== '')
+          .join('\n')
+        try {
+          writeFileSync(fileBackups[0].path, mdBody, 'utf8')
+        } catch {
+          // Best effort
+        }
+      }
+      this.ctx.broadcastMission()
+
+      this.ctx.log('success', `[Humanize] Rewrote draft for "${item.title}" · ${result.changeReceipt}`)
+      this.ctx.emitHud('Sounds more natural', 'success', 3500)
+      this.ctx.emitOverlay('done', 'Sounds more natural', result.changeReceipt, 1, 1, false, 4000)
+      return {
+        ok: true,
+        mission: this.ctx.mission ? { ...this.ctx.mission, items: this.ctx.mission.items.map((i) => ({ ...i })) } : null,
+        changeReceipt: result.changeReceipt,
+        canUndo: true,
+        guardNote: result.guardNote
+      }
+    } catch (error) {
+      if (ac.signal.aborted || isAbortLikeError(error)) {
+        return { ok: false, error: 'Stopped before changing your draft.' }
+      }
+      const message = error instanceof Error ? error.message : 'Could not humanize the draft.'
+      this.ctx.emitHud('Could not humanize', 'warn', 3500)
+      this.ctx.emitOverlay('error', 'Could not humanize', message, 0, 1, false, 4000)
+      this.ctx.log('error', `[Humanize] ${message}`)
       return { ok: false, error: message }
     } finally {
       this.ctx.unregisterAbortKey()
