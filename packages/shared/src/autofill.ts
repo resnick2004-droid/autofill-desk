@@ -8,6 +8,8 @@
 export const AUTOFILL_CHANNELS = {
   GET_STATE: 'autofill:get-state',
   SAVE_API_KEY: 'autofill:save-api-key',
+  CONNECT_AI_KEY: 'autofill:connect-ai-key',
+  OPEN_FREE_KEY_PAGE: 'autofill:open-free-key-page',
   CLEAR_API_KEY: 'autofill:clear-api-key',
   SAVE_BACKUP_API_KEY: 'autofill:save-backup-api-key',
   CLEAR_BACKUP_API_KEY: 'autofill:clear-backup-api-key',
@@ -1091,10 +1093,24 @@ export interface AutoFillResult {
 
 export type AutoFillUnsubscribe = () => void
 
+/** The first-run key test: the student's own words for the result, and the state after a kept key. */
+export interface AiKeyConnectResult {
+  message: string
+  /** The key reached the AI (or is real but used up for today) and was saved */
+  saved: boolean
+  /** The test call itself went through */
+  works: boolean
+  state: AutoFillState
+}
+
 export interface AutoFillBridgeApi {
   readonly platform: string
   getState: () => Promise<AutoFillState>
   saveApiKey: (apiKey: string) => Promise<AutoFillState>
+  /** Tests the pasted key with one tiny call and saves it only when the AI accepts it */
+  connectAiKey: (apiKey: string) => Promise<AiKeyConnectResult>
+  /** Opens the provider's free key page in the student's browser */
+  openFreeKeyPage: () => Promise<void>
   clearApiKey: () => Promise<AutoFillState>
   saveBackupApiKey: (apiKey: string) => Promise<AutoFillState>
   clearBackupApiKey: () => Promise<AutoFillState>

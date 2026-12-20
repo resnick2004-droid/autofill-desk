@@ -34,7 +34,7 @@
 .dash .setup-steps {
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2);
 }
 
@@ -162,4 +162,19 @@
   justify-content: space-between;
   gap: var(--sp-3);
   padding-top: var(--sp-2);
+}
+
+.dash .setup-ai-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-left: var(--sp-5);
+  color: var(--text-2);
+}
+
+.dash .setup-ai-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
 }

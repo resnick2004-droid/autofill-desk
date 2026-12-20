@@ -135,7 +135,7 @@ export function SettingsTab({
     if (focus.section === 'advanced') setAdvancedOpen(true)
     // The school section is the top of the page: show the page from its heading
     const id =
-      focus.section === 'advanced' ? 'settings-engine' : focus.section === 'school' ? 'settings-top' : focus.section === 'writing' ? 'settings-modes' : `settings-${focus.section}`
+      focus.section === 'advanced' ? 'settings-ai' : focus.section === 'school' ? 'settings-top' : focus.section === 'writing' ? 'settings-modes' : `settings-${focus.section}`
     const t = setTimeout(() => {
       const el = document.getElementById(id)
       // The top of the page scrolls the whole pane back, padding included
@@ -165,18 +165,18 @@ export function SettingsTab({
       if (nextCount > prevCount) {
         const added = nextCount - prevCount
         setBackupDraft('')
-        setBackupFeedback({ tone: 'ok', text: `Added ${added} failover key${added === 1 ? '' : 's'}.` })
+        setBackupFeedback({ tone: 'ok', text: `Added ${added} spare key${added === 1 ? '' : 's'}.` })
       } else {
         setBackupFeedback({
           tone: 'err',
           text:
             prevCount >= 5
-              ? 'Already at the 5 failover key limit — remove one first.'
-              : 'Key not added (too short, duplicate of an existing key, or invalid).'
+              ? 'You already have 5 spare keys. Remove one first.'
+              : 'The key was not added. It may be too short or already saved.'
         })
       }
     } catch {
-      setBackupFeedback({ tone: 'err', text: 'Could not save failover key.' })
+      setBackupFeedback({ tone: 'err', text: 'Could not save the spare key.' })
     } finally {
       setBackupBusy(false)
     }
@@ -322,15 +322,15 @@ export function SettingsTab({
             <div className="af-row">
               <div className="af-row-label">
                 <span>Answers</span>
-                <small>Turbo is fastest for everyday homework. Deep thinks longer on hard, multi-step problems.</small>
+                <small>Fast suits everyday homework. Thorough takes longer on hard, multi-step problems.</small>
               </div>
               <Segmented<'turbo' | 'deep'>
                 label="Answers"
                 value={state.model.toLowerCase().includes('lite') ? 'turbo' : 'deep'}
                 onChange={(v) => void patchOptions({ model: v === 'turbo' ? 'gemini-3.5-flash-lite' : 'gemini-3.5-flash' })}
                 options={[
-                  { value: 'turbo', label: 'Turbo' },
-                  { value: 'deep', label: 'Deep' }
+                  { value: 'turbo', label: 'Fast' },
+                  { value: 'deep', label: 'Thorough' }
                 ]}
               />
             </div>
@@ -517,27 +517,26 @@ export function SettingsTab({
           Advanced
         </button>
         {!advancedOpen && (
-          <p className="section-intro">Engine keys, shortcuts, on-screen behaviour, saved memory and history.</p>
+          <p className="section-intro">Your AI key, shortcuts, on-screen behaviour, saved memory and history.</p>
         )}
 
         {advancedOpen && (
           <div id="settings-advanced-body" className="section settings-advanced-body">
-            {/* Engine */}
-            <div className="section" id="settings-engine">
+            {/* AI connection */}
+            <div className="section" id="settings-ai">
               <div className="section-head">
-                <h3 className="section-sub">Engine</h3>
+                <h3 className="section-sub">AI</h3>
                 {state.apiKey.source !== 'none' && (
                   <Chip tone="ok">
-                    Connected · {state.apiKey.provider ? `${state.apiKey.provider} · ` : ''}
-                    {state.apiKey.hint}
+                    Connected · {state.apiKey.hint}
                   </Chip>
                 )}
               </div>
               <div className="row-list">
                 <div className="row-block">
                   <div className="af-row-label">
-                    <span>Engine key</span>
-                    <small>The AI service that reads and writes for the app. Gemini, Groq, OpenRouter, OpenAI and Claude keys are recognised.</small>
+                    <span>AI key</span>
+                    <small>The key that lets the AI read and write for the app. A free one from Google works; keys from other AI services work too.</small>
                   </div>
                   <form
                     className="af-inline"
@@ -549,8 +548,8 @@ export function SettingsTab({
                     <input
                       className="af-input"
                       type={showKey ? 'text' : 'password'}
-                      aria-label="Engine API key"
-                      placeholder={state.apiKey.source === 'none' ? 'Paste an engine API key' : 'Paste a new API key to replace it'}
+                      aria-label="AI key"
+                      placeholder={state.apiKey.source === 'none' ? 'Paste your AI key' : 'Paste a new key to replace it'}
                       value={apiKeyDraft}
                       onChange={(e) => setApiKeyDraft(e.target.value)}
                       autoComplete="off"
@@ -575,9 +574,9 @@ export function SettingsTab({
                 <div className="row-block">
                   <div className="af-row">
                     <div className="af-row-label">
-                      <span>Failover keys</span>
+                      <span>Spare keys</span>
                       <small>
-                        Optional (up to 5 extra keys). If one key hits a rate limit, work rotates immediately to the next healthy key instead of pausing. Works with any mix of Gemini, Groq (fast free scans), OpenRouter, OpenAI, or Claude keys.
+                        Optional (up to 5 extra keys). When one key runs out for now, the app switches to the next spare key instead of pausing.
                       </small>
                     </div>
                     <span className="af-muted">
@@ -591,8 +590,8 @@ export function SettingsTab({
                       {state.backupApiKeys!.map((entry) => (
                         <div key={`${entry.index}-${entry.hint}`} className="af-row" style={{ padding: '4px 0' }}>
                           <span className="af-muted">
-                            <strong>#{entry.index + 1}</strong> · {entry.provider || 'Key'} · <code>{entry.hint}</code>
-                            {entry.source === 'env' ? ' (env)' : ''}
+                            <strong>Spare key {entry.index + 1}</strong> · <code>{entry.hint}</code>
+                            {entry.source === 'env' ? ' (set by your computer)' : ''}
                           </span>
                           {entry.source === 'config' && (
                             <button
@@ -619,8 +618,8 @@ export function SettingsTab({
                       <input
                         className="af-input"
                         type={showBackupKey ? 'text' : 'password'}
-                        aria-label="Add failover key"
-                        placeholder="Paste 1 key (or comma-separated keys) to add"
+                        aria-label="Add spare key"
+                        placeholder="Paste a spare key (or several, separated by commas)"
                         value={backupDraft}
                         onChange={(e) => {
                           setBackupDraft(e.target.value)
@@ -649,7 +648,7 @@ export function SettingsTab({
                   {(state.backupApiKeys?.filter((k) => k.source === 'config').length ?? 0) > 1 && (
                     <p className="af-hint">
                       <button type="button" className="af-link" onClick={() => void removeAllBackupKeys()} disabled={backupBusy}>
-                        Remove all saved failover keys
+                        Remove all saved spare keys
                       </button>
                     </p>
                   )}

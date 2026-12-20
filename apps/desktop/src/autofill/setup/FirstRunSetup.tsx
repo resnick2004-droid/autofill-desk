@@ -8,11 +8,12 @@ import type {
   PortalMissionPlan,
   SchoolSignInPayload
 } from '@copilot/shared'
-import type { SettingsSection } from '../constants'
 import { Chip } from '../components/UiPrimitives'
 import { useTick } from '../components/ProblemNotice'
 import { describeWhere, formatElapsed } from '../progress-words'
 import {
+  AI_STEP_WORDS,
+  NO_AI_WORDS,
   SETUP_STEPS,
   SETUP_STEP_TITLES,
   checkSchoolAddress,
@@ -65,12 +66,11 @@ export interface FirstRunSetupProps {
   classCandidates: DiscoveredClassCandidate[] | null
   setClassCandidates: React.Dispatch<React.SetStateAction<DiscoveredClassCandidate[] | null>>
   patchOptions: (patch: AutoFillOptionsPatch) => Promise<void>
-  openSettings: (section: SettingsSection) => void
 }
 
 /**
- * First run in three steps (polish plan C3): your school → sign in → finding your classes and what
- * is due. Uses the same machinery as Settings → School and sign-in (the saved portal address, the
+ * First run in four steps (polish plan C3, plus the AI step): your school → sign in → connect the AI
+ * → finding your classes and what is due. Uses the same machinery as Settings → School and sign-in (the saved portal address, the
  * app browser's sign-in window and the sign-in state the main process reports) and the same calls as
  * Today (find classes, map the chosen ones). Ends on Today with a real list.
  */
@@ -86,8 +86,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
     setPortalScanning,
     classCandidates,
     setClassCandidates,
-    patchOptions,
-    openSettings
+    patchOptions
   } = props
   const api = window.autofillApi!
   const appBrowser = !skipsSignIn(state.browserTransport)
@@ -96,7 +95,8 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
   useEffect(() => setSignIn(state.schoolSignIn), [state.schoolSignIn])
   useEffect(() => api.onSchoolSignIn(setSignIn), [api])
 
-  const facts = setupFactsOf(state, mission, signIn.state)
+  const [aiSkipped, setAiSkipped] = useState(false)
+  const facts = setupFactsOf(state, mission, signIn.state, aiSkipped)
   const derived = setupStepOf(facts)
   const [backTo, setBackTo] = useState<SetupStep | null>(null)
   const step = shownStep(derived, backTo, state.browserTransport)
@@ -114,7 +114,37 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
     if (step === 'sign-in' && state.portalHomeUrl) void api.checkSchoolSignIn().then(setSignIn)
   }, [api, step, state.portalHomeUrl])
 
+  const [keyDraft, setKeyDraft] = useState('')
+  const [showKey, setShowKey] = useState(false)
+  const [keyBusy, setKeyBusy] = useState(false)
+  const [keyResult, setKeyResult] = useState<{ saved: boolean; message: string } | null>(null)
+  // The verdict on a kept key, shown on the step the student lands on (the AI step is already gone)
+  const [keptVerdict, setKeptVerdict] = useState<{ works: boolean; message: string } | null>(null)
+
   // ---------------------------------------------------------------- actions
+
+  const connectAi = async (): Promise<void> => {
+    if (!keyDraft.trim()) return
+    setKeyBusy(true)
+    setKeyResult(null)
+    try {
+      const res = await api.connectAiKey(keyDraft)
+      setKeyResult({ saved: res.saved, message: res.message })
+      if (res.saved) {
+        setKeyDraft('')
+        setShowKey(false)
+        setAiSkipped(false)
+        setBackTo(null)
+        setKeptVerdict({ works: res.works, message: res.message })
+        applyState(res.state)
+        // A student who skipped the step is already on the next one, so nothing else starts the search;
+        // a key that did not answer (over its limit) leaves the search to the student's button
+        if (aiSkipped && res.works && !classCandidates && !working) void findClasses()
+      }
+    } finally {
+      setKeyBusy(false)
+    }
+  }
 
   const saveSchool = async (): Promise<void> => {
     const checked = checkSchoolAddress(address)
@@ -171,13 +201,14 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
   useEffect(() => {
     const was = lastDerived.current
     lastDerived.current = derived
-    if (was === 'sign-in' && derived === 'find-work' && !backTo && !noKey && !working && !classCandidates) void findClasses()
+    if ((was === 'sign-in' || was === 'connect-ai') && derived === 'find-work' && !backTo && !noKey && !working && !classCandidates && keptVerdict?.works !== false) void findClasses()
   }, [derived]) // only the step changing starts it
 
   const back = (): void => {
     const prev = previousStep(step, state.browserTransport)
     if (!prev) return
     setError('')
+    setKeptVerdict(null)
     setClassCandidates(null)
     setBackTo(prev)
   }
@@ -195,7 +226,8 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
     <ol className="setup-steps" aria-label="Setup steps">
       {SETUP_STEPS.map((s) => {
         const n = stepNumber(s)
-        const skipped = s === 'sign-in' && !appBrowser
+        const aiLeftOut = s === 'connect-ai' && aiSkipped && !facts.hasKey
+        const skipped = (s === 'sign-in' && !appBrowser) || (aiLeftOut && s !== step)
         const status = s === step ? 'current' : skipped ? 'skipped' : n < stepNumber(step) ? 'done' : 'upcoming'
         return (
           <li key={s} className={`setup-step is-${status}`} aria-current={s === step ? 'step' : undefined}>
@@ -204,7 +236,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
             </span>
             <span className="setup-step-text">
               <span className="setup-step-title">{SETUP_STEP_TITLES[s]}</span>
-              {skipped && <span className="setup-step-note">Not needed with your own browser</span>}
+              {skipped && <span className="setup-step-note">{aiLeftOut ? 'Skipped for now' : 'Not needed with your own browser'}</span>}
             </span>
           </li>
         )
@@ -311,6 +343,82 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
     </section>
   )
 
+  const renderConnectAi = (): React.JSX.Element => (
+    <section className="bento-card setup-card" aria-labelledby="setup-step-title">
+      <div className="setup-card-head">
+        <h2 id="setup-step-title">Connect the AI</h2>
+        {state.apiKey.source !== 'none' && <Chip tone="ok">Connected</Chip>}
+      </div>
+      <p className="setup-lead">
+        {AI_STEP_WORDS.does} {AI_STEP_WORDS.free}
+      </p>
+      <ol className="setup-ai-steps">
+        <li>
+          <span>Get your free key. Sign in with any Google account and press Create key.</span>
+          <button type="button" className="af-btn af-btn--sm" onClick={() => void api.openFreeKeyPage()}>
+            Open the free key page
+          </button>
+        </li>
+        <li>
+          <span>Paste the key here. The app tests it before it keeps it.</span>
+          <form
+            className="setup-field"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void connectAi()
+            }}
+          >
+            <input
+              className="af-input"
+              type={showKey ? 'text' : 'password'}
+              aria-label="Your free key"
+              aria-describedby="setup-key-result"
+              placeholder={state.apiKey.source === 'none' ? 'Paste your key' : 'Paste a new key to replace it'}
+              value={keyDraft}
+              onChange={(e) => {
+                setKeyDraft(e.target.value)
+                if (keyResult) setKeyResult(null)
+              }}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button type="button" className="af-btn af-btn--quiet" onClick={() => setShowKey((v) => !v)}>
+              {showKey ? 'Hide' : 'Show'}
+            </button>
+            <button type="submit" className="af-btn af-btn--primary" disabled={keyBusy || !keyDraft.trim()}>
+              {keyBusy ? 'Testing…' : 'Test the key'}
+            </button>
+          </form>
+        </li>
+      </ol>
+      <p
+        id="setup-key-result"
+        className={keyResult ? (keyResult.saved ? 'af-hint' : 'af-error') : 'af-hint'}
+        role={keyResult && !keyResult.saved ? 'alert' : 'status'}
+      >
+        {keyResult ? keyResult.message : AI_STEP_WORDS.perDay}
+      </p>
+      {footer(
+        state.apiKey.source !== 'none' && backTo ? (
+          <button type="button" className="af-btn af-btn--quiet af-btn--sm" onClick={forward}>
+            Keep my key
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="af-link-btn af-link--muted"
+            onClick={() => {
+              setAiSkipped(true)
+              setBackTo(null)
+            }}
+          >
+            Skip for now
+          </button>
+        )
+      )}
+    </section>
+  )
+
   const renderProgress = (): React.JSX.Element => {
     const where = progress.active ? progress.where : undefined
     const w = where ? describeWhere(where) : null
@@ -368,6 +476,12 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
           ))}
         </ol>
 
+        {keptVerdict && (
+          <p className={keptVerdict.works ? 'af-hint' : 'af-error'} role="status">
+            {keptVerdict.message}
+          </p>
+        )}
+
         {working && renderProgress()}
 
         {picking && classCandidates && (
@@ -397,7 +511,8 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
           </>
         )}
 
-        {!working && !picking && (
+        {!working && !picking && noKey && <p className="setup-lead">{NO_AI_WORDS.sentence}</p>}
+        {!working && !picking && !noKey && (
           <p className="setup-lead">
             {appBrowser
               ? `The app opens ${host} in the background, finds this term’s classes, then reads what is due in each.`
@@ -428,14 +543,27 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
             </div>
           ) : (
             <div className="page-actions">
-              {!appBrowser && state.portalHomeUrl && (
+              {!noKey && !appBrowser && state.portalHomeUrl && (
                 <button type="button" className="af-link-btn" onClick={() => void api.openPortalUrl(state.portalHomeUrl)}>
                   Open {host} ↗
                 </button>
               )}
-              <button type="button" className="af-btn af-btn--primary" disabled={noKey} onClick={() => void findClasses()}>
-                Find my classes
-              </button>
+              {noKey ? (
+                <button
+                  type="button"
+                  className="af-btn af-btn--primary"
+                  onClick={() => {
+                    setError('')
+                    setBackTo('connect-ai')
+                  }}
+                >
+                  {NO_AI_WORDS.button}
+                </button>
+              ) : (
+                <button type="button" className="af-btn af-btn--primary" onClick={() => void findClasses()}>
+                  Find my classes
+                </button>
+              )}
             </div>
           )
         )}
@@ -449,7 +577,7 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
         <div>
           <h1>Set up AutoFill Desk</h1>
           <p className="today-summary">
-            Step {stepNumber(step)} of 3 · {SETUP_STEP_TITLES[step]}
+            Step {stepNumber(step)} of {SETUP_STEPS.length} · {SETUP_STEP_TITLES[step]}
           </p>
         </div>
       </header>
@@ -460,17 +588,9 @@ export function FirstRunSetup(props: FirstRunSetupProps): React.JSX.Element {
           {stepper}
         </aside>
         <div className="setup-main">
-          {noKey && (
-            <div className="notice notice--warn">
-              <span>Set up the app’s engine first: it reads your school portal and writes your answers.</span>
-              <button type="button" className="af-btn af-btn--sm" onClick={() => openSettings('advanced')}>
-                Set up engine
-              </button>
-            </div>
-          )}
-
           {step === 'school' && renderSchool()}
           {step === 'sign-in' && renderSignIn()}
+          {step === 'connect-ai' && renderConnectAi()}
           {step === 'find-work' && renderFindWork()}
         </div>
       </div>

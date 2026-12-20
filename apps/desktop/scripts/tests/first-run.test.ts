@@ -24,6 +24,8 @@ const fresh: SetupFacts = {
   browserTransport: 'app-browser',
   portalHomeUrl: '',
   signIn: 'not-set-up',
+  hasKey: false,
+  aiSkipped: false,
   classCount: 0,
   hasChecklist: false
 }
@@ -37,10 +39,21 @@ function setupSteps(): void {
   // App's own browser: an address and signed out → Sign in; signed in → finding the work
   const addressed = { ...fresh, portalHomeUrl: 'https://lms.example.edu/', signIn: 'signed-out' as const }
   assert.equal(setupStepOf(addressed), 'sign-in')
-  assert.equal(setupStepOf({ ...addressed, signIn: 'signed-in' }), 'find-work')
+  const signedIn = { ...addressed, signIn: 'signed-in' as const }
+  // Signed in with no AI key yet: the AI step comes before finding the work
+  assert.equal(setupStepOf(signedIn), 'connect-ai')
+  assert.equal(setupStepOf({ ...signedIn, hasKey: true }), 'find-work')
 
-  // Own browser: the open portal tab is the session, so step 2 is skipped
-  assert.equal(setupStepOf({ ...addressed, browserTransport: 'student-browser' }), 'find-work')
+  // Skipping the AI step moves on to finding the work
+  assert.equal(setupStepOf({ ...signedIn, aiSkipped: true }), 'find-work')
+  // A saved key shows no AI step whatever the skip flag says, and a later sign-out still comes first
+  assert.equal(setupStepOf({ ...signedIn, hasKey: true, aiSkipped: true }), 'find-work')
+  assert.equal(setupStepOf({ ...addressed, aiSkipped: true }), 'sign-in')
+
+  // Own browser: the open portal tab is the session, so step 2 is skipped (the AI step is not)
+  const ownBrowser = { ...addressed, browserTransport: 'student-browser' as const }
+  assert.equal(setupStepOf(ownBrowser), 'connect-ai')
+  assert.equal(setupStepOf({ ...ownBrowser, hasKey: true }), 'find-work')
 
   // Reopening the app resumes from the facts alone (no stored position): same facts, same step
   assert.equal(setupStepOf({ ...addressed }), setupStepOf(JSON.parse(JSON.stringify(addressed)) as SetupFacts))
@@ -54,11 +67,14 @@ function setupSteps(): void {
   assert.equal(setupDone({ ...addressed, signIn: 'signed-in', classCount: 4, hasChecklist: true }, true), false)
   assert.equal(setupDone({ ...addressed, signIn: 'signed-in', classCount: 4, hasChecklist: false }, false), false)
 
-  // Step numbers are out of three; Back goes one step back and never past the derived step
-  assert.deepEqual(['school', 'sign-in', 'find-work'].map((s) => stepNumber(s as never)), [1, 2, 3])
-  assert.equal(previousStep('find-work', 'app-browser'), 'sign-in')
-  assert.equal(previousStep('find-work', 'student-browser'), 'school')
+  // Step numbers are out of four; Back goes one step back and never past the derived step
+  assert.deepEqual(['school', 'sign-in', 'connect-ai', 'find-work'].map((s) => stepNumber(s as never)), [1, 2, 3, 4])
+  assert.equal(previousStep('find-work', 'app-browser'), 'connect-ai')
+  assert.equal(previousStep('connect-ai', 'app-browser'), 'sign-in')
+  assert.equal(previousStep('connect-ai', 'student-browser'), 'school')
   assert.equal(previousStep('sign-in', 'app-browser'), 'school')
+  // The skip's one button goes back to the AI step, which a skip has already passed
+  assert.equal(shownStep('find-work', 'connect-ai', 'app-browser'), 'connect-ai')
   assert.equal(previousStep('school', 'app-browser'), null)
   assert.equal(shownStep('find-work', 'school', 'app-browser'), 'school')
   assert.equal(shownStep('find-work', 'sign-in', 'app-browser'), 'sign-in')
@@ -118,7 +134,7 @@ function problemStates(): void {
   const [pause] = problemsOf({ signedOut: false, running: true, where, items: [], now })
   assert.equal(pause.kind, 'rate-limit')
   assert.equal(pause.action, 'stop')
-  assert.equal(pause.sentence, 'Paused because the free engine asked the app to slow down; it resumes by itself in 42 s.')
+  assert.equal(pause.sentence, 'Paused because the free AI asked the app to slow down; it resumes by itself in 42 s.')
   oneSentence(pause.sentence)
   assert.match(problemsOf({ signedOut: false, running: true, where: { ...where, resumesAt: undefined }, items: [], now })[0].sentence, /in a moment\.$/)
   assert.deepEqual(problemsOf({ signedOut: false, running: false, where, items: [], now }), [], 'no pause when nothing runs')

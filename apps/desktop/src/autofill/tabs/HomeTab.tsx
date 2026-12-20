@@ -93,9 +93,9 @@ export function HomeTab(props: HomeTabProps): React.JSX.Element {
     if (noKey && !mission) {
       return (
         <>
-          <strong>Set up the app’s engine first</strong>
-          <p>The engine reads your school portal and writes your answers. Once it is set up, check for new work here.</p>
-          <button type="button" className="af-btn af-btn--primary" onClick={() => openSettings('advanced')}>Set up engine</button>
+          <strong>Connect the AI first</strong>
+          <p>The AI reads your school portal and writes your answers. Once it is connected, check for new work here.</p>
+          <button type="button" className="af-btn af-btn--primary" onClick={() => openSettings('advanced')}>Connect the AI</button>
         </>
       )
     }

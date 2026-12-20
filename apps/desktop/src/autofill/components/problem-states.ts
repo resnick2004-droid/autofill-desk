@@ -138,7 +138,7 @@ export function problemsOf(input: ProblemInput): Problem[] {
     const when = Number.isFinite(left) && left > 0 ? `in ${waitWords(left)}` : 'in a moment'
     out.push({
       kind: 'rate-limit',
-      sentence: `Paused because the free engine asked the app to slow down; it resumes by itself ${when}.`,
+      sentence: `Paused because the free AI asked the app to slow down; it resumes by itself ${when}.`,
       short: `Paused · resumes ${when}`,
       action: 'stop',
       tone: 'warn'

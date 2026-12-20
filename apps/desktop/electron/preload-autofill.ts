@@ -26,6 +26,8 @@ const autofillApi: AutoFillBridgeApi = {
   platform: process.platform,
   getState: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.GET_STATE),
   saveApiKey: (apiKey) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SAVE_API_KEY, apiKey),
+  connectAiKey: (apiKey) => ipcRenderer.invoke(AUTOFILL_CHANNELS.CONNECT_AI_KEY, apiKey),
+  openFreeKeyPage: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.OPEN_FREE_KEY_PAGE),
   clearApiKey: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.CLEAR_API_KEY),
   saveBackupApiKey: (apiKey) => ipcRenderer.invoke(AUTOFILL_CHANNELS.SAVE_BACKUP_API_KEY, apiKey),
   clearBackupApiKey: () => ipcRenderer.invoke(AUTOFILL_CHANNELS.CLEAR_BACKUP_API_KEY),

@@ -319,8 +319,8 @@ function engineBusyCase(step: (name: string) => void): void {
   pos.step('writing')
   pos.markSlow('engine-busy')
   const words = describeWhere(pos.current()!)
-  assert.equal(words.slow, 'The free engine is busy right now. The app keeps trying by itself.')
-  assert.equal(words.slowShort, 'engine is busy, trying again')
+  assert.equal(words.slow, 'The free AI is busy right now. The app keeps trying by itself.')
+  assert.equal(words.slowShort, 'AI is busy, trying again')
   pos.markSlow('connection-lost')
   assert.equal(describeWhere(pos.current()!).slowShort, 'connection dropped, trying again')
 }

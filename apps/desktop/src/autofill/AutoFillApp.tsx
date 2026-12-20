@@ -637,7 +637,6 @@ export default function AutoFillApp(): React.JSX.Element {
             classCandidates={classCandidates}
             setClassCandidates={setClassCandidates}
             patchOptions={patchOptions}
-            openSettings={openSettings}
           />
         )}
 
