@@ -1094,8 +1094,19 @@ export abstract class ControllerCore {
     }
   }
 
-  protected async detectAutosaveHold(tab: BrowserTabTarget, title: string, policy: ExecutionPolicy): Promise<AutosaveVerdict | null> {
+  /**
+   * `perQuestionChecks`: the page lists a control that submits one question block. A mode limited
+   * to single questions (Step by step) may press that control, and it saves more than the draft a
+   * saving page keeps, so it types there; without such a control it still holds.
+   */
+  protected async detectAutosaveHold(
+    tab: BrowserTabTarget,
+    title: string,
+    policy: ExecutionPolicy,
+    perQuestionChecks = false
+  ): Promise<AutosaveVerdict | null> {
     if (policy.typeIntoAutosavingPage) return null
+    if (perQuestionChecks && policy.persistScope === 'question') return null
     if (tab.url && this.courseModel.portals.isKnownAutosaveRoute(tab.url)) {
       const rememberedVerdict: AutosaveVerdict = {
         autosave: true,

@@ -115,8 +115,10 @@ const ROWS: Record<PortalCompletionMode, ModeRow & { label: string }> = {
   'submit-steps': {
     label: 'Step by step',
     typeAnswers: true,
-    // Table says yes; held: Step by step never makes the final submission, and a saving page would
-    // keep the whole draft on the portal
+    // Held, except on a page that lists a control submitting one question (a quiz's per-question
+    // Check): the mode may press it, and it saves more than the draft the page keeps, so the mission
+    // types there (`detectAutosaveHold`, `perQuestionChecks`). Elsewhere a saving page would keep the
+    // whole draft on the portal without a question submit to go with it.
     typeIntoAutosavingPage: false,
     clickEditorReveal: true,
     clickPersist: true,

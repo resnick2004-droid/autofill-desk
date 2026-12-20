@@ -1596,7 +1596,9 @@ export abstract class ControllerMissionRunner extends ControllerSweepRunner {
                   continue
                 }
                 if (answerHold === undefined) {
-                  const verdict = await this.detectAutosaveHold(activeTab, item.title, policy)
+                  const checkMap = policy.persistScope === 'question' ? await captureBrowserUniversalActionMap(activeTab) : null
+                  const perQuestionChecks = Boolean(checkMap?.elements.some((e) => e.scope === 'question'))
+                  const verdict = await this.detectAutosaveHold(activeTab, item.title, policy, perQuestionChecks)
                   answerHold = verdict ? { cause: 'autosave', signals: verdict.signals } : null
                 }
                 if (answerHold === null) {
