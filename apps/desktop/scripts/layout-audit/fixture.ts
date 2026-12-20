@@ -271,8 +271,8 @@ function mission(variant: AuditVariant): PortalMissionPlan {
             result: {
               ranAs: 'fill-and-review',
               heldBack: true,
-              filled: 3,
-              total: 4,
+              filled: 4,
+              total: 5,
               prepared: 0,
               submitted: false,
               sources: [{ title: 'Unit 3 slides — Costs of Production (Week 7 lecture deck)', sourceKind: 'slides' }, { title: 'Mankiw, Principles of Economics, Chapter 13', sourceKind: 'textbook' }],
@@ -283,7 +283,7 @@ function mission(variant: AuditVariant): PortalMissionPlan {
                 { label: '4. Shut-down rule', value: 'Shut down when price is below average variable cost.', state: 'filled' },
                 { label: '5. Is demand elastic or inelastic between $10 and $12?', value: 'Elastic, because the elasticity is about −1.22', state: 'filled' }
               ],
-              written: [{ label: 'Short answer 3', text: 'Fixed costs spread over more units at first, then diminishing returns push marginal cost up past average cost.' }],
+              written: [{ label: '3. Explain why average cost falls then rises, in your own words and with the shape of the curve', text: 'Fixed costs spread over more units at first, then diminishing returns push marginal cost up past average cost.' }],
               finishedAt: NOW.getTime() - 20 * 60_000
             }
           } as Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id' | 'title' | 'course'>),

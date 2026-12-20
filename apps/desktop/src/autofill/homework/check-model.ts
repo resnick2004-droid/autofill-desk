@@ -26,9 +26,11 @@ export function checkAnswersOf(item: PortalMissionItem): CheckAnswer[] {
     ...(a.state === 'unsure' ? { note: a.reason || 'The page did not confirm this answer.' } : a.state === 'prepared' ? { note: a.reason || 'Worked out but not typed into the page.' } : {})
   }))
   // A writing task keeps the whole text it wrote in the page's box; show it when no per-question row says so
-  const known = new Set(recorded.map((a) => a.label.toLowerCase()))
+  // The record collapses spaces and cuts a label at 120 characters; written labels only get trimmed, so both go through the same cleanup
+  const labelKey = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(0, 120).toLowerCase()
+  const known = new Set(recorded.map((a) => labelKey(a.label)))
   const writing: CheckAnswer[] = writtenTextsOf(item)
-    .filter((w) => !known.has((w.label || '').toLowerCase()))
+    .filter((w) => !known.has(labelKey(w.label || '')))
     .map((w) => ({ label: w.label || 'Your text', value: w.text, state: 'filled' as const }))
   return [...recorded, ...writing].map((a, i) => ({ a, i })).sort((x, y) => STATE_ORDER[x.a.state] - STATE_ORDER[y.a.state] || x.i - y.i).map((x) => x.a)
 }
