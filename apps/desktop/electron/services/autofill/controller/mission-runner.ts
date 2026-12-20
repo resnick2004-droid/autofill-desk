@@ -797,6 +797,7 @@ export class MissionRunner {
               preparedAnswers.push({ label: w.label, value: w.prepared })
               const left = notRestored.includes(w.label)
               w.row.outcome = 'skipped'
+              w.row.held = left ? 'left-in-field' : 'prepared'
               w.row.reason = left
                 ? 'Typed, then the page tried to save it by itself — the request was held back, but the field could not be put back: clear it yourself'
                 : 'Not entered — the page tried to save it as it was typed; the request was held back and the field put back'
@@ -1623,6 +1624,8 @@ export class MissionRunner {
                   taskItems.push({
                     label: ans.label,
                     value: ans.value,
+                    shown: preparedAnswerText(ans.value, origField?.options, origField?.kind),
+                    held: 'prepared',
                     outcome: 'skipped',
                     reason:
                       answerHold.cause === 'prepare-only'
@@ -1661,9 +1664,10 @@ export class MissionRunner {
                   value: res.value.slice(0, 80),
                   reason: res.reason ?? null
                 })
+                const shown = preparedAnswerText(res.value || ans.value, origField?.options)
                 const row: AutoFillRunItem = res.ok
-                  ? { label: ans.label, value: res.value, outcome: 'verified' }
-                  : { label: ans.label, value: res.value, outcome: 'unverified', reason: res.reason }
+                  ? { label: ans.label, value: res.value, shown, outcome: 'verified' }
+                  : { label: ans.label, value: res.value, shown, outcome: 'unverified', reason: res.reason }
                 taskItems.push(row)
                 let written: { label: string; value: string; kind?: string } | null = null
                 if (res.ok) {

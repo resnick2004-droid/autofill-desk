@@ -19,11 +19,9 @@ export interface CalendarTabProps {
   /** Homework pill pressed: show the Homework page. */
   openTask: (entry: ScheduleEntry) => void
   openCourse: (course: string) => void
-  /** The day to open on (a day clicked on Home's week strip); today when absent */
-  initialDay?: string | null
 }
 
-export function CalendarTab({ schedule, mission, submitOff, busy, openStudy, openTask, openCourse, initialDay }: CalendarTabProps): React.JSX.Element {
+export function CalendarTab({ schedule, mission, submitOff, busy, openStudy, openTask, openCourse }: CalendarTabProps): React.JSX.Element {
   const starter = useTaskStarter(submitOff)
   const { counts } = schedule
   const summary = [
@@ -51,7 +49,6 @@ export function CalendarTab({ schedule, mission, submitOff, busy, openStudy, ope
         onOpenTask={openTask}
         onOpenCourse={openCourse}
         onOpenFolder={(p) => void window.autofillApi?.openLocalPath(p)}
-        initialDay={initialDay}
       />
     </div>
   )

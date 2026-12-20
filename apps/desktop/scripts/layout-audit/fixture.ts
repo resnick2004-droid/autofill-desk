@@ -264,11 +264,13 @@ function mission(variant: AuditVariant): PortalMissionPlan {
             title: 'Problem Set 6: Costs of Production (Cengage MindTap, 12 questions)',
             course: COURSE,
             dueAt: `${day(1)}T23:59`,
+            completionMode: 'fill-and-submit',
             status: 'ready-review',
             filledCount: 4,
             totalFields: 4,
             result: {
               ranAs: 'fill-and-review',
+              heldBack: true,
               filled: 3,
               total: 4,
               prepared: 0,
@@ -278,11 +280,15 @@ function mission(variant: AuditVariant): PortalMissionPlan {
                 { label: '1. Marginal cost at 40 units', value: '$12.50', state: 'filled' },
                 { label: '2. Average total cost at 40 units', value: '$18.25', state: 'filled' },
                 { label: '3. Explain why average cost falls then rises, in your own words and with the shape of the curve', value: 'Fixed costs spread over more units at first, then diminishing returns push marginal cost up past average cost.', state: 'unsure', reason: 'The page did not show this answer as saved' },
-                { label: '4. Shut-down rule', value: 'Shut down when price is below average variable cost.', state: 'filled' }
+                { label: '4. Shut-down rule', value: 'Shut down when price is below average variable cost.', state: 'filled' },
+                { label: '5. Is demand elastic or inelastic between $10 and $12?', value: 'Elastic, because the elasticity is about −1.22', state: 'filled' }
               ],
+              written: [{ label: 'Short answer 3', text: 'Fixed costs spread over more units at first, then diminishing returns push marginal cost up past average cost.' }],
               finishedAt: NOW.getTime() - 20 * 60_000
             }
           } as Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id' | 'title' | 'course'>),
+          // A task that stopped and says why in its own note
+          task({ id: 'post', title: 'Discussion post 3', course: 'HIST 152', dueAt: `${day(2)}T09:00`, status: 'flagged', note: 'The page asked for a login code. Sign in on the portal, then start it again.' }),
           // A graded quiz: the label informs and never blocks
           task({ id: 'quiz', title: 'Chapter 7 graded quiz', course: 'BIO 110', dueAt: `${day(4)}T08:00`, assessment: { kind: 'quiz', proctored: false, signals: ['timer'] }, aiUseRule: 'Generative AI tools are not allowed on graded quizzes.' }),
           task({ id: 'note', title: 'Office hours move to Thursday', course: 'HIST 152', bucket: 'note', url: '' })

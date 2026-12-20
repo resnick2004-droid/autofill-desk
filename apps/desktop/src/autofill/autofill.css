@@ -1729,68 +1729,6 @@ textarea {
   flex-basis: 100%;
 }
 
-/* Result of a finished task (components/TaskResult.tsx) */
-.task-result {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  font-size: var(--fs-sm);
-  max-width: 760px;
-}
-
-.task-result--closed {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--sp-2) var(--sp-3);
-  color: var(--text-2);
-}
-
-.task-result--closed .af-link-btn {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.task-result-done {
-  font-weight: var(--fw-medium);
-}
-
-.task-result-draft {
-  padding-left: var(--sp-3);
-  border-left: 2px solid var(--line-strong);
-  color: var(--text-2);
-}
-
-.task-result-line,
-.task-result-note {
-  color: var(--text-2);
-}
-
-.task-result-line strong,
-.task-result-left strong {
-  color: var(--text-1);
-  font-weight: var(--fw-medium);
-}
-
-.task-result-note {
-  font-size: var(--fs-xs);
-}
-
-.task-result-left {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-}
-
-.task-result-hide {
-  align-self: flex-start;
-}
-
 /* The one confirmation of Submit for me (components/ModeConfirm.tsx, drawn in a Modal) */
 .mode-confirm-list {
   padding-left: var(--sp-4);

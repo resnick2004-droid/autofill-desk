@@ -17,7 +17,7 @@ const CRITIQUE_CHIPS: ReadonlyArray<{ tag: RefineCritiqueTag; label: string; pro
 /**
  * A made file's own tools and a draft's "Want to fix something?" box, with the state they keep per
  * file or task: quick-fix chips, a typed request, the receipt and Undo, and Load in Teleprompter.
- * Moved whole from the old Today list; the Check page and the quick-fill card both place them.
+ * The Check page and the quick-fill card both place them.
  */
 export function useRefineTools({
   setMission,

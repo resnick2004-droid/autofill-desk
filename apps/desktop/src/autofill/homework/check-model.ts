@@ -41,18 +41,29 @@ export function checkCountWords(answers: readonly CheckAnswer[]): string {
   return unsure > 0 ? `${total} · ${unsure} need${unsure === 1 ? 's' : ''} a look` : `${total} · all confirmed by the page`
 }
 
+/**
+ * What the Check page says about the task's hand-in. "Handed in" is only said when the run itself
+ * sent it; a task the student skipped or pressed Mark done on is never called handed in.
+ */
+export function handInChipOf(item: PortalMissionItem): { label: string; tone: 'ok' | 'neutral' } | null {
+  if (item.result?.submitted) return { label: 'The app handed it in', tone: 'ok' }
+  if (item.status === 'skipped') return { label: 'Skipped', tone: 'neutral' }
+  if (item.status === 'completed') return { label: 'Marked done', tone: 'ok' }
+  return null
+}
+
 /** Where the answers came from: the course material the app was given for this task */
 export function checkSourceOf(item: PortalMissionItem): string {
   return sourcesLine(item) || 'The assignment page itself'
 }
 
-/** done / held back, so a refused hand-in never reads as "Handed in" */
+/** done / held back, so a refused hand-in never reads as "Handed in" and one question's own Check never reads as a hand-in */
 const ACTION_WORDS: Array<[RegExp, string, string]> = [
-  [/final.?submit|submit/i, 'Handed in', 'Did not hand in'],
-  [/type|answer|fill/i, 'Typed an answer', 'Did not type an answer'],
-  [/click|press|tap/i, 'Clicked a control', 'Did not click a control'],
-  [/screen|input/i, 'Used the keyboard on the screen', 'Did not use the keyboard on the screen'],
-  [/quiz/i, 'Started a quiz', 'Did not start a quiz']
+  [/^question-submit$/, 'Checked one question', 'Did not check a question'],
+  [/^final-submit$/, 'Handed in', 'Did not hand in'],
+  [/^answer$/, 'Typed an answer', 'Did not type an answer'],
+  [/^click$/, 'Clicked a control', 'Did not click a control'],
+  [/^screen-input$/, 'Used the keyboard on the screen', 'Did not use the keyboard on the screen']
 ]
 
 /** One action-log line in plain words: "Typed an answer · Question 3" */

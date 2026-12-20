@@ -286,6 +286,7 @@ export default function AutoFillApp(): React.JSX.Element {
     },
     [studyOverview, openStudyExam]
   )
+  const openHomeworkList = useCallback(() => { setTodayView('list'); setHomeworkFocus(null); setTab('homework') }, [])
   const scheduleKinds = useMemo(() => scheduleKindsOf(schedule.entries), [schedule.entries])
 
   const saveApiKey = async (): Promise<void> => {
@@ -610,7 +611,7 @@ export default function AutoFillApp(): React.JSX.Element {
         state={state}
         mission={mission}
         tab={tab}
-        onTab={(next) => { setSettingsFocus(null); setTab(next) }}
+        onTab={(next) => { setSettingsFocus(null); setHomeworkFocus(null); setTab(next) }}
         toDo={openTaskCount}
         status={status}
         running={running}
@@ -678,7 +679,7 @@ export default function AutoFillApp(): React.JSX.Element {
             setPortalErr={setPortalErr}
             classCandidates={classCandidates}
             setClassCandidates={setClassCandidates}
-            openHome={() => { setTodayView('list'); setTab('homework') }}
+            openHome={openHomeworkList}
           />
         )}
 
@@ -689,7 +690,7 @@ export default function AutoFillApp(): React.JSX.Element {
             submitOff={state.submitOff}
             busy={busy || portalScanning || mission?.status === 'running' || mission?.status === 'paused'}
             openStudy={openStudy}
-            openTask={() => { setTodayView('list'); setTab('homework') }}
+            openTask={openHomeworkList}
             openCourse={(course) => openCourses({ course })}
           />
         )}

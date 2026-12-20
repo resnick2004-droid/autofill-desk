@@ -31,17 +31,9 @@ export interface MissionCalendarProps {
   onOpenTask: (entry: ScheduleEntry) => void
   onOpenCourse: (course: string) => void
   onOpenFolder: (folderPath: string) => void
-  /** The day to open on and select (local "YYYY-MM-DD"), e.g. a day clicked on Home's week strip; today when absent */
-  initialDay?: string | null
 }
 
-/** "YYYY-MM-DD" as a local date at midnight; null when it is not one */
-function dayFromKey(key: string | null | undefined): Date | null {
-  const m = (key || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null
-}
-
-export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, onStartStudy, onOpenTask, onOpenCourse, onOpenFolder, initialDay }: MissionCalendarProps): React.JSX.Element {
+export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, onStartStudy, onOpenTask, onOpenCourse, onOpenFolder }: MissionCalendarProps): React.JSX.Element {
   // Today rolls over at midnight with the window left open: the clock is read again each minute
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -49,8 +41,8 @@ export function MissionCalendar({ schedule, missionStatus, busy, onStartTask, on
     return () => clearInterval(t)
   }, [])
   const [rangeMode, setRangeMode] = useState<CalendarRangeMode>('month')
-  const [cursor, setCursor] = useState<Date>(() => dayFromKey(initialDay) ?? new Date(now.getFullYear(), now.getMonth(), now.getDate()))
-  const [selectedKey, setSelectedKey] = useState<string>(() => (dayFromKey(initialDay) ? (initialDay as string) : toLocalDateKey(now)))
+  const [cursor, setCursor] = useState<Date>(() => new Date(now.getFullYear(), now.getMonth(), now.getDate()))
+  const [selectedKey, setSelectedKey] = useState<string>(() => toLocalDateKey(now))
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
 
   const byDay = useMemo(() => {

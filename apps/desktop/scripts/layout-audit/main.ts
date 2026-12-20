@@ -21,8 +21,8 @@ const WIDTHS = [720, 780, 860, 980, 1200]
 const THEMES = ['dark', 'light', 'system']
 const HEIGHT = 820
 
-/** open: the Homework row that names a task · see: words anywhere in the window (a pop-up too) · clickAny: a button anywhere by its words · click: a page button by its words · nav: a tab · press: the first element a selector finds · type: words into the field a selector finds · expect: words that must be on the page */
-type Step = { click: string } | { open: string } | { see: string } | { clickAny: string } | { nav: string } | { press: string } | { expect: string } | { type: string; text: string }
+/** open: the Homework row that names a task · see: words anywhere in the window (a pop-up too) · click: a page button by its words · nav: a tab · press: the first element a selector finds · type: words into the field a selector finds · expect: words that must be on the page */
+type Step = { click: string } | { open: string } | { see: string } | { nav: string } | { press: string } | { expect: string } | { type: string; text: string }
 interface Screen {
   name: string
   variant: AuditVariant
@@ -62,7 +62,12 @@ const SCREENS: Screen[] = [
   { name: 'homework-start-all-asks', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Start all' }, { see: 'Lab 6 pre-lab quiz' }] },
   { name: 'homework-panel-running', variant: 'running', steps: [{ nav: 'Homework' }, { open: 'Problem Set 5' }, { expect: 'Question 3' }] },
   // The Check page: every answer with its source, unsure ones first, and what the app did
-  { name: 'homework-check', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'Not sure' }, { expect: 'Open the portal to hand it in' }, { expect: 'I handed it in' }, { expect: 'What the app did' }] },
+  { name: 'homework-check', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'Not sure' }, { expect: 'Open the portal to hand it in' }, { expect: 'I handed it in' }, { expect: 'What the app did' }, { expect: 'Course material the app was given' }, { expect: 'Elastic, because' }, { expect: 'Copy the text' }, { expect: 'Do it again' }, { expect: 'You chose' }] },
+  // Nothing they could do before is lost: a finished task can be reopened or run again, a task says why it stopped, Check works while another task runs
+  { name: 'homework-check-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'Marked done' }, { expect: 'Reopen' }, { expect: 'Do it again' }] },
+  { name: 'homework-panel-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { open: 'Problem Set 4' }, { expect: 'Reopen' }, { expect: 'Do it again' }] },
+  { name: 'homework-panel-flagged', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Discussion post 3' }, { expect: 'asked for a login code' }] },
+  { name: 'homework-running-check', variant: 'running', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'What the app did' }] },
   { name: 'home-check', variant: 'full', steps: [{ press: '.up-next-btn' }, { expect: 'What the app did' }] },
   // Study: chips per test, readiness, units, today's plan, grades, outside sources; then each practice state
   { name: 'study', variant: 'full', steps: [{ nav: 'Study' }, { expect: 'Ready for' }, { expect: 'Full practice test' }, { expect: 'From your grades' }, { expect: 'Outside source' }] },
@@ -148,13 +153,6 @@ const openScript = (title: string): string => `(() => {
 
 const seeScript = (words: string): string => `(document.body.textContent || '').includes(${JSON.stringify(words)})`
 
-const clickAnyScript = (label: string): string => `(() => {
-  const hit = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim().startsWith(${JSON.stringify(label)}) && !b.disabled)
-  if (!hit) return false
-  hit.click()
-  return true
-})()`
-
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 /** Clicks the first button whose words start with `label`, or the exam card that names it. */
@@ -199,13 +197,12 @@ async function audit(): Promise<number> {
             'click' in step ? await run<boolean>(clickScript(step.click))
             : 'open' in step ? await run<boolean>(openScript(step.open))
             : 'see' in step ? await run<boolean>(seeScript(step.see))
-            : 'clickAny' in step ? await run<boolean>(clickAnyScript(step.clickAny))
             : 'nav' in step ? await run<boolean>(navScript(step.nav))
             : 'press' in step ? await run<boolean>(pressScript(step.press))
             : 'type' in step ? await run<boolean>(typeScript(step.type, step.text))
             : await run<boolean>(expectScript(step.expect))
           if (!ok) {
-            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'open' in step ? `no row for "${step.open}"` : 'see' in step ? `"${step.see}" is not in the window` : 'clickAny' in step ? `no button "${step.clickAny}"` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : 'type' in step ? `no field at ${step.type}` : `"${step.expect}" is not on the page`
+            lost = 'click' in step ? `nothing to click for "${step.click}"` : 'open' in step ? `no row for "${step.open}"` : 'see' in step ? `"${step.see}" is not in the window` : 'nav' in step ? `no tab "${step.nav}"` : 'press' in step ? `nothing found at ${step.press}` : 'type' in step ? `no field at ${step.type}` : `"${step.expect}" is not on the page`
             break
           }
           await pause(90)

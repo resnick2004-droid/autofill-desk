@@ -123,12 +123,22 @@ async function openTab(label: 'Today' | 'Homework' | 'Study' | 'Courses' | 'Cale
 /** The Submit for me confirmation (ModeConfirm): the one dialog that lists the tasks it will submit. */
 const SUBMIT_CONFIRM = `document.querySelector('.mode-confirm-list')?.closest('[role="alertdialog"]')`
 
-/** The list's Start for two or more checked tasks: "Start N tasks" (the bar shows only then). */
+/** Back from a Check page to the list, when one is open (a run started from it leaves it open) */
+async function leaveCheck(): Promise<void> {
+  if (await clickButtonByText('← Homework', 'desk')) await sleep(200)
+}
+
+/** Homework's "Start all · N": the one start for every task the page can hand to the app together. */
 async function clickStart(): Promise<boolean> {
+  await openTab('Homework')
+  await sleep(200)
+  await leaveCheck()
+  await showView('To do')
+  await sleep(200)
   return uiEval<boolean>(
     `(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(
-        (b) => !b.disabled && /^start \\d+ tasks?$/i.test((b.textContent || '').replace(/\\s+/g, ' ').trim())
+        (b) => !b.disabled && /^start all · \\d+$/i.test((b.textContent || '').replace(/\\s+/g, ' ').trim())
       );
       if (!btn) return false;
       btn.click();
@@ -138,13 +148,26 @@ async function clickStart(): Promise<boolean> {
   )
 }
 
-/** One task's own Start on its row: how a single task starts (a finished task has none). */
-async function startRow(title: string): Promise<boolean> {
+/** One of Homework's three tabs (To do · Ready to check · Done), by its words */
+async function showView(label: 'To do' | 'Ready to check' | 'Done'): Promise<boolean> {
   return uiEval<boolean>(
     `(() => {
-      const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
-      const btn = row && row.querySelector('button.task-start');
-      if (!btn || btn.disabled) return false;
+      const tab = Array.from(document.querySelectorAll('.seg-btn')).find((b) => (b.firstChild?.textContent || '').trim() === ${JSON.stringify(label)});
+      if (!tab) return false;
+      tab.click();
+      return true;
+    })()`,
+    'desk'
+  )
+}
+
+/** A row's own quiet button on the open tab, by the word it carries (Start, Check or Practice) */
+async function rowButton(title: string, word: 'Start' | 'Check'): Promise<boolean> {
+  return uiEval<boolean>(
+    `(() => {
+      const row = Array.from(document.querySelectorAll('.hw-row')).find((r) => (r.querySelector('.hw-title')?.textContent || '').trim() === ${JSON.stringify(title)});
+      const btn = row && row.querySelector('button.hw-row-btn');
+      if (!btn || btn.disabled || (btn.textContent || '').trim() !== ${JSON.stringify(word)}) return false;
       btn.click();
       return true;
     })()`,
@@ -152,18 +175,33 @@ async function startRow(title: string): Promise<boolean> {
   )
 }
 
-/** A finished task's own "Do it again" (its result block on Today): the one way to redo finished work. */
+/** One task's own Start on its row: how a single task starts (a finished task has none on To do). */
+async function startRow(title: string): Promise<boolean> {
+  await openTab('Homework')
+  await sleep(200)
+  await leaveCheck()
+  await showView('To do')
+  await sleep(200)
+  return rowButton(title, 'Start')
+}
+
+/** Opens a finished task's Check page from whichever tab holds it */
+async function openCheck(title: string): Promise<boolean> {
+  await openTab('Homework')
+  await sleep(200)
+  await leaveCheck()
+  for (const view of ['Ready to check', 'Done'] as const) {
+    await showView(view)
+    await sleep(200)
+    if (await rowButton(title, 'Check')) return true
+  }
+  return false
+}
+
+/** A finished task's own "Do it again" on its Check page: the one way to redo finished work. */
 async function clickRedo(title: string): Promise<boolean> {
-  return uiEval<boolean>(
-    `(() => {
-      const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
-      const btn = row && Array.from(row.querySelectorAll('button')).find((b) => !b.disabled && (b.textContent || '').trim() === 'Do it again');
-      if (!btn) return false;
-      btn.click();
-      return true;
-    })()`,
-    'desk'
-  )
+  if (!(await openCheck(title))) return false
+  return clickButtonByText('Do it again', 'desk', true)
 }
 
 async function waitFor<T>(
@@ -405,7 +443,7 @@ async function run(): Promise<void> {
       const stAfter = await waitForIdle(60_000)
       // The setup hands over to a real list (a finished scan opens Homework), still without Settings
       const landed = await waitFor(
-        () => uiEval<boolean>(`!document.body.innerText.includes('Set up AutoFill Desk') && document.querySelectorAll('.task-row').length > 0`),
+        () => uiEval<boolean>(`!document.body.innerText.includes('Set up AutoFill Desk') && document.querySelectorAll('.hw-row').length > 0`),
         'the checklist after setup',
         10_000
       ).catch(() => false)
@@ -461,22 +499,35 @@ async function run(): Promise<void> {
         issues.push('Student-Only proctored exam was pre-selected for batch Run!')
       }
 
-      // Check UI renders lane chips & work split
-      const uiChips = await uiEval<{ fillable: number; copilot: number; student: number; splits: number }>(`({
-        fillable: document.querySelectorAll('.task-does.lane--fillable').length,
-        copilot: document.querySelectorAll('.task-does.lane--copilot-prep').length,
-        student: document.querySelectorAll('.task-does.lane--student-only').length,
-        splits: document.querySelectorAll('.task-split').length
-      })`)
-      if (uiChips.fillable === 0 || uiChips.copilot === 0 || uiChips.student === 0) {
-        issues.push(`Missing 3-lane UI chips: ${JSON.stringify(uiChips)}`)
+      // Each lane reads on its task's panel: the app starts it, prepares it, or leaves it to the student
+      const laneMain = async (item: { title: string } | undefined): Promise<string> => {
+        if (!item) return ''
+        await uiEval<boolean>(`(() => {
+          const row = Array.from(document.querySelectorAll('.hw-row')).find((r) => (r.querySelector('.hw-title')?.textContent || '').trim() === ${JSON.stringify(item.title)});
+          const open = row && row.querySelector('button.hw-row-main');
+          if (!open) return false;
+          open.click();
+          return true;
+        })()`)
+        await sleep(150)
+        return uiEval<string>(`(document.querySelector('.panel-main')?.textContent || '').trim()`)
+      }
+      const laneWords = {
+        fillable: await laneMain(fillable[0]),
+        student: await laneMain(studentOnly[0])
+      }
+      if (laneWords.fillable !== 'Start' || laneWords.student !== 'Practice for this') {
+        issues.push(`The panels do not tell the lanes apart: ${JSON.stringify(laneWords)}`)
       }
 
       return `Collected ${tasks.length} tasks: ${fillable.length} Fillable (all Review first), ${copilot.length} Co-Pilot Prep, ${studentOnly.length} Student Only (unselected)`
     })
 
     type Mode = 'prepare-only' | 'fill-and-review' | 'submit-steps' | 'fill-and-submit'
+    // Homework's Start all hands over every task it can, so the others sit out as skipped and return after
+    const parked: Array<{ id: string; status: string }> = []
     const selectOnlyAndSetMode = async (matchPattern: RegExp, mode?: Mode | ((title: string, url: string) => Mode)): Promise<number> => {
+      for (const p of parked.splice(0)) await uiEval(`window.autofillApi.updateMissionItem(${JSON.stringify(p.id)}, { status: ${JSON.stringify(p.status)} })`)
       const st = await getState()
       const items = (st.mission?.items ?? []).filter((i) => i.bucket === 'task')
       let count = 0
@@ -484,9 +535,12 @@ async function run(): Promise<void> {
         const want = matchPattern.test(item.title) || matchPattern.test(item.url)
         if (want) count += 1
         const m = typeof mode === 'function' ? mode(item.title, item.url) : mode
+        const sitsOut = !want && (item.status === 'pending' || item.status === 'flagged' || item.status === 'error')
+        if (sitsOut) parked.push({ id: item.id, status: item.status })
         await uiEval(
           `window.autofillApi.updateMissionItem(${JSON.stringify(item.id)}, ${JSON.stringify({
             selected: want,
+            ...(sitsOut ? { status: 'skipped' } : {}),
             ...(want && m ? { completionMode: m } : {})
           })})`
         )
@@ -495,16 +549,26 @@ async function run(): Promise<void> {
       return count
     }
 
-    /** The list footer (two or more checked tasks): whether anything will be sent */
-    const footerSentence = (): Promise<string> =>
-      uiEval<string>(`(document.querySelector('.run-bar-copy')?.textContent || '').replace(/\\s+/g, ' ').trim()`)
-
-    /** The text of a task's row on Today (its result block included) */
-    const rowText = (title: string): Promise<string> =>
-      uiEval<string>(`(() => {
-        const row = Array.from(document.querySelectorAll('.task-row')).find((r) => (r.querySelector('.task-title')?.textContent || '').trim() === ${JSON.stringify(title)});
-        return row ? (row.textContent || '').replace(/\\s+/g, ' ') : '';
-      })()`)
+    /** The text of a finished task's Check page: what the app did and what is left for the student */
+    const rowText = async (title: string): Promise<string> => {
+      // A task still waiting on the student (flagged) has no Check page: its side panel says the same
+      if (!(await openCheck(title))) {
+        await leaveCheck()
+        await showView('To do')
+        await sleep(200)
+        await uiEval<boolean>(`(() => {
+          const row = Array.from(document.querySelectorAll('.hw-row')).find((r) => (r.querySelector('.hw-title')?.textContent || '').trim() === ${JSON.stringify(title)});
+          row?.querySelector('button.hw-row-main')?.click();
+          return Boolean(row);
+        })()`)
+        await sleep(250)
+        return uiEval<string>(`(document.querySelector('.home-side')?.textContent || '').replace(/\\s+/g, ' ')`)
+      }
+      await sleep(300)
+      const text = await uiEval<string>(`(document.querySelector('.check-page')?.textContent || '').replace(/\\s+/g, ' ')`)
+      await clickButtonByText('← Homework', 'desk')
+      return text
+    }
 
     /** What the page in the app's mock browser holds: answer controls given a value (reading sends nothing) */
     const browserAnswers = (): Promise<{ path: string; filled: number; controls: number }> =>
@@ -551,27 +615,45 @@ async function run(): Promise<void> {
       if (quizA?.status !== 'ready-review') issues.push(`Review first status: ${quizA?.status}`)
       if (pageA.filled === 0) issues.push(`Review first: no answers on the page (${pageA.path}, ${pageA.controls} controls)`)
       const rowA = quizA ? await rowText(quizA.title) : ''
-      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review first row: "${rowA.slice(0, 160)}"`)
+      if (!rowA.includes('Check the answers and press Submit on the page')) issues.push(`Review first Check page: "${rowA.slice(0, 160)}"`)
+      // The Check page lists what the run filled, in the student's words (the record the run made)
+      if (quizA && (await openCheck(quizA.title))) {
+        await sleep(300)
+        const listed = await uiEval<number>(`document.querySelectorAll('.check-answer').length`)
+        if (listed === 0) issues.push('Review first: the Check page lists no answers')
+        shots.push(await screenshot('05a-review-first-check-page', 'desk'))
+        await clickButtonByText('← Homework', 'desk')
+      }
       shots.push(await screenshot('05a-review-first-result', 'desk'))
 
       // 4B. Prepare only: the page is left as it was; the answers go to a file. The quiz is finished
       // (ready for review): Start leaves it out, and it runs again only from its own "Do it again".
       await harnessPost('/student/browser/navigate', { url: `${portal.url}/unrelated` })
       await selectOnlyAndSetMode(quizRe, 'prepare-only')
-      // One meaning of "to do" everywhere: the header, the To do tab and the sidebar badge say the same number
-      const counts = await uiEval<{ header: string; tab: string; badge: string }>(`(() => {
-        const tab = Array.from(document.querySelectorAll('.seg-btn')).find((b) => (b.firstChild?.textContent || '').trim() === 'To do');
+      // One meaning of "to do" everywhere: the header and the sidebar badge say the same number, and the
+      // To do and Ready to check tabs split it
+      await openTab('Homework')
+      await sleep(200)
+      await leaveCheck()
+      await showView('To do')
+      await sleep(200)
+      const counts = await uiEval<{ header: string; todo: string; ready: string; badge: string }>(`(() => {
+        const count = (label) => {
+          const tab = Array.from(document.querySelectorAll('.seg-btn')).find((b) => (b.firstChild?.textContent || '').trim() === label);
+          return (tab?.querySelector('.seg-count')?.textContent || '').trim();
+        };
         return {
           header: (document.querySelector('.today-summary')?.textContent || '').trim(),
-          tab: (tab?.querySelector('.seg-count')?.textContent || '').trim(),
+          todo: count('To do'),
+          ready: count('Ready to check'),
           badge: (document.querySelector('.dash-badge')?.textContent || '').trim()
         };
       })()`)
       const headN = /^(\d+) to do/.exec(counts.header)?.[1] ?? ''
-      if (!counts.tab || counts.tab !== counts.badge || counts.tab !== headN) {
-        issues.push(`To do counts disagree: header "${counts.header}", tab ${counts.tab}, badge ${counts.badge}`)
+      if (!counts.badge || counts.badge !== headN || Number(counts.todo) + Number(counts.ready) !== Number(headN)) {
+        issues.push(`To do counts disagree: header "${counts.header}", To do ${counts.todo}, Ready to check ${counts.ready}, badge ${counts.badge}`)
       }
-      if (!/1 waiting for you/.test(counts.header)) issues.push(`The header does not count the finished quiz apart: "${counts.header}"`)
+      if (!/1 ready to check/.test(counts.header)) issues.push(`The header does not count the finished quiz apart: "${counts.header}"`)
       if (quizA && (await startRow(quizA.title))) issues.push('Start offered to redo a finished task')
       if (!quizA || !(await clickRedo(quizA.title))) issues.push('No "Do it again" on the finished quiz')
       const stB = await waitForIdle(30_000)
@@ -588,7 +670,7 @@ async function run(): Promise<void> {
       if (pageB.filled > 0) issues.push(`Prepare only touched the page: ${pageB.filled} answer control(s) hold a value`)
       if (fileText.trim().length < 20) issues.push(`Prepare only: no answers file (${file || 'none'})`)
       const rowB = quizB ? await rowText(quizB.title) : ''
-      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare only row: "${rowB.slice(0, 160)}"`)
+      if (!rowB.includes('Copy the answers from the file')) issues.push(`Prepare only Check page: "${rowB.slice(0, 160)}"`)
       const pictureB = await screenshot('05b-prepare-only-result', 'desk')
       shots.push(pictureB)
 
@@ -596,10 +678,6 @@ async function run(): Promise<void> {
       const autoRe = /quant-hw|gated-quiz|spa-module/i
       const autoCnt = await selectOnlyAndSetMode(autoRe, 'fill-and-submit')
       if (autoCnt !== 3) issues.push(`Expected 3 tasks (Quant HW, Gated Quiz, SPA Module), matched ${autoCnt}`)
-      const footC = await footerSentence()
-      if (!footC.endsWith('Nothing will be submitted (test build: Submit for me runs as Review first)')) {
-        issues.push(`Submit for me footer (test build): "${footC}"`)
-      }
       await clickStart()
       const confirmText = await waitFor(
         async () => (await uiEval<string>(`${SUBMIT_CONFIRM}?.textContent || ''`)) || null,
@@ -631,7 +709,7 @@ async function run(): Promise<void> {
         }
         const row = await rowText(it.title)
         if (!row.includes('You chose Submit for me') || !row.includes('nothing was sent')) {
-          issues.push(`"${it.title}": the row does not say it ran as Review first ("${row.slice(0, 140)}")`)
+          issues.push(`"${it.title}": the Check page does not say it ran as Review first (${it.status}: "${row.slice(0, 140)}")`)
         }
       }
 
@@ -649,7 +727,9 @@ async function run(): Promise<void> {
       if (cnt < 2) issues.push(`Expected 2 discussion/bulletin tasks, matched ${cnt}`)
       await clickStart()
       await waitFor(async () => (await uiEval<boolean>(`Boolean(${SUBMIT_CONFIRM})`)) || null, 'the confirmation', 5_000)
-      if (!(await clickButtonByText('Start and submit it', 'desk', true))) issues.push('No "Start and submit it" button')
+      if (!(await clickButtonByText('Start and submit it', 'desk', true))) {
+        issues.push(`No "Start and submit it" button (dialog: ${(await uiEval<string>(`${SUBMIT_CONFIRM}?.textContent || ''`)).slice(0, 200)})`)
+      }
       const st = await waitForIdle(45_000)
       shots.push(await screenshot('06-writing-results-desk', 'desk'))
 
@@ -669,7 +749,7 @@ async function run(): Promise<void> {
         if (held && (!r.heldBack || r.ranAs !== 'fill-and-review')) issues.push(`"${it.title}": Submit for me not held to Review first`)
         if (!held && r.ranAs !== 'fill-and-review') issues.push(`"${it.title}": ran as ${r.ranAs}`)
         const row = await rowText(it.title)
-        if (r.draftStart && !row.includes(r.draftStart.slice(0, 30))) issues.push(`"${it.title}": the row does not show the draft's first lines`)
+        if (r.draftStart && !row.includes(r.draftStart.slice(0, 30))) issues.push(`"${it.title}": the Check page does not show the draft's first lines`)
       }
       return `Discussion(posted=${sc.discussion.posted}), ExternalBulletin(posted=${sc.externalBulletin.posted}); ${items
         .map((i) => `${i.title.slice(0, 28)}: ${i.status}, filled ${i.result?.filled ?? 0}, draft ${i.result?.draftStart?.length ?? 0} chars${i.result?.heldBack ? ', held to Review first' : ''}`)
@@ -706,6 +786,8 @@ async function run(): Promise<void> {
       }
 
       // Click Load in Teleprompter & verify Slide-First formatting (starts with [Slide 1] or [Segment 1], not title!)
+      if (!videoItem || !(await openCheck(videoItem.title))) issues.push('No Check page for the video assignment')
+      await sleep(300)
       const loaded = await clickButtonByText('Load in Teleprompter')
       await sleep(450)
       shots.push(await screenshot('07-copilot-prep-desk', 'desk'))
@@ -728,7 +810,10 @@ async function run(): Promise<void> {
       if (cnt !== 1) issues.push(`Expected 1 proctored exam task, matched ${cnt}`)
 
       const exam = (await getState()).mission?.items.find((i) => /\/portal\/proctored-exam/i.test(i.url))
-      if (!exam || !(await startRow(exam.title))) issues.push('No Start on the proctored exam row')
+      // Its row offers Practice, not Start: the exam itself is never run for the student, but the study
+      // guide prep still starts through the same call the app makes
+      if (!exam || (await startRow(exam.title))) issues.push('The proctored exam row offers Start')
+      if (exam) await uiEval(`window.autofillApi.runMission({ itemIds: [${JSON.stringify(exam.id)}] })`)
       const stAfter = await waitForIdle(35_000)
       shots.push(await screenshot('09-proctored-exam-browser', 'browser'))
 
@@ -750,22 +835,17 @@ async function run(): Promise<void> {
     // STEP 8: Pause/Resume/Stop + Undo Toast + Stealth Tab 2-Way Controls
     // -------------------------------------------------------------------------
     await runStep('step-8', 'Pause/Stop + Undo Toast + Stealth Bookmark Controls', async ({ issues, shots }) => {
+      for (const p of parked.splice(0)) await uiEval(`window.autofillApi.updateMissionItem(${JSON.stringify(p.id)}, { status: ${JSON.stringify(p.status)} })`)
       const beforeCount = (await getState()).mission?.items.length ?? 0
-      // A row's Remove sits under its "More ways", which its title opens
-      await uiEval<boolean>(`(() => {
-        const title = document.querySelector('.task-row .task-title');
-        if (!title) return false;
-        if (title.getAttribute('aria-expanded') !== 'true') title.click();
-        return true;
-      })()`)
-      await sleep(150)
-      const removed = await uiEval<boolean>(`(() => {
-        const row = document.querySelector('.task-row');
-        const btn = row && row.querySelector('.task-more button[aria-label^="Remove "]');
-        if (!btn || btn.disabled) return false;
-        btn.click();
-        return true;
-      })()`)
+      // Remove sits in a row's side panel, which the row opens
+      await openTab('Homework')
+      await sleep(200)
+      await leaveCheck()
+      await showView('To do')
+      await sleep(200)
+      await uiEval<boolean>(`document.querySelector('.hw-row button.hw-row-main')?.click() ?? false`)
+      await sleep(250)
+      const removed = await clickButtonByText('Remove from list', 'desk', true)
       await sleep(250)
       const hasToast = await uiEval<boolean>(`Boolean(document.querySelector('.ws-undo-toast'))`)
       if (removed && hasToast) {

@@ -5,6 +5,7 @@ import { describeWhere } from '../progress-words'
 import { laneOf, plainDue } from '../today-model'
 import { ChoiceCard, Chip, SidePanel } from '../components/UiPrimitives'
 import { TaskSteps } from '../components/TaskSteps'
+import { TaskNotes } from './TaskNotes'
 import type { MissionActions } from './use-mission-actions'
 import type { TaskListProps } from './task-list-props'
 import { assessmentLine, courseCodeOf, isReadyToCheck, isStudentOnly, MAIN_MODES, MORE_MODES, modeMeta, panelStepsOf } from './homework-model'
@@ -72,6 +73,7 @@ export function TaskPanel({
         )}
       </p>
 
+      <TaskNotes item={item} />
       {quiz && <div className="panel-note panel-note--quiz">{quiz}</div>}
       {item.aiUseRule && (
         <div className="panel-note">
@@ -138,9 +140,18 @@ export function TaskPanel({
         <button type="button" className="af-btn af-btn--quiet af-btn--sm" disabled={!item.url} onClick={() => void api.openPortalUrl(item.url)}>
           Open on the portal
         </button>
-        {!finished && (
+        {finished ? (
+          <button type="button" className="af-btn af-btn--quiet af-btn--sm" disabled={lock} onClick={() => actions.patchItem(item.id, { status: 'pending' })}>
+            Reopen
+          </button>
+        ) : (
           <button type="button" className="af-btn af-btn--quiet af-btn--sm" disabled={lock} onClick={() => actions.patchItem(item.id, { status: 'completed', selected: false })}>
             Mark done
+          </button>
+        )}
+        {main.label === 'Check' && lane !== 'student-only' && (
+          <button type="button" className="af-btn af-btn--quiet af-btn--sm" disabled={startDisabled || !item.url} onClick={onStart}>
+            Do it again
           </button>
         )}
         <button

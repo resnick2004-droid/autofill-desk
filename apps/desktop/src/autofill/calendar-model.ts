@@ -113,7 +113,7 @@ export function buildWeekGrid(anchorDate: Date, byDay: ReadonlyMap<string, Sched
   return cells
 }
 
-/** The next `days` days from today (Home's This Week strip). */
+/** The next `days` days from today (a strip of days). */
 export function buildDayStrip(byDay: ReadonlyMap<string, ScheduleEntry[]>, now: Date = new Date(), days = 7): CalendarDayCell[] {
   const todayKey = toLocalDateKey(now)
   const cells: CalendarDayCell[] = []

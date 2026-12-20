@@ -28,7 +28,7 @@ Useful renderer calls (`script` runs in the desk window):
 - `window.autofillApi.runMission()` — returns immediately; watch the log. It runs the checked tasks
   still to do: a finished task (ready for review, done, prepared) is left out.
 - `window.autofillApi.runMission({ itemIds: [id] })` — runs exactly that task again, finished or not
-  (the row's "Do it again")
+  (the Check page's "Do it again")
 
 `POST /student/screenshot` captures the app (`target`: `desk` · `overlay` · `hud` · `browser` (the mock
 browser) · `portal-tab`). A window target waits until its page has drawn its current state, even when

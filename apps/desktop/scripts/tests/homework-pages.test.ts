@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import type { AutoFillActionLogEntry, PortalMissionItem, StudyOverview } from '@copilot/shared'
 import { boundAnswers } from '../../electron/services/autofill/portal/mission/task-outcome'
-import { actionLineOf, checkAnswersOf, checkCountWords } from '../../src/autofill/homework/check-model'
+import { actionLineOf, checkAnswersOf, checkCountWords, handInChipOf } from '../../src/autofill/homework/check-model'
 import { courseCodeOf, handInTasksOf, homeworkGroupsOf, homeworkRowOf, homeworkTabsOf, panelStepsOf, startAllOf } from '../../src/autofill/homework/homework-model'
 import { greetingOf, todayListOf, upNextOf } from '../../src/autofill/homework/today-page-model'
 import type { TestSuite } from './suites'
@@ -78,7 +78,8 @@ function rowCases(): void {
   assert.equal(row({ id: 'b', dueAt: at(0) }).pill.label, 'Due today')
   assert.deepEqual([row({ id: 'c', status: 'ready-review' }).button.label, row({ id: 'c', status: 'ready-review' }).pill.label], ['Check', 'Ready to check'])
   assert.equal(row({ id: 'd', workLane: 'student-only' }).button.label, 'Practice', 'work only the student can do never offers Start')
-  assert.equal(row({ id: 'e' }, 'exam').button.kind, 'practice', 'a test the schedule found is practised, not started')
+  assert.equal(row({ id: 'e' }, 'exam').button.kind, 'start', 'a test the app can fill keeps its Start: the student may choose to run it')
+  assert.equal(row({ id: 'e2', workLane: 'copilot-prep' }, 'exam').button.kind, 'practice', 'a test the app can only prepare for is practised')
   assert.equal(row({ id: 'f', url: '' }).button.disabled, true, 'nothing to open without a link')
 }
 
@@ -158,21 +159,34 @@ function checkPageCases(): void {
   const entry = (p: Partial<AutoFillActionLogEntry>): AutoFillActionLogEntry => ({ ts: '2026-12-19T10:00:00.000Z', action: 'click', path: 'x', mode: 'fill-and-review', outcome: 'allowed', reason: '', ...p })
   assert.equal(actionLineOf(entry({ action: 'answer', label: 'Question 3' })), 'Typed an answer · Question 3')
   assert.equal(actionLineOf(entry({ action: 'final-submit', outcome: 'refused' })), 'Did not hand in', 'a refused hand-in never reads as handed in')
+  assert.equal(actionLineOf(entry({ action: 'question-submit', label: 'Check' })), 'Checked one question · Check', "one question's own Check is not a hand-in")
+  assert.equal(actionLineOf(entry({ action: 'question-submit', outcome: 'refused' })), 'Did not check a question')
+
+  const withResult = (status: PortalMissionItem['status'], submitted: boolean): PortalMissionItem => task({ id: 'h', status, result: { ranAs: 'fill-and-submit', filled: 1, total: 1, prepared: 0, submitted, sources: [], finishedAt: 1 } })
+  assert.equal(handInChipOf(withResult('completed', true))!.label, 'The app handed it in')
+  assert.equal(handInChipOf(withResult('completed', false))!.label, 'Marked done', 'a Submit for me run that found no hand-in button was not handed in')
+  assert.equal(handInChipOf(task({ id: 'm', status: 'completed' }))!.label, 'Marked done')
+  assert.equal(handInChipOf(task({ id: 's', status: 'skipped' }))!.label, 'Skipped')
+  assert.equal(handInChipOf(done), null, 'a task waiting to be checked has no hand-in chip yet')
 }
 
 function answerRecordCases(): void {
   const rows = [
     { label: 'Q1', value: '$12.50', outcome: 'verified' as const },
     { label: 'Q2', value: 'Because of diminishing returns', outcome: 'unverified' as const, reason: 'The page did not confirm it' },
-    { label: 'Q3', value: 'Saved to the file', outcome: 'skipped' as const, reason: 'Not entered: Prepare only' },
-    { label: 'Q4', value: 'repeat of a wrong answer', outcome: 'skipped' as const, reason: 'Already tried' },
+    { label: 'Q3', value: 'Saved to the file', outcome: 'skipped' as const, held: 'prepared' as const, reason: 'Wording that no code reads' },
+    { label: 'Q4', value: 'repeat of a wrong answer', outcome: 'skipped' as const, reason: 'Not entered: a repeat' },
+    { label: 'Q7', value: 'typed text', outcome: 'skipped' as const, held: 'left-in-field' as const, reason: 'the field could not be put back: clear it yourself' },
+    { label: 'Q8', value: 'af_3_1', shown: 'Elastic, because the elasticity is about −1.22', outcome: 'verified' as const },
     { label: 'Q5', value: '', outcome: 'verified' as const },
     { label: 'Q6', value: 'x'.repeat(500), outcome: 'verified' as const }
   ]
   const out = boundAnswers(rows)
-  assert.deepEqual(out.map((a) => [a.label, a.state]), [['Q1', 'filled'], ['Q2', 'unsure'], ['Q3', 'prepared'], ['Q6', 'filled']], 'a passed-over question or an empty answer is not an answer')
-  assert.equal(out[3].value.length, 300, 'a long answer is cut short')
+  assert.deepEqual(out.map((a) => [a.label, a.state]), [['Q1', 'filled'], ['Q2', 'unsure'], ['Q3', 'prepared'], ['Q7', 'unsure'], ['Q8', 'filled'], ['Q6', 'filled']], 'a passed-over question or an empty answer is not an answer; a held row is told by the runner mark, not by its wording; a field left holding typed text needs a look')
+  assert.equal(out[5].value.length, 300, 'a long answer is cut short')
   assert.equal(boundAnswers(Array.from({ length: 90 }, (_, i) => ({ label: `Q${i}`, value: 'a', outcome: 'verified' as const }))).length, 60, 'at most 60 answers are kept')
+  assert.equal(out[4].value, 'Elastic, because the elasticity is about −1.22', 'a choice answer is kept as the option’s words, not its internal id')
+  assert.match(out[3].reason ?? '', /clear it yourself/)
   assert.deepEqual(boundAnswers(undefined), [])
 }
 

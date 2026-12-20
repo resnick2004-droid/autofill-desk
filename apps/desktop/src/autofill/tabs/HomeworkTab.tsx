@@ -97,6 +97,8 @@ export function HomeworkTab(props: HomeworkTabProps): React.JSX.Element {
             actions={actions}
             now={now}
             onBack={() => setCheckingId(null)}
+            onRedo={() => runner.startOne(checkingItem)}
+            redoDisabled={lockStart}
             extra={checkingItem.deliverable || checkingItem.result?.written?.length ? refine.renderTaskFeedbackTools(`check-${checkingItem.id}`, checkingItem) : null}
           />
         </section>

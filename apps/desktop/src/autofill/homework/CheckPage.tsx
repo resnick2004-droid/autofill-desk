@@ -4,7 +4,8 @@ import type { AutoFillActionLogEntry, PortalMissionItem } from '@copilot/shared'
 import { leftForYou, madeFilesOf, madeFolderOf, whatWasDone } from '../task-view-model'
 import { plainDue } from '../today-model'
 import { Chip } from '../components/UiPrimitives'
-import { actionLineOf, actionLogInOrder, actionOutcomeWords, checkAnswersOf, checkCountWords, checkSourceOf } from './check-model'
+import { TaskNotes, WrittenCopy } from './TaskNotes'
+import { actionLineOf, actionLogInOrder, actionOutcomeWords, checkAnswersOf, checkCountWords, checkSourceOf, handInChipOf } from './check-model'
 import { courseCodeOf } from './homework-model'
 import type { MissionActions } from './use-mission-actions'
 
@@ -19,7 +20,9 @@ export function CheckPage({
   actions,
   now,
   extra,
-  onBack
+  onBack,
+  onRedo,
+  redoDisabled
 }: {
   item: PortalMissionItem
   actions: MissionActions
@@ -27,6 +30,9 @@ export function CheckPage({
   /** A made file's own tools and a draft's fix box (refine-tools.tsx) */
   extra: React.ReactNode
   onBack: () => void
+  /** Runs this one task again; a Submit for me task asks once first (the page's starter) */
+  onRedo: () => void
+  redoDisabled: boolean
 }): React.JSX.Element {
   const api = window.autofillApi!
   const [log, setLog] = useState<AutoFillActionLogEntry[] | null>(null)
@@ -46,7 +52,7 @@ export function CheckPage({
   const folder = madeFolderOf(item)
   const done = whatWasDone(item)
   const finished = item.status === 'completed' || item.status === 'skipped'
-  const submitted = Boolean(item.result?.submitted)
+  const chip = handInChipOf(item)
   const source = checkSourceOf(item)
   const entries = log ? actionLogInOrder(log) : []
   return (
@@ -62,10 +68,8 @@ export function CheckPage({
           </p>
         </div>
         <div className="check-head-main">
-          {submitted ? (
-            <Chip tone="ok">The app handed it in</Chip>
-          ) : finished ? (
-            <Chip tone="ok">Handed in</Chip>
+          {chip ? (
+            <Chip tone={chip.tone}>{chip.label}</Chip>
           ) : (
             <>
               <button type="button" className="af-btn af-btn--primary" disabled={!item.url} onClick={() => void api.openPortalUrl(item.url)}>
@@ -85,6 +89,7 @@ export function CheckPage({
           <span className="check-count">{checkCountWords(answers)}</span>
         </div>
         {done && <p className="af-muted">{done}</p>}
+        {answers.length > 0 && <p className="check-material"><strong>Course material the app was given:</strong> {source}</p>}
         {answers.length > 0 && (
           <ol className="check-list">
             {answers.map((a, i) => (
@@ -95,9 +100,6 @@ export function CheckPage({
                   {a.state === 'prepared' && <Chip>Not typed in</Chip>}
                 </div>
                 <p className="check-a">{a.value}</p>
-                <small className="check-source">
-                  <strong>Source:</strong> {source}
-                </small>
                 {a.note && <small className="check-note">{a.note}</small>}
               </li>
             ))}
@@ -117,9 +119,28 @@ export function CheckPage({
             )}
           </div>
         )}
+        <WrittenCopy item={item} />
+        <TaskNotes item={item} />
         <p className="af-muted">
           <strong>Left for you:</strong> {leftForYou(item)}
         </p>
+        <div className="panel-links">
+          <button type="button" className="af-btn af-btn--quiet af-btn--sm" disabled={redoDisabled} onClick={onRedo}>
+            Do it again
+          </button>
+          {finished && (
+            <button
+              type="button"
+              className="af-btn af-btn--quiet af-btn--sm"
+              onClick={() => {
+                actions.patchItem(item.id, { status: 'pending' })
+                onBack()
+              }}
+            >
+              Reopen
+            </button>
+          )}
+        </div>
       </section>
 
       {extra}

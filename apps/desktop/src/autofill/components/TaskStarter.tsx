@@ -4,13 +4,11 @@ import type { PortalMissionItem } from '@copilot/shared'
 import { handsInOnRun } from '../homework/homework-model'
 import { ModeConfirm } from './ModeConfirm'
 
-/** A task Start would send for the student (Submit for me, or Step-by-Step) on a page the app fills: the one that asks first. */
-export const startSubmits = handsInOnRun
-
 /**
- * The one way a single task is started from Home, Courses or Calendar: `runMission` with exactly
- * that task, as the list's "Do it again" does. A task set to Submit for me asks first, with the
- * same confirmation as the list's Start (ModeConfirm); nothing else changes the task.
+ * The one way a single task is started from Today, Homework, Courses or Calendar, or run again:
+ * `runMission` with exactly that task. A task that sends something on the page (Submit for me,
+ * Step by step: `handsInOnRun`) asks first, with the one confirmation (ModeConfirm); nothing
+ * else changes the task.
  */
 export function useTaskStarter(submitOff: boolean): {
   start: (item: PortalMissionItem) => void
@@ -23,7 +21,7 @@ export function useTaskStarter(submitOff: boolean): {
     void window.autofillApi?.runMission({ itemIds: [item.id], ...(confirmed ? { confirmedSubmitIds: [item.id] } : {}) })
   }
   return {
-    start: (item) => (startSubmits(item) ? setAsking(item) : run(item)),
+    start: (item) => (handsInOnRun(item) ? setAsking(item) : run(item)),
     asking: asking !== null,
     confirm: asking ? (
       <ModeConfirm

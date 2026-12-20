@@ -36,7 +36,7 @@ export function HomeworkRowView({
       <button
         type="button"
         className="af-btn af-btn--quiet af-btn--sm hw-row-btn"
-        disabled={row.button.disabled || buttonDisabled}
+        disabled={row.button.disabled || (row.button.kind === 'start' && buttonDisabled)}
         aria-label={`${row.button.label}: ${row.title}`}
         onClick={onButton}
       >

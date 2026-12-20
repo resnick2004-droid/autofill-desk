@@ -15,6 +15,7 @@ import {
   DEFAULT_COMPLETION_MODE_CHOICES,
   isTaskFinished,
   type PortalRunMissionOptions,
+  type AutoFillRunItem,
   type DefaultCompletionMode,
   type PortalCompletionMode,
   type PortalDeliverableSummary,
@@ -92,7 +93,7 @@ export interface TaskOutcomeFacts {
   /** A written post's other check findings, one sentence each (`PortalTaskResult.checkNotes`) */
   checkNotes?: string[]
   /** What the run did with each question of the page (the runner's own rows) */
-  answerRows?: Array<{ label: string; value: string; outcome: 'verified' | 'unverified' | 'skipped'; reason?: string }>
+  answerRows?: Array<Pick<AutoFillRunItem, 'label' | 'value' | 'outcome' | 'reason' | 'shown' | 'held'>>
 }
 
 const ANSWERS_MAX = 60
@@ -107,10 +108,11 @@ export function boundAnswers(rows: TaskOutcomeFacts['answerRows']): PortalTaskAn
   const out: PortalTaskAnswer[] = []
   for (const r of rows ?? []) {
     const label = String(r.label || '').replace(/\s+/g, ' ').trim().slice(0, 120)
-    const value = String(r.value || '').trim()
+    const value = String(r.shown ?? r.value ?? '').trim()
     if (!label || !value) continue
+    // The runner marks held rows itself; its reason wording is never read here
     const state: PortalTaskAnswer['state'] | null =
-      r.outcome === 'verified' ? 'filled' : r.outcome === 'unverified' ? 'unsure' : /^Not entered/.test(r.reason || '') ? 'prepared' : null
+      r.outcome === 'verified' ? 'filled' : r.outcome === 'unverified' || r.held === 'left-in-field' ? 'unsure' : r.held === 'prepared' ? 'prepared' : null
     if (!state) continue
     out.push({ label, value: value.slice(0, ANSWER_VALUE_CHARS), state, ...(r.reason && state !== 'filled' ? { reason: String(r.reason).slice(0, 160) } : {}) })
     if (out.length >= ANSWERS_MAX) break
