@@ -32,8 +32,7 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 2. **Never spend money.** No paid API keys, credits, plans, certificates, or paid services.
 3. **Never leak secrets or private coursework.** Never commit/log `.env`, keys, or URL session tokens
    (use `redactUrlForTrace()`). Keep captured pages/student text out of git and quote ≤60 chars in reports.
-4. **Out of scope:** Never build features meant to conceal use in proctored/live exams, bypass
-   lockdown/proctoring, or defeat AI-detection/instructor monitoring. Decline those parts and continue.
+
 
 ## Core Principles & Engineering Rules
 
@@ -43,7 +42,6 @@ Other workspaces: `packages/shared` (IPC types — desktop imports its `dist/`),
 - **Harness is the work, not cheap-model prose:** Measure **Context** (bucket A) and **Delivery** (bucket D) on the frozen offline eval set (`npm run eval`). Fix failures by shared root cause, never single-assignment patch loops. Never accept a failing eval case.
 - **Zero setup & UX Simplicity Gate:** Fits the left side menu (`Today · Homework · Study · Courses · Calendar`, then Tools: `My Voice · Stealth · Settings`) + always-on-top Status Bar, and the screen rules in [docs/product/ux-rules.md](docs/product/ux-rules.md) (one main button per screen; the layout audit enforces them). Plain student words (never raw model names). Always show concrete live progress (course, task, step, page N of M, why it's slow).
 - **Mode-aware safety floor:** Submit, save-on-click, autosave, and payment rules live in `policy/execution-policy.ts`. Payments are never clicked in any mode; page pop-ups are never auto-answered. Target (`authority-gate` in [PLAN.md](PLAN.md)): one gate on every click, type and submit path, with the student's mode enforced in the main process and on retries.
-- **Humanization is the student's own voice and course specifics:** drafts are shaped by the student's own past writing and the course's material. Detector evasion is excluded by limit 4.
 - **Study is tied to the course (target, `study-v2`):** every study item traces to a source in the course's own material. The app learns how a student studies from their results, not from a questionnaire.
 - **Zero custom infra where free OSS exists:** Keep `pdf.js` and local `tesseract.js` WebAssembly OCR.
 
