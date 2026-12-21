@@ -84,6 +84,9 @@ function testFocusCases(): void {
   assert.equal(testFocusText(full, reading), full, 'a page that says enough is not padded')
   const tiers = conceptTiers(concepts, testFocusText(thinPage, reading))
   assert.deepEqual([...tiers.entries()], [['c-a', 0], ['c-b', 3], ['c-c', 0]], 'named twice in the reading is the top tier; the unnamed are zero')
+  // A topic the reading defines only after thousands of characters is still named: NOT-94 found Ethnography and Unpaid ranked zero
+  const longReading = [`${'Chapter notes on field work. '.repeat(400)} Ethnography is the study of a culture from within.`]
+  assert.equal(conceptTiers([{ id: 'c-e', title: 'Ethnography' }], testFocusText(thinPage, longReading)).get('c-e'), 2, 'a topic past the first 6,000 characters of the reading is named')
   assert.equal(conceptTiers([{ id: 'x', title: 'Cross-Price Elasticity' }], 'how price changes move demand: price elasticity').get('x'), 1, 'a shared long word is a weak mention')
 
   // Ids sort a, b, c and nothing was answered yet: without the tiers the quiz of two takes c-a and c-b; with them it takes the named

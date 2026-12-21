@@ -19,13 +19,14 @@ import { resetRateLimitPacerForTests } from '../../electron/services/autofill/ra
 import { checkDrafts } from '../../electron/services/autofill/portal/study/practice/question-check'
 import { newStoredCard, reviewCard } from '../../electron/services/autofill/portal/study/practice/fsrs-schedule'
 import { masteryOfConcept } from '../../electron/services/autofill/portal/study/practice/concept-mastery'
-import { createPracticeWriter } from '../../electron/services/autofill/portal/study/practice/question-writer'
+import { createPracticeWriter, draftsFromList } from '../../electron/services/autofill/portal/study/practice/question-writer'
 import { buildQuiz, checkResponse, formatEffects, ratingOfGrade } from '../../electron/services/autofill/portal/study/practice/practice-session'
 import { PracticeStore, type CoursePractice } from '../../electron/services/autofill/portal/study/practice/practice-store'
 import type { PracticeDraft, PracticeItem } from '../../electron/services/autofill/portal/study/practice/practice-types'
 import { NOTE_FEW_CHECKED } from '../../electron/services/autofill/portal/study/practice/unit-practice'
 import { StudyService } from '../../electron/services/autofill/portal/study/study-service'
 import type { ExamChecklistItem } from '../../electron/services/autofill/portal/study/study-planner'
+import { asWriterReply } from '../eval/synthetic-study'
 import type { TestSuite } from './suites'
 
 const COURSE = 'ECON 210'
@@ -153,6 +154,28 @@ function pureCases(): void {
   assert.deepEqual(buildQuiz({ items, data, conceptIds: ['c2'], nowMs: NOW, size: 5 }).map((q) => q.item.id), ['b1'], 'only the test’s concepts')
 }
 
+/** NOT-94: the free model put a quote in the answer slot of true/false and multiple-choice questions, and the check dropped them as malformed. */
+function writerPickCases(): void {
+  const quote = 'the price at which the quantity supplied equals the quantity demanded'
+  const [tf, mc, mcQuote, tfQuote, outOfRange, num] = draftsFromList([
+    { format: 'true-false', stem: 'Equilibrium price is where supply equals demand.', isTrue: true },
+    { format: 'multiple-choice', stem: 'Which price clears the market?', choices: ['Sunk price', 'Equilibrium price', 'Reserve price'], correctChoice: 1 },
+    { format: 'multiple-choice', stem: 'Which price clears the market?', choices: ['Sunk price', 'Equilibrium price', 'Reserve price'], answer: quote },
+    { format: 'true-false', stem: 'Equilibrium price is where supply equals demand.', answer: quote },
+    { format: 'multiple-choice', stem: 'Which price clears the market?', choices: ['Sunk price', 'Equilibrium price', 'Reserve price'], correctChoice: 3 },
+    { format: 'numeric', stem: 'What is Qd at P = 10?', answer: 80, expression: '120 - 4*10' }
+  ])
+  assert.equal(tf.answer, 'true')
+  assert.equal(mc.answer, 'Equilibrium price')
+  assert.equal(mcQuote.answer, undefined, 'a quote in the answer slot is not read as the pick')
+  assert.equal(tfQuote.answer, undefined)
+  assert.equal(outOfRange.answer, undefined, 'a choice number past the list is no pick')
+  assert.equal(num.answer, '80')
+  assert.equal(draftsFromList([{ format: 'true-false', stem: 'x', isTrue: false }])[0].answer, 'false')
+  // The question stays dropped, never repaired
+  assert.equal(checkDrafts([mcQuote, tfQuote, outOfRange].map((d) => ({ ...d, conceptId: 'c1', sourceId: 's1', anchor: A.equilibrium })), { courseKey: 'k', unitKey: 'u', sources: new Map([['s1', { title: 'S', text: UNIT_TEXT }]]), conceptIds: new Set(['c1']) }).items.length, 0)
+}
+
 function checkCases(): void {
   const text = UNIT_TEXT
   const sources = new Map([['s1', { title: 'Unit 1 slides', text }]])
@@ -180,6 +203,7 @@ export const suite: TestSuite = {
   name: 'study practice (answer-first, anchored, checked, FSRS, graded results)',
   async run() {
     pureCases()
+    writerPickCases()
     checkCases()
 
     const dir = mkdtempSync(join(tmpdir(), 'af-study-practice-'))
@@ -202,7 +226,7 @@ export const suite: TestSuite = {
       const srv = await serve((_, body, res) => {
         bodies.push(body)
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(gemini([set.sound[0], set.second, set.sound[3], ...set.bad]))
+        res.end(gemini([set.sound[0], set.second, set.sound[3], ...set.bad].map(asWriterReply)))
       })
       try {
         let now = NOW
@@ -319,7 +343,7 @@ export const suite: TestSuite = {
       const set2 = drafts((t) => idx2.entries.find((e) => e.title.toLowerCase().includes(t.toLowerCase()))?.id ?? idx2.entries[0].id, 'file:m1')
       const srv2 = await serve((_, __, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(gemini([...set2.sound, set2.bad[0]]))
+        res.end(gemini([...set2.sound, set2.bad[0]].map(asWriterReply)))
       })
       try {
         const study2 = new StudyService({ baseDir: base2, model: model2, checklist: () => [], sheetsDir: (c) => join(base2, 'sheets', c), now: () => NOW, practiceWriter: () => createPracticeWriter({ apiKey: 'AIzaScriptedKeyForTests', signal: ctl.signal, endpointOverride: { gemini: `http://127.0.0.1:${srv2.port}` } }) })

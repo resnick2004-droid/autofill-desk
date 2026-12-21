@@ -2,8 +2,10 @@
  * The model that writes a unit's practice, and the one that grades a written answer. Both go through
  * the router with the student's own key; nothing they return is trusted until `question-check.ts` has
  * passed it (a question) or the student has read the source beside it (a grade).
- * Answer first: the schema asks for the right answer and its anchor before the question, so the question is
- * written to fit a quoted fact rather than a fact being found for a question. No `electron` import.
+ * Quote first: the schema asks for the anchor before the question, so the question is written to fit a quoted
+ * fact rather than a fact being found for a question. The right pick of a multiple-choice or true/false question is
+ * a choice number or a boolean, which cannot hold a quote; a model that put a quote in the answer slot of those
+ * formats lost the question to the malformed check. No `electron` import.
  */
 import { Type, type Schema } from '@google/genai'
 import { parseSolverJsonWithRepair } from '../../../calc-engine'
@@ -12,7 +14,7 @@ import { withRateLimitPause } from '../../../rate-limit'
 import type { PracticeDraft, PracticeItem } from './practice-types'
 
 /** Part of every unit's hash: a change of prompt or schema asks the model again. */
-export const WRITER_VERSION = 7
+export const WRITER_VERSION = 8
 /**
  * Characters of source text one call is shown, shared among the unit's sources. A chapter runs to 100,000 characters
  * and more; at 36,000 the model saw only the front of each source and wrote its questions from the slides.
@@ -50,17 +52,19 @@ const SCHEMA: Schema = {
       items: {
         type: Type.OBJECT,
         properties: {
-          answer: { type: Type.STRING },
           sourceId: { type: Type.STRING },
           anchor: { type: Type.STRING },
           conceptId: { type: Type.STRING },
           format: { type: Type.STRING, enum: ['multiple-choice', 'true-false', 'numeric', 'short-answer'] },
           stem: { type: Type.STRING },
           choices: { type: Type.ARRAY, items: { type: Type.STRING } },
+          correctChoice: { type: Type.INTEGER },
+          isTrue: { type: Type.BOOLEAN },
+          answer: { type: Type.STRING },
           expression: { type: Type.STRING },
           explanation: { type: Type.STRING }
         },
-        required: ['answer', 'sourceId', 'anchor', 'conceptId', 'format', 'stem', 'explanation']
+        required: ['sourceId', 'anchor', 'conceptId', 'format', 'stem', 'explanation']
       }
     }
   },
@@ -71,10 +75,10 @@ const WRITER_SCHEMA: Schema = { ...SCHEMA, properties: { testLengthWords: { type
 
 const WRITER_SYSTEM = [
   'You write practice questions for ONE unit of a student\'s course, using only the documents given.',
-  'Write each question ANSWER FIRST: choose a fact the documents state, copy "anchor" (12 to 140 characters, word for word from that document, with its sourceId), write "answer", then write the question "stem" that this answer is right for.',
+  'Write each question FROM A QUOTE: choose a fact the documents state, copy "anchor" (12 to 140 characters, word for word from that document, with its sourceId), then write the question "stem" that this fact answers, and its right pick.',
   'A question without a word-for-word anchor is thrown away. "conceptId" is the id of the listed concept the question is about.',
-  'Formats: multiple-choice (3 to 5 "choices", the "answer" is exactly one of them, the others plausible but wrong), true-false ("answer" is "true" or "false"), numeric ("expression" is arithmetic that gives the answer, "answer" is the number), short-answer ("answer" is a one or two sentence model answer).',
-  'Write in the format the test is described to have: its question types, its length, and what it allows (a calculator or "problems" means numeric questions worked from numbers the documents give; closed book means recall of what the documents state). Write every question in a format the description names, and use short-answer only when it names written answers or says nothing. If the test description says nothing about its format, mix multiple-choice and short-answer.',
+  'Formats: multiple-choice (3 to 5 "choices", the others plausible but wrong; "correctChoice" is the number of the right one, counting from 0; no "answer"), true-false ("isTrue" is true or false; no "answer"), numeric ("expression" is arithmetic that gives the answer, "answer" is the number), short-answer ("answer" is a one or two sentence model answer).',
+  'Write in the format the test is described to have: its question types, its length, and what it allows (a calculator or "problems" allows numeric questions worked from numbers the documents give, beside the other formats the description names, and never makes every question numeric; closed book means recall of what the documents state). Use the formats the description names, and use short-answer only when it names written answers or says nothing. If the test description says nothing about its format, mix multiple-choice and short-answer.',
   'When the test is for a named week, chapter, module or topic, ask only about that part: a document that also covers other weeks or chapters is no reason to ask about them.',
   '"testLengthWords" is the words of the line "The test:" that state how many questions the test has (copied exactly, for example "Ten questions"), or "" when that line states no number of questions; "testQuestions" is that number, or 0. The number of questions you are asked to write below is not the test\'s length.',
   'Every named theory, method, perspective, policy, term or person that a document gives a heading or a defined name to is a topic a test can ask about: give each such topic one question before any topic gets a second, even when it is not in the concept list (then use the listed concept it sits under).',
@@ -83,7 +87,7 @@ const WRITER_SYSTEM = [
   'Ask only about the subject the documents teach. Never ask about the page itself: which week or chapter it belongs to, who holds the copyright, due dates, or how to open a file.',
   'Copy "anchor" exactly as printed, even where the print has a misspelling or a stray mark (do not correct it), and as one unbroken stretch of one document, never two places joined.',
   '"explanation" is one or two sentences from the documents on why the answer is right.',
-  `Return ${QUESTIONS_PER_UNIT} questions (fewer only when the documents hold fewer distinct facts) that cover different concepts, as JSON: {"testLengthWords":string,"testQuestions":number,"questions":[{"answer","sourceId","anchor","conceptId","format","stem","choices","expression","explanation"}]}.`
+  `Return ${QUESTIONS_PER_UNIT} questions (fewer only when the documents hold fewer distinct facts) that cover different concepts, as JSON: {"testLengthWords":string,"testQuestions":number,"questions":[{"sourceId","anchor","conceptId","format","stem","choices","correctChoice","isTrue","answer","expression","explanation"}]}.`
 ].join('\n')
 
 const GRADER_SYSTEM = [
@@ -148,23 +152,28 @@ export function createPracticeWriter(deps: ModelDeps): PracticeWriterFn {
     // The number counts only when the words that state it are in the test's own description
     const words = typeof parsed?.testLengthWords === 'string' ? parsed.testLengthWords.trim().toLowerCase() : ''
     const stated = words.length >= 3 && req.testAbout.toLowerCase().includes(words) && typeof parsed?.testQuestions === 'number' && Number.isFinite(parsed.testQuestions) ? Math.round(parsed.testQuestions) : 0
-    const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
-    const drafts: DraftList = list
-      .filter((q): q is Record<string, unknown> => Boolean(q) && typeof q === 'object')
-      .map((q) => ({
-        conceptId: str(q.conceptId),
-        sourceId: str(q.sourceId),
-        anchor: str(q.anchor),
-        format: str(q.format),
-        answer: typeof q.answer === 'number' ? String(q.answer) : str(q.answer),
-        stem: str(q.stem),
-        choices: Array.isArray(q.choices) ? q.choices.filter((c): c is string => typeof c === 'string') : undefined,
-        expression: str(q.expression),
-        explanation: str(q.explanation)
-      }))
-    if (stated > 0) drafts.testQuestions = stated
-    return drafts
+    return draftsFromList(list, stated)
   }
+}
+
+/**
+ * The drafts a model's list holds. The pick of a multiple-choice or true/false question is read only from its own
+ * field (a choice number, a boolean); a missing or out-of-range pick leaves the answer empty and the check drops
+ * the question rather than guessing one.
+ */
+export function draftsFromList(list: readonly unknown[], stated = 0): DraftList {
+  const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+  const drafts: DraftList = list
+    .filter((q): q is Record<string, unknown> => Boolean(q) && typeof q === 'object')
+    .map((q) => {
+      const choices = Array.isArray(q.choices) ? q.choices.filter((c): c is string => typeof c === 'string') : undefined
+      const format = str(q.format)
+      const pick = typeof q.correctChoice === 'number' && Number.isInteger(q.correctChoice) ? choices?.[q.correctChoice] : undefined
+      const answer = format === 'multiple-choice' ? pick : format === 'true-false' ? (typeof q.isTrue === 'boolean' ? String(q.isTrue) : undefined) : typeof q.answer === 'number' ? String(q.answer) : str(q.answer)
+      return { conceptId: str(q.conceptId), sourceId: str(q.sourceId), anchor: str(q.anchor), format, answer, stem: str(q.stem), choices, expression: str(q.expression), explanation: str(q.explanation) }
+    })
+  if (stated > 0) drafts.testQuestions = stated
+  return drafts
 }
 
 export function createWrittenGrader(deps: ModelDeps): WrittenGraderFn {

@@ -10,6 +10,14 @@ import { STUDY_CASES_DIR, type StudyCassette, type StudyEvalCase } from '../../e
 import { studyConceptsOf } from '../../electron/services/autofill/eval/study-run'
 import type { PracticeDraft } from '../../electron/services/autofill/portal/study/practice/practice-types'
 
+/** A draft as the writer's schema has the model send it: the pick of a multiple-choice or true/false question is a choice number or a boolean, never the answer text. */
+export function asWriterReply(d: PracticeDraft): Record<string, unknown> {
+  const { answer, ...rest } = d
+  if (d.format === 'multiple-choice') return { ...rest, correctChoice: (d.choices ?? []).indexOf(answer ?? '') }
+  if (d.format === 'true-false') return { ...rest, isTrue: answer === 'true' }
+  return { ...rest, answer }
+}
+
 const UNIT_TEXT = [
   '--- Page 1 ---',
   'Demand Schedule: a table that lists the quantity buyers choose at each price of a good.',
@@ -52,7 +60,7 @@ export async function writeSyntheticStudy(root: string): Promise<string> {
     { conceptId: idOf('Equilibrium'), sourceId: src, anchor: eq, format: 'multiple-choice', answer: 'Marginal revenue', stem: 'Which quantity equals the quantity supplied at equilibrium?', choices: ['Marginal revenue', 'Quantity demanded', 'Sunk cost'], explanation: 'The quoted passage does not say this.' },
     { conceptId: idOf('Qd'), sourceId: src, anchor: 'Qd = 120 - 4P', format: 'numeric', answer: '90', expression: '120 - 4*10', stem: 'Under Qd = 120 - 4P, what quantity is demanded at a price of 10 (wrong sum)?', explanation: 'The answer disagrees with its own expression.' }
   ]
-  const cassette: StudyCassette = { version: 1, entries: {}, fixed: JSON.stringify({ questions: drafts }) }
+  const cassette: StudyCassette = { version: 1, entries: {}, fixed: JSON.stringify({ questions: drafts.map(asWriterReply) }) }
   const dir = join(root, STUDY_CASES_DIR, SYNTHETIC_STUDY_ID)
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'study-case.json'), JSON.stringify(base, null, 2))

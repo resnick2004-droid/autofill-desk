@@ -41,6 +41,11 @@ function scorerCases(): void {
   assert.deepEqual([wrongKey.failures.includes('answer-wrong'), wrongKey.keyed, wrongKey.keyedRight], [true, 1, 0])
   const noTopic = scoreStudyCase(CASE, facts({ quizConcepts: ['Equilibrium Price'] }))
   assert.deepEqual([noTopic.failures.includes('topic-uncovered'), noTopic.uncovered], [true, ['Demand line']])
+  // NOT-94: a model question with no key entry fails the case, so a re-recording cannot leave the answer check empty
+  const newFact = { anchor: 'Qs = 20 + 6P', sourceText: `${SOURCE} Qs = 20 + 6P`, answer: '5' }
+  const unkeyedQ = scoreStudyCase(CASE, facts({ questions: [q({}), q({ id: 'u', ...newFact })] }))
+  assert.deepEqual([unkeyedQ.unkeyed, unkeyedQ.failures], [1, ['answer-unkeyed']])
+  assert.equal(scoreStudyCase(CASE, facts({ questions: [q({}), q({ id: 'r', madeBy: 'rules', ...newFact })] })).unkeyed, 0, 'a rule-made card needs no key')
   assert.ok(scoreStudyCase(CASE, facts({ cassetteMisses: 1 })).failures.includes('cassette-miss'))
   assert.ok(scoreStudyCase(CASE, facts({ liveCalls: 1 })).failures.includes('live-model-call'))
   assert.ok(scoreStudyCase(CASE, facts({ questions: [q({ madeBy: 'rules' })] })).failures.includes('no-model-questions'), 'rule-made cards alone are not the model’s practice')

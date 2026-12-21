@@ -4,7 +4,7 @@
  * be given sound?
  *
  *   Anchors     every question's quoted words are found in the source it names (100%).
- *   Answer key  every question the sheet keys has the answer the sheet says (100%).
+ *   Answer key  every question the sheet keys has the answer the sheet says (100%), and every model question is keyed.
  *   Coverage    every concept the sheet expects for the test has a question in its practice quiz (100%).
  *   Drop rate   the share of the model's questions dropped for a missing anchor (reported, not gated).
  *   Offline     no model call leaves the process: a request the cassette lacks is a miss, never a call.
@@ -68,7 +68,7 @@ export interface StudyCassette {
   fixed?: string
 }
 
-export type StudyFailureCode = 'anchor-missing' | 'answer-wrong' | 'topic-uncovered' | 'no-model-questions' | 'cassette-miss' | 'live-model-call' | 'run-error'
+export type StudyFailureCode = 'anchor-missing' | 'answer-wrong' | 'answer-unkeyed' | 'topic-uncovered' | 'no-model-questions' | 'cassette-miss' | 'live-model-call' | 'run-error'
 
 export interface StudyQuestionFact {
   id: string
@@ -207,9 +207,12 @@ export function scoreStudyCase(c: StudyEvalCase, f: StudyRunFacts): StudyCaseRes
   const uncovered = c.exam.expectedConcepts.filter((e) => !have.some((h) => h.includes(norm(e))))
   const modelQuestions = questions.filter((q) => q.madeBy === 'model').length
 
+  // A model question the sheet does not key proves nothing: after a re-recording the old key fits almost none of the new questions
+  const unkeyed = modelQuestions - questions.filter((q) => q.madeBy === 'model' && keyAt(q)).length
   const failures: StudyFailureCode[] = []
   if (anchorsFound < questions.length) failures.push('anchor-missing')
   if (keyedRight < keyed) failures.push('answer-wrong')
+  if (unkeyed > 0) failures.push('answer-unkeyed')
   if (uncovered.length > 0) failures.push('topic-uncovered')
   if (modelQuestions === 0) failures.push('no-model-questions')
   if (f.cassetteMisses > 0) failures.push('cassette-miss')
@@ -224,7 +227,7 @@ export function scoreStudyCase(c: StudyEvalCase, f: StudyRunFacts): StudyCaseRes
     anchorsFound,
     keyed,
     keyedRight,
-    unkeyed: modelQuestions - questions.filter((q) => q.madeBy === 'model' && keyAt(q)).length,
+    unkeyed,
     conceptsExpected: c.exam.expectedConcepts.length,
     conceptsCovered: c.exam.expectedConcepts.length - uncovered.length,
     uncovered: uncovered.map(label),

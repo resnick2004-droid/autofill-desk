@@ -8,17 +8,19 @@
 export const THIN_TEST_WORDS = 40
 /** A concept the test's link names ranks above every concept only the text mentions. */
 export const NAMED_BONUS = 4
-/** Characters of each linked reading counted toward what a thin test is about. */
-export const READING_CHARS = 6_000
 
 const words = (s: string): string[] => s.toLowerCase().replace(/\([^)]*\)/g, ' ').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 const MIN_WORD = 4
 
 export const testAboutIsFull = (about: string): boolean => words(about).length >= THIN_TEST_WORDS
 
-/** The text a test's topics are read from: its own words, plus its linked reading when those are thin. */
+/**
+ * The text a test's topics are read from: its own words, plus the whole of its linked reading when those are thin. A
+ * reading cut to its first pages scored a topic defined later (Ethnography, Unpaid) as unnamed, and its question
+ * fell outside the 30-question set.
+ */
 export function testFocusText(about: string, reading: readonly string[]): string {
-  return testAboutIsFull(about) ? about : [about, ...reading.map((r) => r.slice(0, READING_CHARS))].join('\n')
+  return testAboutIsFull(about) ? about : [about, ...reading].join('\n')
 }
 
 /**
