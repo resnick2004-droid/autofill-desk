@@ -728,6 +728,23 @@ read as blocks (`notesPlainText`) and each notes page's lines are written as par
 (`portal/deliver/pptx-notes.ts`). Regression: `pptx-notes.test.ts` builds a real PptxGenJS deck and
 reads it back as PowerPoint does.
 
+### The typed-text Canvas case lands in its editor again (2026-12-21, 42 cases)
+
+`canvas-hist210-response` failed delivery (`wrong-landing`, `target-unfilled`): the app typed the
+piece into the editor, and the sheet expected a draft file. The sheet had been changed on
+2026-12-19, when Review First refused "Start Assignment". The writing chooser has been allowed to
+press that control since 2026-12-20 ([decisions](../decisions.md)). The sheet is back to its first
+target: one rich-text field written, the comments box empty. With the chooser's exception switched
+off, the app drafts a file and the case fails.
+
+| | Context | Delivery | Sources | Requirement lines |
+|---|---|---|---|---|
+| Before (tree `a595fa6`) | 42/42 | 41/42 | 171/171 | 318/318 |
+| After (tree `59f0d62`, this sheet) | 42/42 | **42/42** | 171/171 | 318/318 |
+
+The case also passes in `--messy` and `--type-on-saving-pages`; synthetic 20/20. The data-gap codes
+are the same as before: `not-captured` on 7 cases and one `cassette-miss`, on cases that pass.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one
