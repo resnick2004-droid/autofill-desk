@@ -134,7 +134,11 @@ export class ScreenFillGuard {
         actionable.push(f)
         continue
       }
-      if (g.pageHold && this.prevSection.has(answerKey(f.label, this.valueOf(f)))) continue
+      if (g.pageHold) {
+        const key = answerKey(f.label, this.valueOf(f))
+        this.thisSection.add(key)
+        if (this.prevSection.has(key)) continue
+      }
       rows.push({ label: f.label, value: '', outcome: 'skipped', reason: g.reason })
       this.deps.log('info', g.reason)
       if (g.pageHold) this.keep(f, rows)

@@ -210,12 +210,11 @@ export const suite: TestSuite = {
       r = rig(win, appTab, 'prepare-only', dir)
       await screenFill(r, { calls: 0 }, (rows = []), multi)
       await screenFill(r, { calls: 0 }, rows, multi)
-      await screenFill(r, { calls: 0 }, rows, [])
-      await screenFill(r, { calls: 0 }, rows, multi)
+      await screenFill(r, { calls: 0 }, rows, [{ ...multi[0], value: 'Ribosomes' }])
       const mh = r.guard.finish()!
-      assert.equal(mh.count, 6, 'all three choices kept; only the section right after repeats nothing, a gap section lets them in again')
+      assert.equal(mh.count, 4, 'three choices once, then a new choice of the same question; the repeated screen adds nothing')
       const mfile = readFileSync(mh.path, 'utf8')
-      for (const v of ['Mitochondria', 'Chloroplasts', 'Nucleus']) assert.match(mfile, new RegExp(v))
+      for (const v of ['Mitochondria', 'Chloroplasts', 'Nucleus', 'Ribosomes']) assert.match(mfile, new RegExp(v))
 
       // Caught in a later section: fields typed in the earlier section are named and prepared too
       await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PLAIN_PAGE))
