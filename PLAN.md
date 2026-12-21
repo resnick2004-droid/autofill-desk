@@ -1,10 +1,36 @@
 # PLAN.md — Single Source of Truth
 
-> **Status (2026-12-19):** A study platform with two connected products, in 6 flat tabs (**`Home · Courses · Calendar · My Voice · Stealth · Settings`**, UI v2 from 2026-12-18; UI is out of scope this round). Goals and owner answers: [docs/product/goals.md](docs/product/goals.md).
+> **Status (2026-12-21):** A study platform with two connected products, in 6 flat tabs (**`Home · Courses · Calendar · My Voice · Stealth · Settings`**, UI v2 from 2026-12-18; UI is out of scope this round). Goals and owner answers: [docs/product/goals.md](docs/product/goals.md).
 > 1. **Automate** — one click finds a student's homework, quizzes, tests and deliverables in the portal and any browser resource, and completes them or prepares them. Built and proven locally (eval context 30/30, delivery 30/30). Gaps to close are listed under the build sequence below.
 > 2. **Study** — self-study built from the course's own material: practice written in the test's format and checked against its source, scheduled review, explanations for misses, and a practice quiz for each upcoming test. Today's Course Brain is built by rules and has no checked practice yet; the build sequence closes that.
 >
 > Older planning logs archived under `docs/archive/` (`handoff-2026-12-11.md`, `roadmap-2026-12-13.md`, `polish-plan-2026-12-13.md`).
+
+## Merged since 2026-12-19, testing rule and writer model pick (2026-12-21)
+
+**Merged on local `main` (nine tasks, all `local-only`):**
+
+| Task | Merge | What it changed | Evidence |
+|---|---|---|---|
+| NOT-41 | `ade0f91` | In-house blind test of homework output against copy-paste into a chatbot, at three model tiers. The app beat paste on every task at every tier. Source of the model pick below | Eval (in-house stand-in, not live) |
+| NOT-42 | `f9e1f6b` | Four real-model study cases recorded on free Gemini. The test's own length and words reach the question writer. Anchors 124/124 found word for word, answer keys 122/124 judged right, anchor drop 5.6% | Eval (replayed from cassettes) |
+| NOT-78 | `a87482e` | Practice questions weighted by the concepts the test is about, thin test pages filled with their linked reading. Expected test topics covered 20/33 → 31/33 | Unit + Eval (offline replay) |
+| NOT-75 | `1286332` | Screenshot quick-fill held off pages that save as you type or cannot be watched | Unit |
+| NOT-79 | `ac866f7` | True AI cost meter: dated price table, one log line for every model call, cost per eval case | Unit |
+| NOT-80 | `bc632e5` | Daily check sends only new or changed items to the model. Estimated saving about 18% of a student's month, not measured live | Unit |
+| NOT-69 | `c3454cc` | PDFs drawn in bitmap fonts are read as text (MIT 14.01 Exam 1: 0 → 8,352 characters) | Unit |
+| NOT-81 | `a217bdd` | A PDF render waits for its page however busy the computer is; ends the intermittent "renderer unavailable" failure in the full check | Unit |
+| NOT-45 | `8213f8e`, `15699b0` | First-week rehearsal (`npm run rehearsal`), tester kit (`npm run tester:kit`), hidden mode and an in-house AI stand-in (no key, no spend); plain words when the free allowance is used up; discussion post button found on Canvas | Mock + Testbed (practice school). Not a `C11` friend test |
+
+**Testing in two stages (owner rule, 2026-12-21):**
+1. **Infrastructure first, in house, no live AI key, no spend.** Capture what the app hands to the model; a crewmate writes the reply itself or recorded replies are reused; check that the app handles it.
+2. **Output quality second.** Until a production model and a paid key are chosen, test quality in house with crewmate models from light to strong (Haiku, Sonnet, Opus), to learn whether the model is what limits quality. Free Gemini keys are for testing only and never ship in the product.
+3. **Cost per student on every AI change.** Each change states what it does to AI requests, tokens and cost per student.
+
+**Writer model pick (crew's recommendation, 2026-12-21; not yet chosen by the owner):** Sonnet 5.5 at about **$6.68 per student per month** (list prices of 2026-12-21, every step on that model, the NOT-77 usage model). Opus costs $15.12, Flash-Lite $1.00, Haiku $0.45.
+- Sonnet is within grader noise of Opus. Flash-Lite scores 6 points below Opus, outside noise. Haiku declined most writing tasks, so it cannot be scored as a writer here.
+- The ranking is measured on the in-house stand-in: its ranking across tiers and the app's gap over paste are usable; its absolute scores are not. Details: [docs/quality/benchmark.md](docs/quality/benchmark.md).
+- Choosing the model and paying for a key waits for the owner. The first real check is `D-1`.
 
 ## Owner's answers and the build sequence (2026-12-19)
 
@@ -72,14 +98,14 @@ Every task must belong to one bucket before work starts:
 | **S3** | **Adaptive Learner Profile & Mastery Tracker (`portal/study/learner-profile.ts`)** — Course subject DNA detection (quant vs. seminar vs. memorization), spaced-repetition mastery (`unseen / shaky / solid`), and 1-click in-flow adaptation (*Simpler / Example / Quiz me / session length*). | Unit tests prove mastery decay, spaced-repetition prioritization, and format adaptation per course type. | **Done** (2026-12-17, Unit: `learner-profile.test.ts`) |
 | **S4** | **Study Sessions, Cheat Sheet Export & Automation Flywheel (`portal/study/study-engine.ts`)** — Generate adaptive study blocks + 1-page weak-spot `.pdf`/`.docx` cheat sheets, and wire Course Brain + student notes into Automate grounding (completing the flywheel). | Synthetic eval + unit tests prove source-cited sessions, valid `.pdf` cheat-sheet round-trip, and Automate grounding using Course Brain with zero eval regression. | **Done** (2026-12-17, Unit: `study-engine.test.ts`; Eval: synthetic 20/20 with `syn-course-first-study-notes`, whole set context 29/30 · delivery 30/30, unchanged — the one failing case is `B6`'s open re-capture). Automate gets the student's own notes and starred entries, not the distilled entries ([decisions](docs/decisions.md)) |
 | **S5** | **Clean 4-Tab UX (`Automate · Study · Stealth · Settings`)** — Build 2-level `Study` tab (Exam countdowns → Plan / Session / Guide & Cheat Sheet), rename Today → `Automate` with subtle study prompt, fold `My Voice` into `Settings → Writing & Voice`. | `npm run check` + headless Chromium layout audit (720–1200 px, light & dark) + local walkthrough. | **Done** (2026-12-17, Unit: `study-service.test.ts`; Mock: `npm run audit:layout` 14 screens × 5 widths × light/dark clean, walkthrough of the built app on a throwaway profile with a made-up course; Eval unchanged: synthetic 20/20, whole set context 29/30 · delivery 30/30). Not yet seen in the built app: the one study line in Automate (the throwaway profile stops at set-up). Used on the owner's real courses through the service (Bucket 2a, 2026-12-17) |
-| **S6** | **Study practice on the Course Model (NOT-2 study-v2)** — model-written, anchored, checked questions in the test's format; FSRS; mastery per concept; Canvas grades read back; a practice quiz per upcoming test; dropped-for-no-anchor counts and a rule-made fallback. | Unit: a scripted model's sound and invented questions, counts, fallback, answers, a Canvas grade. | **Done (engine, 2026-12-19, Unit: `study-practice.test.ts`; Study page and practice screens 2026-12-19, Mock: `npm run audit:layout`, Unit: `study-page.test.ts`)**; no real-model measurement (needs the writer model key), outside sources built 2026-12-20 (Unit: `outside-sources.test.ts`; Live on two saved courses), D2L grades not built |
+| **S6** | **Study practice on the Course Model (NOT-2 study-v2)** — model-written, anchored, checked questions in the test's format; FSRS; mastery per concept; Canvas grades read back; a practice quiz per upcoming test; dropped-for-no-anchor counts and a rule-made fallback. | Unit: a scripted model's sound and invented questions, counts, fallback, answers, a Canvas grade. | **Done (engine, 2026-12-19, Unit: `study-practice.test.ts`; Study page and practice screens 2026-12-19, Mock: `npm run audit:layout`, Unit: `study-page.test.ts`)**; real-model cases recorded on a free key 2026-12-21 (NOT-42; see the proof-metrics row), outside sources built 2026-12-20 (Unit: `outside-sources.test.ts`; Live on two saved courses), D2L grades not built |
 | **S6** | **UI v2: Bento redesign, six flat tabs (owner request, branch `ui-v2`)** — Light/Dark/System tokens; one read-only schedule (`schedule-model.ts`, `useUnifiedSchedule`) for Home, Courses and Calendar. 3A: tokens, shell, Home, Courses, Calendar. 3B: My Voice, Stealth, Settings, first-run set-up, CSS cleanup (one fixed indigo accent, dead `.af-cal-*` rules gone). | Typecheck + build + `unified-schedule.test.ts` + `calendar-and-reminders.test.ts` + file-size check + `npm run audit:layout` (30 screens × 720–1200 px × Light/Dark/System) clean, then the owner's screenshot review. | **3A + 3B done** (2026-12-18, Mock + Unit); the owner's screenshot review next |
 
 ### Phase C — Launch Proof
 
 | ID | Micro-Goal | Binary "Done" Check | Owner Action Needed? |
 |---|---|---|---|
-| **D-1** | **Quality proof:** Run ~10 real assignments on the launch-quality writer model; blind-grade against a student copy-pasting into a chatbot for 30 min. | Results table recorded in [docs/quality/benchmark.md](docs/quality/benchmark.md); clear go/fix verdict per task type. | **Yes** — owner enables paid writer model |
+| **D-1** | **Quality proof:** Run ~10 real assignments on the launch-quality writer model; blind-grade against a student copy-pasting into a chatbot for 30 min. | Results table recorded in [docs/quality/benchmark.md](docs/quality/benchmark.md); clear go/fix verdict per task type. | **Yes** — owner enables paid writer model (the crew's pick is Sonnet 5.5, about $6.68 per student per month; see above) |
 | **C11** | **Cold friend test:** 2–3 friends install AutoFill Desk and complete 5 Automate + Study tasks unaided. | Every friction point logged and fixed; fresh install works with zero guidance. | **Yes** — owner runs test with friends |
 | **D-2** | **Submit-mode live check:** Exercise `Auto-Fill & Submit` once on a real assignment, as the student's own per-task choice (owner, 2026-12-19). | Single named item submits cleanly end-to-end; nothing unintended touched. | **Local test bed passed (2026-12-18, Testbed):** "Week 1 Response" on the local Moodle (invented course and student) typed, saved, submitted and confirmed; the course data reads it back as handed in, nothing else on record changed. A real school portal waits for an active course: the owner names the item. On D2L, confirm that a dropbox hand-in reads back as handed in (the folder's own record now overrides a lagging completion record, Unit only). |
 
