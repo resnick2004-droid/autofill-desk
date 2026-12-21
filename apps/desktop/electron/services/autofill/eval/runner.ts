@@ -50,7 +50,7 @@ import {
 } from '../bench/course-capture'
 import { clearReplayServing, makeReplayWindow, setReplayServing, setReplayWriteObserver } from '../bench/replay-session'
 import { AutoFillConfigStore } from '../config-store'
-import { routeStructuredJson, setLlmInterceptor, type LlmJsonRequest, type LlmJsonResponse } from '../llm-router'
+import { detectProviderFromKey, routeStructuredJson, setLlmInterceptor, type LlmJsonRequest, type LlmJsonResponse } from '../llm-router'
 import { mockBrowser } from '../mock-browser'
 import type { PortalFetch } from '../portal/course/course-source'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
@@ -318,8 +318,13 @@ export function startEvalRun(access: EvalControllerAccess, req: EvalRunRequest):
  */
 function makeLiveCall(): ((req: LlmJsonRequest) => Promise<LlmJsonResponse>) | null {
   const realConfig = join(app.getPath('appData'), app.getName(), 'config.json')
-  const key = new AutoFillConfigStore('', realConfig).getApiKey().key
+  // A key handed in for one run (Secrets) is used instead of the saved one; it is never printed or saved
+  const key = process.env.AUTOFILL_EVAL_API_KEY?.trim() || new AutoFillConfigStore('', realConfig).getApiKey().key
   if (!key) return null
+  // The app's arm ran on Gemini models: a baseline on another provider would not be the same model
+  if (process.env.AUTOFILL_EVAL_API_KEY && detectProviderFromKey(key) !== 'gemini') {
+    throw new Error(`the key handed in for this run belongs to ${detectProviderFromKey(key)}, not Gemini: the copy-paste arms would not run on the app's model`)
+  }
   return async (req) => {
     let paused = false
     try {
