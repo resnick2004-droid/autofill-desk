@@ -276,6 +276,51 @@ export interface AnnotateParams {
   /** Injected in tests; the app uses the router. */
   generate?: (req: LlmJsonRequest) => Promise<LlmJsonResponse>
   nowMs?: number
+  /** The checklist as it stood at the last check (and when it was made): judged items that did not change are not sent again. */
+  previous?: { items: PortalMissionItem[]; atMs: number }
+}
+
+/** What identifies an item's judgement: change any of these and the item is judged again. */
+function judgementKey(it: PortalMissionItem): string {
+  return JSON.stringify([it.courseDataId, it.course, it.title, it.itemType, it.dueAt ?? ''])
+}
+
+function sameLocalDay(a: number, b: number): boolean {
+  return new Date(a).toDateString() === new Date(b).toDateString()
+}
+
+/**
+ * Splits the listed items into those whose judgement the last check already made (same activity,
+ * title, kind and due date) and those that are new or changed. A reused judgement goes through the
+ * same rules as a model's reply (the date still decides importance and "upcoming"). Its reason
+ * names the time left, so it is kept only on the day it was written; a later day gets the
+ * time-left reason computed from the date. An item the last check left unjudged (empty summary: the
+ * call failed or skipped it) is judged again.
+ */
+export function reuseJudgements(
+  items: PortalMissionItem[],
+  previous: { items: PortalMissionItem[]; atMs: number } | undefined,
+  nowMs: number
+): { reused: Map<string, PortalMissionItem>; fresh: PortalMissionItem[] } {
+  const reused = new Map<string, PortalMissionItem>()
+  if (!previous) return { reused, fresh: items }
+  const known = new Map<string, PortalMissionItem>()
+  for (const p of previous.items) {
+    if (p.courseDataId && p.summary.trim()) known.set(judgementKey(p), p)
+  }
+  const keepReason = sameLocalDay(previous.atMs, nowMs)
+  const keyToId = new Map<string, string>()
+  const entries: Record<string, unknown>[] = []
+  items.forEach((it, i) => {
+    const p = it.courseDataId ? known.get(judgementKey(it)) : undefined
+    if (!p) return
+    const key = `R${i + 1}`
+    keyToId.set(key, it.id)
+    entries.push({ id: key, importance: p.importance, bucket: p.bucket, summary: p.summary, ...(keepReason ? { importanceReason: p.importanceReason } : {}) })
+  })
+  const applied = applyCourseDueAnnotations(items, { items: entries }, keyToId, nowMs).items
+  for (const it of applied) if (keyToId.size && [...keyToId.values()].includes(it.id)) reused.set(it.id, it)
+  return { reused, fresh: items.filter((it) => !reused.has(it.id)) }
 }
 
 /**
@@ -288,8 +333,16 @@ export async function annotateCourseDueItems(
   p: AnnotateParams
 ): Promise<{ items: PortalMissionItem[]; annotated: number; error?: string }> {
   if (items.length === 0) return { items, annotated: 0 }
-  if (!p.generate && isMockSolverEnabled()) return { items, annotated: 0, error: 'mock solver: defaults kept' }
   const nowMs = p.nowMs ?? Date.now()
+  // Only what is new or changed since the last check goes to the model
+  const { reused, fresh } = reuseJudgements(items, p.previous, nowMs)
+  if (reused.size > 0) {
+    if (fresh.length === 0) return { items: items.map((it) => reused.get(it.id) ?? it), annotated: reused.size }
+    const res = await annotateCourseDueItems(fresh, { ...p, previous: undefined })
+    const byId = new Map(res.items.map((it) => [it.id, it]))
+    return { items: items.map((it) => reused.get(it.id) ?? byId.get(it.id) ?? it), annotated: reused.size + res.annotated, error: res.error }
+  }
+  if (!p.generate && isMockSolverEnabled()) return { items, annotated: 0, error: 'mock solver: defaults kept' }
   const { promptText, keyToId } = buildAnnotationPrompt(items, nowMs)
   const generate = p.generate ?? generateStructuredJson
   const cascade = [p.model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i)

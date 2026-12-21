@@ -27,7 +27,7 @@ import { deliverablesRoot } from '../portal/deliver/deliverables-root'
 import { classifyControl, gateControlClick, navControlDescription, previewControlClick } from '../portal/safety/persist-gate'
 import { isAbortLikeError } from '../portal/mission/run-control'
 import { detectOpenWritingTask, findWritingEditor, revealWritingEditor } from '../portal/writing/open-writing'
-import { type AutoFillState, type HumanizerStrength, type HumanizeWritingDraftInput, type PortalDeliverableSummary, type PortalMissionPlan, type RefineDeliverableInput, type RefineDeliverableResult, type RefineWritingDraftInput, type RefineWritingDraftResult, type UndoRefineDeliverableResult, type WritingVoiceTestResult } from '@copilot/shared'
+import { type AutoFillState, type HumanizerStrength, type HumanizeWritingDraftInput, type PortalDeliverableSummary, type PortalMissionItem, type PortalMissionPlan, type RefineDeliverableInput, type RefineDeliverableResult, type RefineWritingDraftInput, type RefineWritingDraftResult, type UndoRefineDeliverableResult, type WritingVoiceTestResult } from '@copilot/shared'
 import { captureBrowserUniversalActionMap, clickAndFollowNewTab, bringBrowserTabToFront, detectActiveBrowserTab, listBrowserWindowTabs, recaptureBrowserDomSnapshot, type BrowserTabTarget } from '../browser-dom'
 import { decideUniversalTaskStep } from '../portal-autopilot'
 import { formatWaitDuration, withRateLimitPause } from '../rate-limit'
@@ -341,7 +341,7 @@ export class BenchAndRefineRunner {
   }
 
   /** The course-data part of the checklist for these classes: one annotation call for all of them. */
-  courseDuePlanFor(classes: ClassDueResult[], base: PortalMissionPlan, apiKey: string, model: string, signal: AbortSignal, label: string): Promise<PortalMissionPlan | null> {
+  courseDuePlanFor(classes: ClassDueResult[], base: PortalMissionPlan, apiKey: string, model: string, signal: AbortSignal, label: string, previous?: { items: PortalMissionItem[]; atMs: number }): Promise<PortalMissionPlan | null> {
     return courseDuePlan(
       classes,
       base,
@@ -351,6 +351,7 @@ export class BenchAndRefineRunner {
         backupApiKey: this.ctx.getBackupKey(),
         model,
         signal,
+        previous,
         onRateLimitWait: (sec) => {
           this.ctx.emitHud(`Cooling ${formatWaitDuration(sec)}…`, 'warn')
           this.ctx.emitPause(sec, `${label} · resuming in ${formatWaitDuration(sec)}`, this.ctx.aiPauseReason(), 0, 0, true)

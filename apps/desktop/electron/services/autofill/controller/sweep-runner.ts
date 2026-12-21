@@ -1743,7 +1743,7 @@ export class SweepRunner {
           }
         }
       }
-      const duePlan = await this.courseDue.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Checking for new work')
+      const duePlan = await this.courseDue.courseDuePlanFor(dueClasses, combined, apiKey, settings.model, run.signal, 'Checking for new work', this.ctx.mission ? { items: this.ctx.mission.items, atMs: this.ctx.mission.scannedAt } : undefined)
       if (duePlan) combined = mergeMissionPlans(combined, duePlan)
 
       // A class its course data answers for is done: its course page is not a stop (an outside tool

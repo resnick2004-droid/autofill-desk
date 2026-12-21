@@ -23,6 +23,7 @@ import type {
 } from '../../electron/services/autofill/portal/course/course-source'
 import {
   annotateCourseDueItems,
+  reuseJudgements,
   applyCourseDueAnnotations,
   buildAnnotationPrompt,
   courseDuePlan,
@@ -728,6 +729,55 @@ async function annotationCases(): Promise<void> {
   })
   assert.equal(junk.items.length, 3)
   assert.equal(junk.annotated, 0)
+
+  // The next check (source: NOT-77 "daily check labels only new or changed items"): items the last
+  // check judged are not sent again; a new item and an item whose due date moved are
+  const judged = applyCourseDueAnnotations(items, reply, keyToId, now).items
+  const firstTwo = judged.slice(0, 2) // D1 and D2 were judged by the reply, Lab 4 was skipped
+  const next = [
+    mk('assignment:1', 'Reading Response', 10, 0),
+    mk('assignment:2', 'Final Project', 21, 1), // due date moved
+    mk('assignment:3', 'Lab 4', 9, 2), // was never judged
+    mk('assignment:9', 'Brand New Quiz', 5, 3)
+  ]
+  const sent: string[] = []
+  const second = await annotateCourseDueItems(next, {
+    apiKey: 'AIza-test',
+    model: 'test-model',
+    signal: new AbortController().signal,
+    nowMs: now,
+    previous: { items: firstTwo.concat(judged.slice(2)), atMs: now },
+    generate: async (r) => {
+      sent.push(r.promptText)
+      return { text: JSON.stringify({ items: [{ id: 'D1', importance: 'high', importanceReason: 'Fresh', bucket: 'task', summary: 'Fresh one.' }] }), provider: 'gemini', model: 'm', usedBackup: false }
+    }
+  })
+  assert.equal(sent.length, 1, 'one call, for what is new or changed')
+  assert.ok(sent[0].includes('Final Project') && sent[0].includes('Lab 4') && sent[0].includes('Brand New Quiz'))
+  assert.ok(!sent[0].includes('Reading Response'), 'an unchanged, judged item is not sent again')
+  assert.deepEqual(second.items.map((i) => i.title), ['Reading Response', 'Final Project', 'Lab 4', 'Brand New Quiz'], 'same list, same order')
+  assert.equal(second.items[0].importance, 'fyi', 'the last judgement is kept')
+  assert.equal(second.items[0].importanceReason, 'Short response')
+  assert.equal(second.items[0].summary, 'Respond to the reading.')
+  assert.equal(second.items[1].summary, 'Fresh one.', 'the first item sent is the moved one')
+  // A later day keeps the judgement but not a reason that names the time left; nothing to send: no call
+  const allSame = [courseDueToMissionItem({ id: 'assignment:1', kind: 'assignment', title: 'Reading Response', url: folderUrl(600), dueAt: new Date(now + 10 * DAY).toISOString() }, { courseName: COURSE.name, missionId: 3, index: 0, nowMs: now + DAY })]
+  let calls = 0
+  const nextDay = await annotateCourseDueItems(allSame, {
+    apiKey: 'AIza-test',
+    model: 'test-model',
+    signal: new AbortController().signal,
+    nowMs: now + DAY,
+    previous: { items: judged, atMs: now },
+    generate: async () => {
+      calls++
+      throw new Error('must not be called')
+    }
+  })
+  assert.equal(calls, 0, 'nothing new: no model call')
+  assert.equal(nextDay.items[0].summary, 'Respond to the reading.')
+  assert.equal(nextDay.items[0].importanceReason, 'Due in 9 days', 'time-left reason, not yesterday\'s')
+  assert.equal(reuseJudgements(allSame, undefined, now).fresh.length, 1, 'no earlier check: everything is sent')
 
   // The plan: every listed item of a served class appears, annotation or not
   const base: PortalMissionPlan = { id: 1, portalTitle: 'Portal', portalUrl: `${ORIGIN}/d2l/home`, scannedAt: 0, pacingMode: 'balanced', status: 'scanning', summary: '', currentItemId: null, items: [] }
