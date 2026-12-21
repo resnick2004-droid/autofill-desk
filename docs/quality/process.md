@@ -113,9 +113,11 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   request carries `handIn` / `handInFileTypes` per assignment; the capture keeps them on its
   assignment entry, and a case on that capture gives them to its item when it has no course
   snapshot to read them from). When no word rule knows a control and the request has `ai: true`
-  (the default) with a saved key, the capture asks the same chooser with the same goal; its pick is
-  clicked only if the Review First gate allows it and the gate does not class it as saving, and
-  only if a box appeared; the state after the click is saved as an item act marked
+  (the default) with a saved key, the capture asks the same chooser with the same goal; it presses
+  the pick exactly when a Review First run would: the gate at the chooser's own stage
+  (`writing-chooser`), which lets the pick open the editor though no rule places the control
+  ("Start Assignment"), and never a control the gate classes as saving. The click counts only if a
+  box appeared; the state after the click is saved as an item act marked
   `by: "task-chooser"` (`bench/item-act-chooser.ts`). With `ai: false` nothing changes. In the eval
   the chooser call keeps its neutral answer ("done") — except when it asks for the editor control
   on a page whose capture holds such a marked act: then the stand-in answers `click` on the element

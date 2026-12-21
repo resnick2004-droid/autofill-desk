@@ -7,15 +7,17 @@
  * the click gate, and counts the click only if a place to write appeared (`openedWritingBox`).
  *
  * The capture asks the same chooser with the same goal (`openWritingEditorGoal`) and judges the click
- * the same way (`waitForOpenedWritingBox`). The pick is checked against the same rules as the product's
- * in Review First (`previewControlClick`; the click operation passes the gate itself), and a control the gate classes as persisting is
- * never clicked, whatever the mode would allow. The control must also be one the page can describe
- * (its visible label), since the replay finds the saved state by that label.
+ * the same way (`waitForOpenedWritingBox`). The pick is checked against the gate as a Review First run
+ * checks it, at the same stage (`WRITING_CHOOSER_STAGE`), and the click operation passes the gate
+ * itself at that stage: the capture presses exactly what the run would press, a control no rule places
+ * included, so the state after each such click is saved for the eval to replay. A control the gate
+ * classes as persisting is never clicked, whatever the mode would allow. The control must also be one
+ * the page can describe (its visible label), since the replay finds the saved state by that label.
  *
  * Pure apart from the operations it is given; no portal named, no label words.
  */
 import type { DomFieldDescriptor, DomPageSnapshot } from '../browser/types'
-import { classifyControl, navControlDescription, previewControlClick } from '../portal/safety/persist-gate'
+import { classifyControl, navControlDescription, previewControlClick, WRITING_CHOOSER_STAGE } from '../portal/safety/persist-gate'
 import type { UniversalActionMap, UniversalTaskDecision } from '../portal/types'
 import { openWritingEditorGoal, waitForOpenedWritingBox, type OpenWritingTask } from '../portal/writing/open-writing'
 import type { ItemActControl } from './course-capture'
@@ -35,8 +37,11 @@ export interface ChooserOpenOps {
   decide: (p: { actionMap: UniversalActionMap; goal: ReturnType<typeof openWritingEditorGoal>; unansweredCount: number }) => Promise<UniversalTaskDecision>
   /** The control's visible label, role and tag, read from the page (null: not found or no label). */
   describe: (elementId: string) => Promise<ItemActControl | null>
-  /** Clicks the element (and follows a new tab), recording it as `control`. */
-  click: (elementId: string, control: ItemActControl) => Promise<{ ok: boolean }>
+  /**
+   * Clicks the element (and follows a new tab), recording it as `control`. The click passes the click
+   * gate in Review First at `stage`; a refused click is `ok: false`.
+   */
+  click: (elementId: string, control: ItemActControl, stage: string) => Promise<{ ok: boolean }>
   recapture: () => Promise<DomPageSnapshot | null>
   wait: (ms: number) => Promise<void>
   signal?: AbortSignal
@@ -74,12 +79,12 @@ export async function openEditorByChooserForCapture(ops: ChooserOpenOps): Promis
   if (!el || classifyControl(desc).effect === 'persist') {
     return { outcome: 'gate-stop', reason: 'the task chooser picked a control that saves or changes something — nothing clicked' }
   }
-  const gate = previewControlClick(desc, 'fill-and-review')
+  const gate = previewControlClick(desc, 'fill-and-review', { stage: WRITING_CHOOSER_STAGE })
   if (!gate.allowed) return { outcome: 'gate-stop', reason: gate.reason }
   const control = await ops.describe(decision.elementId)
   if (!control || !control.label) return { outcome: 'gate-stop', reason: 'the picked control has no readable label — nothing clicked' }
   if (ops.signal?.aborted) return { outcome: 'click-failed', control, reason: 'stopped' }
-  const clk = await ops.click(decision.elementId, control)
+  const clk = await ops.click(decision.elementId, control, WRITING_CHOOSER_STAGE)
   if (!clk.ok) return { outcome: 'click-failed', control, reason: `"${control.label.slice(0, 60)}" could not be clicked` }
   const opened = await waitForOpenedWritingBox(ops.before, { recapture: ops.recapture, wait: ops.wait, signal: ops.signal })
   return opened

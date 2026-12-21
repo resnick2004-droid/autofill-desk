@@ -514,11 +514,12 @@ export class BenchAndRefineRunner {
    * clicked: before the click the control must be reveal-class (`classifyControl`) and allowed by the
    * Review First gate (`gateControlClick`), else nothing is clicked and the capture stops. When no
    * word rule knows a compose control and the request has `ai: true`, it asks the task chooser as the
-   * product does (bench/item-act-chooser.ts): Review First gate, never a persisting control, judged
-   * by outcome; the saved act is marked `by: 'task-chooser'`. After the click the page (frames
-   * included) is saved as an item act. Nothing is ever typed. If no editor appears in the
-   * background, the tab is brought to the front once, the reveal is retried once, and the tab the
-   * student had active is restored. A tab that stays open after closing (a page pop-up asked first)
+   * product does (bench/item-act-chooser.ts): the Review First gate at the chooser's own stage
+   * (`WRITING_CHOOSER_STAGE`, which lets the pick open the editor though no rule places the control),
+   * never a persisting control, judged by outcome; the saved act is marked `by: 'task-chooser'`.
+   * After the click the page (frames included) is saved as an item act. Nothing is ever typed. If no
+   * editor appears in the background, the tab is brought to the front once, the reveal is retried
+   * once, and the tab the student had active is restored. A tab that stays open after closing (a page pop-up asked first)
    * is left as it is — never answered (browser/page-dialog.ts) — and reported.
    */
   protected async captureItemActs(p: {
@@ -562,11 +563,12 @@ export class BenchAndRefineRunner {
           }
           return d.found && d.label ? { label: d.label, ...(d.role ? { role: d.role } : {}), ...(d.tag ? { tag: d.tag } : {}) } : null
         }
-        const clickNow = async (id: string, control: ItemActControl): Promise<{ ok: boolean }> => {
-          // Every click passes the gate here, whichever way it was chosen (the word rules or the task chooser)
+        const clickNow = async (id: string, control: ItemActControl, stage: string): Promise<{ ok: boolean }> => {
+          // Every click passes the gate here, whichever way it was chosen (the word rules or the task
+          // chooser), at the stage the product asks for that way of choosing
           const el = lastMap?.elements.find((e) => e.id === id)
           const desc = el ? navControlDescription(el) : { id, label: control.label, ...(control.role ? { role: control.role } : {}), ...(control.tag ? { tag: control.tag } : {}) }
-          const gate = gateControlClick(desc, 'fill-and-review', { path: 'bench', stage: 'reveal' })
+          const gate = gateControlClick(desc, 'fill-and-review', { path: 'bench', stage })
           if (!gate.allowed) {
             gateStop = true
             return { ok: false }
@@ -594,7 +596,7 @@ export class BenchAndRefineRunner {
               gateStop = true
               return { ok: false }
             }
-            return clickNow(id, control)
+            return clickNow(id, control, 'reveal')
           },
           recapture: () => recaptureBrowserDomSnapshot(tabNow),
           wait: (ms) => delay(ms, signal),

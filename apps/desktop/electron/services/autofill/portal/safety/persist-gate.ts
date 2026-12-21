@@ -370,10 +370,15 @@ export function gateControlClick(c: ControlDescription, mode: PortalCompletionMo
 /**
  * The same decision without the log line, the persist report or a ticket: for a caller that only
  * needs to know whether a click would pass (a candidate list, a pre-check before the click that
- * asks the gate for real). A click itself always goes through `gateControlClick`.
+ * asks the gate for real). A click itself always goes through `gateControlClick`. Pass the stage the
+ * real click will be asked at: some decisions depend on it (`WRITING_CHOOSER_STAGE`, `before-solve`).
  */
-export function previewControlClick(c: ControlDescription, mode: PortalCompletionMode): Pick<ClickGateDecision, 'allowed' | 'effect' | 'reason'> {
-  const { allowed, effect, reason } = decideClick(c, mode, 'click', c.id, undefined, false)
+export function previewControlClick(
+  c: ControlDescription,
+  mode: PortalCompletionMode,
+  ctx?: Partial<GateContext>
+): Pick<ClickGateDecision, 'allowed' | 'effect' | 'reason'> {
+  const { allowed, effect, reason } = decideClick(c, mode, 'click', c.id, ctx, false)
   return { allowed, effect, reason }
 }
 
