@@ -1113,6 +1113,15 @@ export async function detectActiveBrowserTab(): Promise<BrowserTabTarget | null>
   return pick ? targetOf(pick) : null
 }
 
+/** Whether the window of this app-browser tab has focus. */
+export function isOwnedTabFocused(target: { tabId: string }): boolean {
+  try {
+    return liveTab(target)?.win.isFocused() ?? false
+  } catch {
+    return false
+  }
+}
+
 /** Open app-browser tabs on a web address, the one used most recently first. */
 export async function listOwnedTabsByRecentUse(): Promise<BrowserTabTarget[]> {
   if (isEvalMode()) return []

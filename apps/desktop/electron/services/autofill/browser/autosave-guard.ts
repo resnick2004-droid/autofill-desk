@@ -116,6 +116,20 @@ export function preparedAnswerText(
   return v
 }
 
+/** The first sentence of the answers file: the real reason, never a guess about the page. */
+function preparedFileReason(cause: PreparedCause | undefined): string {
+  switch (cause) {
+    case 'prepare-only':
+      return 'You chose Prepare only, so AutoFill Desk did not enter these answers on the page.'
+    case 'unwatched':
+      return 'AutoFill Desk could not tell whether this page saves answers as they are typed, so it did not enter them.'
+    case 'typed-then-caught':
+      return 'This page tried to save the answers by itself while AutoFill Desk typed them. The page did not keep them, but the typed text may still sit in the fields: clear the fields, then enter the answers yourself.'
+    default:
+      return 'This page saves answers as soon as they are typed, so AutoFill Desk did not enter them.'
+  }
+}
+
 /** Saves the answers the app worked out but didn't type, as a plain file the student can work from. */
 export function savePreparedAnswers(params: {
   course: string
@@ -123,7 +137,7 @@ export function savePreparedAnswers(params: {
   answers: PreparedAnswer[]
   signals: string[]
   baseDir?: string
-  /** Why nothing was typed: the page saves as you type (default), or the student chose Prepare only. */
+  /** Why the answers are in a file: the page saves as you type (default), Prepare only, no way to tell, or typed and then caught. */
   cause?: PreparedCause
 }): PortalDeliverableSummary {
   const folderPath = join(
@@ -135,9 +149,7 @@ export function savePreparedAnswers(params: {
   const lines = [
     `${params.title}`,
     '',
-    params.cause === 'prepare-only'
-      ? 'You chose Prepare only, so AutoFill Desk did not enter these answers on the page.'
-      : 'This page saves answers as soon as they are typed, so AutoFill Desk did not enter them.',
+    preparedFileReason(params.cause),
     'Check each answer, then enter it on the page yourself.',
     '',
     ...params.answers.flatMap((a, i) => [
@@ -156,12 +168,29 @@ export function savePreparedAnswers(params: {
 }
 
 /** Why the answers went to a file instead of the page. */
-export type PreparedCause = 'autosave' | 'prepare-only'
+export type PreparedCause = 'autosave' | 'prepare-only' | 'unwatched' | 'typed-then-caught'
 
 /** The status line the student sees. */
 export function autosaveHoldNote(count: number, isWriting: boolean): string {
   const what = isWriting ? 'the draft' : `${count} answer${count === 1 ? '' : 's'}`
   return `This page saves answers as soon as they're typed, so the app didn't enter anything. It prepared ${what} in a file for you to check and enter yourself.`
+}
+
+/** The status line when nothing could show that the page does not save as you type (screenshot fill). */
+export function unwatchedHoldNote(count: number): string {
+  return `The app can't tell whether this page saves answers as they're typed, so it didn't enter anything. It prepared ${count} answer${count === 1 ? '' : 's'} in a file for you to check and enter yourself.`
+}
+
+/**
+ * The status line when the screenshot fill typed through the screen and the page was then caught
+ * saving by itself: the request was held back, but the screen cannot put typed text back, so the
+ * student is told to clear the fields.
+ */
+export function screenCaughtNote(count: number, typed: readonly string[] = []): string {
+  const names = typed.map((l) => `"${String(l).replace(/\s+/g, ' ').trim().slice(0, 60)}"`).slice(0, 3).join(', ')
+  const more = typed.length > 3 ? ` and ${typed.length - 3} more` : ''
+  const where = typed.length > 0 ? ` (${names}${more})` : ''
+  return `This page sent an answer by itself while the app was typing it. The app held that request back and prepared ${count} answer${count === 1 ? '' : 's'} in a file, but the typed text is still in the field${typed.length === 1 ? '' : 's'}${where} on the page: clear ${typed.length === 1 ? 'it' : 'them'} before you leave, then enter the answers yourself.`
 }
 
 /**

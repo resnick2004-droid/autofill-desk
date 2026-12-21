@@ -7,12 +7,12 @@ import { createRelevanceRanker } from '../portal/fallback/relevance-ranker'
 import { settleScanningStatus } from '../portal/mission/run-control'
 import { type AutoFillRunItem } from '@copilot/shared'
 import { capturePrimaryScreen, fingerprintDiff, type PrimaryScreenCapture } from '../../capture'
-import { applyBrowserDomAnswerAnimated, captureBrowserDomSnapshot, captureExternalPortalScout, detectActiveBrowserTab, recaptureBrowserDomSnapshot, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
+import { applyBrowserDomAnswerAnimated, captureBrowserDomSnapshot, captureExternalPortalScout, detectActiveBrowserTab, isAppBrowserTabFocused, recaptureBrowserDomSnapshot, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
 import { autosaveHoldNote, savePreparedAnswers, type AutosaveVerdict, preparedAnswerText, runtimeHoldNote, type PreparedAnswer } from '../browser/autosave-guard'
 import { runtimeAutosaveVerdict, TypingSaveWatch } from '../browser/typing-save-watch'
 import { executionPolicy } from '../policy/execution-policy'
-import { gateAnswer, type GateTicket } from '../portal/safety/action-gate'
-import { gateScreenField } from '../portal/safety/persist-gate'
+import { gateAnswer } from '../portal/safety/action-gate'
+import { ScreenFillGuard, tabOnScreen } from './screen-fill-guard'
 import { AutoFillConfigStore } from '../config-store'
 import { solveDomSnapshot, type SolvedDomAnswer } from '../dom-solver'
 import { isInputAutomationSupported, runFillSteps, scrollPageDown, scrollPageUp, type FillStep, type ScreenRect } from '../input-driver'
@@ -55,6 +55,9 @@ export class QuickFillRunner {
     // live tab in Chrome/Safari/Brave/Edge/Arc, locks onto that tab ID,
     // and verifies every single filled value via DOM read-back.
     // -------------------------------------------------------------------------
+    // The tab behind the screen when the page read found nothing to fill, for the screenshot fill's saving-page check
+    let screenTab: { target: DomPageSnapshot['target'] | null; title: string } | null = null
+    let screenGuard: ScreenFillGuard | null = null
     if (process.platform === 'darwin') {
       try {
         this.ctx.setStatus('capturing')
@@ -117,6 +120,7 @@ export class QuickFillRunner {
             await this.runDomFill(snapshot, apiKey, settings, run)
             return
           }
+          screenTab = { target: tabOnScreen(snapshot.target, isAppBrowserTabFocused), title: snapshot.title || snapshot.url }
           this.ctx.log(
             'info',
             `HTML mode (${snapshot.target.appName}) found 0 standard DOM inputs — falling back to screenshot mode.`
@@ -211,6 +215,20 @@ export class QuickFillRunner {
       let currentCapture = await captureFull()
       if (run.signal.aborted) return
 
+      // No page read ran (Windows, or the read failed): the app-browser tab in front is still known and watchable
+      if (!screenTab) {
+        const front = await detectActiveBrowserTab().catch(() => null)
+        screenTab = { target: tabOnScreen(front, isAppBrowserTabFocused), title: front?.title || front?.url || '' }
+      }
+      // The screenshot fill runs under Review First (as the fill-this-page hotkey does)
+      const guard = new ScreenFillGuard(screenTab?.target ?? null, screenTab?.title ?? '', 'fill-and-review', run.signal, {
+        detect: (tab, title, policy) => this.ctx.detectAutosaveHold(tab, title, policy),
+        log: (level, message) => this.ctx.log(level, message),
+        recordRoute: (url) => {
+          this.ctx.courseModel.portals.recordAutosaveRoute(url)
+        }
+      })
+      screenGuard = guard
       const pageMemory: string[] = []
       const runStarted = Date.now()
       const runItems: AutoFillRunItem[] = []
@@ -267,20 +285,17 @@ export class QuickFillRunner {
           `${passPrefix}Found ${fields.length} field(s) in ${((Date.now() - started) / 1000).toFixed(1)}s.`
         )
 
-        // The screen fill runs under Review First (as the fill-this-page hotkey does); a field whose label
-        // reads as a control that saves, submits or pays is never touched (portal/safety/persist-gate.ts)
-        let screenTicket: GateTicket | undefined
-        const actionable = fields.filter((f) => {
-          if (f.action === 'skip') return false
-          const g = gateScreenField(f.label, 'fill-and-review', { path: 'screenshot', stage: 'fill' })
-          if (g.allowed) screenTicket ??= g.ticket
-          else {
-            totalSkipped += 1
-            runItems.push({ label: f.label, value: '', outcome: 'skipped', reason: g.reason })
-            this.ctx.log('info', `${passPrefix}${g.reason}`)
-          }
-          return g.allowed
-        })
+        // A field whose label reads as a control that saves, submits or pays is never touched, and on a
+        // page that saves as you type (or cannot be watched) nothing is typed: the answers go to a file
+        // (portal/safety/persist-gate.ts gateScreenField, controller/screen-fill-guard.ts)
+        const selection = await guard.select(fields)
+        if (run.signal.aborted) return
+        const { actionable } = selection
+        const screenTicket = selection.ticket
+        for (const row of selection.rows) {
+          totalSkipped += 1
+          runItems.push(row)
+        }
         for (const field of fields) {
           if (field.action === 'skip') {
             totalSkipped += 1
@@ -315,6 +330,8 @@ export class QuickFillRunner {
           this.ctx.emitHud(`Answering 1/${steps.length}`, 'working')
           this.ctx.emitOverlay('filling', `Filling section ${pass}`, actionable[0]?.label ?? '', 0, steps.length, true)
           this.ctx.log('info', `${passPrefix}Filling ${steps.length} answer(s)…`)
+          const rowsBefore = runItems.length
+          guard.beforeTyping(actionable)
 
           const outcome = await runFillSteps({
             ticket: screenTicket!,
@@ -355,6 +372,10 @@ export class QuickFillRunner {
             break
           }
           if (outcome === 'cancelled' || run.signal.aborted) break
+          const turned = await guard.afterTyping(actionable, runItems.slice(rowsBefore))
+          totalAnswered -= turned
+          totalSkipped += turned
+          if (turned > 0) break
         }
 
         // 4. Scroll down to the next section of the webpage; physical viewport diff detects the true bottom
@@ -443,6 +464,7 @@ export class QuickFillRunner {
         currentCapture = nextCapture
       }
 
+      const held = !run.signal.aborted ? guard.finish() : null
       if (!hitFailsafe && !run.signal.aborted) {
         this.ctx.recordHistory({
           title: 'Screen Capture Fill',
@@ -456,7 +478,11 @@ export class QuickFillRunner {
           status: 'completed',
           items: runItems
         })
-        if (totalAnswered > 0) {
+        if (held) {
+          this.ctx.log('warn', `[Safety] ${held.note} Saved to "${held.path}".`)
+          this.ctx.emitHud(held.hud, 'warn', 6000)
+          this.ctx.emitOverlay('done', `Prepared ${held.count} answer${held.count === 1 ? '' : 's'}`, held.detail, held.count, held.count, false, 8000, { label: 'Open Answers', path: held.path })
+        } else if (totalAnswered > 0) {
           this.ctx.log(
             'success',
             `Done — answered ${totalAnswered} field(s)${passesRun > 1 ? ` across ${passesRun} page sections` : ''}.`
@@ -474,6 +500,7 @@ export class QuickFillRunner {
       this.ctx.fail(describeError(error, settings.model), shortHudError(error))
       return
     } finally {
+      screenGuard?.stop()
       this.ctx.unregisterAbortKey()
       this.ctx.run = null
       if (hideWindow) this.ctx.window.showInactive()

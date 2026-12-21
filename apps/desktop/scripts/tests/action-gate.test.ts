@@ -102,8 +102,23 @@ async function main(): Promise<void> {
   await test('a screen-located field that reads as a submit or payment control is never touched', () => {
     assert.equal(gateScreenField('Submit', 'fill-and-review').allowed, false)
     assert.equal(gateScreenField('Pay now', 'fill-and-review').allowed, false)
-    assert.equal(gateScreenField('Question 4: type your answer', 'fill-and-review').allowed, true)
-    assert.equal(gateScreenField('Question 4: type your answer', 'prepare-only').allowed, false)
+    assert.equal(gateScreenField('Question 4: type your answer', 'fill-and-review', undefined, 'clear').allowed, true)
+    assert.equal(gateScreenField('Question 4: type your answer', 'prepare-only', undefined, 'clear').allowed, false)
+  })
+
+  await test('a screen-located field on a page that saves as you type, or that cannot be watched, is held in Review first and Prepare only', () => {
+    const q = 'Question 4: type your answer'
+    for (const m of ['prepare-only', 'fill-and-review'] as const) {
+      for (const page of ['saves', 'unwatched', undefined] as const) assert.equal(gateScreenField(q, m, undefined, page).allowed, false, `${m} ${page}`)
+    }
+    const saves = gateScreenField(q, 'fill-and-review', undefined, 'saves')
+    assert.equal(saves.pageHold, true, 'the answer is worth keeping in a file')
+    assert.match(saves.reason, /saves answers as they are typed.*prepared in a file/)
+    assert.match(gateScreenField(q, 'fill-and-review', undefined, 'unwatched').reason, /cannot tell whether this page saves/)
+    assert.equal(gateScreenField('Submit', 'fill-and-review', undefined, 'saves').pageHold, undefined, 'a saving control is not an answer')
+    for (const m of ['fill-and-submit', 'submit-steps'] as const) {
+      for (const page of ['saves', 'unwatched', undefined] as const) assert.equal(gateScreenField(q, m, undefined, page).allowed, true, `${m} ${page} keeps its rule`)
+    }
   })
 
   await test('tickets: a forged object, another action or another control cannot pass', () => {
