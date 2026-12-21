@@ -32,3 +32,29 @@ export function inPageChrome(el: Element | null | undefined): boolean {
   if (!el || !el.closest) return false
   return Boolean(el.closest(NAVIGATION_LANDMARK)) || inPageChromeOutsideNavigation(el)
 }
+
+/**
+ * The element itself begins page chrome by the same rules; its ancestors are not asked. For a walk
+ * from the top of the page that carries what it is inside down through shadow roots and frames,
+ * where `closest` stops at each root. A footer or header inside a web component counts as the
+ * page's own only when no sectioning element holds the component.
+ */
+export function startsPageChrome(el: Element): boolean {
+  if (!el.matches) return false
+  if (el.matches(NAVIGATION_LANDMARK) || el.matches(EDGE_LANDMARK) || el.matches(COMMAND_CHROME)) return true
+  if (el.matches('footer, header')) {
+    let up: Element | null = composedParent(el)
+    while (up) {
+      if (up.matches(SECTIONING)) return false
+      up = composedParent(up)
+    }
+    return true
+  }
+  return el.matches('[role="application"]') && el.tagName !== 'BODY' && el.tagName !== 'HTML' && !el.querySelector('main, [role="main"]')
+}
+
+function composedParent(el: Element): Element | null {
+  if (el.parentElement) return el.parentElement
+  const root = el.parentNode as ShadowRoot | null
+  return root && root.nodeType === 11 && root.host ? root.host : null
+}

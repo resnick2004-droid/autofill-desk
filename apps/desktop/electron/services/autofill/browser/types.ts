@@ -202,6 +202,15 @@ export interface DomPageSnapshot {
   title: string
   /** Cleaned document text in reading order with inline [[FIELD ...]] and [[FIGURE ...]] markers */
   documentText: string
+  /**
+   * `documentText` without what the walk read inside page chrome: navigation and search landmarks,
+   * the page's own header and footer, bars and menus of commands, an editor's own frame
+   * (page-scripts/src/shared/chrome.ts). What the page itself says, so a course menu's tool names
+   * ("Video Assignment") never name the task. Its field markers stay as the extractor wrote them
+   * (the safety passes rewrite only `documentText`): read it for words, never for fields. Absent
+   * on older captures.
+   */
+  contentText?: string
   fields: DomFieldDescriptor[]
   figures: DomFigureDescriptor[]
   totalControlsOnPage: number

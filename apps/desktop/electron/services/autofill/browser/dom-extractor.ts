@@ -25,6 +25,11 @@ import { PAGE_FIELD_EXTRACTOR } from './page-bundle.generated'
  * PAGE_INSTRUCTIONS_MAX_CHARS); the solver carries it into every answer call. Hidden there means
  * hidden from the accessibility tree (display, visibility, `hidden`, `inert`, `aria-hidden`):
  * opacity alone does not hide it, so a panel caught before its opening animation ran is read.
+ *
+ * Page chrome: the same walk notes what it reads inside page chrome (page-scripts/src/shared/chrome.ts:
+ * navigation and search landmarks, the page's own header and footer, bars and menus of commands, an
+ * editor's own frame), through shadow roots and frames, and returns the text without it as
+ * `contentText`. `documentText` is unchanged and still holds the chrome.
  */
 
 /** Upper bound of one accessible description (a control's or an image's), in characters. */

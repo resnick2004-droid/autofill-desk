@@ -114,7 +114,11 @@ synthetic regression case so no other platform with that pattern can hit it agai
 - Page chrome that names other tasks (a page's text can be mostly the course menu: "Reflection Paper",
   "Slides", a "Video Assignment" tool): the item's own title and the course's instructions for it
   decide what kind of task it is and what it names; the page's wider text decides only when they
-  are silent
+  are silent, and then only the page's own text: the page reader keeps what it reads inside page
+  chrome out of `contentText` (`page-scripts/src/shared/chrome.ts`), and the deliverable detector
+  reads that, so a quiz or a list page under a menu that links a video tool is not a recording task.
+  The proctored-exam gate still reads the menu: a wrong study guide costs less than a locked exam
+  touched
 - Links in a page's chrome (a navigation or search landmark, the page's own footer or header, a bar
   or menu of commands, an editor's own frame with its "powered by" line): still a way to walk the
   portal, never an outside source of the assignment. Read by structure and marked on each link the

@@ -78,6 +78,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
       url?: string
       title?: string
       documentText?: string
+      contentText?: string
       fields?: DomFieldDescriptor[]
       figures?: DomFigureDescriptor[]
       totalControlsOnPage?: number
@@ -99,6 +100,7 @@ export async function captureBrowserDomSnapshot(): Promise<DomCaptureOutcome> {
         url: parsed.url || target.url,
         title: parsed.title || target.title,
         documentText: parsed.documentText || '',
+        ...(typeof parsed.contentText === 'string' ? { contentText: parsed.contentText } : {}),
         fields: Array.isArray(parsed.fields) ? parsed.fields : [],
         figures: Array.isArray(parsed.figures) ? parsed.figures : [],
         totalControlsOnPage: Number(parsed.totalControlsOnPage) || 0,
@@ -128,6 +130,7 @@ export async function recaptureBrowserDomSnapshot(
       url?: string
       title?: string
       documentText?: string
+      contentText?: string
       fields?: DomFieldDescriptor[]
       figures?: DomFigureDescriptor[]
       totalControlsOnPage?: number
@@ -146,6 +149,7 @@ export async function recaptureBrowserDomSnapshot(
       url: parsed.url || target.url,
       title: parsed.title || target.title,
       documentText: parsed.documentText || '',
+      ...(typeof parsed.contentText === 'string' ? { contentText: parsed.contentText } : {}),
       fields: Array.isArray(parsed.fields) ? parsed.fields : [],
       figures: Array.isArray(parsed.figures) ? parsed.figures : [],
       totalControlsOnPage: Number(parsed.totalControlsOnPage) || 0,

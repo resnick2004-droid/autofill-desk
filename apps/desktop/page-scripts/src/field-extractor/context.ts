@@ -96,6 +96,10 @@ export interface ExtractorContext {
   seenRadioGroups: Map<string, RadioGroupState>
   /** Reading-order text pieces, joined into documentText */
   out: string[]
+  /** `out` index where the page chrome being walked began (shared/chrome.ts); -1 outside it */
+  chromeFrom: number
+  /** `[from, to)` ranges of `out` written inside page chrome: left out of contentText */
+  chromeRanges: Array<[number, number]>
 }
 
 export function createContext(args: FieldExtractorArgs): ExtractorContext {
@@ -116,6 +120,8 @@ export function createContext(args: FieldExtractorArgs): ExtractorContext {
     answeredControls: [],
     seenElements: new WeakSet(),
     seenRadioGroups: new Map(),
-    out: []
+    out: [],
+    chromeFrom: -1,
+    chromeRanges: []
   }
 }

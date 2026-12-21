@@ -100,6 +100,7 @@ import { suite as studyRealCourseSuite } from './study-real-course.test'
 import { suite as courseDefinitionTermsSuite } from './course-definition-terms.test'
 import { suite as courseClaimTitlesSuite } from './course-claim-titles.test'
 import { suite as courseSourceIdeaSuite } from './course-source-idea.test'
+import { suite as pageChromeWordsSuite } from './page-chrome-words.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -208,5 +209,6 @@ export const SUITES: TestSuite[] = [
   studyRealCourseSuite,
   courseDefinitionTermsSuite,
   courseClaimTitlesSuite,
-  courseSourceIdeaSuite
+  courseSourceIdeaSuite,
+  pageChromeWordsSuite
 ]

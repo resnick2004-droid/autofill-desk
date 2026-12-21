@@ -1,6 +1,7 @@
 /**
  * The reading-order walk: text, math, pictures and controls in document order, through open
- * shadow roots and same-origin frames, into `ctx.out`.
+ * shadow roots and same-origin frames, into `ctx.out`. What it writes inside page chrome
+ * (shared/chrome.ts) is also noted as a range, so the page's own text can be told from its menus.
  */
 import { AF_QSCOPE_ATTR, AF_QSUBMIT_ATTR } from '../shared/attributes'
 import { clean } from '../shared/text'
@@ -8,6 +9,7 @@ import { ATTR, BLOCK_TAGS, IGNORE_TAGS } from './constants'
 import type { ExtractorContext, FieldRecord } from './context'
 import { controlDescription, descAttr, imageDescription, imageName, imageTextMarker, svgChild } from './descriptions'
 import { byIdInRoot, isHidden } from './dom'
+import { startsPageChrome } from '../shared/chrome'
 import { captureFigureElement } from './figures'
 import { handleControl } from './controls'
 import { handleAriaWidget } from './aria-widgets'
@@ -116,6 +118,17 @@ function pushScript(ctx: ExtractorContext, el: Element, prefix: string, suffix: 
 
 export function walk(ctx: ExtractorContext, node: Node | null): void {
   if (!node) return
+  if (node.nodeType === 1 && ctx.chromeFrom < 0 && startsPageChrome(node as Element)) {
+    ctx.chromeFrom = ctx.out.length
+    walkNode(ctx, node)
+    ctx.chromeRanges.push([ctx.chromeFrom, ctx.out.length])
+    ctx.chromeFrom = -1
+    return
+  }
+  walkNode(ctx, node)
+}
+
+function walkNode(ctx: ExtractorContext, node: Node): void {
   if (node.nodeType === 3) {
     const t = clean(node.nodeValue)
     if (t) ctx.out.push(t + ' ')

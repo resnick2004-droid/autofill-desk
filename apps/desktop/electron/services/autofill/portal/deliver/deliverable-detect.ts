@@ -144,6 +144,14 @@ export function detectDeliverablePage(
   }
 ): DeliverableDetectionResult {
   const combinedText = `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''} ${snapshot.title} ${snapshot.documentText.slice(0, 8000)} ${(meta?.instructionsHint || '').slice(0, 8000)}`
+  // What the page asks for is read from its own text, never its chrome: a course menu names every
+  // tool of the course on every page ("Video Assignment"), so a quiz or a list page would read as
+  // a recording task (saved Brightspace course pages, 2026-12-21). The proctored-exam gate below
+  // still reads the menu too: a wrong study guide costs less than touching a locked exam.
+  const askedText =
+    snapshot.contentText === undefined
+      ? combinedText
+      : `${meta?.titleHint || ''} ${meta?.itemTypeHint || ''} ${snapshot.title} ${snapshot.contentText.slice(0, 8000)} ${(meta?.instructionsHint || '').slice(0, 8000)}`
   const actionableFields = snapshot.fields || []
   const hasPerQuestionQuiz = (snapshot.stepSubmitGroups?.length ?? 0) > 0
   const hasOnlyCommentInputs =
@@ -176,13 +184,13 @@ export function detectDeliverablePage(
   }
 
   const hasFileInputInText =
-    FILE_UPLOAD_TEXT_RE.test(combinedText) ||
+    FILE_UPLOAD_TEXT_RE.test(askedText) ||
     Boolean((snapshot as DomPageSnapshot & { hasFileUpload?: boolean }).hasFileUpload)
 
-  const wantsSlides = PRESENTATION_RE.test(combinedText)
-  const wantsExplicitDeck = SLIDE_DECK_RE.test(combinedText)
-  const wantsPaper = PAPER_RE.test(combinedText)
-  const requiresRecording = RECORDING_RE.test(combinedText)
+  const wantsSlides = PRESENTATION_RE.test(askedText)
+  const wantsExplicitDeck = SLIDE_DECK_RE.test(askedText)
+  const wantsPaper = PAPER_RE.test(askedText)
+  const requiresRecording = RECORDING_RE.test(askedText)
 
   let kind: PortalDeliverableKind = 'project'
   if (wantsSlides && wantsPaper) {
@@ -327,7 +335,7 @@ export function detectDeliverablePage(
     isProctoredExam: false,
     requiresProctoring: false,
     reason: isVideoRecordingDeliverable
-      ? `Detected video/audio recording assignment (named by “${(combinedText.match(RECORDING_RE)?.[0] || '').slice(0, 40)}”) — blocked Comments misfill; writing Teleprompter script & cue sheet.`
+      ? `Detected video/audio recording assignment (named by “${(askedText.match(RECORDING_RE)?.[0] || '').slice(0, 40)}”) — blocked Comments misfill; writing Teleprompter script & cue sheet.`
       : isFileUploadDeliverable
         ? `Detected file-upload ${kind} deliverable — blocked Dropbox Comments misfill.`
         : isDeliverablePage
