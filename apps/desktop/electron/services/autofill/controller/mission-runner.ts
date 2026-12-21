@@ -20,11 +20,11 @@ import { modeSubmits, planRunModes, UNCONFIRMED_SUBMIT_NOTE } from '../portal/mi
 import { gateQuestionSubmit, gateTaskActionClick, testBuildRunMode, WRITING_CHOOSER_STAGE } from '../portal/safety/persist-gate'
 import { buildTaskResult, deliverableReadyNote, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from '../portal/mission/task-outcome'
 import { waitUntilSignedIn } from '../portal/mission/run-control'
-import { HAND_IN_CONFIRM_STEPS, handInLeftNote, handInStateFromDue, notHandedInNote, type HandInState } from '../portal/mission/hand-in-check'
+import { HAND_IN_CONFIRM_STEPS, handInLeftNote, handInStateFromDue, notHandedInReason, type HandInState } from '../portal/mission/hand-in-check'
 import { buildWritingSolverContext, detectOpenWritingTask, openWritingEditorGoal, restrictToWritingFields, writingPageReady, withoutLeftAloneBoxes, revealWritingEditor, saveWritingDraft, writingFilledNote, heldWritingBody, WRITING_BODY_HELD_WHY, waitForOpenedWritingBox, type OpenWritingTask } from '../portal/writing/open-writing'
 import { buildWritingRequirementsContext, existingSubjectFrom, splitWrittenPost, type WritingPlan } from '../portal/writing/writing-coverage'
 import { type AutoFillRunItem, type AutoFillSpeed, type PortalRunMissionOptions, type PortalMissionPlan } from '@copilot/shared'
-import { applyBrowserDomAnswerAnimated, captureBrowserUniversalActionMap, captureExternalPortalScout, clickAndFollowNewTab, clickBrowserNavElement, clickBrowserQuestionSubmit, bringBrowserTabToFront, closeBrowserTab, detectActiveBrowserTab, findMatchingOpenBrowserTab, listBrowserWindowTabs, navigateBrowserTabAndWait, openNewBrowserTab, recaptureBrowserDomSnapshot, runBrowserStepNavigation, type BrowserTabTarget, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
+import { applyBrowserDomAnswerAnimated, captureBrowserUniversalActionMap, captureExternalPortalScout, clickAndFollowNewTab, clickBrowserNavElement, clickBrowserQuestionSubmit, bringBrowserTabToFront, closeBrowserTab, detectActiveBrowserTab, findMatchingOpenBrowserTab, listBrowserWindowTabs, navigateBrowserTabAndWait, openNewBrowserTab, readBrowserPageError, HAND_IN_ERROR_WAIT_MS, recaptureBrowserDomSnapshot, runBrowserStepNavigation, type BrowserTabTarget, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
 import { ADD_SCHOOL_ADDRESS_FIRST, noPortalPageMessage, signInStateOfTab, SIGN_IN_TO_CONTINUE } from '../browser/app-browser-start'
 import { PageDialogBlockedError } from '../browser/page-dialog'
 import { preparedHoldNote, savePreparedAnswers, preparedAnswerText, type PreparedAnswer, type PreparedCause } from '../browser/autosave-guard'
@@ -751,6 +751,8 @@ export class MissionRunner {
           const isExamOrQuiz = isExamOrQuizWork(item)
           let lastDocSig = ''
           let submittedFinal = false
+          // The chooser clicked a control once the answers were in: it may have handed the work in under a name no list knows
+          let clickedAfterAnswers = false
           // The portal asked the student to agree to something before the hand-in (left to them)
           let handInLeft: string | null = null
           let submittedStepsCount = 0
@@ -1868,6 +1870,7 @@ export class MissionRunner {
                 const clk = await clickBrowserNavElement(activeTab, nextDecision.elementId, taskSignal, nextGate.ticket!)
                 if (clk.ok) {
                   activeTab = { ...activeTab, url: clk.url }
+                  clickedAfterAnswers = true
                   this.ctx.log(
                     'info',
                     `[Autopilot] Universal agent clicked "${clk.label || nextDecision.elementId}" — ${nextDecision.reason}`
@@ -1998,40 +2001,47 @@ export class MissionRunner {
               item.status = 'flagged'
               item.note = handInLeftNote(taskFilled, handInLeft)
               outcome.submitted = false
-            } else if (policy.finalSubmit && submittedFinal && handIn === 'not-handed-in') {
-              item.status = 'flagged'
-              item.note = notHandedInNote(taskFilled)
-              outcome.submitted = false
-            } else if (policy.finalSubmit && submittedFinal) {
-              item.status = 'completed'
-              item.note =
-                submittedStepsCount > 0
-                  ? taskFilled > 0
-                    ? `Filled ${taskFilled} answer(s), submitted ${submittedStepsCount} step(s) & finished assignment.`
-                    : `Submitted ${submittedStepsCount} saved question step(s) & finished assignment.`
-                  : `Filled ${taskFilled} answer(s) & submitted.`
-              if (handIn === 'handed-in') item.note += ' The course shows it handed in.'
-              completedTasks += 1
             } else if (policy.finalSubmit) {
-              // Only look for a final whole-assignment submit button if this isn't purely per-question graded
-              // OR if a real final submit button exists outside navigation bars
-              const finalGate = gateFinalSubmit(policy.mode, { ctx: { stage: 'final-submit', url: activeTab.url } })
-              const fin: Awaited<ReturnType<typeof runBrowserStepNavigation>> = finalGate.allowed
-                ? await runBrowserStepNavigation(activeTab, 'final-submit', finalGate.ticket!)
-                : { kind: 'none' }
-              if (fin.kind === 'clicked') outcome.submitted = true
-              item.status = 'completed'
-              item.note =
-                fin.kind === 'clicked'
-                  ? taskFilled > 0
-                    ? `Submitted ${taskFilled} answer(s) via "${fin.label}".`
-                    : `Submitted ${submittedStepsCount} saved step(s) via "${fin.label}".`
-                  : submittedStepsCount > 0
+              // The run's own steps made no hand-in: the page's final submit, when one is shown
+              let fin: Awaited<ReturnType<typeof runBrowserStepNavigation>> = { kind: 'none' }
+              if (!submittedFinal) {
+                const finalGate = gateFinalSubmit(policy.mode, { ctx: { stage: 'final-submit', url: activeTab.url } })
+                if (finalGate.allowed) fin = await runBrowserStepNavigation(activeTab, 'final-submit', finalGate.ticket!)
+              }
+              // "Completed" only when nothing says the hand-in failed (portal/mission/hand-in-check.ts): the
+              // course's record, an error the page shows once the click has had its answer, a hand-in pressed
+              const pressed = submittedFinal || fin.kind === 'clicked' || submittedStepsCount > 0 || clickedAfterAnswers
+              const record = submittedFinal ? handIn : await this.readHandInState(activeTab, item, taskSignal)
+              const pageError = record === 'handed-in' ? null : await readBrowserPageError(activeTab, taskSignal, pressed ? HAND_IN_ERROR_WAIT_MS : 0)
+              const stoppedBy = fin.kind === 'gate-flagged' ? fin.reason : undefined
+              const notIn = notHandedInReason({ record, pageError, pressed, stoppedBy }, taskFilled)
+              if (notIn) {
+                item.status = 'flagged'
+                item.note = notIn
+                outcome.submitted = false
+                this.ctx.log('warn', `[Autopilot] "${item.title}" is not handed in: ${notIn}`)
+                this.ctx.flightRecorder.record('hand_in_failed', { record, pageError: Boolean(pageError), pressed, stopped: Boolean(stoppedBy) })
+              } else {
+                if (fin.kind === 'clicked') outcome.submitted = true
+                item.status = 'completed'
+                item.note = submittedFinal
+                  ? submittedStepsCount > 0
                     ? taskFilled > 0
-                      ? `Filled ${taskFilled} answer(s) & submitted ${submittedStepsCount} question step(s).`
-                      : `Submitted ${submittedStepsCount} saved question step(s).`
-                    : `Completed ${taskFilled} answer(s).`
-              completedTasks += 1
+                      ? `Filled ${taskFilled} answer(s), submitted ${submittedStepsCount} step(s) & finished assignment.`
+                      : `Submitted ${submittedStepsCount} saved question step(s) & finished assignment.`
+                    : `Filled ${taskFilled} answer(s) & submitted.`
+                  : fin.kind === 'clicked'
+                    ? taskFilled > 0
+                      ? `Submitted ${taskFilled} answer(s) via "${fin.label}".`
+                      : `Submitted ${submittedStepsCount} saved step(s) via "${fin.label}".`
+                    : submittedStepsCount > 0
+                      ? taskFilled > 0
+                        ? `Filled ${taskFilled} answer(s) & submitted ${submittedStepsCount} question step(s).`
+                        : `Submitted ${submittedStepsCount} saved question step(s).`
+                      : `Completed ${taskFilled} answer(s).`
+                if (record === 'handed-in') item.note += ' The course shows it handed in.'
+                completedTasks += 1
+              }
             } else if (finalSubmitLeft && !policy.finalSubmit) {
               // Filled (and questions checked one by one); the whole-assignment control was left alone
               item.status = 'ready-review'
@@ -2283,7 +2293,7 @@ export class MissionRunner {
   }
 
   /**
-   * After a hand-in click: what the course's own data says now (portal/mission/hand-in-check.ts). One
+   * At the end of a Submit for me run: what the course's own data says now (portal/mission/hand-in-check.ts). One
    * GET read of the class's due list through its connector; `unknown` when no connector serves it.
    */
   protected async readHandInState(tab: BrowserTabTarget, item: PortalMissionPlan['items'][number], signal: AbortSignal): Promise<HandInState> {

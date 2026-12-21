@@ -6,11 +6,15 @@
  *      that never hands work in never gets one.
  *   3. "Submitted" only when the course's own data says so: a draft left behind is "not handed in".
  *   4. The scorecard never says "nothing submitted" for a mode that may hand the work in.
+ *   5. (First-week rehearsal on the practice Canvas, 2026-12-21: a discussion ended "Completed" with
+ *      an error banner on the page and its Reply never pressed.) "Completed" needs the course's
+ *      record saying handed in, or a press with no error shown; an error the page shows, or nothing
+ *      pressed, ends the task as not handed in.
  * Zero network/API use (mock solver for the chooser). Standalone script: run by run-standalone.mjs.
  */
 import assert from 'node:assert/strict'
 import type { CourseDueItem } from '../../electron/services/autofill/portal/course/course-source'
-import { handInLeftNote, handInStateFromDue, notHandedInNote } from '../../electron/services/autofill/portal/mission/hand-in-check'
+import { handInLeftNote, handInStateFromDue, notHandedInNote, notHandedInReason } from '../../electron/services/autofill/portal/mission/hand-in-check'
 import { executionPolicy } from '../../electron/services/autofill/policy/execution-policy'
 import { decideUniversalTaskStep } from '../../electron/services/autofill/portal-autopilot'
 import { buildTaskScorecard } from '../../electron/services/autofill/quality/scorecard'
@@ -78,8 +82,36 @@ async function main(): Promise<void> {
   assert.doesNotMatch(safety.reason, /nothing submitted/, `Submit for me: ${safety.reason}`)
   checks++
 
+  // ── 5. What the end of a Submit for me run reports ──
+  const banner = 'Something went wrong. Check your connection, reload the page, and try again.'
+  assert.equal(notHandedInReason({ record: 'handed-in', pageError: banner, pressed: true }, 1), null, "the course's record saying handed in wins over a banner")
+  assert.equal(notHandedInReason({ record: 'handed-in', pageError: null, pressed: false }, 1), null, "the course's record wins when no press was seen")
+  assert.equal(notHandedInReason({ record: 'unknown', pageError: null, pressed: true }, 1), null, 'a press with nothing against it stays Completed')
+  assert.equal(
+    notHandedInReason({ record: 'unknown', pageError: banner, pressed: true }, 1),
+    'Entered 1 answer(s) and pressed submit, but the page shows an error: “Something went wrong. Check your connection, reload the page, and try again.” It is not handed in. Open it, check it, and hand it in yourself.'
+  )
+  assert.equal(
+    notHandedInReason({ record: 'not-handed-in', pageError: 'No se pudo enviar la entrega', pressed: false }, 2),
+    'Entered 2 answer(s), but the page shows an error: “No se pudo enviar la entrega.” It is not handed in. Open it, check it, and hand it in yourself.',
+    "the page's error, in its own language, comes before the record"
+  )
+  assert.equal(
+    notHandedInReason({ record: 'unknown', pageError: null, pressed: false }, 1),
+    'Entered 1 answer(s), but the app found no button on the page that hands it in. It is not handed in. Open it, check it, and hand it in yourself.',
+    'the rehearsal: Reply never pressed'
+  )
+  assert.equal(
+    notHandedInReason({ record: 'unknown', pageError: null, pressed: false, stoppedBy: 'This is a proctored exam' }, 0),
+    'Got it ready, but the hand-in stopped: This is a proctored exam. It is not handed in. Open it, check it, and hand it in yourself.'
+  )
+  assert.equal(notHandedInReason({ record: 'not-handed-in', pageError: null, pressed: true }, 1), notHandedInNote(1), 'a press the course does not show')
+  const long = notHandedInReason({ record: 'unknown', pageError: 'x'.repeat(300), pressed: true }, 0)!
+  assert.ok(long.includes(`“${'x'.repeat(99)}…”`), `a long message is cut at 100 characters: ${long.slice(0, 80)}`)
+  checks++
+
   console.log('hand-in-check.test.ts')
-  console.log('  ok - Submit for me types into saving pages; after-submit stage; hand-in read back from the course; honest scorecard')
+  console.log('  ok - Submit for me types into saving pages; after-submit stage; hand-in read back from the course; honest scorecard; Completed only with evidence of a hand-in')
   console.log(`PASS (${checks} checks)`)
 }
 

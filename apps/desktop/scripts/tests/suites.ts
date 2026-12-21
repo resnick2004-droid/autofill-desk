@@ -64,6 +64,7 @@ import { suite as aiKeyCheckSuite } from './ai-key-check.test'
 import { suite as rehearsalKitSuite } from './rehearsal-kit.test'
 import { suite as taskModesSuite } from './task-modes.test'
 import { suite as homeworkPagesSuite } from './homework-pages.test'
+import { suite as handInPageErrorSuite } from './hand-in-page-error.test'
 import { suite as reviewRunSuite } from './review-run.test'
 import { suite as genericReaderSuite } from './generic-reader.test'
 import { suite as statedFormatSuite } from './stated-format.test'
@@ -172,6 +173,7 @@ export const SUITES: TestSuite[] = [
   rehearsalKitSuite,
   taskModesSuite,
   homeworkPagesSuite,
+  handInPageErrorSuite,
   reviewRunSuite,
   genericReaderSuite,
   statedFormatSuite,

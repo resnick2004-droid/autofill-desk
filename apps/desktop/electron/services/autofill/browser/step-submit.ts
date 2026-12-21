@@ -16,7 +16,7 @@ import {
   type DomVisualConfig
 } from './types'
 import { buildExtractorScript } from './dom-extractor'
-import { PAGE_QUESTION_SUBMIT_CLICK, PAGE_QUESTION_SUBMIT_PROBE } from './page-bundle.generated'
+import { PAGE_PAGE_ERRORS, PAGE_QUESTION_SUBMIT_CLICK, PAGE_QUESTION_SUBMIT_PROBE } from './page-bundle.generated'
 import { pageScriptCall } from './page-script-call'
 import { isMockBrowserEnabled, mockBrowser } from '../mock-browser'
 import { stripSelfTrackingControls } from '../portal/safety/self-tracking'
@@ -300,6 +300,31 @@ export async function runBrowserStepNavigation(
     return JSON.parse(raw) as PortalStepActionOutcome
   } catch {
     return { kind: 'none' }
+  }
+}
+
+/** How long the page is watched after a hand-in click for an error it draws in reply; a slower reply is missed and the course's record decides. */
+export const HAND_IN_ERROR_WAIT_MS = 3_000
+const HAND_IN_ERROR_POLL_MS = 400
+
+/**
+ * The first error message the page shows (page-scripts/src/submit/page-error.ts), read again every
+ * `HAND_IN_ERROR_POLL_MS` for up to `waitMs` so an error drawn after a click is seen; null when
+ * none shows. A page that cannot be read (mid-navigation) is read again on the next pass.
+ */
+export async function readBrowserPageError(target: BrowserTabTarget, signal: AbortSignal, waitMs: number): Promise<string | null> {
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    if (signal.aborted) return null
+    try {
+      const raw = await executeInLockedTab(target, pageScriptCall(PAGE_PAGE_ERRORS))
+      const messages = raw ? (JSON.parse(raw) as { messages?: string[] }).messages : undefined
+      if (messages && messages.length > 0) return messages[0]
+    } catch {
+      /* mid-navigation: no page to read on this pass */
+    }
+    if (Date.now() + HAND_IN_ERROR_POLL_MS > deadline) return null
+    await new Promise<void>((r) => setTimeout(r, HAND_IN_ERROR_POLL_MS))
   }
 }
 

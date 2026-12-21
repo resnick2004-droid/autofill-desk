@@ -187,6 +187,14 @@ synthetic regression case so no other platform with that pattern can hit it agai
   only hidden inputs and buttons. HTTP says it is not a read, so it saves whatever its label says, in
   any language ("take the quiz" starts an attempt); one aimed at another site is a hand-off to an
   outside tool and stays navigation (`page-scripts/src/shared/change-request.ts`)
+- Whether a hand-in went in (a click is no proof: the page can answer with an error, or the app may
+  never have found the control that hands it in): a Submit for me run says Completed only when the
+  course's own record says handed in, or something that hands work in was pressed and neither the
+  record nor the page says otherwise. An error the page shows counts by structure and colour, never
+  by its words: a text the page announces (role alert or status, aria-live), shown where the student
+  sees it, in a box named as an error (a class or variant word part) or painted red; successes,
+  warnings, screen-reader-only text and unannounced red text are not errors
+  (`page-scripts/src/submit/page-error.ts`, `portal/mission/hand-in-check.ts` `notHandedInReason`)
 - Reading tabs (a course entry that is the door to an outside tool looks like any other entry, at an
   address on the portal's own site, and hands the student over by sending the tool a form the moment
   it is opened — on a homework tool that can open an assignment or start an attempt): nothing tells
