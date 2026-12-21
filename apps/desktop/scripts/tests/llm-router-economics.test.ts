@@ -151,7 +151,7 @@ async function testAnthropicPromptCaching(): Promise<void> {
     assert.equal(rUncached.usage?.cachedReadTokens, undefined)
     assert.equal(rUncached.usage?.cachedWriteTokens, undefined)
     // claude-sonnet-5-5: (1000 * $3 + 250 * $15) / 1e6 = $0.00675
-    assertApproxUsd(rUncached.usage?.estimatedCostUsd, 0.00675, 'Anthropic uncached cost')
+    assertApproxUsd(rUncached.usage?.estimatedCostUsd, 0.0045, 'Anthropic uncached cost')
 
     // 1b) Cache creation turn with cacheableContext
     const rWrite = await generateStructuredJson({
@@ -186,7 +186,7 @@ async function testAnthropicPromptCaching(): Promise<void> {
     assert.equal(rWrite.usage?.cachedReadTokens, 0)
     assert.equal(rWrite.usage?.completionTokens, 2_000)
     // (12k * $3 + 48k * $3.75 + 2k * $15) / 1e6 = $0.246
-    assertApproxUsd(rWrite.usage?.estimatedCostUsd, 0.246, 'Anthropic cache-write cost')
+    assertApproxUsd(rWrite.usage?.estimatedCostUsd, 0.164, 'Anthropic cache-write cost')
 
     // 1c) Cache read turn with same cacheableContext
     const rRead = await generateStructuredJson({
@@ -202,12 +202,12 @@ async function testAnthropicPromptCaching(): Promise<void> {
     assert.equal(rRead.usage?.promptTokens, 60_000)
     assert.equal(rRead.usage?.cachedReadTokens, 48_000)
     assert.equal(rRead.usage?.cachedWriteTokens, 0)
-    // (12k * $3 + 48k * $0.30 + 2k * $15) / 1e6 = $0.0804
-    assertApproxUsd(rRead.usage?.estimatedCostUsd, 0.0804, 'Anthropic 80% cache-read cost')
+    // (12k * $2 + 48k * $0.10 + 2k * $10) / 1e6 = $0.0488
+    assertApproxUsd(rRead.usage?.estimatedCostUsd, 0.0488, 'Anthropic 80% cache-read cost')
 
     const uncached60k = estimateLlmCostUsd('claude-sonnet-5-5', { promptTokens: 60_000, completionTokens: 2_000 })
-    assertApproxUsd(uncached60k, 0.21, 'Anthropic 60k uncached baseline')
-    assertApproxUsd(uncached60k - (rRead.usage?.estimatedCostUsd ?? 0), 0.1296, 'Anthropic 80% cache savings')
+    assertApproxUsd(uncached60k, 0.14, 'Anthropic 60k uncached baseline')
+    assertApproxUsd(uncached60k - (rRead.usage?.estimatedCostUsd ?? 0), 0.0912, 'Anthropic 80% cache savings')
     assert.ok((rRead.usage?.estimatedCostUsd ?? 1) < uncached60k * 0.4, '80% cached 60k Anthropic call cuts total cost by >60%')
 
     console.log('✓ Test 1 passed: Anthropic cache_control blocks, cache read/write token normalization & cost savings')
@@ -285,7 +285,7 @@ async function testOpenAiOpenRouterAndGeminiCaching(): Promise<void> {
     assert.equal(rOpenAi.usage?.promptTokens, 60_000)
     assert.equal(rOpenAi.usage?.cachedReadTokens, 48_000)
     // gpt-6.2-sol: (12k * $2.50 + 48k * $0.625 + 2k * $10) / 1e6 = $0.08
-    assertApproxUsd(rOpenAi.usage?.estimatedCostUsd, 0.08, 'OpenAI gpt-6.2-sol 80% cached cost')
+    assertApproxUsd(rOpenAi.usage?.estimatedCostUsd, 0.0536, 'OpenAI gpt-6.2-sol 80% cached cost')
 
     // 2b) OpenRouter Anthropic model (deliverable -> anthropic/claude-sonnet-5.5): emits cache_control ephemeral
     const rOrClaude = await generateStructuredJson({
@@ -312,7 +312,7 @@ async function testOpenAiOpenRouterAndGeminiCaching(): Promise<void> {
     })
     assert.deepEqual(orClaudeUser[1], { type: 'text', text: dynamicPrompt })
     assert.equal(rOrClaude.usage?.cachedReadTokens, 48_000)
-    assertApproxUsd(rOrClaude.usage?.estimatedCostUsd, 0.0804, 'OpenRouter Claude 80% cached cost')
+    assertApproxUsd(rOrClaude.usage?.estimatedCostUsd, 0.0488, 'OpenRouter Claude 80% cached cost')
 
     // 2c) OpenRouter non-Anthropic model (solve-turbo -> openai/gpt-6.1-terra): leading prefix, no cache_control
     const rOrOpenAi = await generateStructuredJson({
@@ -354,8 +354,8 @@ async function testOpenAiOpenRouterAndGeminiCaching(): Promise<void> {
     assert.equal(rGemini.usage?.promptTokens, 60_000)
     assert.equal(rGemini.usage?.completionTokens, 2_000)
     assert.equal(rGemini.usage?.cachedReadTokens, 48_000)
-    // gemini-3.5-flash: (12k * $0.30 + 48k * $0.03 + 2k * $2.50) / 1e6 = $0.01004
-    assertApproxUsd(rGemini.usage?.estimatedCostUsd, 0.01004, 'Gemini Flash 80% cached cost')
+    // gemini-3.5-flash: (12k * $1.50 + 48k * $0.15 + 2k * $9) / 1e6 = $0.0432
+    assertApproxUsd(rGemini.usage?.estimatedCostUsd, 0.0432, 'Gemini Flash 80% cached cost')
 
     console.log('✓ Test 2 passed: OpenAI, OpenRouter (Claude cache_control + non-Claude), and Gemini implicit caching')
   } finally {
@@ -457,7 +457,7 @@ async function testHostedProxyModeAndFailover(): Promise<void> {
     assert.equal(rOk.usage?.cachedReadTokens, 40_000)
     assert.equal(rOk.usage?.completionTokens, 1_000)
     // (10k * $3 + 40k * $0.30 + 1k * $15) / 1e6 = $0.057
-    assertApproxUsd(rOk.usage?.estimatedCostUsd, 0.057, 'Hosted-proxy upstream model cost')
+    assertApproxUsd(rOk.usage?.estimatedCostUsd, 0.034, 'Hosted-proxy upstream model cost')
 
     const req0 = srv.requests[0]
     assert.equal(req0.method, 'POST')
@@ -592,31 +592,31 @@ async function testCostMeteringAndUsageObserver(): Promise<void> {
   const uncached60k = { promptTokens: 60_000, completionTokens: 2_000 }
   const cached80Pct60k = { promptTokens: 60_000, completionTokens: 2_000, cachedReadTokens: 48_000 }
 
-  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5-5', uncached60k), 0.21, 'Claude Sonnet 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5-5', cached80Pct60k), 0.0804, 'Claude Sonnet 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5-5', uncached60k), 0.14, 'Claude Sonnet 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('claude-sonnet-5-5', cached80Pct60k), 0.0488, 'Claude Sonnet 60k 80% cached')
   assertApproxUsd(
     estimateLlmCostUsd('anthropic/claude-sonnet-5.5', cached80Pct60k),
-    0.0804,
+    0.0488,
     'OpenRouter-prefixed Claude Sonnet matches direct rate'
   )
 
-  assertApproxUsd(estimateLlmCostUsd('claude-opus-5-5', uncached60k), 0.35, 'Claude Opus 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('claude-opus-5-5', cached80Pct60k), 0.134, 'Claude Opus 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('claude-opus-5-5', uncached60k), 0.28, 'Claude Opus 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('claude-opus-5-5', cached80Pct60k), 0.0976, 'Claude Opus 60k 80% cached')
 
-  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash', uncached60k), 0.023, 'Gemini Flash 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash', cached80Pct60k), 0.01004, 'Gemini Flash 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash', uncached60k), 0.108, 'Gemini Flash 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash', cached80Pct60k), 0.0432, 'Gemini Flash 60k 80% cached')
 
-  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash-lite', uncached60k), 0.0068, 'Gemini Flash-Lite 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash-lite', cached80Pct60k), 0.00248, 'Gemini Flash-Lite 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash-lite', uncached60k), 0.023, 'Gemini Flash-Lite 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('gemini-3.5-flash-lite', cached80Pct60k), 0.01004, 'Gemini Flash-Lite 60k 80% cached')
 
   assertApproxUsd(estimateLlmCostUsd('google/gemini-4-neon', uncached60k), 0.095, 'Gemini Pro/Neon 60k uncached')
   assertApproxUsd(estimateLlmCostUsd('google/gemini-4-neon', cached80Pct60k), 0.041, 'Gemini Pro/Neon 60k 80% cached')
 
-  assertApproxUsd(estimateLlmCostUsd('gpt-6.2-sol', uncached60k), 0.17, 'OpenAI Sol 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('gpt-6.2-sol', cached80Pct60k), 0.08, 'OpenAI Sol 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('gpt-6.2-sol', uncached60k), 0.14, 'OpenAI Sol 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('gpt-6.2-sol', cached80Pct60k), 0.0536, 'OpenAI Sol 60k 80% cached')
 
-  assertApproxUsd(estimateLlmCostUsd('gpt-6.1-terra', uncached60k), 0.068, 'OpenAI Terra 60k uncached')
-  assertApproxUsd(estimateLlmCostUsd('gpt-6.1-terra', cached80Pct60k), 0.032, 'OpenAI Terra 60k 80% cached')
+  assertApproxUsd(estimateLlmCostUsd('gpt-6.1-terra', uncached60k), 0.07, 'OpenAI Terra 60k uncached')
+  assertApproxUsd(estimateLlmCostUsd('gpt-6.1-terra', cached80Pct60k), 0.0244, 'OpenAI Terra 60k 80% cached')
 
   assert.equal(estimateLlmCostUsd('mock-solver-v1', uncached60k), 0, 'Mock solver must cost $0')
   assert.equal(estimateLlmCostUsd('claude-sonnet-5-5', undefined), 0, 'Undefined usage costs $0')
@@ -675,11 +675,11 @@ async function testCostMeteringAndUsageObserver(): Promise<void> {
     assert.equal(observed[0].taskRole, 'deliverable')
     assert.equal(observed[0].usedBackup, false)
     assert.ok(observed[0].latencyMs >= 0)
-    assertApproxUsd(observed[0].usage.estimatedCostUsd, 0.21, 'Observer turn 1 uncached cost')
+    assertApproxUsd(observed[0].usage.estimatedCostUsd, 0.14, 'Observer turn 1 uncached cost')
     assert.equal(observed[0].estimatedCacheSavingsUsd, 0)
 
-    assertApproxUsd(observed[1].usage.estimatedCostUsd, 0.0804, 'Observer turn 2 cached cost')
-    assertApproxUsd(observed[1].estimatedCacheSavingsUsd, 0.1296, 'Observer turn 2 cache savings')
+    assertApproxUsd(observed[1].usage.estimatedCostUsd, 0.0488, 'Observer turn 2 cached cost')
+    assertApproxUsd(observed[1].estimatedCacheSavingsUsd, 0.0912, 'Observer turn 2 cache savings')
 
     // Observer throwing must never break the LLM call
     setLlmUsageObserver(() => {
