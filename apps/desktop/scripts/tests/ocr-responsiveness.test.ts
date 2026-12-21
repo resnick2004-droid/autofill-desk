@@ -13,8 +13,9 @@
  *    not reproduced here, docs/decisions.md 2026-12-12);
  *  - two documents at once give the same texts as one after the other;
  *  - (b) a recognised scan is served from the saved results on a second read after the engines and
- *    threads are stopped (nothing kept in memory), the size cap removes the results used least
- *    recently first, and AUTOFILL_OCR_CACHE_DIR still wins and is never pruned.
+ *    threads are stopped (nothing kept in memory), at a processor cost far below recognising it
+ *    and not counting a pause of the computer during the read; the size cap removes the results
+ *    used least recently first, and AUTOFILL_OCR_CACHE_DIR still wins and is never pruned.
  * Scans are built from the fixture's page pictures (scan-fixture.ts); temp folders only; zero
  * network, zero model calls.
  */
@@ -37,6 +38,33 @@ import { buildLongScan } from './scan-fixture'
 import type { TestSuite } from './suites'
 
 const ms = (ns: number): number => Math.round(ns / 1e5) / 10
+
+/**
+ * Processor time a saved read may use at most. Measured on a 10-core Mac: 10–31 ms with this suite
+ * alone, 32 ms in the whole test run, 57 ms with the run held at background priority beside ten
+ * busy programs; recognising the same two pages took 1.4–2.9 s.
+ */
+const SAVED_READ_MAX_CPU_MS = 500
+
+/**
+ * Processor time of every thread of this process while `read` runs (page-picture and engine threads
+ * included, so work handed to them still counts), and the elapsed time. Elapsed time is not the
+ * measure: it grows while the computer runs other programs and this one waits for a processor, a
+ * disk or memory. A saved read, a few milliseconds of work, once failed a 3 s bound at 3045 ms
+ * elapsed during a full check on a busy computer (docs/decisions.md 2026-12-21).
+ */
+async function processorTime<T>(read: () => Promise<T>): Promise<{ value: T; cpuMs: number; wallMs: number }> {
+  const wall0 = performance.now()
+  const cpu0 = process.cpuUsage()
+  const value = await read()
+  const cpu = process.cpuUsage(cpu0)
+  return { value, cpuMs: Math.round((cpu.user + cpu.system) / 1000), wallMs: Math.round(performance.now() - wall0) }
+}
+
+/** Holds this thread without using the processor, as when the computer gives it no time. */
+function pauseThread(pauseMs: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pauseMs)
+}
 
 function jsonFiles(dir: string): string[] {
   try {
@@ -144,23 +172,39 @@ async function run(step: (name: string) => void): Promise<void> {
     configureSavedRecognition({ dir })
     const scanA = buildLongScan(2, 'saved-a')
     const s0 = textRecognitionStats()
-    const first = await readDocument(scanA, 'reading-a.pdf')
+    const { value: first, cpuMs: firstCpuMs } = await processorTime(() => readDocument(scanA, 'reading-a.pdf'))
     assert.equal(first.quality, 'text')
     assert.equal(textRecognitionStats().enginePages - s0.enginePages, 2)
     assert.equal(jsonFiles(dir).length, 1, 'one saved result')
     // A fresh process-level state: engines and threads stopped, nothing of the scan kept in memory
     await shutdownTextRecognition()
     const s1 = textRecognitionStats()
-    const t = Date.now()
-    const second = await readDocument(scanA, 'reading-a.pdf')
-    const secondMs = Date.now() - t
+    const { value: second, cpuMs: secondCpuMs, wallMs: secondMs } = await processorTime(() => readDocument(scanA, 'reading-a.pdf'))
     assert.equal(second.text, first.text, 'the saved text is what recognition gave')
     assert.equal(second.recognizedPages, first.recognizedPages)
     assert.equal(textRecognitionStats().enginePages, s1.enginePages, 'no page recognised again')
     assert.equal(textRecognitionStats().engineStarts, s1.engineStarts, 'no engine started')
     assert.equal(textRecognitionStats().savedHits - s1.savedHits, 1)
-    console.log(`    saved results: first read ${first.recognizedPages} pages recognised, second read ${secondMs} ms from the saved result`)
-    assert.ok(secondMs < 3_000, `second read took ${secondMs} ms`)
+    console.log(
+      `    saved results: first read ${first.recognizedPages} pages recognised in ${firstCpuMs} ms of processor time, second read ${secondCpuMs} ms of processor time (${secondMs} ms elapsed) from the saved result`
+    )
+    // The bound means something only while recognising costs more than it
+    assert.ok(firstCpuMs > SAVED_READ_MAX_CPU_MS, `recognising took only ${firstCpuMs} ms of processor time`)
+    assert.ok(secondCpuMs < SAVED_READ_MAX_CPU_MS, `second read used ${secondCpuMs} ms of processor time (bound ${SAVED_READ_MAX_CPU_MS} ms)`)
+
+    step('(b) a pause of the computer during a saved read is not counted as the read')
+    {
+      // The read yields to the event loop before each page, so this runs while it is under way
+      const pauseMs = 2 * SAVED_READ_MAX_CPU_MS
+      const paused = await processorTime(() => {
+        const reading = readDocument(scanA, 'reading-a.pdf')
+        setImmediate(() => pauseThread(pauseMs))
+        return reading
+      })
+      assert.equal(paused.value.text, first.text)
+      assert.ok(paused.wallMs >= pauseMs, `the pause did not fall inside the read (${paused.wallMs} ms elapsed)`)
+      assert.ok(paused.cpuMs < SAVED_READ_MAX_CPU_MS, `a read paused ${pauseMs} ms counted ${paused.cpuMs} ms of processor time`)
+    }
 
     step('(b) the size cap removes the results used least recently first')
     const fileA = join(dir, jsonFiles(dir)[0])
