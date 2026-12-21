@@ -1,4 +1,9 @@
 import { app, BrowserWindow } from 'electron'
+import { createEvalTap } from './eval/llm-tap'
+import { setLlmInterceptor } from './llm-router'
+import { canvasInventoryReply, openEditorReply, postButtonReply } from './eval/inventory-reply'
+import { isOpenWritingEditorStep, TASK_STEP_SYSTEM_INSTRUCTION } from './portal-autopilot'
+import { COURSE_INVENTORY_SYSTEM_INSTRUCTION } from './portal/course/course-discovery'
 
 /**
  * Runs the app (or a test run) without ever putting a window on screen or taking focus from the
@@ -19,6 +24,30 @@ export function installHiddenMode(): boolean {
     // hide() is the one call left that is not patched; a window created with show: true is hidden again
     win.setOpacity(0)
     win.hide()
+  })
+  return true
+}
+
+/**
+ * AUTOFILL_STAND_IN_AI=1 in an unpackaged build: every model request is answered by the eval's own
+ * stand-in (eval/llm-tap.ts, replay mode, no cassette) and none leaves the machine, so a practice
+ * run can check that the app handles answers with no AI key and no spend. Real course reading
+ * still runs (unlike MOCK_SOLVER, which replaces it with the mock portal's).
+ */
+export function installStandInAi(): boolean {
+  if (app.isPackaged || process.env.AUTOFILL_STAND_IN_AI !== '1') return false
+  const tap = createEvalTap({ caseId: 'stand-in-run', mode: 'replay' })
+  setLlmInterceptor(async (req) => {
+    if (req.systemInstruction === COURSE_INVENTORY_SYSTEM_INSTRUCTION) {
+      return { text: canvasInventoryReply(req.promptText), provider: 'gemini', model: 'stand-in', usedBackup: false }
+    }
+    if (req.systemInstruction === TASK_STEP_SYSTEM_INSTRUCTION && isOpenWritingEditorStep(req)) {
+      return { text: openEditorReply(req.promptText), provider: 'gemini', model: 'stand-in', usedBackup: false }
+    }
+    if (req.systemInstruction === TASK_STEP_SYSTEM_INSTRUCTION) {
+      return { text: postButtonReply(req.promptText), provider: 'gemini', model: 'stand-in', usedBackup: false }
+    }
+    return tap.intercept(req)
   })
   return true
 }

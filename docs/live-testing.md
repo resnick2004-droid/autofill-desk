@@ -354,6 +354,7 @@ one-time session address.
   dead end, unclear word, silent wait over 2 minutes, free-tier stop; `rehearsal/findings.ts`), window pictures and a
   silent `rehearsal-<platform>.mp4` made from them (`rehearsal/frames-to-mp4.swift`; macOS blocks screen recording for
   agents, so the video is the app window as the harness draws it). `REHEARSAL_OUT=<folder>` picks where.
+  The Canvas bed after `colima stop`/`colima start` can answer every token with 401 until `docker-compose restart web jobs` (in `~/canvas-lms-testbed/canvas-lms`).
   A free-tier stop that tells the student plainly is logged as accepted. Start the bed first (`colima start`, bring
   the bed's containers up) and stop it after (`colima stop`).
 - `npm run tester:kit` — one command for a tester session: starts the practice school's VM only if it was stopped
@@ -361,6 +362,13 @@ one-time session address.
   `~/Documents/AutoFill tester sessions/`, opens the per-tester form (saved there as `<tester>.json` and `<tester>.md`:
   step times, where they got stuck, words they did not understand, minutes reading each result, whether they would hand
   it in). `-- --tester "Name"` names the form, `-- --platform moodle` uses Moodle.
+- Hidden by default: a rehearsal run shows no window and takes no focus (`AUTOFILL_HIDDEN`, unpackaged builds only).
+  `REHEARSAL_AI=stand-in` answers every model call in house (no key, no spend): the class finding and the post-button
+  step are handwritten replies (`eval/inventory-reply.ts`), the rest the eval's neutral answers. Quality of the answers
+  is a separate stage. A hand-in stays on the practice school, so each run submits the first text-entry assignment
+  still open (Reading Questions 1, 2, then Problem Sets 3, 4); reset the school to run past them. The practice
+  Canvas's new discussion editor cannot post (its editor has no signing key on this bed), so Submit for me is tried on a
+  text-entry assignment. `TESTER_KIT_QUIET=1 npm run tester:kit` checks the kit with no window and no browser tab.
 - Both set `AUTOFILL_DEV_ALLOW_SUBMIT=1` for their own profile, which only ever points at the practice school's
   invented student, so Submit for me can be tried there (an unpackaged build otherwise runs it as Review first).
 

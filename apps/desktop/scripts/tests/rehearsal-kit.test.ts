@@ -12,6 +12,7 @@ import { errorLines, isFreeTierStop, SilenceWatch, unclearWords } from '../rehea
 import { emptyRecord, formHtml, recordMarkdown, safeName, SHEET_STEPS, taskSheetHtml } from '../tester-kit/pages'
 import { describeError } from '../../electron/services/autofill/controller/helpers'
 import { DailyQuotaExhaustedError } from '../../electron/services/autofill/rate-limit'
+import { canvasInventoryReply, openEditorReply, postButtonReply } from '../../electron/services/autofill/eval/inventory-reply'
 import type { TestSuite } from './suites'
 
 function findings(): void {
@@ -30,6 +31,9 @@ function findings(): void {
   assert.deepEqual(unclearWords('Find my classes\nIt works. The AI answered, and your key is saved on this computer.'), [])
   assert.deepEqual(unclearWords('Something went wrong\nRESOURCE_EXHAUSTED: 429 error'), ['RESOURCE_EXHAUSTED: 429 error'])
   assert.equal(unclearWords('Sorry, the engine failed to start').length, 1)
+  const sentence = 'Digital technology is the steam engine of information societies, and computer moguls are its Rockefellers.'
+  assert.deepEqual(unclearWords(sentence, true), [], 'a sentence of course material on a Study screen is not the app speaking')
+  assert.equal(unclearWords('Study failed: engine', true).length, 1)
 
   // An error line in the app's log counts; graphics-driver chatter does not
   const log = ['[AutoFill] SUCCESS Mapped 3 class(es)', '[Electron:err] TypeError: Cannot read properties of undefined (reading \'aborted\')', 'ERROR:gpu_channel_manager.cc GPU process crashed']
@@ -96,6 +100,39 @@ function freeTierWords(): void {
   assert.equal(describeError(new Error('503 UNAVAILABLE: high demand'), 'gemini-3.5-flash-lite'), 'Turbo Engine is overloaded right now — wait a moment and try again.')
 }
 
+/** Class finding on the practice Canvas dashboard without a model (the captain's no-live-key stage). */
+function inventoryReply(): void {
+  const prompt = [
+    '<portal_links>',
+    '[L1] "Dashboard" -> http://localhost:3000/ (nav)',
+    '[L2] "ECON-101 Principles of Economics" -> http://localhost:3000/courses/4 (card)',
+    '[L3] "ECON-101 Principles of Economics" -> http://localhost:3000/courses/4 (title)',
+    '[L4] "Grades" -> http://localhost:3000/courses/4/grades (nav)',
+    '[L5] "SOC-201 Introduction to Sociology" -> http://localhost:3000/courses/5?x=1 (card)',
+    '</portal_links>'
+  ].join('\n')
+  assert.deepEqual(JSON.parse(canvasInventoryReply(prompt)), {
+    courses: [
+      { name: 'ECON-101 Principles of Economics', courseUrl: 'http://localhost:3000/courses/4', termStatus: 'active' },
+      { name: 'SOC-201 Introduction to Sociology', courseUrl: 'http://localhost:3000/courses/5?x=1', termStatus: 'active' }
+    ]
+  })
+  assert.deepEqual(JSON.parse(canvasInventoryReply('<portal_links>\n(none)\n</portal_links>')), { courses: [] })
+}
+
+function postReply(): void {
+  const page = (rows: string[]): string => ['x', '<interactive_elements>', ...rows, '</interactive_elements>'].join('\n')
+  assert.deepEqual(JSON.parse(postButtonReply(page(['[E3] (link) "Reply"', '[E7] (button) "Post Reply"']))), { action: 'click', elementId: 'E7', reason: 'the answer is written; post it' })
+  assert.equal(JSON.parse(postButtonReply(page(['[E3] (link) "Reply"', '[E4] (button) "Cancel"']))).action, 'done')
+}
+
+/** Rehearsal run 12: a Canvas text-entry assignment shows its editor only after "Start Assignment", which the stand-in's answer to the open-the-editor step must press. */
+function startAssignment(): void {
+  const page = (rows: string[]): string => ['x', '<interactive_elements>', ...rows, '</interactive_elements>'].join('\n')
+  assert.deepEqual(JSON.parse(openEditorReply(page(['[E1] (link) "Grades"', '[E2] (button) "Start Assignment"']))), { action: 'click', elementId: 'E2', reason: 'it opens the place to write' })
+  assert.equal(JSON.parse(openEditorReply(page(['[E1] (link) "Grades"']))).action, 'done')
+}
+
 export const suite: TestSuite = {
   name: 'First-week rehearsal findings, tester kit pages and the Study clock',
   run: async (c) => {
@@ -105,6 +142,12 @@ export const suite: TestSuite = {
     testerKit()
     c.step?.('free-tier words')
     freeTierWords()
+    c.step?.('inventory reply')
+    inventoryReply()
+    c.step?.('post reply')
+    postReply()
+    c.step?.('start assignment')
+    startAssignment()
     c.step?.('study clock')
     studyClock()
   }

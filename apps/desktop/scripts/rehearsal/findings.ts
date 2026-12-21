@@ -15,10 +15,15 @@ export interface Finding {
 /** Words a student never meets in the app's own screens; the app's own plain names for things are fine. */
 const UNCLEAR = /\b(engine|failover|payload|undefined|nan|exception|stack ?trace|errno|econn\w*|etimedout|json|http ?\d{3}|api[ _]key|bearer)\b|\[object|\bnull\b|resource_exhausted|\b[45]\d\d\b (?:error|status)/i
 
-/** Unclear or machine words on one screen; the text of the page the student is reading, not the school's pages. */
-export function unclearWords(screenText: string): string[] {
+/**
+ * Unclear or machine words on one screen; the text of the page the student is reading, not the school's pages.
+ * `courseText`: a Study screen, where a long line is a sentence of the course's own material ("the steam
+ * engine of information societies"), not a word of the app's; short lines (buttons, notes, headings) still count.
+ */
+export function unclearWords(screenText: string, courseText = false): string[] {
   const found = new Set<string>()
   for (const line of screenText.split('\n')) {
+    if (courseText && line.length > 80) continue
     const m = line.match(UNCLEAR)
     if (m) found.add(line.trim().slice(0, 140))
   }

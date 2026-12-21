@@ -27,6 +27,8 @@ const arg = (name: string): string | undefined => {
 const platform: Platform = arg('--platform') === 'moodle' ? 'moodle' : 'canvas'
 const FOLDER = process.env.TESTER_SESSIONS_DIR || join(homedir(), 'Documents', 'AutoFill tester sessions')
 const KIT_HOME = join(homedir(), 'Library', 'Application Support', 'AutoFill tester kit')
+// A checking run (no window, no browser tab): the kit's wiring is proved without taking the screen
+const QUIET = process.env.TESTER_KIT_QUIET === '1'
 const PORT = Number(process.env.TESTER_KIT_HARNESS_PORT || 17983)
 const FORM_PORT = Number(process.env.TESTER_KIT_FORM_PORT || 17984)
 
@@ -102,7 +104,7 @@ async function main(): Promise<void> {
   await new Promise<void>((r) => form.listen(FORM_PORT, '127.0.0.1', r))
 
   const profile = join(KIT_HOME, `${tester}-${Date.now()}`)
-  const app = await launchApp({ profile, port: PORT, school, extraEnv: { AUTOFILL_HIDDEN: '0' } })
+  const app = await launchApp({ profile, port: PORT, school, extraEnv: { AUTOFILL_HIDDEN: QUIET ? '1' : '0' } })
   await sleep(1500)
   await signInPracticeStudent(new Desk(PORT), school)
 
@@ -124,8 +126,10 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void close())
   app.child.on('exit', () => void close())
 
-  sh('open', [join(FOLDER, 'Task sheet.html')])
-  sh('open', [`http://127.0.0.1:${FORM_PORT}/`])
+  if (!QUIET) {
+    sh('open', [join(FOLDER, 'Task sheet.html')])
+    sh('open', [`http://127.0.0.1:${FORM_PORT}/`])
+  }
   console.log(`\nTester kit ready for ${tester} (practice ${platform}).`)
   console.log(`  Task sheet and saved forms: ${FOLDER}`)
   console.log('  The app is open, signed in to the practice school as an invented student.')

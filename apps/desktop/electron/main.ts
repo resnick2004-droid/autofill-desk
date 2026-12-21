@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { app, clipboard, screen } from 'electron'
-import { installHiddenMode } from './services/autofill/hidden-mode'
+import { installHiddenMode, installStandInAi } from './services/autofill/hidden-mode'
 import {
   AUTOFILL_CHANNELS,
   IPC_CHANNELS,
@@ -278,6 +278,7 @@ app.on('open-url', (event, url) => {
 // An eval run never shows in the Dock or takes focus from the person working at the machine
 if (process.platform === 'darwin' && isEvalMode()) app.setActivationPolicy('accessory')
 installHiddenMode()
+installStandInAi()
 
 app.whenReady().then(() => {
   if (process.platform === 'darwin') {

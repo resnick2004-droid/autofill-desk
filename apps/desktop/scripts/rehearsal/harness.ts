@@ -38,7 +38,7 @@ export function practiceSchool(platform: Platform): PracticeSchool {
       sessionUrl: async () => {
         const token = readFileSync(join(dir, 'student-token-en.txt'), 'utf8').trim()
         const res = await fetch(`${base}/login/session_token`, { headers: { Authorization: `Bearer ${token}` } })
-        if (!res.ok) throw new Error(`The practice Canvas refused the sign-in (${res.status}).`)
+        if (!res.ok) throw new Error(`The practice Canvas refused the sign-in (${res.status}). After a VM restart its web server can keep refusing good tokens: run docker-compose restart web jobs in ~/canvas-lms-testbed/canvas-lms.`)
         return ((await res.json()) as { session_url: string }).session_url
       }
     }
@@ -90,6 +90,7 @@ export async function launchApp(opts: { profile: string; port: number; school: P
   env.AUTOFILL_DEV_USER_DATA = opts.profile
   env.AUTOFILL_DELIVERABLES_DIR = join(opts.profile, 'deliverables')
   env.DEV_HARNESS = '1'
+  if (process.env.REHEARSAL_AI === 'stand-in') env.AUTOFILL_STAND_IN_AI = '1'
   // Nothing of a rehearsal may show a window or take focus from the person using the computer
   if (!('AUTOFILL_HIDDEN' in (opts.extraEnv ?? {}))) env.AUTOFILL_HIDDEN = '1'
   env.DEV_HARNESS_PORT = String(opts.port)
@@ -98,6 +99,7 @@ export async function launchApp(opts: { profile: string; port: number; school: P
   const keep = (d: Buffer): void => {
     for (const line of String(d).split('\n')) if (line.trim()) log.push(line.trim())
   }
+  child.on('exit', (code, signal) => log.push(`[rehearsal] the app exited (code ${code}, signal ${signal})`))
   child.stdout?.on('data', keep)
   child.stderr?.on('data', keep)
   const handle: AppHandle = {
@@ -106,8 +108,11 @@ export async function launchApp(opts: { profile: string; port: number; school: P
     profile: opts.profile,
     log,
     stop: async () => {
-      if (child.exitCode === null) child.kill('SIGTERM')
-      await sleep(500)
+      // The tray app ignores SIGTERM and would keep the port and its profile for the next run; ask it to quit, then force it
+      if (child.exitCode === null) await fetch(`http://127.0.0.1:${opts.port}/stop`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => undefined)
+      for (let i = 0; i < 10 && child.exitCode === null; i++) await sleep(500)
+      if (child.exitCode === null) child.kill('SIGKILL')
+      await sleep(300)
     }
   }
   for (let i = 0; i < 90; i++) {
@@ -217,6 +222,10 @@ export async function signInPracticeStudent(desk: Desk, school: PracticeSchool):
 
 /** The captain's saved free key, read from the project's own .env without printing it. */
 export function savedFreeKey(): string {
+  // Stage one (does the app handle answers correctly) needs no live AI: the app's own stand-in answers
+  if (process.env.REHEARSAL_AI === 'stand-in') return `${'AIza'}SyStandInKeyForRehearsal0000000000000` // a made-up key of the right shape; the stand-in answers, nothing is sent anywhere
+  // A key handed to the run through the environment (Secrets) wins over the project's .env
+  if (process.env.REHEARSAL_AI_KEY?.trim()) return process.env.REHEARSAL_AI_KEY.trim()
   const candidates = [join(repoRoot, '.env'), join(homedir(), 'Desktop', 'Noth teleprompt', '.env')]
   for (const f of candidates) {
     if (!existsSync(f)) continue

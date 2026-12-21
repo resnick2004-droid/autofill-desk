@@ -2,7 +2,8 @@
  * Step navigation: clicks the first visible control whose label fits the phase —
  *  - `launch`: safe launch buttons ("Start Assignment", "Resume", "Begin");
  *  - `advance`: step-advance buttons ("Submit Answer & Continue", "Check Answer", "Next Question");
- *  - anything else (`final-submit`): the final submit ("Submit Assignment", "Finish & Submit").
+ *  - anything else (`final-submit`): the final submit ("Submit Assignment", "Finish & Submit", and a
+ *    discussion's own post button: "Post Reply" on Canvas, "Post to forum" on Moodle).
  * Which phase may run is decided outside (policy/execution-policy.ts, portal/safety/persist-gate.ts).
  * Proctoring, sign-in / MFA and CAPTCHA pages stop it first. A control of a form that takes payment
  * details is never clicked, in any mode (policy makePayments).
@@ -28,8 +29,20 @@ const ADVANCE_PATTERNS = [
 // "grade <thing>": as a string script this pattern lost its backslashes (it reached the page as
 // `grades+(…|mys+work|…)`) and never matched; written as intended since the move to the package.
 const FINAL_PATTERNS = [
-  /^(submit assignment|submit quiz|submit exam|finish & submit|finish and submit|grade\s+(assignment|quiz|exam|test|submission|my\s+work|all)|turn in|submit all|submit all and finish)$/i
+  /^(submit assignment|submit quiz|submit exam|finish & submit|finish and submit|grade\s+(assignment|quiz|exam|test|submission|my\s+work|all)|turn in|submit all|submit all and finish|post reply|post response|post to forum|submit post)$/i
 ]
+// A bare "Reply" / "Post" is a discussion's submit only when it sits within a few levels of an open
+// text editor (Canvas labels the opener and the submit "Reply"); the opener sits above the editor, the submit after it.
+const BARE_POST_RE = /^(reply|post|save)$/i
+const EDITOR_SEL = 'textarea, [contenteditable="true"], iframe[id*="_ifr"], .mce-content-body'
+function sitsBesideOpenEditor(el: any): boolean {
+  let up: any = el.parentElement
+  for (let i = 0; i < 3 && up; i++, up = up.parentElement) {
+    const editors: any[] = Array.from(up.querySelectorAll(EDITOR_SEL))
+    if (editors.some((ed) => isVisible(ed) && (ed.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)) return true
+  }
+  return false
+}
 const NEVER_RE = /reset|clear|cancel|delete|drop|withdraw/i
 
 function clean(s: unknown): string {
@@ -72,7 +85,8 @@ export function stepNavigation(args: StepNavigationArgs): string {
       const txt = clean(el.innerText || el.value || el.getAttribute('aria-label') || '')
       if (!txt || txt.length > 60) continue
       if (NEVER_RE.test(txt)) continue
-      if (patterns[p].test(txt)) {
+      const bareDiscussionSubmit = phase !== 'launch' && phase !== 'advance' && BARE_POST_RE.test(txt) && sitsBesideOpenEditor(el)
+      if (patterns[p].test(txt) || bareDiscussionSubmit) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' })
         el.click()
         return JSON.stringify({ kind: 'clicked', label: txt })

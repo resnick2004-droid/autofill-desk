@@ -47,7 +47,7 @@ async function frame(label: string): Promise<void> {
     /* a window that is closing has no picture */
   }
   const text = await desk.text().catch(() => '')
-  for (const line of unclearWords(text)) findings.add({ kind: 'unclear-word', where: label, text: line })
+  for (const line of unclearWords(text, /^study/i.test(label))) findings.add({ kind: 'unclear-word', where: label, text: line })
 }
 
 let seenLog = 0
@@ -129,7 +129,7 @@ async function doTask(title: string, kind: string): Promise<void> {
   await freeTierNote(title)
   if (!after || after.status === 'error' || after.status === 'pending') {
     findings.add({ kind: 'dead-end', where: title, text: `Ended as "${after?.status}": ${(after?.note || '').slice(0, 200)}` })
-  } else if (after.status === 'flagged' && !/for you|your own|hand it in|yourself|paste|upload/i.test(after.note || '')) {
+  } else if (after.status === 'flagged' && !/for you|your own|hand it in|yourself|paste|upload|manually/i.test(after.note || '')) {
     findings.add({ kind: 'dead-end', where: title, text: `Flagged without saying what is left for the student: ${(after.note || '').slice(0, 200)}` })
   }
   checkLog(title)
@@ -161,7 +161,13 @@ async function submitForMe(title: string): Promise<void> {
   const after = await item(title)
   await frame(title)
   say(`  → ${after?.status}, submitted=${after?.result?.submitted}: ${(after?.note || '').slice(0, 160)}`)
-  if (!after?.result?.submitted) findings.add({ kind: 'dead-end', where: title, text: `Submit for me did not hand it in: ${(after?.note || after?.status || '').slice(0, 200)}` })
+  if (!after?.result?.submitted) {
+    // What the school's page showed when the app stopped, as a picture beside the findings
+    const shot = join(OUT, 'submit-stop.png')
+    const saved = await desk.post('/student/screenshot', { target: 'portal-tab', outPath: shot }).then(() => true, () => false)
+    const page = saved ? 'see submit-stop.png' : 'no picture of the page'
+    findings.add({ kind: 'dead-end', where: title, text: `Submit for me did not hand it in: ${(after?.note || after?.status || '').slice(0, 200)} [page: ${page}]` })
+  }
   await freeTierNote(title)
 }
 
@@ -276,7 +282,12 @@ async function main(): Promise<void> {
     for (const [title, kind] of plan) await doTask(title, kind)
 
     await readResults()
-    if (platform === 'canvas') await submitForMe('Week 2 Discussion: Choosing a method')
+    if (platform === 'canvas') {
+      // A hand-in stays on the practice school, so each run takes the first text-entry assignment still open
+      const open = ['Reading Questions Set 1', 'Reading Questions Set 2', 'Problem Set 3', 'Problem Set 4'].find((t) => items.some((i) => i.title.startsWith(t)))
+      if (open) await submitForMe(open)
+      else findings.add({ kind: 'dead-end', where: 'first run', text: 'No text-entry assignment left open on the practice school to hand in; reset the practice school.' })
+    }
     for (const course of (await desk.state()).courseMap.map((c) => c.name).filter((n) => /ECON|SOC/i.test(n))) await studyOne(course)
     app.log.length > 0 && checkLog('day 1')
 
@@ -296,6 +307,7 @@ async function main(): Promise<void> {
   } finally {
     checkLog('end')
     writeFileSync(join(OUT, 'findings.md'), `# Rehearsal findings (${platform})\n\n${findings.toMarkdown()}\n## Timeline\n\n${timeline.map((l) => `- ${l}`).join('\n')}\n`)
+    writeFileSync(join(OUT, 'app.log'), app.log.join('\n') + '\n')
     writeFileSync(join(OUT, 'findings.json'), JSON.stringify(findings.all, null, 1))
     const video = spawnSync('swift', [join(repoRoot, 'apps/desktop/scripts/rehearsal/frames-to-mp4.swift'), FRAMES, join(OUT, `rehearsal-${platform}.mp4`), '0.5'], { encoding: 'utf8' })
     console.log(video.stdout || video.stderr)

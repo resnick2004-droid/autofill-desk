@@ -240,6 +240,28 @@ async function signInWall(ctx: SuiteContext): Promise<void> {
   win.destroy()
 }
 
+// ── 5b. A discussion's own post button is its final submit (rehearsal: Submit for me left a written reply unposted) ──
+
+async function discussionPostButton(ctx: SuiteContext): Promise<void> {
+  const win = ctx.newWindow()
+  const press = async (button: string): Promise<{ kind: string; label?: string }> => {
+    await load(win, `<!DOCTYPE html><html><body><main><h1>Week 2 Discussion</h1><textarea>My answer</textarea><button>Cancel</button>${button}</main></body></html>`)
+    return run(win, buildStepNavigationScript('final-submit'))
+  }
+  assert.deepEqual(await press('<button>Post Reply</button>'), { kind: 'clicked', label: 'Post Reply' }, 'Canvas')
+  assert.deepEqual(await press('<input type="submit" value="Post to forum">'), { kind: 'clicked', label: 'Post to forum' }, 'Moodle')
+  // Canvas's own discussion labels the opener and the submit both "Reply": only the one beside the open editor posts
+  const canvas = async (html: string): Promise<{ kind: string; label?: string }> => {
+    await load(win, `<!DOCTYPE html><html><body><main><div id="toolbar"><button id="opener">Reply</button></div><section><div><div><textarea>My answer</textarea><div><button id="cancel">Cancel</button><button id="submit">Reply</button></div></div></div></section>${html}</main><script>document.addEventListener('click',(e)=>{window.hit=e.target.closest('button').id})</script></body></html>`)
+    return run(win, buildStepNavigationScript('final-submit'))
+  }
+  assert.equal((await canvas('')).kind, 'clicked')
+  assert.equal(await run<string>(win, 'JSON.stringify(window.hit)'), 'submit', 'the Reply beside the open editor posts, not the opener')
+  await load(win, `<!DOCTYPE html><html><body><main><button>Reply</button><p>${'text '.repeat(40)}</p></main></body></html>`)
+  assert.equal((await run<{ kind: string }>(win, buildStepNavigationScript('final-submit'))).kind, 'none', 'with no editor open, Reply only opens one')
+  win.destroy()
+}
+
 // ── 6. A grading mark: no product's class prefix ─────────────────────────────────────────────────
 
 async function gradingMarks(ctx: SuiteContext): Promise<void> {
@@ -314,6 +336,7 @@ export const suite: TestSuite = {
     portalAddresses()
     await stillOnItsWay(ctx)
     await signInWall(ctx)
+    await discussionPostButton(ctx)
     await gradingMarks(ctx)
     await pageChromeLinks(ctx)
   }
