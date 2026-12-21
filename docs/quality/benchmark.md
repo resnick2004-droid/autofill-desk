@@ -858,4 +858,44 @@ yet.
 |---|---|---|
 | Discussion | — (2 wins: W1 clear, W2 slight after the grounding fix) | Wins come from the course's own material; the remaining gap is naming a specific real example (B). W3/W4 still to run. |
 | Deliverable | — (1 win, 1 loss so far) | D2 won clearly on a concrete case + course concepts; D1 lost on research the free key can't do. Need more tasks before deciding. |
-| Online homework | — | |
+| Online homework | — (answer key built; ch3 23/29 right on three models, ch7 and ch11 limited by missing pictures) | In-house round above. Real-key run still needed for time to ready. |
+
+## In-house model-tier round (2026-12-21)
+
+Why: the question was whether the writer model is the constraint, with no paid key and no extra spend.
+Method: the app's own requests were captured (`AUTOFILL_EVAL_HANDOFF_DIR`) and answered by Claude Haiku 5.5,
+Sonnet 5.5 and Opus 5.5 helpers that read only the request and its response schema; the same 12 cases, the
+copy-paste arm per model (with instructions pasted for Sonnet and Opus), and the earlier Flash-Lite outputs
+were shuffled into one blind packet per narrative case and graded /25 by two graders (Sonnet and Opus
+graders, labels hidden). Homework is scored by the answer key (`npm run eval:homework`), rescaled to /25.
+The decision rule was fixed before grading (NOT-77): best = highest mean; a model holds quality when its
+paired difference from the best is no worse than minus grader noise and its 90% paired bootstrap (10,000
+resamples, seed 20261221) includes 0.
+
+| Arm (mean /25) | 9 narrative cases | All 12 (homework from key) |
+|---|---|---|
+| Flash-Lite app | 14.3 | 12.5 |
+| Sonnet 5.5 app | 19.4 | 17.0 |
+| Opus 5.5 app | 20.3 | 17.6 |
+| Flash-Lite paste | 2.1 | — |
+| Sonnet 5.5 paste | 9.7 | — |
+| Opus 5.5 paste | 10.9 | — |
+| Haiku 5.5 paste | 2.4 | — |
+
+- Grader noise: 1.95 points (mean absolute difference, 63 outputs).
+- Best is Opus. Sonnet is 0.9 below on narrative cases (interval −2.4 to +1.0) and 0.6 below on all 12
+  (−1.9 to +0.8): it holds quality. Flash-Lite is 6.0 below (−7.7 to −4.2): it does not.
+- The app beats the paste arm on 9 of 9 cases at every model level. Caution: most paste replies decline
+  graded coursework or short-change it, so the gap overstates a determined chatbot user.
+- Haiku declined to write the app's posts, papers, decks and quiz fields (21 requests); only ch3 and ch7
+  homework were answered (22 and 3 keyed parts right against Sonnet's 23 and 3). It cannot be scored as a
+  writer here. Whether the production Haiku API declines the same way is untested.
+- Homework: key scores are low on ch7 and ch11 for every model (3 of 23, up to 9 of 42) because the saved
+  requests carry no pictures (`imageCount` 0) and figure-only options were skipped. Alike for all arms.
+- Cost per student per month (NOT-77 usage model, list prices of 2026-12-21, every step on that model, output
+  scaled by measured reply length: Haiku ×1.22 from 13 shared requests, Opus ×1.30 over 34 shared requests):
+  Flash-Lite $1.00, Haiku $0.45, Sonnet $6.68, Opus $15.12.
+- Pick by the rule: cheapest that holds quality is Sonnet 5.5 at $6.68 a month on every step. Haiku is not
+  in the pick because it produced no scorable output on most cases.
+- Trust in the stand-in: ranking across tiers and the app-versus-paste gap are usable; absolute scores,
+  speed and Gemini behaviour are not. Helpers saw no images, prompts are tuned for Gemini, graders are Claude.
