@@ -44,7 +44,7 @@ interface Rig {
   heldRequests: Array<{ method: string; url: string; at: number }>
 }
 
-function rig(win: BrowserWindow | null, tab: BrowserTabTarget | null, mode: PortalCompletionMode, saveDir: string, title = 'Quiz 3'): Rig {
+function rig(win: BrowserWindow | null, tab: BrowserTabTarget | null, mode: PortalCompletionMode, saveDir: string, title = 'Quiz 3', now?: () => Date): Rig {
   const r: Rig = { guard: null as unknown as ScreenFillGuard, logs: [], routes: [], watchLog: [], heldRequests: [] }
   const watch: OwnedSaveWatch = {
     addTokens: (t) => void r.watchLog.push(`tokens ${t.join('|')}`),
@@ -57,6 +57,7 @@ function rig(win: BrowserWindow | null, tab: BrowserTabTarget | null, mode: Port
     log: (_l, m) => void r.logs.push(m),
     recordRoute: (u) => void r.routes.push(u),
     evalMode: false,
+    now,
     watchDeps: { start: () => watch, exec: async () => '{"ok":false}', sleep: async () => undefined, settleMs: 1, graceMs: 1 },
     saveAnswers: (p) => savePreparedAnswers({ ...p, baseDir: saveDir })
   })
@@ -230,10 +231,28 @@ export const suite: TestSuite = {
       assert.equal(caughtHold.count, 2)
       assert.match(caughtHold.note, /Which organelle.*Explain why the inner membrane/)
 
-      const a = rig(null, null, 'fill-and-review', dir, '')
-      await screenFill(a, { calls: 0 }, [])
-      const first = a.guard.finish()!.path
-      assert.ok(first.includes(`Screen fill ${new Date().toLocaleDateString('en-CA')} `), 'named by the student\'s own date, not "This page"')
+      // 21 Dec 17:30:05 on a Honolulu clock is already 22 Dec in UTC: the name must carry the student's own date
+      const savedTz = process.env.TZ
+      process.env.TZ = 'Pacific/Honolulu'
+      try {
+        const a = rig(null, null, 'fill-and-review', dir, '', () => new Date(Date.UTC(2026, 11, 22, 3, 30, 5)))
+        await screenFill(a, { calls: 0 }, [])
+        const first = a.guard.finish()!.path
+        assert.ok(first.includes('Screen fill 2026-12-21 17-30-05'), `named by the student's own clock, not "This page" or UTC: ${first}`)
+      } finally {
+        if (savedTz === undefined) delete process.env.TZ
+        else process.env.TZ = savedTz
+      }
+
+      // A question with several ticked choices is named once in the note; the file keeps every answer
+      await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PLAIN_PAGE))
+      r = rig(win, appTab, 'fill-and-review', dir)
+      r.heldRequests.push({ method: 'POST', url: 'https://lms.school.test/quiz/3/answers', at: 3 })
+      await screenFill(r, { calls: 0 }, (rows = []), [fields[0], ...multi])
+      const multiHold = r.guard.finish()!
+      assert.equal(multiHold.count, 4, 'one typed answer and three ticks')
+      assert.equal(multiHold.note.split('Select every organelle').length - 1, 1, 'the question is named once')
+      assert.doesNotMatch(multiHold.note, /and \d+ more/)
 
       ctx.step?.('Submit for me and Step by step keep their rules')
       for (const mode of ['fill-and-submit', 'submit-steps'] as const) {

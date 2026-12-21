@@ -32,6 +32,8 @@ export interface ScreenFillGuardDeps {
   recordRoute?(url: string): void
   watchDeps?: Partial<TypingSaveWatchDeps>
   evalMode?: boolean
+  /** The clock, for the name of an untitled answers file */
+  now?: () => Date
   saveAnswers?: typeof savePreparedAnswers
 }
 
@@ -169,8 +171,9 @@ export class ScreenFillGuard {
 
   /**
    * After the section was typed: waits the settle time on the watch. A page that sent an answer by
-   * itself turns into `saves`: what was typed this section moves to the file and the fields that
-   * could not be put back are named. Returns how many typed rows it turned back (0 when the fill stands).
+   * itself turns into `saves`: everything typed in this fill, earlier sections included, moves to the
+   * file, its rows are turned back and the fields are named (the screen cannot put them back).
+   * Returns how many typed rows it turned back (0 when the fill stands).
    */
   async afterTyping(typed: DetectedField[], typedRows: AutoFillRunItem[]): Promise<number> {
     this.typedFields.push(...typed)
@@ -187,7 +190,8 @@ export class ScreenFillGuard {
     this.deps.log('warn', `[Safety] "${this.title}": ${verdict.signals.join('; ')} (${res.held.map((h) => `${h.method} ${h.url}`).join(', ')}) — preparing the answers in a file; nothing more is typed.`)
     // Every field typed this fill is on a page now known to save, and the held request may carry any of them
     for (const f of this.typedFields) this.addPrepared(f, preparedAnswerText(this.valueOf(f), undefined, f.fieldType))
-    this.typedLabels = this.typedFields.map((f) => f.label)
+    // One name per question: a multi-select question has an entry per ticked choice
+    this.typedLabels = [...new Set(this.typedFields.map((f) => f.label))]
     let turned = 0
     for (const row of this.typedRows) {
       if (row.outcome !== 'verified') continue
@@ -211,7 +215,7 @@ export class ScreenFillGuard {
     const count = this.prepared.length
     const cause: PreparedCause = !executionPolicy(this.mode).typeAnswers ? 'prepare-only' : this.runtime ? 'typed-then-caught' : this.state === 'unwatched' ? 'unwatched' : 'autosave'
     // A fill with no readable page has no title: the time keeps it from overwriting an earlier file
-    const title = this.title || `Screen fill ${localStamp(new Date())}`
+    const title = this.title || `Screen fill ${localStamp(this.deps.now?.() ?? new Date())}`
     const saved = (this.deps.saveAnswers ?? savePreparedAnswers)({ course: '', title, answers: this.prepared, signals: this.signals, cause })
     const path = saved.files[0]?.path ?? saved.folderPath
     switch (cause) {
