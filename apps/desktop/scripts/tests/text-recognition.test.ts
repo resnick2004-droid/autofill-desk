@@ -8,11 +8,18 @@
  * drawn as page pictures with no text layer — a colour JPEG at 150 dpi tilted 0.4°, a 1-bit picture
  * at 200 dpi, a 1-bit stencil mask stored sideways on a /Rotate 90 page, and a CCITT Group 4 fax
  * picture — made by fixtures/make-scanned-reading.mjs (see its header). Measured word accuracy on
- * it: 98.7% (547 of 554 words, in order); the floor asserted here is 93%. Zero network, zero model
- * calls.
+ * it: 98.7% (547 of 554 words, in order); the floor asserted here is 93%.
+ *
+ * Second fault (NOT-69): a PDF whose text is drawn in bitmap fonts, as old LaTeX exports are (a 2011
+ * university exam of 19 pages), came back unreadable with no text at all. Fixture:
+ * fixtures/bitmap-font-exam.pdf, an invented two-page practice exam (fixtures/bitmap-font-exam.txt)
+ * built the way pdfTeX writes such a file, made by fixtures/make-bitmap-font-exam.mjs (see its
+ * header). Measured word accuracy on it: 100% (250 of 250 words, in order); the floor asserted here
+ * is 97%. Zero network, zero model calls.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
@@ -141,6 +148,50 @@ function buildTextPdf(lines: string[][]): Buffer {
   return writePdf(objects)
 }
 
+/**
+ * One page of text in an embedded Type 1 font whose /ToUnicode map gives U+FFFD for every code, so
+ * its text layer reads as nothing and only the glyph outlines carry the text. The font is pdf.js's
+ * own Times-compatible FoxitSerif, read from the installed package (never copied into the repo); a
+ * BaseFont of Times-Roman with no /Widths takes Times' widths, which are FoxitSerif's.
+ */
+function buildUnmappedFontPdf(lines: string[]): Buffer {
+  const esc = (s: string): string => '(' + s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)') + ')'
+  const pfb = readFileSync(join(createRequire(__filename).resolve('pdfjs-dist/package.json'), '..', 'standard_fonts', 'FoxitSerif.pfb'))
+  const hex = (c: number): string => c.toString(16).padStart(2, '0')
+  const codes = Array.from({ length: 95 }, (_, i) => 32 + i)
+  const cmap =
+    '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Unmapped def\n/CMapType 2 def\n' +
+    '1 begincodespacerange\n<00> <ff>\nendcodespacerange\n' +
+    `${codes.length} beginbfchar\n${codes.map((c) => `<${hex(c)}> <fffd>`).join('\n')}\nendbfchar\n` +
+    'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n'
+  let content = 'BT /F1 12 Tf 16 TL 72 720 Td\n'
+  for (const l of lines) content += `${esc(l)} Tj T*\n`
+  content += 'ET\n'
+  return writePdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    { dict: '<<', data: Buffer.from(content, 'latin1') },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R /ToUnicode 8 0 R >>',
+    '<< /Type /FontDescriptor /FontName /Times-Roman /Flags 34 /FontBBox [-168 -218 1000 898] /ItalicAngle 0 /Ascent 683 /Descent -217 /CapHeight 662 /StemV 84 /FontFile 7 0 R >>',
+    { dict: `<< /Length1 ${pfb.length} /Length2 0 /Length3 0`, data: pfb },
+    { dict: '<<', data: Buffer.from(cmap, 'latin1') }
+  ])
+}
+
+/** Words of each true page found, in order, in the same page of `doc`, summed over the pages. */
+function wordAccuracy(truthPages: string[], doc: { text: string }): { found: number; total: number } {
+  const at = truthPages.map((_, i) => doc.text.indexOf(pageMark(i + 1)))
+  let found = 0
+  let total = 0
+  truthPages.forEach((t, i) => {
+    const truth = words(t)
+    found += wordsInOrder(truth, words(doc.text.slice(at[i], at[i + 1]).replace(PAGE_MARK_RE, '')))
+    total += truth.length
+  })
+  return { found, total }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // The suite
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -201,14 +252,7 @@ async function run(step: (name: string) => void): Promise<void> {
   for (const phrase of ['Further Reading', 'schooner manifest book', 'the smell of hot oil'])
     assert.ok(flat(p4).includes(phrase), `page 4 (CCITT G4, WebAssembly decoder) lost "${phrase}"`)
   // Word accuracy over the whole fixture.
-  let found = 0
-  let total = 0
-  for (let i = 0; i < 4; i++) {
-    const truth = words(truthPages[i])
-    const page = [p1, p2, p3, p4][i].replace(PAGE_MARK_RE, '')
-    found += wordsInOrder(truth, words(page))
-    total += truth.length
-  }
+  const { found, total } = wordAccuracy(truthPages, doc)
   const accuracy = found / total
   assert.ok(accuracy >= 0.93, `word accuracy ${(accuracy * 100).toFixed(1)}% (${found}/${total})`)
 
@@ -222,6 +266,38 @@ async function run(step: (name: string) => void): Promise<void> {
   assert.equal(noisyDoc.recognizedPages, 2)
   assert.ok(flat(noisyDoc.text).includes('The Lamplighters of Marrowby Sound'), 'page 1 comes from the picture')
   assert.ok(!/xqzt/.test(noisyDoc.text), 'the noise layer is not in the text')
+
+  step('a PDF drawn in bitmap fonts is read as text (an old LaTeX export: Type 3 fonts mapped to U+FFFD)')
+  const bitmapPdf = readFileSync(join(dir, 'bitmap-font-exam.pdf'))
+  const bitmapTruth = readFileSync(join(dir, 'bitmap-font-exam.txt'), 'utf8')
+    .split(/^=== page ===$/m)
+    .map((p) => p.replace(/^# /gm, ''))
+  const bitmapLayerOnly = await readDocument(bitmapPdf, 'midterm.pdf', { recognizeText: false })
+  assert.equal(bitmapLayerOnly.quality, 'unreadable', 'the text layer alone is U+FFFD')
+  assert.equal(bitmapLayerOnly.text, '')
+  const bitmapDoc = await readDocument(bitmapPdf, 'midterm.pdf')
+  assert.equal(bitmapDoc.quality, 'text', `quality ${bitmapDoc.quality}`)
+  assert.equal(bitmapDoc.recognizedPages, 2)
+  for (const phrase of ['Harbour Economics 2.10: Practice Midterm', 'nine shillings, while the second asks seven shillings', 'Tides and fishing boats (40 points)', 'keep its weekly catch steady'])
+    assert.ok(flat(bitmapDoc.text).includes(phrase), `lost "${phrase}"`)
+  const bitmapWords = wordAccuracy(bitmapTruth, bitmapDoc)
+  assert.ok(bitmapWords.found / bitmapWords.total >= 0.97, `word accuracy ${((bitmapWords.found / bitmapWords.total) * 100).toFixed(1)}% (${bitmapWords.found}/${bitmapWords.total})`)
+
+  step('text in an embedded font whose Unicode map names no letter is read from the glyph outlines')
+  const unmapped = buildUnmappedFontPdf([
+    'Problem Set 4: Prices on the Quayside',
+    '1. The fish market opens at dawn and closes when the last boat is unloaded.',
+    '2. A merchant buys twelve crates of herring at four pence each and sells',
+    '   them in the market town for six pence. What is his profit on the load?',
+    '3. On a foggy morning only half the fleet goes out. Show on a diagram what',
+    '   happens to the price of herring, and say who is better off that day.'
+  ])
+  const unmappedLayerOnly = await readDocument(unmapped, 'problem-set.pdf', { recognizeText: false })
+  assert.equal(unmappedLayerOnly.quality, 'unreadable', 'the text layer alone is U+FFFD')
+  const unmappedDoc = await readDocument(unmapped, 'problem-set.pdf')
+  assert.equal(unmappedDoc.quality, 'text', `quality ${unmappedDoc.quality}`)
+  for (const phrase of ['Problem Set 4: Prices on the Quayside', 'twelve crates of herring at four pence each', 'only half the fleet goes out'])
+    assert.ok(flat(unmappedDoc.text).includes(phrase), `lost "${phrase}"`)
 
   step('the engine is started once and reused')
   const startsBefore = textRecognitionStats().engineStarts

@@ -275,7 +275,14 @@ readable, relevant text?) and escalate or report honestly instead of passing jun
   (by file content and engine version; safe to delete, the next run takes about 8 minutes longer).
   The app keeps its own in `…/@copilot/desktop/ocr-results` (256 MB cap, least recently used go
   first). Change the page-picture code or the recognition settings and `SAVED_RESULT_VERSION`
-  (`portal/documents/text-recognition.ts`) must change with them, or stale text is served.
+  (`portal/documents/text-recognition.ts`) must change with them, or stale text is served. A
+  picture made a new way only for some files is named by its own field in the saved result's name
+  instead (`drawText`: a file whose text no font can decode has its text drawn into the picture; a
+  scan's picture is the same byte for byte, so its saved result keeps its name).
+- pdf.js turns a Type 3 font's bitmap glyph into an outline with `DOMMatrix`, which Node does not
+  have: without it every such glyph is empty and a LaTeX export in bitmap fonts reads as blank pages.
+  `loadPdfJs` (`portal/documents/pdfjs-node.ts`) puts a flat stand-in in place first; load pdf.js
+  only through it.
   Because of those saved results the eval never recognises anew: a change to recognition or to
   the order documents are read in is checked by a cold read of a real scan-heavy course, compared
   source by source with the last one (docs/quality/process.md §4). A recognition time limit is a

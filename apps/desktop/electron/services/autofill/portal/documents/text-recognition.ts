@@ -768,7 +768,7 @@ function pictureLimits(): PictureLimits {
  * The PDF opened in the page-picture thread. 'no-thread' when the thread cannot be had (the caller
  * then makes the pictures itself); null when the PDF did not open in time or at all.
  */
-async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | null | 'no-thread'> {
+async function openInThread(bytes: Buffer, ms: number, text: boolean): Promise<PictureDoc | null | 'no-thread'> {
   let thread: PictureThread | null = null
   let id = 0
   let pages = 0
@@ -832,7 +832,7 @@ async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | nul
         return { pic: null, ms: Date.now() - started, ...(cut ? { cut } : {}) }
       }
       const req = ++nextRequestId
-      const r = await answer(thread.request({ op: 'picture', id, req, n, limits: pictureLimits() }, `p:${id}:${req}`), Math.max(1, pageMs - (Date.now() - started)))
+      const r = await answer(thread.request({ op: 'picture', id, req, n, limits: pictureLimits(), text }, `p:${id}:${req}`), Math.max(1, pageMs - (Date.now() - started)))
       if (r === 'closed') return { pic: null, ms: 0, cut: 'lost' }
       if (r === 'timeout') {
         // A picture that holds the thread this long is this document's cost
@@ -855,7 +855,7 @@ async function openInThread(bytes: Buffer, ms: number): Promise<PictureDoc | nul
 }
 
 /** The PDF opened in this thread (pdf.js's same-thread worker): the way pictures were made before the thread. */
-async function openHere(bytes: Buffer, ms: number): Promise<PictureDoc | null> {
+async function openHere(bytes: Buffer, ms: number, text: boolean): Promise<PictureDoc | null> {
   const pdfjs = await loadPdfJs()
   const task = openPicturePdf(pdfjs, bytes)
   const destroy = async (): Promise<void> => {
@@ -880,7 +880,7 @@ async function openHere(bytes: Buffer, ms: number): Promise<PictureDoc | null> {
       try {
         const page = await settleWithin(doc.getPage(n), pageMs)
         if (!page) return { pic: null, ms: Date.now() - started, ...late() }
-        const pic = await settleWithin(pagePicture(page, pdfjs, pictureLimits()), pageMs)
+        const pic = await settleWithin(pagePicture(page, pdfjs, pictureLimits(), { text }), pageMs)
         page.cleanup()
         return { pic, ms: Date.now() - started, ...(pic ? {} : late()) }
       } catch {
@@ -903,6 +903,12 @@ export interface RecognizeOptions {
   onPage?: (done: number, of: number) => void
   /** Once, when recognition of this document really begins (not for a saved result): pages it will do. */
   onStart?: (of: number) => void
+  /**
+   * Draw each page's text into its picture as well (page-picture.ts): for a file whose text layer
+   * no font could decode, so that its pages are read as they look. Off for a scan, whose text layer
+   * is read as text.
+   */
+  drawText?: boolean
 }
 
 /**
@@ -913,7 +919,7 @@ export interface RecognizeOptions {
  * picture or a blank picture never start it).
  */
 export async function recognizePdfPages(bytes: Buffer, pageNumbers: number[], opts: RecognizeOptions = {}): Promise<RecognizedPdf | null> {
-  const saved = savedResultPath(bytes, pageNumbers, opts.maxPages)
+  const saved = savedResultPath(bytes, pageNumbers, opts.maxPages, opts.drawText === true)
   if (saved) {
     const hit = readSavedResult(saved.path)
     if (hit) {
@@ -954,7 +960,12 @@ export function configureSavedRecognition(opts: { dir: string | null; maxBytes?:
   savedDefault = opts.dir ? { dir: opts.dir, capBytes: Math.max(0, opts.maxBytes ?? OCR_SAVED_RESULTS_MAX_BYTES) } : null
 }
 
-function savedResultPath(bytes: Buffer, pageNumbers: number[], maxPages: number | undefined): { path: string; dir: string; capBytes: number | null } | null {
+function savedResultPath(
+  bytes: Buffer,
+  pageNumbers: number[],
+  maxPages: number | undefined,
+  drawText: boolean
+): { path: string; dir: string; capBytes: number | null } | null {
   const envDir = process.env.AUTOFILL_OCR_CACHE_DIR
   const where = envDir ? { dir: envDir, capBytes: null } : savedDefault
   if (!where) return null
@@ -969,7 +980,10 @@ function savedResultPath(bytes: Buffer, pageNumbers: number[], maxPages: number 
       maxDpi: OCR_LIMITS.maxDpi,
       maxPagePixels: OCR_LIMITS.maxPagePixels,
       minInkShare: OCR_LIMITS.minInkShare,
-      minPageConfidence: OCR_LIMITS.minPageConfidence
+      minPageConfidence: OCR_LIMITS.minPageConfidence,
+      // Named only when set: a scan's picture is the same as before drawn text existed, so its saved
+      // result keeps its name, while a file read before with its text left out is read again
+      ...(drawText ? { drawText } : {})
     })
   )
   return { path: join(where.dir, `${h.digest('hex')}.json`), dir: where.dir, capBytes: where.capBytes }
@@ -1076,8 +1090,9 @@ async function recognizeNow(bytes: Buffer, pageNumbers: number[], opts: Recogniz
   const openStarted = Date.now()
   try {
     const openMs = Math.min(OCR_LIMITS.openMs, Math.max(1, budgetMs))
-    const inThread = await openInThread(bytes, openMs)
-    doc = inThread === 'no-thread' ? (pictureThreadMode === true ? null : await openHere(bytes, openMs)) : inThread
+    const text = opts.drawText === true
+    const inThread = await openInThread(bytes, openMs, text)
+    doc = inThread === 'no-thread' ? (pictureThreadMode === true ? null : await openHere(bytes, openMs, text)) : inThread
   } catch {
     doc = null
   }

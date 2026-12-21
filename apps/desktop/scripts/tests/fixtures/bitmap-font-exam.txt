@@ -1,0 +1,23 @@
+# Harbour Economics 2.10: Practice Midterm
+
+# Instructions. Please read carefully.
+
+This practice exam has a total of 60 points on two pages. Answers should be short and clear. You may use a calculator, but no notes, books or other aids. Write your answers in the space provided below each question.
+
+# 1. The lamp oil market (20 points)
+
+The keepers of the northern lights buy lamp oil from two traders. The first trader sells each barrel for nine shillings, while the second asks seven shillings but delivers only in calm weather.
+
+(a) (10 points) Explain why a keeper might choose to pay more for oil from the first trader.
+
+(b) (10 points) Suppose a storm closes the harbour for a month. How does the price of oil change, and who gains from it?
+=== page ===
+# 2. Tides and fishing boats (40 points)
+
+A small fleet of fishing boats leaves the harbour twice each day, on the morning and evening tides. Each boat lands an average of three crates of herring per trip, and the fish market buys every crate at the quayside.
+
+(a) (15 points) Draw the supply of herring on a day when fog keeps the fleet in port for one tide.
+
+(b) (15 points) The town council places a tax of one penny on every crate sold at the quayside. Who pays the tax, the fishermen or the buyers? Explain using a diagram.
+
+(c) (10 points) Describe one way the fleet could keep its weekly catch steady through the winter months.

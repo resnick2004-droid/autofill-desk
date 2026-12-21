@@ -7,7 +7,7 @@
  *
  * Messages (one document may be open per id; requests of one id are answered in order):
  *   in  { op: 'open', id, bytes }                 → { op: 'opened', id, pages } | { op: 'failed', id }
- *   in  { op: 'picture', id, req, n, limits }     → { op: 'picture', id, req, pic: PagePicture | null, ms }
+ *   in  { op: 'picture', id, req, n, limits, text } → { op: 'picture', id, req, pic: PagePicture | null, ms }
  *   in  { op: 'close', id }                       → nothing
  * A picture's pixels are transferred, not copied. Never logs document content.
  */
@@ -20,7 +20,7 @@ type Doc = Awaited<LoadingTask['promise']>
 
 export type PictureRequest =
   | { op: 'open'; id: number; bytes: Uint8Array }
-  | { op: 'picture'; id: number; req: number; n: number; limits: PictureLimits }
+  | { op: 'picture'; id: number; req: number; n: number; limits: PictureLimits; text?: boolean }
   | { op: 'close'; id: number }
 
 export type PictureReply =
@@ -70,7 +70,7 @@ if (port) {
       const d = pdfjs ? await docs.get(m.id)?.doc : null
       if (d && pdfjs) {
         const page = await d.getPage(m.n)
-        pic = await pagePicture(page, pdfjs, m.limits)
+        pic = await pagePicture(page, pdfjs, m.limits, { text: m.text === true })
         page.cleanup()
       }
     } catch {

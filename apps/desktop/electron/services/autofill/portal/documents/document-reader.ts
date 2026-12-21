@@ -450,22 +450,26 @@ export const RECOGNIZED_MIN_CHARS = 200
 /**
  * Text recognition of a scan's image pages (text-recognition.ts), merged page by page with the
  * text layer it has (a cover page, a scanner's stamp): each page keeps its `pageMark(n)` line, the
- * text layer first, then the recognised text. The OUTCOME is judged with the same checks as any
- * text: readable text → `quality: 'text'` (also when the page/time limit stopped recognition early;
- * `recognizedPages` < `imagePages` then says so); glyph noise, too little or nothing → null (the
- * caller keeps the scan as `scanned`, as before recognition existed).
+ * text layer first, then the recognised text. `drawText` (a file whose text layer no font could
+ * decode) has each page's text drawn into its picture, so the page is read as it looks. The
+ * OUTCOME is judged with the same checks as any text: readable text → `quality: 'text'` (also
+ * when the page/time limit stopped recognition early; `recognizedPages` < `imagePages` then says
+ * so); glyph noise, too little or nothing → null (the caller keeps the scan as `scanned`, as
+ * before recognition existed).
  */
 async function recognizeImagePages(
   bytes: Buffer,
   layerTexts: string[],
   signal: AbortSignal | undefined,
-  onPages?: (done: number, of: number) => void
+  onPages: ((done: number, of: number) => void) | undefined,
+  drawText: boolean
 ): Promise<PdfReadResult | null> {
   const furniture = pageFurnitureLines(layerTexts)
   const imagePages = imagePageNumbers(layerTexts, furniture)
   if (imagePages.length === 0) return null
   const rec = await recognizePdfPages(bytes, imagePages, {
     signal,
+    drawText,
     ...(onPages ? { onStart: (of: number) => onPages(0, of), onPage: onPages } : {})
   })
   if (!rec || rec.pagesRecognized === 0 || signal?.aborted) return null
@@ -508,11 +512,12 @@ async function readPdf(
   // A file that is a scan only because its text is page furniture: when recognition is off or
   // reads nothing, it stays what its text layer alone says it is.
   const unread = asPlainText ?? layer
-  // A text layer no font could decode (glyph noise) is as good as none: the pages are read as pictures
+  // A text layer no font could decode (glyph noise) is as good as none: the pages are read as
+  // pictures, with their text drawn in them (bitmap fonts, fonts with no Unicode map)
   const undecodable = layer.quality === 'unreadable' && Boolean(layerTexts)
   if ((layer.quality !== 'scanned' && !undecodable) || !layerTexts || !recognize || signal?.aborted) return layer.quality === 'scanned' ? unread : layer
   try {
-    const recognized = await recognizeImagePages(bytes, layerTexts, signal, onPages)
+    const recognized = await recognizeImagePages(bytes, layerTexts, signal, onPages, undecodable)
     return recognized ? { ...recognized, pages: layer.pages, imagePages: layer.imagePages } : unread
   } catch {
     return unread
