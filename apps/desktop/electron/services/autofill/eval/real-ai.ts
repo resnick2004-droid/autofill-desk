@@ -165,7 +165,7 @@ export function createRealWriter(opts: RealWriterOptions): RealWriter {
       mkdirSync(opts.handoffDir, { recursive: true, mode: 0o700 })
       writeFileSync(
         join(opts.handoffDir, `${hash}.request.json`),
-        JSON.stringify({ hash, kind, caseId: opts.caseId, systemInstruction: req.systemInstruction, cacheableContext: req.cacheableContext ?? '', promptText: req.promptText, imageCount: req.images?.length ?? 0, jsonSchema: Boolean(req.geminiSchema) }, null, 2),
+        JSON.stringify({ hash, kind, caseId: opts.caseId, systemInstruction: req.systemInstruction, cacheableContext: req.cacheableContext ?? '', promptText: req.promptText, imageCount: req.images?.length ?? 0, jsonSchema: Boolean(req.geminiSchema), responseSchema: req.geminiSchema ?? null }, null, 2),
         { mode: 0o600 }
       )
       throw new HandoffPending(hash)
