@@ -56,9 +56,24 @@ function seed(model: CourseModel): void {
 
 const ICS = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'SUMMARY:Elasticity problem set', 'DTSTART:20261203T235900Z', 'END:VEVENT', 'BEGIN:VEVENT', 'DTSTART:20261204', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n')
 
+/** A test the timeline found has only a title; the portal's words on the quiz page of that name become what it is said to be like. */
+function examLinkCarriesQuizPageWords(): void {
+  const dir = mkdtempSync(join(tmpdir(), 'af-course-model-exam-'))
+  try {
+    const model = new CourseModel(dir)
+    const quiz = { id: 'quiz:q2', parentId: null, kind: 'quiz' as const, title: 'Quiz 2: Elasticity', order: 0, readable: false, description: 'Eight questions. You have 30 minutes once you start.' }
+    model.tree.saveTree({ version: 1, sourceId: 'x', courseName: COURSE, courseUrl: 'https://lms.example.test/c', readAt: 1, nodes: [quiz] })
+    assert.equal(model.linkTask(COURSE, { key: 'exam:e1', title: 'quiz 2 - elasticity', kind: 'exam' }).about, quiz.description)
+    assert.equal(model.linkTask(COURSE, { key: 'exam:e2', title: 'Midterm', kind: 'exam' }).about, undefined, 'a test with no quiz page of its name keeps no words')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 export const suite: TestSuite = {
   name: 'course-model (one store for Automate and Study)',
   async run() {
+    examLinkCarriesQuizPageWords()
     const dir = mkdtempSync(join(tmpdir(), 'af-course-model-'))
     try {
       const model = new CourseModel(dir)

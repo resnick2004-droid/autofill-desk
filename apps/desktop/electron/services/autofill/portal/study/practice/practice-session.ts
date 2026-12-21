@@ -123,6 +123,11 @@ export function formatEffects(log: readonly AnswerLog[]): FormatEffect[] {
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export const QUIZ_SIZE = 10
+
+/** The length a test says it has (the longest any unit's writer read), or nothing when its description states none. */
+export function statedQuizLength(units: ReadonlyArray<{ testQuestions?: number }>): number | undefined {
+  return Math.max(0, ...units.map((u) => u.testQuestions ?? 0)) || undefined
+}
 /** How much a question never asked is worth next to one that is half forgotten. */
 const UNSEEN_NEED = 0.8
 
@@ -145,7 +150,8 @@ export function buildQuiz(p: { items: readonly PracticeItem[]; data: CoursePract
     const card: StoredCard | undefined = p.data.cards[i.id]
     return card && card.reps > 0 ? 1 - retrievability(card, p.nowMs) : UNSEEN_NEED
   }
-  const score = (i: PracticeItem): number => need(i) + 0.05 * (effects.get(i.format) ?? 0.5) + (i.madeBy === 'model' ? 0.01 : 0)
+  // Among equals a question with a fixed answer comes first (it is marked at once, and tests that name no format are mostly of this kind)
+  const score = (i: PracticeItem): number => need(i) + 0.05 * (effects.get(i.format) ?? 0.5) + (i.madeBy === 'model' ? 0.01 : 0) + (OBJECTIVE_FORMATS.has(i.format) ? 0.02 : 0)
   const ranked = [...pool].sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id))
   const taken = new Set<string>()
   const picks: PracticeItem[] = []

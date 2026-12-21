@@ -82,6 +82,31 @@ export function clipAtWord(text: string, max: number): string {
   return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-–—]+$/u, '')}…`
 }
 
+const squashed = (t: string): string => t.toLowerCase().replace(/\s+/g, ' ')
+/** The shortest anchor the quote rule accepts (`anchorPlace`). */
+const MIN_ANCHOR_CHARS = 12
+
+/**
+ * An anchor is a quote: its words stand word for word in the source (case and spacing aside), so it is never
+ * cut with "…" and never joins words the source keeps apart (a heading and the line a figure's caption
+ * separates it from, a word the source breaks across lines with a hyphen). The statement's own words are kept
+ * as far as they are the source's, cut at a word to at most `max` characters; undefined when no 12 characters of
+ * it are. `squashedSource` is the source's text, lower-cased with spaces collapsed.
+ */
+export function verbatimAnchor(squashedSource: string, anchor: string | undefined, max: number): string | undefined {
+  const words = (anchor || '').replace(/…\s*$/u, '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+  let line = words.join(' ')
+  if (line.length > max) line = line.slice(0, max + 1).replace(/\s+\S*$/, '')
+  let w = line.split(' ').filter(Boolean)
+  while (w.length > 0) {
+    const q = w.join(' ')
+    if (q.length < MIN_ANCHOR_CHARS) return undefined
+    if (squashedSource.includes(q.toLowerCase())) return q
+    w = w.slice(0, -1)
+  }
+  return undefined
+}
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Page splitting & deterministic distillation (zero API calls, 100% local)
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -313,7 +338,9 @@ export function distillSourceDeterministic(source: KnowledgeSourceInput, maxEntr
     })
   }
 
-  return drafts
+  // Every anchor is a quote of the source: the cut and joined statements above are trimmed to the words it holds
+  const sourceSquashed = squashed(source.text)
+  return drafts.map((d) => ({ ...d, anchor: verbatimAnchor(sourceSquashed, d.anchor, 130) }))
 }
 
 const squash = (t: string): string => t.toLowerCase().replace(/\s+/g, ' ')
@@ -381,7 +408,7 @@ export function verifyDistilledDrafts(
           ? pages.find((p) => p.text.includes(d.anchor!.trim().toLowerCase().replace(/\s+/g, ' ')))?.page
           : undefined
         : typeof d.page === 'number' && Number.isFinite(d.page) && d.page > 0 ? Math.floor(d.page) : undefined,
-      anchor: d.anchor ? cleanText(d.anchor, 140) : undefined,
+      anchor: verbatimAnchor(normalizedSource, d.anchor, 140),
       keywords: Array.isArray(d.keywords) ? d.keywords.slice(0, 12) : undefined
     })
   }

@@ -63,6 +63,8 @@ export interface UnitPractice {
   written: number
   droppedNoAnchor: number
   droppedOther: number
+  /** How many questions the test's own description says it has; absent when it says none. */
+  testQuestions?: number
   /** Why a student sees rule-made cards here, in the student's words; absent when the model's questions stand alone. */
   note?: string
   madeAt: number

@@ -9,7 +9,7 @@
  * note and the quality scorecard read.
  */
 import { evaluateSafeCalcExpr } from '../../../calc-engine'
-import { anchorPlace, cleanText, passageAround, sha1, tokenizeForKnowledge } from '../../course-model/concept-distill'
+import { anchorPlace, cleanText, passageAround, sha1, tokenizeForKnowledge, verbatimAnchor } from '../../course-model/concept-distill'
 import { PRACTICE_FORMATS, type PracticeDraft, type PracticeFormat, type PracticeItem } from './practice-types'
 
 export type DropReason = 'no-anchor' | 'answer-unsupported' | 'malformed' | 'duplicate'
@@ -81,6 +81,8 @@ export function checkDraft(d: PracticeDraft, ctx: CheckContext): CheckResult {
   } else if (format === 'true-false') {
     const truth = squash(answer)
     if (truth !== 'true' && truth !== 'false') return bad('malformed')
+    // A statement to judge: "Did X happen?" has no true or false to give
+    if (/[?？]\s*$/u.test(stem)) return bad('malformed')
     finalAnswer = truth
     if (support(stem, passage) < STATEMENT_SUPPORT_MIN) return bad('answer-unsupported')
   } else if (format === 'numeric') {
@@ -114,7 +116,8 @@ export function checkDraft(d: PracticeDraft, ctx: CheckContext): CheckResult {
       sourceId: d.sourceId!,
       sourceTitle: source.title,
       ...(place.page ? { page: place.page } : {}),
-      anchor: cleanText(d.anchor, 140),
+      // Shortened to a quote of the source, never cut with "…": what the student is shown stands in the source
+      anchor: verbatimAnchor(source.text.toLowerCase().replace(/\s+/g, ' '), d.anchor, 140) ?? d.anchor,
       madeBy: 'model'
     }
   }

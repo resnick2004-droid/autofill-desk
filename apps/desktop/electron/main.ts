@@ -273,6 +273,9 @@ app.on('open-url', (event, url) => {
   authService.handleProtocolUrl(url)
 })
 
+// An eval run never shows in the Dock or takes focus from the person working at the machine
+if (process.platform === 'darwin' && isEvalMode()) app.setActivationPolicy('accessory')
+
 app.whenReady().then(() => {
   if (process.platform === 'darwin') {
     app.dock?.hide()

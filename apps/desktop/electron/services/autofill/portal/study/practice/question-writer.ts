@@ -12,10 +12,13 @@ import { withRateLimitPause } from '../../../rate-limit'
 import type { PracticeDraft, PracticeItem } from './practice-types'
 
 /** Part of every unit's hash: a change of prompt or schema asks the model again. */
-export const WRITER_VERSION = 1
-/** Characters of source text one call is shown, shared among the unit's sources. */
-export const WRITER_READ_CHARS = 36_000
-export const QUESTIONS_PER_UNIT = 10
+export const WRITER_VERSION = 7
+/**
+ * Characters of source text one call is shown, shared among the unit's sources. A chapter runs to 100,000 characters
+ * and more; at 36,000 the model saw only the front of each source and wrote its questions from the slides.
+ */
+export const WRITER_READ_CHARS = 120_000
+export const QUESTIONS_PER_UNIT = 16
 
 export interface WriterSource {
   id: string
@@ -32,7 +35,9 @@ export interface WriterRequest {
   testAbout: string
 }
 
-export type PracticeWriterFn = (req: WriterRequest) => Promise<PracticeDraft[] | null>
+/** The writer's questions, and how many questions the test says it has (the description's own number; absent when it names none). */
+export type DraftList = PracticeDraft[] & { testQuestions?: number }
+export type PracticeWriterFn = (req: WriterRequest) => Promise<DraftList | null>
 
 export type WrittenGrade = { correct: boolean; feedback: string }
 export type WrittenGraderFn = (item: PracticeItem, response: string, passage: string) => Promise<WrittenGrade | null>
@@ -61,15 +66,24 @@ const SCHEMA: Schema = {
   },
   required: ['questions']
 }
+// testQuestions is read from the test's own description, so a quiz is as long as the test it practises for
+const WRITER_SCHEMA: Schema = { ...SCHEMA, properties: { testLengthWords: { type: Type.STRING }, testQuestions: { type: Type.INTEGER }, ...SCHEMA.properties } }
 
 const WRITER_SYSTEM = [
   'You write practice questions for ONE unit of a student\'s course, using only the documents given.',
   'Write each question ANSWER FIRST: choose a fact the documents state, copy "anchor" (12 to 140 characters, word for word from that document, with its sourceId), write "answer", then write the question "stem" that this answer is right for.',
   'A question without a word-for-word anchor is thrown away. "conceptId" is the id of the listed concept the question is about.',
   'Formats: multiple-choice (3 to 5 "choices", the "answer" is exactly one of them, the others plausible but wrong), true-false ("answer" is "true" or "false"), numeric ("expression" is arithmetic that gives the answer, "answer" is the number), short-answer ("answer" is a one or two sentence model answer).',
-  'Write in the format the test is described to have. If the test description says nothing about its format, mix multiple-choice and short-answer.',
+  'Write in the format the test is described to have: its question types, its length, and what it allows (a calculator or "problems" means numeric questions worked from numbers the documents give; closed book means recall of what the documents state). Write every question in a format the description names, and use short-answer only when it names written answers or says nothing. If the test description says nothing about its format, mix multiple-choice and short-answer.',
+  'When the test is for a named week, chapter, module or topic, ask only about that part: a document that also covers other weeks or chapters is no reason to ask about them.',
+  '"testLengthWords" is the words of the line "The test:" that state how many questions the test has (copied exactly, for example "Ten questions"), or "" when that line states no number of questions; "testQuestions" is that number, or 0. The number of questions you are asked to write below is not the test\'s length.',
+  'Every named theory, method, perspective, policy, term or person that a document gives a heading or a defined name to is a topic a test can ask about: give each such topic one question before any topic gets a second, even when it is not in the concept list (then use the listed concept it sits under).',
+  'Draw the questions from every document that teaches something, the readings as well as the slides, and from the whole of each document, not its first pages.',
+  'A true-false "stem" is a statement that is true or false, never a question. A short-answer "stem" asks for one fact, and its "answer" states exactly that fact (a term, a number or one sentence), not the passage around it.',
+  'Ask only about the subject the documents teach. Never ask about the page itself: which week or chapter it belongs to, who holds the copyright, due dates, or how to open a file.',
+  'Copy "anchor" exactly as printed, even where the print has a misspelling or a stray mark (do not correct it), and as one unbroken stretch of one document, never two places joined.',
   '"explanation" is one or two sentences from the documents on why the answer is right.',
-  `Return at most ${QUESTIONS_PER_UNIT} questions that cover different concepts, as JSON: {"questions":[{"answer","sourceId","anchor","conceptId","format","stem","choices","expression","explanation"}]}.`
+  `Return ${QUESTIONS_PER_UNIT} questions (fewer only when the documents hold fewer distinct facts) that cover different concepts, as JSON: {"testLengthWords":string,"testQuestions":number,"questions":[{"answer","sourceId","anchor","conceptId","format","stem","choices","expression","explanation"}]}.`
 ].join('\n')
 
 const GRADER_SYSTEM = [
@@ -96,8 +110,21 @@ async function ask(deps: ModelDeps, req: Omit<LlmJsonRequest, 'apiKey' | 'backup
 
 /** The document block the writer reads: each source in turn, cut so all of them fit the budget. */
 export function documentsBlock(sources: readonly WriterSource[]): string {
-  const each = Math.max(2_000, Math.floor(WRITER_READ_CHARS / Math.max(1, sources.length)))
-  return sources.map((s) => `<document id="${s.id.replace(/"/g, "'")}" title="${s.title.replace(/"/g, "'")}">\n${s.text.slice(0, each)}\n</document>`).join('\n')
+  const cut = shares(sources.map((s) => s.text.length), WRITER_READ_CHARS)
+  return sources.map((s, i) => `<document id="${s.id.replace(/"/g, "'")}" title="${s.title.replace(/"/g, "'")}">\n${s.text.slice(0, cut[i])}\n</document>`).join('\n')
+}
+
+/** How many characters each source keeps: a short source in full, its unused share going to the longer ones. */
+export function shares(lengths: readonly number[], budget: number): number[] {
+  const out = lengths.map(() => 0)
+  let left = budget
+  const order = lengths.map((len, i) => ({ len, i })).sort((a, b) => a.len - b.len)
+  order.forEach(({ len, i }, k) => {
+    const take = Math.min(len, Math.floor(left / (order.length - k)))
+    out[i] = take
+    left -= take
+  })
+  return out
 }
 
 export function createPracticeWriter(deps: ModelDeps): PracticeWriterFn {
@@ -111,14 +138,18 @@ export function createPracticeWriter(deps: ModelDeps): PracticeWriterFn {
         `The test: ${req.testAbout.trim() || '(nothing is known about its format)'}`,
         'Write the practice questions.'
       ].join('\n'),
-      geminiSchema: SCHEMA,
+      geminiSchema: WRITER_SCHEMA,
       thinkingLevel: 'LOW',
       maxOutputTokens: 8192
     })
-    const list = (parseSolverJsonWithRepair(text).parsed as { questions?: unknown } | null)?.questions
+    const parsed = parseSolverJsonWithRepair(text).parsed as { questions?: unknown; testQuestions?: unknown; testLengthWords?: unknown } | null
+    const list = parsed?.questions
     if (!Array.isArray(list)) return null
+    // The number counts only when the words that state it are in the test's own description
+    const words = typeof parsed?.testLengthWords === 'string' ? parsed.testLengthWords.trim().toLowerCase() : ''
+    const stated = words.length >= 3 && req.testAbout.toLowerCase().includes(words) && typeof parsed?.testQuestions === 'number' && Number.isFinite(parsed.testQuestions) ? Math.round(parsed.testQuestions) : 0
     const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
-    return list
+    const drafts: DraftList = list
       .filter((q): q is Record<string, unknown> => Boolean(q) && typeof q === 'object')
       .map((q) => ({
         conceptId: str(q.conceptId),
@@ -131,6 +162,8 @@ export function createPracticeWriter(deps: ModelDeps): PracticeWriterFn {
         expression: str(q.expression),
         explanation: str(q.explanation)
       }))
+    if (stated > 0) drafts.testQuestions = stated
+    return drafts
   }
 }
 

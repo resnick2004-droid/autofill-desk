@@ -14,7 +14,7 @@ export const MODEL_READ_CHARS = 40_000
  * 5: a reading's claim is listed by its own first words, not its reading's name and a cut sentence; a heading, a reference or a cut-off line is not a claim (2026-12-20).
  * 6: a source with nothing else found says its first statement that reads as one, not its first characters; a source with none gives nothing (2026-12-20).
  */
-export const DISTILLER_VERSION = 6
+export const DISTILLER_VERSION = 7
 
 export type KnowledgeItemKind =
   | 'concept'

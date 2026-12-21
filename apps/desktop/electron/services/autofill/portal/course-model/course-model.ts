@@ -251,6 +251,13 @@ export class CourseModel {
   }
 
   private linkOf(index: CourseKnowledgeIndex, tree: CourseTree | null, t: TaskToLink, now: number): AssignmentLink {
+    // A test the timeline found carries only its title; the portal's own words about it (its length, format, scope)
+    // are on the quiz page of the same name, and are what the practice writer is told the test is like
+    if (t.kind === 'exam' && !t.instructions) {
+      const want = titleKey(t.title)
+      const page = (tree?.nodes ?? []).find((n) => n.kind === 'quiz' && !n.hidden && n.description && titleKey(n.title) === want)
+      if (page) t = { ...t, instructions: page.description }
+    }
     const cov = coverageOf(index, tree, t)
     return {
       key: t.key,

@@ -14,7 +14,7 @@ import { passageAround } from '../../course-model/concept-distill'
 import { topicsOfCourse } from '../study-engine'
 import { masteryByConcept, masteryOfConcept } from './concept-mastery'
 import { PracticeStore, type CoursePractice } from './practice-store'
-import { applyGradedResults, buildQuiz, gradeKey, checkResponse, formatEffects, recordAnswer, FORMAT_MIN_SAMPLES, QUIZ_SIZE, type QuizPick } from './practice-session'
+import { applyGradedResults, buildQuiz, gradeKey, checkResponse, formatEffects, recordAnswer, statedQuizLength, FORMAT_MIN_SAMPLES, QUIZ_SIZE, type QuizPick } from './practice-session'
 import type { PracticeItem, UnitPractice } from './practice-types'
 import type { PracticeWriterFn, WrittenGraderFn } from './question-writer'
 import type { OutsideSourceService } from '../outside/outside-service'
@@ -198,9 +198,11 @@ export class PracticeService {
     if (!got) return { course: input.course, ...(input.exam ? { examId: input.exam.id } : {}), title: input.exam ? `${input.exam.title}: practice` : 'Practice', questions: [], notes: [] }
     const data = this.store.load(input.course)
     const items = got.units.flatMap((u) => u.items)
-    const picks = buildQuiz({ items, data, conceptIds: link?.conceptIds ?? [], nowMs: this.now(), size: Math.min(30, Math.max(3, Math.round(input.size ?? QUIZ_SIZE))) })
+    // A test that states its length is practised at that length
+    const statedLength = statedQuizLength(got.units)
+    const picks = buildQuiz({ items, data, conceptIds: link?.conceptIds ?? [], nowMs: this.now(), size: Math.min(30, Math.max(3, Math.round(input.size ?? statedLength ?? QUIZ_SIZE))) })
     // A test whose concepts hold no question yet is practised on its units' questions instead
-    const chosen = picks.length > 0 || !link?.conceptIds.length ? picks : buildQuiz({ items, data, conceptIds: [], nowMs: this.now(), size: input.size })
+    const chosen = picks.length > 0 || !link?.conceptIds.length ? picks : buildQuiz({ items, data, conceptIds: [], nowMs: this.now(), size: input.size ?? statedLength })
     const unitOf = new Map(got.units.flatMap((u) => u.items.map((i) => [i.id, u.unitTitle] as const)))
     return {
       course: got.index.courseName,

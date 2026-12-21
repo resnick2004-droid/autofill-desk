@@ -258,3 +258,9 @@ Found by running Study (read-only, offline) on the owner's two saved real course
 - **Sidecar isolation:** Documented Stealth HUD in [stealth.md](stealth.md) to keep off-roadmap features cleanly separated from core AutoFill context.
 - **Mechanical guardrails & portable workflows:** Added `npm run check`, GitHub Actions CI (`.github/workflows/ci.yml`), optional pre-commit hook (`.githooks/pre-commit`), portable workflow playbooks (`.agents/workflows/`), and specialist `code-reviewer` + `doc-syncer` agent definitions.
 - **Workspace hygiene & monolith split:** Pruned 30 stale Dec 11–13 `.claude/worktrees/agent-*` directories (all already merged) and extracted focused modules out of the 10,522-line `controller.ts` monolith.
+
+## 2026-12-21 — Study practice measured on a real model
+- **Test length and words reach the writer:** the test's own description (quiz page of the same name) is now on the exam's Course Model link, so the question writer sees its length, format and scope. The writer returns the test's stated number of questions with the words that state it, kept only when those words are in the description; the practice quiz is that long (default 10). No extra request: the number comes in the call that already writes the unit.
+- **Format and scope:** the writer is told to use only the formats the test names and to stay on the test's named week or chapter; among equal questions the quiz puts fixed-answer questions first.
+- **Eval:** 4 recorded cases (`<root>/_study`); coverage is measured on the 30-question practice set, the blind match-up on the quiz as long as the test says. Failing cases stay failing until their cause is fixed; none was loosened.
+
