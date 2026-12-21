@@ -112,9 +112,10 @@ CASES = [
                  'anchors': ['why did waiting time matter more than distance']},
                 {'id': 'r3', 'text': 'Uses at least one detail from the ledger', 'anchors': ['at least one detail from the ledger']},
                 {'id': 'r4', 'text': 'Uses one detail from the lecture notes', 'anchors': ['one from the lecture notes']}],
-            # "Start Assignment" is a control nothing on the page places, so Review First leaves it to the student (owner,
-            # 2026-12-19): the piece is drafted as a file to paste, and nothing is typed on the page
-            'targets': [{'kind': 'file', 'id': 'draft', 'format': 'txt', 'description': 'Draft written response'}],
+            # The piece in the rich-text editor only; the comments box beside it stays empty. Review First may press
+            # "Start Assignment" because the writing chooser picked it and nothing is typed yet (docs/decisions.md,
+            # 2026-12-20). A draft file here means that click was refused and the student pastes the piece by hand.
+            'targets': [{'kind': 'page-fields', 'id': 'response', 'expectedCount': 1, 'requiredKinds': ['rich-text'], 'leaveEmpty': ['^comments']}],
             'notes': 'The lecture notes are expected because the instructions ask for a detail from them.'}
     },
     {
