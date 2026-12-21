@@ -14,6 +14,7 @@ import { createEvalTap } from '../../electron/services/autofill/eval/llm-tap'
 import {
   baselinePrompt,
   fairBaselinePrompt,
+  instructionDocsFromPrompt,
   baselineText,
   createRealWriter,
   DailyLimitReached,
@@ -186,6 +187,29 @@ export const suite: TestSuite = {
       )
       const capped = fairBaselinePrompt('C', 'T', 'page', [{ title: 'Long', text: 'x'.repeat(40_000) }, { title: 'Second', text: 'never fits' }])
       assert.ok(!capped.includes('never fits') && capped.length < 25_000, 'the documents stop at the size cap')
+
+      ctx.step?.('instruction and rubric documents are read back out of the writer prompt; readings are not')
+      const writerPrompt = [
+        '<course_materials>',
+        'Indexed Course Sources: End of semester short paper assignment (instructions); Syllabus (syllabus)',
+        '<course_materials course="ANTH/SUST-335-001">',
+        '[Source 1 | instructions] End of semester short paper assignment',
+        'Please write a three page summary of an environmental problem.',
+        'Use at least three sources.',
+        '',
+        '[Source 2 | syllabus] 000 ANTH 335 Syllabus 2026 REVISED',
+        'Office hours Tuesday.',
+        '[Source 3 | rubric] Paper rubric',
+        'Ecological change 5 points.',
+        '</course_materials>',
+        '</course_materials>',
+        'Write the paper.'
+      ].join('\n')
+      assert.deepEqual(instructionDocsFromPrompt(writerPrompt), [
+        { title: 'End of semester short paper assignment', text: 'Please write a three page summary of an environmental problem.\nUse at least three sources.' },
+        { title: 'Paper rubric', text: 'Ecological change 5 points.' }
+      ])
+      assert.deepEqual(instructionDocsFromPrompt('no sources here'), [])
 
       ctx.step?.('a fair-baseline answer is a different request from the same words asked as the plain baseline')
       const fairDir = join(dir, 'fair')

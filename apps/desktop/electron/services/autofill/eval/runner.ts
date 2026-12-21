@@ -92,6 +92,7 @@ import {
   BASELINE_SYSTEM_INSTRUCTION,
   baselinePrompt,
   fairBaselinePrompt,
+  instructionDocsFromPrompt,
   type InstructionDoc,
   baselineText,
   createRealWriter,
@@ -551,14 +552,6 @@ async function finishRealAi(
   })
 }
 
-/** The instruction and rubric documents the grounding read, in full as saved. */
-function instructionDocsOf(sources: Array<{ title: string; sourceKind: string }> | null, snippets: Array<{ title: string; excerpt: string }>): InstructionDoc[] {
-  return (sources ?? [])
-    .filter((s) => s.sourceKind === 'instructions' || s.sourceKind === 'rubric')
-    .map((s) => ({ title: s.title, text: snippets.find((sn) => sn.title === s.title)?.excerpt ?? '' }))
-    .filter((d) => d.text.trim().length > 0)
-}
-
 function lastAnswerModel(writer: RealWriter): string | null {
   const entries = Object.values(writer.ledger().entries).filter((e) => e.kind === 'answer')
   return entries.length ? entries[entries.length - 1].model : null
@@ -992,7 +985,7 @@ async function runOneCase(
       outDir,
       tap,
       entryText,
-      instructionDocs: instructionDocsOf(lastSources, access.courseSnippets(c.course)),
+      instructionDocs: instructionDocsFromPrompt(tap.calls().find((call) => call.purpose === 'answer')?.promptText ?? ''),
       result,
       itemStatus: itemStatusFinal,
       itemNote: itemNoteFinal,

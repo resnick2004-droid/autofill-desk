@@ -189,6 +189,24 @@ export interface InstructionDoc {
   text: string
 }
 
+/**
+ * The instruction and rubric documents the app handed its writer, read back out of the writer's
+ * prompt: the course-first block starts each source with `[Source n | kind] title`. The instruction
+ * document is often not on the page itself (an attached file), so the saved page text lacks it.
+ */
+export function instructionDocsFromPrompt(prompt: string): InstructionDoc[] {
+  const docs: InstructionDoc[] = []
+  const heads = [...prompt.matchAll(/^\[Source \d+ \| ([a-z-]+)\] (.+)$/gm)]
+  heads.forEach((h, i) => {
+    if (h[1] !== 'instructions' && h[1] !== 'rubric') return
+    const start = (h.index ?? 0) + h[0].length
+    const end = i + 1 < heads.length ? (heads[i + 1].index ?? prompt.length) : prompt.length
+    const text = prompt.slice(start, end).replace(/<\/?course_materials[^>]*>[\s\S]*$/, '').trim()
+    if (text) docs.push({ title: h[2].trim(), text })
+  })
+  return docs
+}
+
 /** Characters of instruction documents a student would paste along with the page. */
 const FAIR_INSTRUCTIONS_CHARS = 24_000
 
