@@ -367,8 +367,9 @@ one-time session address.
   step are handwritten replies (`eval/inventory-reply.ts`), the rest the eval's neutral answers. Quality of the answers
   is a separate stage. A hand-in stays on the practice school, so each run submits the first text-entry assignment
   still open (Reading Questions 1, 2, then Problem Sets 3, 4); reset the school to run past them. The practice
-  Canvas's new discussion editor cannot post (its editor has no signing key on this bed), so Submit for me is tried on a
-  text-entry assignment. `TESTER_KIT_QUIET=1 npm run tester:kit` checks the kit with no window and no browser tab.
+  Canvas's discussion editor does post: Submit for me presses the open editor's own Reply, and Canvas records the
+  hand-in (decisions 2026-12-21). `TESTER_KIT_QUIET=1 npm run tester:kit` checks the kit with no window and no browser
+  tab.
 - Both set `AUTOFILL_DEV_ALLOW_SUBMIT=1` for their own profile, which only ever points at the practice school's
   invented student, so Submit for me can be tried there (an unpackaged build otherwise runs it as Review first).
 
