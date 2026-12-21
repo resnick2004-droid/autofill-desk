@@ -1,7 +1,9 @@
+import { devNow } from './services/autofill/dev-clock'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { app, clipboard, screen } from 'electron'
+import { installHiddenMode } from './services/autofill/hidden-mode'
 import {
   AUTOFILL_CHANNELS,
   IPC_CHANNELS,
@@ -275,6 +277,7 @@ app.on('open-url', (event, url) => {
 
 // An eval run never shows in the Dock or takes focus from the person working at the machine
 if (process.platform === 'darwin' && isEvalMode()) app.setActivationPolicy('accessory')
+installHiddenMode()
 
 app.whenReady().then(() => {
   if (process.platform === 'darwin') {
@@ -349,6 +352,7 @@ app.whenReady().then(() => {
       practiceGrader: () => autofill.practiceGrader(),
       outside: new OutsideSourceService({ baseDir: app.getPath('userData') }),
       checklist: () => autofill.getState().mission?.items ?? [],
+      now: devNow,
       sheetsDir: (course) => join(deliverablesRoot(), 'Study', safeSheetName(course))
     })
   )

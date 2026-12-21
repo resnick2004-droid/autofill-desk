@@ -17,7 +17,7 @@ import { classifyLmsFamilyFromUrl, type EngagementObstacleType, type EngagementR
 import { gateAnswer, gateFinalSubmit, logGateDecision, setGateContext } from '../portal/safety/action-gate'
 import { assessmentFromPage, assessmentLine, mergeAssessment } from '../portal/mission/graded-assessment'
 import { modeSubmits, planRunModes, UNCONFIRMED_SUBMIT_NOTE } from '../portal/mission/submit-approval'
-import { gateQuestionSubmit, gateTaskActionClick, testBuildRunMode } from '../portal/safety/persist-gate'
+import { gateQuestionSubmit, gateTaskActionClick, testBuildRunMode, WRITING_CHOOSER_STAGE } from '../portal/safety/persist-gate'
 import { buildTaskResult, deliverableReadyNote, selectRunQueue, taskRanToAnEnd, type TaskOutcomeFacts } from '../portal/mission/task-outcome'
 import { waitUntilSignedIn } from '../portal/mission/run-control'
 import { HAND_IN_CONFIRM_STEPS, handInLeftNote, handInStateFromDue, notHandedInNote, type HandInState } from '../portal/mission/hand-in-check'
@@ -676,7 +676,7 @@ export class MissionRunner {
               const targetEl = preActionMap.elements.find((e) => e.id === preDecision.elementId)
               // Persist gate (policy): Review First / Prepare Only never click a control that saves,
               // posts or starts an attempt; no mode clicks a control that pays or an unlisted id.
-              const gate = gateTaskActionClick(targetEl, policy.mode, { stage: 'before-solve' })
+              const gate = gateTaskActionClick(targetEl, policy.mode, { stage: chooserOpensEditor && writingHere.isWriting ? WRITING_CHOOSER_STAGE : 'before-solve' })
               if (!gate.allowed) {
                 this.ctx.log('warn', `[Autopilot] ${gate.reason}`)
                 this.ctx.flightRecorder.record('click_blocked', { stage: 'before-solve', label: (targetEl?.label || '').slice(0, 60), effect: gate.effect })

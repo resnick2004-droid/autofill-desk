@@ -389,6 +389,9 @@ export function gateQuestionSubmit(
   return decideClick(stepGroupControlDescription(g), mode, 'question-submit', g.groupId, ctx)
 }
 
+/** The gate stage of the model's pick of the control that opens a writing task's editor. */
+export const WRITING_CHOOSER_STAGE = 'writing-chooser'
+
 function decideClick(
   c: ControlDescription,
   mode: PortalCompletionMode,
@@ -434,8 +437,11 @@ function decideClick(
       true
     )
   }
-  // A control the classifier cannot place may save or send; a mode that never persists leaves it alone
-  if (cls.effect === 'unknown' && policy.persistScope === 'none') {
+  // A control the classifier cannot place may save or send; a mode that never persists leaves it alone.
+  // The one exception is the writing chooser: the model was asked only for the control that opens the
+  // place to write ("Start Assignment" on a typed-text hand-in, in any language), and nothing is typed
+  // yet, so a wrong pick sends nothing. A control that posts answers is already persist above.
+  if (cls.effect === 'unknown' && policy.persistScope === 'none' && ctx?.stage !== WRITING_CHOOSER_STAGE) {
     return block(`${policy.label}: not clicking "${name || 'an unlabelled control'}" — ${cls.reason}, so it is left to you.`)
   }
   if (cls.effect === 'reveal' && cls.opensEditor && !policy.clickEditorReveal) {

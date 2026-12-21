@@ -340,6 +340,30 @@ one-attempt quiz, a multi-part homework set, an exam date in the syllabus and a 
   model reply drops a stated rule is deleted (`cassette.json`) and recorded again, never edited.
 - Start a bed only while a check needs it (`colima start`), stop it after (`colima stop`).
 
+### First-week rehearsal and tester kit (NOT-38 part rehearsal)
+
+Both run the built app on a fresh profile against a practice school (Canvas by default, `REHEARSAL_PLATFORM=moodle`
+or `--platform moodle` for Moodle), with the school address preset (`http://localhost…` is refused by the first-run
+address step on purpose: real students use https) and the invented student signed in through the test bed's own
+one-time session address.
+
+- `npm run rehearsal` — a new student's first week: first run, AI key (the saved free key from the project `.env`,
+  never printed), check for work, five tasks on Review first across four kinds, one Submit for me, one study session
+  per course, then six more days of checking for work and studying (the Study clock moves one day at a time through
+  `POST /rehearsal/clock`; the school and window keep real time). Writes `findings.md`/`findings.json` (every error,
+  dead end, unclear word, silent wait over 2 minutes, free-tier stop; `rehearsal/findings.ts`), window pictures and a
+  silent `rehearsal-<platform>.mp4` made from them (`rehearsal/frames-to-mp4.swift`; macOS blocks screen recording for
+  agents, so the video is the app window as the harness draws it). `REHEARSAL_OUT=<folder>` picks where.
+  A free-tier stop that tells the student plainly is logged as accepted. Start the bed first (`colima start`, bring
+  the bed's containers up) and stop it after (`colima stop`).
+- `npm run tester:kit` — one command for a tester session: starts the practice school's VM only if it was stopped
+  (and stops it on Ctrl+C), opens a fresh copy of the app with its own profile, writes `Task sheet.html` into
+  `~/Documents/AutoFill tester sessions/`, opens the per-tester form (saved there as `<tester>.json` and `<tester>.md`:
+  step times, where they got stuck, words they did not understand, minutes reading each result, whether they would hand
+  it in). `-- --tester "Name"` names the form, `-- --platform moodle` uses Moodle.
+- Both set `AUTOFILL_DEV_ALLOW_SUBMIT=1` for their own profile, which only ever points at the practice school's
+  invented student, so Submit for me can be tried there (an unpackaged build otherwise runs it as Review first).
+
 ### Course grounding benchmark (whole course, offline)
 
 Grounding (which course pages/slides reach the writer) for **every assignment of a course** at once:

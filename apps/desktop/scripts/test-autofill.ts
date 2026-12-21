@@ -1,3 +1,4 @@
+import { installHiddenMode } from '../electron/services/autofill/hidden-mode'
 import { CourseModel } from '../electron/services/autofill/portal/course-model/course-model'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -1530,6 +1531,9 @@ process.env.AUTOFILL_DELIVERABLES_DIR = testDeliverablesRoot
 process.on('exit', () => rmSync(testDeliverablesRoot, { recursive: true, force: true }))
 
 app.dock?.hide() // macOS: a test run must never show a Dock icon or take focus
+// Test runs never show a window or take focus (dock icon included); same switch as the app's hidden mode
+process.env.AUTOFILL_HIDDEN = '1'
+installHiddenMode()
 app.whenReady().then(async () => {
   try {
     // AUTOFILL_TEST_SUITES names suites to run alone (see tests/select-suites.ts). The fixed sections

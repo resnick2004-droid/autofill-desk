@@ -38,6 +38,8 @@
     "test:transport": "node apps/desktop/scripts/page-scripts/build.mjs --check && npx esbuild apps/desktop/scripts/transport-selftest/selftest.ts --bundle --platform=node --external:electron --log-level=warning --outfile=apps/desktop/out/transport-selftest.cjs && node apps/desktop/scripts/transport-selftest/run.cjs",
     "eval": "npm run build:desktop && npx esbuild apps/desktop/scripts/eval/run.ts --bundle --platform=node --outfile=apps/desktop/out/eval-run.cjs && node apps/desktop/out/eval-run.cjs",
     "eval:homework": "npx esbuild apps/desktop/scripts/eval/score-homework.ts --bundle --platform=node --outfile=apps/desktop/out/score-homework.cjs && node apps/desktop/out/score-homework.cjs",
+    "rehearsal": "npm run build:desktop && npx esbuild apps/desktop/scripts/rehearsal/run.ts --bundle --platform=node --log-level=warning --outfile=apps/desktop/out/rehearsal-run.cjs && node apps/desktop/out/rehearsal-run.cjs",
+    "tester:kit": "npx esbuild apps/desktop/scripts/tester-kit/run.ts --bundle --platform=node --log-level=warning --outfile=apps/desktop/out/tester-kit.cjs && node apps/desktop/out/tester-kit.cjs",
     "audit:layout": "node apps/desktop/scripts/layout-audit/run.mjs",
     "sim:student": "npm run build:desktop && npx esbuild apps/desktop/scripts/simulate-student.ts --bundle --platform=node --outfile=apps/desktop/out/simulate-student.cjs && node apps/desktop/out/simulate-student.cjs",
     "mock:portals": "npx esbuild apps/desktop/scripts/mock-portal-server.ts --bundle --platform=node --outfile=apps/desktop/out/mock-portal-server.cjs && node apps/desktop/out/mock-portal-server.cjs",

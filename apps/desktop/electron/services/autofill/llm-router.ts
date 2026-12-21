@@ -847,6 +847,8 @@ async function dispatchSingleProvider(
       })
       throw new DailyQuotaExhaustedError(earliestReset, `${keyRole} key`)
     }
+    // Some models used up, the last one busy: keep the busy error (callers retry it) but say the other half
+    if (earliestReset > 0 && lastErr instanceof Error) (lastErr as Error & { dailyResetAt?: number }).dailyResetAt = earliestReset
     throw lastErr
   }
   try {

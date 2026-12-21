@@ -1,5 +1,6 @@
 import { type StealthBookmarkTheme } from '@copilot/shared'
 import { formatAiErrorMessage } from '../../ai'
+import { DailyQuotaExhaustedError, formatWaitDuration } from '../rate-limit'
 
 export const MAX_LOG_ENTRIES = 300
 export const MAX_HISTORY_ENTRIES = 25
@@ -72,6 +73,14 @@ export function describeError(error: unknown, model: string): string {
   const tier = engineTierLabel(model)
   const raw = error instanceof Error ? error.message : String(error)
   const lower = raw.toLowerCase()
+  const resetIn = (at: number): string => formatWaitDuration(Math.max(0, (at - Date.now()) / 1000))
+  if (error instanceof DailyQuotaExhaustedError) {
+    return `Today's free AI allowance is used up. It comes back in ${resetIn(error.resetAt)}, and the work carries on then.`
+  }
+  const usedUpAt = (error as { dailyResetAt?: number } | null)?.dailyResetAt
+  if (typeof usedUpAt === 'number' && usedUpAt > Date.now() && isTransientOverload(error)) {
+    return `Part of today's free AI allowance is used up and the rest is busy right now. Try again in a few minutes; the allowance comes back in ${resetIn(usedUpAt)}.`
+  }
   if ((error instanceof Error && error.name === 'TimeoutError') || lower.includes('timed out') || lower.includes('timeout')) {
     return `${tier} timed out — retry or switch solver profile under Settings → Advanced.`
   }

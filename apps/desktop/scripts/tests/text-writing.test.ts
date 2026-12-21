@@ -38,7 +38,7 @@ import {
   writingPageReady
 } from '../../electron/services/autofill/portal/writing/open-writing'
 import { buildClickNavElementScript, buildUniversalActionMapScript } from '../../electron/services/autofill/portal/mission/page-scripts'
-import { agentRunMode, classifyControl, gateControlClick, type ControlEffect } from '../../electron/services/autofill/portal/safety/persist-gate'
+import { agentRunMode, classifyControl, gateControlClick, WRITING_CHOOSER_STAGE, type ControlEffect } from '../../electron/services/autofill/portal/safety/persist-gate'
 import { stripSelfTrackingControls } from '../../electron/services/autofill/portal/safety/self-tracking'
 import type { UniversalActionMap } from '../../electron/services/autofill/portal/types'
 import { startMockPortalServer } from '../mock-portal-server'
@@ -114,6 +114,16 @@ function persistGateTable(): void {
   // The gate: Review first never clicks a persisting control; submit modes keep current behaviour.
   assert.equal(gateControlClick({ label: 'Post' }, 'fill-and-review').allowed, false)
   assert.equal(gateControlClick({ label: 'Start Quiz' }, 'fill-and-review').allowed, false)
+  // Canvas's typed-text hand-in hides its box behind "Start Assignment" (found in the first-week rehearsal,
+  // where Review first left the problem set undone): the model's pick of the control that opens the
+  // editor may press a control the rules cannot place, once, before anything is typed. Nothing that
+  // persists, starts an attempt or posts answers gets that exception, and no other stage does.
+  const startAssignment = { label: 'Start Assignment', role: 'button' }
+  assert.equal(gateControlClick(startAssignment, 'fill-and-review', { stage: 'before-solve' }).allowed, false)
+  assert.equal(gateControlClick(startAssignment, 'fill-and-review', { stage: WRITING_CHOOSER_STAGE }).allowed, true)
+  for (const unsafe of [{ label: 'Submit Assignment', role: 'button' }, { label: 'Take the Quiz', role: 'button' }, { label: 'Start Assignment', role: 'button', postsAnswers: true }]) {
+    assert.equal(gateControlClick(unsafe, 'fill-and-review', { stage: WRITING_CHOOSER_STAGE }).allowed, false, unsafe.label)
+  }
   // A run an agent starts through the dev harness is Review first: by default, and whatever it asks
   // for, until the owner starts the app with the submit switch (hard limit 1).
   assert.deepEqual(agentRunMode(undefined, false), { mode: 'fill-and-review', downgraded: false })

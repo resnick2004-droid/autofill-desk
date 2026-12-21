@@ -1,3 +1,4 @@
+import { advanceDevClockDays } from './dev-clock'
 import { mkdirSync, writeFileSync } from 'fs'
 import { createServer, type IncomingMessage, type Server } from 'http'
 import { dirname } from 'path'
@@ -167,6 +168,16 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
 
       if (req.method === 'GET' && urlPath === '/student/state') {
         return sendJson(200, autofill.getState())
+      }
+
+      // A rehearsal's week: the Study service's clock moves forward (services/autofill/dev-clock.ts)
+      if (req.method === 'POST' && urlPath === '/rehearsal/clock') {
+        const payload = await readJsonBody<{ days?: number }>(req)
+        try {
+          return sendJson(200, { ok: true, now: advanceDevClockDays(Number(payload.days)) })
+        } catch (e) {
+          return sendJson(400, { ok: false, error: e instanceof Error ? e.message : String(e) })
+        }
       }
 
       if (req.method === 'GET' && urlPath === '/trace') {
