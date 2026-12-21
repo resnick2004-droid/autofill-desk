@@ -353,9 +353,9 @@ export function writeRealAiOutputs(dir: string, o: RealAiCaseOutput): void {
 }
 
 /** Why a real-AI replay may not start (null: it may). Checked before anything runs; the key is never read out. */
-export function realAiStartProblem(p: { ids: string[]; hasKey: boolean; messy: boolean; typeOnSavingPages: boolean }): string | null {
+export function realAiStartProblem(p: { ids: string[]; hasKey: boolean; messy: boolean; typeOnSavingPages: boolean; inHouse?: boolean }): string | null {
   if (p.messy || p.typeOnSavingPages) return 'the real-ai replay runs without --messy and --type-on-saving-pages'
-  if (p.ids.filter(Boolean).length !== 1) return 'the real-ai replay runs one named saved case: give exactly one --case'
+  if (p.inHouse ? p.ids.filter(Boolean).length < 1 : p.ids.filter(Boolean).length !== 1) return 'the real-ai replay runs one named saved case: give exactly one --case'
   if (!p.hasKey) return 'the real-ai replay needs the API key saved in the app (Settings → General)'
   return null
 }

@@ -293,7 +293,7 @@ export function startEvalRun(access: EvalControllerAccess, req: EvalRunRequest):
   // Typing into saved saving pages: replay only (record mode opens the model providers to the network)
   if (typeOnSavingPages && llmMode === 'record') return { ok: false, error: 'typing on saved saving pages runs in replay only (record helper answers without it)' }
   if (llmMode === 'real-ai') {
-    const problem = realAiStartProblem({ ids: req.ids ?? [], hasKey: Boolean(makeLiveCall()), messy: standInStyle === 'messy', typeOnSavingPages })
+    const problem = realAiStartProblem({ ids: req.ids ?? [], hasKey: Boolean(makeLiveCall()), inHouse: Boolean(process.env.AUTOFILL_EVAL_HANDOFF_DIR), messy: standInStyle === 'messy', typeOnSavingPages })
     if (problem) return { ok: false, error: problem }
   }
   installLifetimeGuards(access)
@@ -411,7 +411,7 @@ async function runAll(
         ...(req.llmMode === 'real-ai' && live
           ? {
               realAi: {
-                writer: createRealWriter({ ledgerPath: join(runsRoot, REAL_AI_DIR, c.id, process.env.AUTOFILL_EVAL_HANDOFF_DIR ? 'ledger-inhouse.json' : 'ledger.json'), caseId: c.id, call: live, onLog: log, ...(process.env.AUTOFILL_EVAL_HANDOFF_DIR ? { handoffDir: process.env.AUTOFILL_EVAL_HANDOFF_DIR } : {}) }),
+                writer: createRealWriter({ ledgerPath: join(runsRoot, REAL_AI_DIR, c.id, process.env.AUTOFILL_EVAL_HANDOFF_DIR ? `ledger-inhouse${process.env.AUTOFILL_EVAL_HANDOFF_TAG ? `-${process.env.AUTOFILL_EVAL_HANDOFF_TAG}` : ''}.json` : 'ledger.json'), caseId: c.id, call: live, onLog: log, ...(process.env.AUTOFILL_EVAL_HANDOFF_DIR ? { handoffDir: process.env.AUTOFILL_EVAL_HANDOFF_DIR } : {}) }),
                 strongBaseline: req.strongBaseline === true
               }
             }

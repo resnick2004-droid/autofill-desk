@@ -116,7 +116,7 @@ function parseArgs(argv: string[]): Args {
   if (a.typeOnSavingPages && a.record) throw new Error('--type-on-saving-pages runs in replay only: record helper answers without it')
   if (a.strongBaseline && !a.realAi) throw new Error('--strong-baseline goes with --real-ai')
   if (a.realAi) {
-    if (a.cases.length !== 1) throw new Error('--real-ai runs one named saved case: give exactly one --case <id>')
+    if (process.env.AUTOFILL_EVAL_HANDOFF_DIR ? a.cases.length < 1 : a.cases.length !== 1) throw new Error('--real-ai runs one named saved case: give exactly one --case <id>')
     if (a.record || a.messy || a.typeOnSavingPages || a.recordStudy || a.synthetic) throw new Error('--real-ai runs alone: not with --record, --messy, --type-on-saving-pages, --record-study or --synthetic')
   }
   return a
