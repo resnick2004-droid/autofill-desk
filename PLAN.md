@@ -123,8 +123,8 @@ Every task must belong to one bucket before work starts:
 
 ## Bucket 2a — Live Verification Backlog (Verify Already-Built Features; Needs a Real Account)
 
-- **The owner's own courses as private test material (2026-12-21, Live, read-only, hidden; [live-testing](docs/live-testing.md) "Past and closing courses").** Lamaku lists 21 courses for the owner. The 11 past ones are closed to students: every read answers 403. Four Fall 2026 courses are open until 2027-01-08; six Spring 2027 courses open on 2027-01-06. The four open courses are saved in the owner's data folder as course snapshots and page captures, with the owner's name, everyone else's names and the owner's grades taken out. Each snapshot replays offline exactly as the live read went.
-  - Still open: eval cases with expected answers built on them; the Spring 2027 courses saved before they close.
+- **The owner's own courses as private test material (2026-12-21, Live, read-only, hidden; [live-testing](docs/live-testing.md) "Past and closing courses").** Lamaku lists 21 courses for the owner. The 11 past ones are closed to students: every read answers 403. Four Fall 2026 courses are open until 2027-01-08; six Spring 2027 courses open on 2027-01-06. The four open courses are saved in the owner's data folder as course snapshots (`benchmark/past-courses/2026-12-21/`) and page captures (`benchmark/course-capture/<course>--past-read-2026-12-21/`), with the owner's name, everyone else's names and the owner's grades taken out. Each snapshot replays offline exactly as the live read went.
+  - Still open: eval cases with expected answers built on them; the Spring 2027 courses saved before they close; a bug their replay shows: a quiz page and most list pages are read as a video assignment because the course menu links a Video Assignment tool.
 - Real-school Canvas & Moodle live checks (currently verified on local Docker testbeds only).
 - School Email Scanner (`instructor-contacts.ts`, `email-sweep.ts`) on a real student inbox (read-only).
 - Direct `.pdf` export (`pdf-exporter.ts`) on a real paper assignment.
