@@ -4,44 +4,12 @@
  * (a Teleprompter script would have been written instead of the quiz) because the course menu on
  * every page links a "Video Assignment" tool.
  *
- * The pages are built the way those saved pages are: the course menu is a `role="menu"` of web
- * components inside a navigation landmark in the page's own header, each item's words inside its
- * shadow root; the page's own content sits in `role="main"`. The wording is written for the test
- * (the saved pages are private coursework).
+ * The pages are built the way those saved pages are (brightspace-page.ts).
  */
 import { strict as assert } from 'node:assert'
-import type { BrowserWindow } from 'electron'
-import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
-import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { detectDeliverablePage } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { brightspacePage as page, snapshotOf } from './brightspace-page'
 import type { TestSuite } from './suites'
-
-const menuItem = (label: string, href: string): string =>
-  `<d2l-menu-item-link text="${label}" href="${href}" role="menuitem" aria-label="${label}">` +
-  `<template shadowrootmode="open"><a aria-label="${label}" href="${href}"><div>${label}</div><div><slot name="supporting"></slot></div></a></template>` +
-  `</d2l-menu-item-link>`
-
-const COURSE_MENU =
-  `<header><nav aria-label="Main"><d2l-labs-navigation><template shadowrootmode="open"><slot></slot></template>` +
-  `<div><a href="/d2l/home/7001">ECON-101-001: Principles of Economics [FA26]</a><span>Course site closes Jan 8, 2027</span></div>` +
-  `<d2l-labs-navigation-main-footer><d2l-dropdown><d2l-menu label="More" aria-label="More" role="menu">` +
-  menuItem('Content', '/d2l/le/content/7001/Home') +
-  menuItem('Assignments', '/d2l/lms/dropbox/user/folders_list.d2l?ou=7001') +
-  menuItem('Quizzes', '/d2l/lms/quizzing/user/quizzes_list.d2l?ou=7001') +
-  menuItem('Discussions', '/d2l/le/7001/discussions/List') +
-  menuItem('Grades', '/d2l/lms/grades/index.d2l?ou=7001') +
-  menuItem('Classlist', '/d2l/lms/classlist/classlist.d2l?ou=7001') +
-  menuItem('Video Assignment', '/d2l/ext/rp/7001/lti/framedlaunch/0c5e') +
-  `</d2l-menu></d2l-dropdown></d2l-labs-navigation-main-footer></d2l-labs-navigation></nav></header>`
-
-const page = (title: string, main: string): string =>
-  'data:text/html;charset=utf-8,' +
-  encodeURIComponent(
-    `<!DOCTYPE html><html><head><title>${title}</title></head><body>${COURSE_MENU}` +
-      `<div role="main"><div class="d2l-page-header"><d2l-breadcrumbs><template shadowrootmode="open"><nav aria-label="Breadcrumb"><div role="list"><slot></slot></div></nav></template>` +
-      `<d2l-breadcrumb text="Quiz List" href="/d2l/lms/quizzing/user/quizzes_list.d2l?ou=7001" role="listitem"></d2l-breadcrumb></d2l-breadcrumbs></div>` +
-      `${main}</div></body></html>`
-  )
 
 const QUIZ_SUMMARY = page(
   'Summary - Week 15: Quiz - ECON-101-001: Principles of Economics [FA26]',
@@ -65,11 +33,6 @@ const RECORDING_ASKED = page(
   'Module 3 - ECON-101-001: Principles of Economics [FA26]',
   `<h1>Module 3</h1><p>Record a video of two to three minutes on this week's question and post the link by Sunday.</p>`
 )
-
-async function snapshotOf(win: BrowserWindow, url: string): Promise<DomPageSnapshot> {
-  await win.loadURL(url)
-  return JSON.parse(await win.webContents.executeJavaScript(buildExtractorScript())) as DomPageSnapshot
-}
 
 export const suite: TestSuite = {
   name: "Page chrome words (a course menu's tools never name the task)",

@@ -16,8 +16,10 @@ export const PAPER_RE =
   /\b(essay|research\s*paper|term\s*paper|lab\s*report|report|literature\s*review|case\s*study|memo|\.docx\b|docx|\.pdf\b|word\s*document|written\s*paper|(?:reflection|short|final|response|reaction|position|critical|analytical|argumentative|policy|seminar|midterm)\s*paper)\b/i
 export const PAPER_UPLOAD_META_RE =
   /\b(file\s+upload|dropbox|essay|research\s*paper|term\s*paper|lab\s*report|case\s*study|literature\s*review|written\s*paper|reflection\s*paper|\.docx\b|\.pdf\b)\b/i
+// The Flip video tool is named only by its old name (Flipgrid) or its address: "flip" alone is an
+// everyday verb ("hard to flip" in a classmate's post), and the tool itself closed in September 2024.
 export const RECORDING_RE =
-  /\b(video\s*(?:recording|assignment|submission|pitch|reflection|response)|record\s+(?:a\s+)?(?:video|presentation|yourself|audio)|webcam\s*record(?:er|ing)?|record\s+from\s+webcam|panopto|bongo|\bflip\b|flipgrid|voicethread|narrated|spoken\s*(?:presentation|pitch)|audio\s*reflection|5-minute\s*spoken|\.mp4\b|\.mov\b|\.webm\b|\.m4a\b|\.mp3\b)\b/i
+  /\b(video\s*(?:recording|assignment|submission|pitch|reflection|response)|record\s+(?:a\s+)?(?:video|presentation|yourself|audio)|webcam\s*record(?:er|ing)?|record\s+from\s+webcam|panopto|bongo|flip\.com|flipgrid|voicethread|narrated|spoken\s*(?:presentation|pitch)|audio\s*reflection|5-minute\s*spoken|\.mp4\b|\.mov\b|\.webm\b|\.m4a\b|\.mp3\b)\b/i
 /** A title that says outright the work is done in writing, whatever else it names. */
 export const WRITTEN_WORK_TITLE_RE = /\b(?:written|in\s+writing|text\s+(?:repl(?:y|ies)|posts?|responses?|reflections?))\b/i
 export const FILE_UPLOAD_TEXT_RE =
