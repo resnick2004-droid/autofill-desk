@@ -177,6 +177,7 @@ async function main(): Promise<void> {
   }
 }
 
+app.dock?.hide() // macOS: a test run must never show a Dock icon or take focus
 app.whenReady().then(
   () => main().then(() => app.exit(0)),
   () => app.exit(1)

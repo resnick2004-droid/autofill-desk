@@ -816,6 +816,7 @@ app.on('window-all-closed', () => {
   // the test decides when to quit
 })
 
+app.dock?.hide() // macOS: a test run must never show a Dock icon or take focus
 app.whenReady().then(async () => {
   let A = ''
   let B = ''

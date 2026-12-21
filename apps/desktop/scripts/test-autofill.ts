@@ -1529,6 +1529,7 @@ const testDeliverablesRoot = mkdtempSync(join(tmpdir(), 'af-test-deliverables-')
 process.env.AUTOFILL_DELIVERABLES_DIR = testDeliverablesRoot
 process.on('exit', () => rmSync(testDeliverablesRoot, { recursive: true, force: true }))
 
+app.dock?.hide() // macOS: a test run must never show a Dock icon or take focus
 app.whenReady().then(async () => {
   try {
     // AUTOFILL_TEST_SUITES names suites to run alone (see tests/select-suites.ts). The fixed sections

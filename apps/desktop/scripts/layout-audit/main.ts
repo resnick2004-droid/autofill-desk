@@ -252,6 +252,7 @@ async function audit(): Promise<number> {
 
 // A window that is never shown still counts as open: closing it must not end the run early
 app.on('window-all-closed', () => undefined)
+app.dock?.hide() // macOS: a test run must never show a Dock icon or take focus
 app
   .whenReady()
   .then(audit)

@@ -200,6 +200,7 @@ async function runLiveModelBench(apiKey: string, models: string[], baseUrl: stri
   }
 }
 
+app.dock?.hide() // macOS: a test run must never show a Dock icon or take focus
 app.whenReady().then(async () => {
   const srv = await startMockPortalServer(0)
   try {
