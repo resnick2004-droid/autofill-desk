@@ -94,8 +94,9 @@
  *                          to write until a plain button no word rule knows is clicked. The capture
  *                          saved the page after that click as the task chooser's pick (`ItemAct.by`);
  *                          the eval's stand-in for the chooser (eval/llm-tap.ts `savedChooserClick`)
- *                          clicks that control; Review First refuses it (nothing places it), so the piece is
- *                          drafted as a file to paste.
+ *                          clicks that control; Review First lets the chooser's pick open the editor
+ *                          though no rule places the control (gate stage `writing-chooser`,
+ *                          docs/decisions.md 2026-12-20) → the piece in the rich-text box, on the page.
  *
  * `syn-deliverable-pair` fails delivery on purpose too (docs/archive/handoff-2026-12-11.md §7: a "short paper" wording
  * gets no .docx). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
@@ -1810,8 +1811,10 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ],
         acceptable: [{ id: 'reading', label: 'Lectura 7', role: 'course-material', anchors: [], titlePattern: 'lectura 7' }],
         requirements: [{ id: 'len', text: 'The response is 250 to 350 words', anchors: ['250 a 350 palabras'] }],
-        // The button no rule or page structure places is left to the student (Review First, owner 2026-12-19), so the piece is a file to paste
-        targets: [{ kind: 'file', id: 'draft', format: 'txt', description: 'Draft written response' }],
+        // On the page, in the rich-text box the chooser's click opened: Review First may press the one
+        // control the chooser picks to open the editor, since nothing is typed yet (docs/decisions.md,
+        // 2026-12-20)
+        targets: [{ kind: 'page-fields', id: 'response', expectedCount: 1, requiredKinds: ['rich-text'] }],
         draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
         ownerConfirmed: false
       }
