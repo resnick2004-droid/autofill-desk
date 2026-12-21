@@ -14,6 +14,7 @@ import {
   parseRetryDelayMs,
   recordProviderRateLimit
 } from './rate-limit'
+import { getModelPricingPer1M, isModelPriced } from './llm-pricing'
 import {
   anthropicTemperature,
   geminiSamplingConfig,
@@ -59,12 +60,25 @@ export interface LlmUsageEvent {
   usage: LlmUsageStats
   /** Estimated USD saved compared to billing `cachedReadTokens` at uncached input rates. */
   estimatedCacheSavingsUsd: number
+  /** True when the model has a row in llm-pricing.ts; false means `usage.estimatedCostUsd` is a guess. */
+  priceKnown: boolean
+  /** True when a saved reply answered the call (a repeated scan): no request was made and nothing was billed. */
+  fromCache: boolean
+  /** What the call was for, when the caller states it (streams); router calls are classified from `request`. */
+  purpose?: string
+  /** The parts of the request that tell what it was for (never its text). */
+  request?: Pick<LlmJsonRequest, 'systemInstruction' | 'webSearch' | 'taskRole'>
 }
 
 let usageObserver: ((e: LlmUsageEvent) => void) | null = null
 /** One observer (e.g. D-1 benchmarks or usage caps) sees every completed model call with tokens, cache savings, and USD cost. */
 export function setLlmUsageObserver(fn: ((e: LlmUsageEvent) => void) | null): void {
   usageObserver = fn
+}
+/** Reports a model call made outside `routeStructuredJson` (the Stealth screen stream), priced like any other. */
+export function recordLlmUsage(e: Omit<LlmUsageEvent, 'usage' | 'estimatedCacheSavingsUsd' | 'priceKnown' | 'fromCache'> & { usage: LlmUsageStats }): void {
+  const usage = finalizeUsage(e.model, e.usage)
+  reportUsage({ ...e, usage, estimatedCacheSavingsUsd: estimateCacheSavingsUsd(e.model, usage), priceKnown: isModelPriced(e.model), fromCache: false })
 }
 function reportUsage(e: LlmUsageEvent): void {
   try {
@@ -93,6 +107,7 @@ function errorDetail(err: unknown): string {
   return `${code ? `${code} ` : ''}${msg.replace(/\s+/g, ' ').slice(0, 110)}`
 }
 
+export { getModelPricingPer1M, type ModelPricingPer1M } from './llm-pricing'
 export type LlmProvider = 'gemini' | 'openrouter' | 'openai' | 'anthropic' | 'groq' | 'hosted-proxy'
 export type EngineTier = 'turbo' | 'deep'
 export type LlmTaskRole = 'scan' | 'vision' | 'solve-turbo' | 'solve-deep' | 'deliverable'
@@ -113,70 +128,8 @@ export interface LlmUsageStats {
   cachedWriteTokens?: number
   /** Estimated USD cost for this call computed via `estimateLlmCostUsd`. */
   estimatedCostUsd?: number
-}
-
-export interface ModelPricingPer1M {
-  /** Uncached input tokens ($ / 1M tokens). */
-  inputUsd: number
-  /** Cached-read input tokens ($ / 1M tokens). */
-  cachedReadUsd: number
-  /** Cache-write / creation input tokens ($ / 1M tokens). */
-  cachedWriteUsd: number
-  /** Output tokens including thinking/reasoning ($ / 1M tokens). */
-  outputUsd: number
-}
-
-const DEFAULT_MODEL_PRICING: ModelPricingPer1M = {
-  inputUsd: 1.5,
-  cachedReadUsd: 0.3,
-  cachedWriteUsd: 1.5,
-  outputUsd: 6.0
-}
-
-/**
- * Documented per-1M-token USD pricing table (uncached input, cached read, cached write, output),
- * matched most-specific first after stripping any `provider/` namespace prefix.
- * - Anthropic: cached reads billed at 0.10x input (90% off), ephemeral cache writes at 1.25x input.
- * - Gemini: implicit/explicit cached reads billed at 0.10x input, no cache-write surcharge.
- * - OpenAI: automatic prefix cached reads billed at 0.25x input, no cache-write surcharge.
- * - OpenRouter: passes through underlying model pricing + provider cache discounts.
- */
-const MODEL_PRICING_RULES: Array<{ match: RegExp; pricing: ModelPricingPer1M }> = [
-  // Local deterministic $0 mock solver
-  { match: /^mock-solver/, pricing: { inputUsd: 0, cachedReadUsd: 0, cachedWriteUsd: 0, outputUsd: 0 } },
-
-  // Gemini tiers (Flash-Lite, Flash, Pro / Neon)
-  { match: /^gemini-.*flash-lite/, pricing: { inputUsd: 0.1, cachedReadUsd: 0.01, cachedWriteUsd: 0.1, outputUsd: 0.4 } },
-  { match: /^gemini-.*flash/, pricing: { inputUsd: 0.3, cachedReadUsd: 0.03, cachedWriteUsd: 0.3, outputUsd: 2.5 } },
-  { match: /^gemini-(?:.*pro|4-neon)/, pricing: { inputUsd: 1.25, cachedReadUsd: 0.125, cachedWriteUsd: 1.25, outputUsd: 10.0 } },
-  { match: /^llama-3\.1-8b/, pricing: { inputUsd: 0.05, cachedReadUsd: 0.05, cachedWriteUsd: 0.05, outputUsd: 0.08 } },
-  { match: /^llama-3\.3-70b/, pricing: { inputUsd: 0.59, cachedReadUsd: 0.59, cachedWriteUsd: 0.59, outputUsd: 0.79 } },
-
-  // Anthropic Claude tiers (Haiku, Sonnet, Opus)
-  { match: /^claude-.*haiku/, pricing: { inputUsd: 1.0, cachedReadUsd: 0.1, cachedWriteUsd: 1.25, outputUsd: 5.0 } },
-  { match: /^claude-.*sonnet/, pricing: { inputUsd: 3.0, cachedReadUsd: 0.3, cachedWriteUsd: 3.75, outputUsd: 15.0 } },
-  { match: /^claude-.*opus/, pricing: { inputUsd: 5.0, cachedReadUsd: 0.5, cachedWriteUsd: 6.25, outputUsd: 25.0 } },
-
-  // OpenAI tiers (Luna / mini / nano, Terra / mid, Sol / frontier / o-series)
-  { match: /^(?:gpt-6-luna|gpt-5-nano|gpt-4\.1-nano|gpt-4o-mini)/, pricing: { inputUsd: 0.15, cachedReadUsd: 0.0375, cachedWriteUsd: 0.15, outputUsd: 0.6 } },
-  { match: /^(?:gpt-6\.1-terra|gpt-5-mini|gpt-4\.1-mini|o4-mini|o3-mini)/, pricing: { inputUsd: 1.0, cachedReadUsd: 0.25, cachedWriteUsd: 1.0, outputUsd: 4.0 } },
-  { match: /^(?:gpt-6\.2-sol|gpt-5|gpt-4\.1|gpt-4o|o3|o1)/, pricing: { inputUsd: 2.5, cachedReadUsd: 0.625, cachedWriteUsd: 2.5, outputUsd: 10.0 } },
-
-  // AutoFill Cloud logical proxy tiers (used when proxy omits an underlying upstream model ID)
-  { match: /^(?:scan|turbo)$/, pricing: { inputUsd: 0.3, cachedReadUsd: 0.03, cachedWriteUsd: 0.3, outputUsd: 2.5 } },
-  { match: /^(?:vision|deliverable|deep)$/, pricing: { inputUsd: 2.5, cachedReadUsd: 0.25, cachedWriteUsd: 2.5, outputUsd: 10.0 } }
-]
-
-/** Looks up per-1M-token USD pricing for a direct, OpenRouter-prefixed, or hosted-proxy model ID. */
-export function getModelPricingPer1M(model: string): ModelPricingPer1M {
-  const norm = (model || '')
-    .trim()
-    .toLowerCase()
-    .replace(/^(?:google|openai|anthropic|openrouter|autofill-cloud)\//, '')
-  for (const rule of MODEL_PRICING_RULES) {
-    if (rule.match.test(norm)) return rule.pricing
-  }
-  return DEFAULT_MODEL_PRICING
+  /** Web searches the provider ran for the call (billed per search past a monthly free allowance). */
+  searchQueries?: number
 }
 
 /**
@@ -186,8 +139,8 @@ export function getModelPricingPer1M(model: string): ModelPricingPer1M {
  */
 export function estimateLlmCostUsd(model: string, usage?: LlmUsageStats): number {
   if (!usage) return 0
-  const pricing = getModelPricingPer1M(model)
   const promptTokens = Math.max(0, Number(usage.promptTokens || 0) || 0)
+  const pricing = getModelPricingPer1M(model, promptTokens)
   const completionTokens = Math.max(0, Number(usage.completionTokens || 0) || 0)
   const cachedReadTokens = Math.max(0, Number(usage.cachedReadTokens || 0) || 0)
   const cachedWriteTokens = Math.max(0, Number(usage.cachedWriteTokens || 0) || 0)
@@ -203,7 +156,7 @@ export function estimateLlmCostUsd(model: string, usage?: LlmUsageStats): number
 
 function estimateCacheSavingsUsd(model: string, usage?: LlmUsageStats): number {
   if (!usage || !usage.cachedReadTokens || usage.cachedReadTokens <= 0) return 0
-  const pricing = getModelPricingPer1M(model)
+  const pricing = getModelPricingPer1M(model, usage.promptTokens)
   const perTokenSaving = Math.max(0, pricing.inputUsd - pricing.cachedReadUsd)
   const usd = (usage.cachedReadTokens * perTokenSaving) / 1_000_000
   return Math.round(usd * 1_000_000) / 1_000_000
@@ -1007,11 +960,14 @@ export function clearScanDedupeCacheForTests(): void {
 /** The router itself (mock solver or real providers), without the eval interceptor. */
 export async function routeStructuredJson(req: LlmJsonRequest): Promise<LlmJsonResponse> {
   const startedAt = Date.now()
-  const emitUsage = (res: LlmJsonResponse): LlmJsonResponse => {
-    const usage: LlmUsageStats = res.usage
-      ? finalizeUsage(res.model, res.usage)
-      : { promptTokens: 0, completionTokens: 0, estimatedCostUsd: 0 }
-    const out: LlmJsonResponse = res.usage ? { ...res, usage } : res
+  const emitUsage = (res: LlmJsonResponse, fromCache = false): LlmJsonResponse => {
+    const searchQueries = res.searchQueries?.length ?? 0
+    const usage: LlmUsageStats = fromCache
+      ? { promptTokens: 0, completionTokens: 0, estimatedCostUsd: 0 }
+      : res.usage
+        ? finalizeUsage(res.model, { ...res.usage, ...(searchQueries ? { searchQueries } : {}) })
+        : { promptTokens: 0, completionTokens: 0, estimatedCostUsd: 0 }
+    const out: LlmJsonResponse = res.usage ? { ...res, usage: fromCache ? res.usage : usage } : res
     reportUsage({
       provider: out.provider,
       model: out.model,
@@ -1020,7 +976,10 @@ export async function routeStructuredJson(req: LlmJsonRequest): Promise<LlmJsonR
       usedBackup: out.usedBackup,
       latencyMs: Math.max(0, Date.now() - startedAt),
       usage,
-      estimatedCacheSavingsUsd: estimateCacheSavingsUsd(out.model, usage)
+      estimatedCacheSavingsUsd: estimateCacheSavingsUsd(out.model, usage),
+      priceKnown: isModelPriced(out.model),
+      fromCache,
+      request: { systemInstruction: req.systemInstruction, webSearch: req.webSearch, taskRole: req.taskRole }
     })
     return out
   }
@@ -1034,7 +993,7 @@ export async function routeStructuredJson(req: LlmJsonRequest): Promise<LlmJsonR
   if (scanKey) {
     const hit = scanResponseCache.get(scanKey)
     if (hit && hit.expiresAt > Date.now()) {
-      return emitUsage({ ...hit.response })
+      return emitUsage({ ...hit.response }, true)
     }
     if (hit) scanResponseCache.delete(scanKey)
   }

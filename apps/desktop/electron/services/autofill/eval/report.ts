@@ -3,6 +3,8 @@
  * counts, course names and task types only, each clipped to EVAL_MAX_LABEL: never page text, student
  * text, anchors, requirement wording or URL query strings. Pure: no electron, no file system.
  */
+import { estimateLlmCostUsd, resolveModelForProvider, type EngineTier, type LlmTaskRole } from '../llm-router'
+import { PRICES_READ_ON } from '../llm-pricing'
 import { clipLabel, scoreContext } from './context-score'
 import { scoreDelivery } from './delivery-score'
 import {
@@ -30,6 +32,8 @@ export function measureModelUse(pkg: CapturedPackage): ModelUse {
   let maxCallTokens = 0
   let totalTokens = 0
   let overBudgetCalls = 0
+  let outputTokens = 0
+  let estimatedCostUsd = 0
   for (const c of pkg.calls || []) {
     const tier = c.tier || 'unknown'
     callsByTier[tier] = (callsByTier[tier] || 0) + 1
@@ -38,8 +42,33 @@ export function measureModelUse(pkg: CapturedPackage): ModelUse {
     totalTokens += tokens
     if (tokens > maxCallTokens) maxCallTokens = tokens
     if (tokens > EVAL_CALL_TOKEN_BUDGET) overBudgetCalls += 1
+    const replyTokens = Math.ceil((c.responseText || '').length / EVAL_CHARS_PER_TOKEN)
+    outputTokens += replyTokens
+    const model =
+      c.model && c.model !== 'eval-stand-in'
+        ? c.model
+        : resolveModelForProvider('gemini', (c.tier as EngineTier) || 'turbo', undefined, c.taskRole as LlmTaskRole | undefined)
+    estimatedCostUsd += estimateLlmCostUsd(model, { promptTokens: tokens, completionTokens: replyTokens })
   }
-  return { calls: (pkg.calls || []).length, callsByTier, maxCallTokens, totalTokens, overBudgetCalls }
+  return {
+    calls: (pkg.calls || []).length,
+    callsByTier,
+    maxCallTokens,
+    totalTokens,
+    overBudgetCalls,
+    outputTokens,
+    estimatedCostUsd: Number(estimatedCostUsd.toFixed(6))
+  }
+}
+
+const usd = (n: number): string => (n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(3)}`)
+
+/** Mean and total cost of the measured cases, with what the figure is and is not. */
+function costLine(summary: EvalSummary): string {
+  const measured = summary.results.filter((r) => r.modelUse)
+  const total = measured.reduce((n, r) => n + (r.modelUse?.estimatedCostUsd ?? 0), 0)
+  const mean = measured.length ? total / measured.length : 0
+  return `Cost: mean ${usd(mean)} a case, ${usd(total)} over ${measured.length} cases, at the provider prices read on ${PRICES_READ_ON}. Each call is priced on the model that answered it, or on the router's default Gemini model for its role when a stand-in answered; a stand-in reply is shorter than a real model's, so output cost is a floor.`
 }
 
 /** A run error as a note detail: URL query strings and fragments dropped, clipped. */
@@ -304,17 +333,19 @@ export function formatEvalReport(summary: EvalSummary): string {
     '',
     `Mean ${o.callsPerCase.toFixed(1)} model requests per case · largest single call about ${o.maxCallTokens} tokens (working budget ${EVAL_CALL_TOKEN_BUDGET} per call; tokens estimated at ${EVAL_CHARS_PER_TOKEN} characters each).`,
     '',
-    '| Case | Requests | By tier | Largest call (tokens) | All calls (tokens) |',
-    '|---|---|---|---|---|',
+    '| Case | Requests | By tier | Largest call (tokens) | All calls (tokens) | Cost (USD) |',
+    '|---|---|---|---|---|---|',
     ...summary.results.map((r) => {
       const u = r.modelUse
-      if (!u) return `| ${cell(r.caseId)} | – | – | – | – |`
+      if (!u) return `| ${cell(r.caseId)} | – | – | – | – | – |`
       const tiers = Object.entries(u.callsByTier)
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([t, n]) => `${cell(t)} ${n}`)
         .join(', ')
-      return `| ${cell(r.caseId)} | ${u.calls} | ${tiers || '–'} | ${u.maxCallTokens}${u.overBudgetCalls ? ' (over budget)' : ''} | ${u.totalTokens} |`
-    })
+      return `| ${cell(r.caseId)} | ${u.calls} | ${tiers || '–'} | ${u.maxCallTokens}${u.overBudgetCalls ? ' (over budget)' : ''} | ${u.totalTokens} | ${usd(u.estimatedCostUsd)} |`
+    }),
+    '',
+    costLine(summary)
   )
 
   const unconfirmed = summary.results.reduce((n, r) => n + (r.context?.unconfirmedItems || 0), 0)

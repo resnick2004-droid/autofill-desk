@@ -33,6 +33,8 @@ import { liveGroundingBrowser } from '../portal/fallback/grounding-browser'
 import { evalIsolationProblem, isEvalMode } from '../eval/eval-mode'
 import type { EvalControllerAccess, EvalOverrides } from '../eval/controller-access'
 import { TaskTelemetryTracker } from '../quality/task-telemetry'
+import { AiUsageLog, toAiUsageRecord } from '../quality/ai-usage-log'
+import { classifyLlmCall } from '../eval/llm-tap'
 import { EngagementLogStore, type EngagementVoiceSource } from '../quality/engagement-log'
 import { deliverablesRoot } from '../portal/deliver/deliverables-root'
 import { testBuildRunMode } from '../portal/safety/persist-gate'
@@ -176,6 +178,8 @@ export abstract class ControllerCore {
   readonly telemetry = new TaskTelemetryTracker(
     isEvalMode() ? null : join(app.getPath('userData'), 'task-telemetry.jsonl')
   )
+  /** Every model call, tied to a task or not (<userData>/ai-usage.jsonl); the cost meter's source. */
+  readonly aiUsageLog = new AiUsageLog(isEvalMode() ? null : join(app.getPath('userData'), 'ai-usage.jsonl'))
   /** Opt-in, zero-PII local engagement log (<userData>/engagement-log.jsonl). Disabled by default. */
   readonly engagementLog = new EngagementLogStore(
     isEvalMode() ? null : join(app.getPath('userData'), 'engagement-log.jsonl')
@@ -246,7 +250,10 @@ export abstract class ControllerCore {
       this.flightRecorder.record('tab_protected', { writtenCount, action })
     })
     if (!isEvalMode()) {
-      setLlmUsageObserver((ev) => this.telemetry.recordUsage(ev))
+      setLlmUsageObserver((ev) => {
+        this.telemetry.recordUsage(ev)
+        this.aiUsageLog.record(toAiUsageRecord(ev, ev.purpose ?? (ev.request ? classifyLlmCall(ev.request) : 'other'), this.telemetry.activeTaskId() ?? undefined))
+      })
       this.deadlineNotifier.start()
     }
   }

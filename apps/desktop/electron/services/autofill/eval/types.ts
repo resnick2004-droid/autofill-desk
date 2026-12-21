@@ -321,6 +321,8 @@ export interface RecordedLlmCall {
   /** sha256 of systemInstruction + promptText + schema + image bytes: the cassette key. */
   requestHash: string
   answeredBy: LlmAnswerOrigin
+  /** Model that wrote the reply; absent in a package saved before the cost meter, and 'eval-stand-in' when no model ran. */
+  model?: string
   responseText: string
 }
 
@@ -724,6 +726,14 @@ export interface ModelUse {
   totalTokens: number
   /** Calls larger than EVAL_CALL_TOKEN_BUDGET. */
   overBudgetCalls: number
+  /** Estimated tokens of the recorded replies (characters / EVAL_CHARS_PER_TOKEN). */
+  outputTokens: number
+  /**
+   * What the calls would cost in USD at llm-pricing.ts rates: each call priced on the model that
+   * answered it, or on the router's default Gemini model for its role when a stand-in answered.
+   * A floor on output: a stand-in reply is shorter than a real model's.
+   */
+  estimatedCostUsd: number
 }
 
 /** About 4 characters a token (the model provider's own rule of thumb for English text). */

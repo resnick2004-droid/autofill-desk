@@ -3,7 +3,10 @@ import { isMockSolverEnabled } from '../autofill/mock-solver'
 import {
   detectProviderFromKey,
   providerDisplayName,
-  resolveModelForProvider
+  recordLlmUsage,
+  resolveModelForProvider,
+  type LlmProvider,
+  type LlmUsageStats
 } from '../autofill/llm-router'
 import { isRateLimitError, isTransientOverload } from '../autofill/rate-limit'
 import { DEFAULT_SYSTEM_INSTRUCTION, type AiProvider, type StreamAnalysisParams } from './types'
@@ -14,6 +17,12 @@ export interface ResolvedApiKeys {
 }
 
 const DEFAULT_PROMPT = 'Provide the direct answer or exact next action based on this screen.'
+
+/** One Stealth screen answer, reported to the cost meter when its stream ends (also when it ends early). */
+function reportStreamUsage(provider: LlmProvider, model: string, startedAt: number, usage: LlmUsageStats | null): void {
+  if (!usage) return
+  recordLlmUsage({ provider, model, tier: 'turbo', taskRole: 'vision', usedBackup: false, latencyMs: Date.now() - startedAt, usage, purpose: 'stealth' })
+}
 
 function shouldFailoverToBackup(error: unknown): boolean {
   if (isRateLimitError(error) || isTransientOverload(error)) return true
@@ -105,6 +114,8 @@ export class LocalGeminiProvider implements AiProvider {
     const { imageBase64, mimeType = 'image/jpeg', prompt, signal, onChunk } = params
     const client = this.getGeminiClient(apiKey)
 
+    const startedAt = Date.now()
+    let usage: LlmUsageStats | null = null
     const responseStream = await client.models.generateContentStream({
       model,
       contents: [
@@ -131,11 +142,23 @@ export class LocalGeminiProvider implements AiProvider {
       }
     })
 
-    for await (const chunk of responseStream) {
-      if (signal.aborted) return
-      if (chunk.text) {
-        onChunk(chunk.text)
+    try {
+      for await (const chunk of responseStream) {
+        const meta = chunk.usageMetadata
+        if (meta) {
+          usage = {
+            promptTokens: Number(meta.promptTokenCount || 0),
+            completionTokens: Number(meta.candidatesTokenCount || 0) + Number(meta.thoughtsTokenCount || 0),
+            ...(meta.cachedContentTokenCount !== undefined ? { cachedReadTokens: Number(meta.cachedContentTokenCount || 0) } : {})
+          }
+        }
+        if (signal.aborted) return
+        if (chunk.text) {
+          onChunk(chunk.text)
+        }
       }
+    } finally {
+      reportStreamUsage('gemini', model, startedAt, usage)
     }
   }
 
@@ -168,6 +191,7 @@ export class LocalGeminiProvider implements AiProvider {
         temperature: 0.2,
         max_tokens: 150,
         stream: true,
+        stream_options: { include_usage: true },
         messages: [
           { role: 'system', content: DEFAULT_SYSTEM_INSTRUCTION },
           {
@@ -189,29 +213,51 @@ export class LocalGeminiProvider implements AiProvider {
       throw new Error(`${providerDisplayName(provider)} HTTP ${res.status}: ${rawText.slice(0, 300)}`)
     }
 
+    const startedAt = Date.now()
+    let usage: LlmUsageStats | null = null
     const contentType = res.headers.get('content-type') || ''
     if (contentType.includes('text/event-stream') && res.body) {
-      await readSseLines(res.body, signal, (data) => {
-        if (data === '[DONE]') return true
-        try {
-          const parsed = JSON.parse(data) as {
-            choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>
+      try {
+        await readSseLines(res.body, signal, (data) => {
+          if (data === '[DONE]') return true
+          try {
+            const parsed = JSON.parse(data) as {
+              choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>
+              usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }
+            }
+            if (parsed.usage) {
+              usage = {
+                promptTokens: Number(parsed.usage.prompt_tokens || 0),
+                completionTokens: Number(parsed.usage.completion_tokens || 0),
+                ...(parsed.usage.prompt_tokens_details?.cached_tokens !== undefined
+                  ? { cachedReadTokens: Number(parsed.usage.prompt_tokens_details.cached_tokens) }
+                  : {})
+              }
+            }
+            const delta =
+              parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? ''
+            if (delta) onChunk(delta)
+          } catch {
+            // Ignore non-JSON SSE keepalive frames
           }
-          const delta =
-            parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? ''
-          if (delta) onChunk(delta)
-        } catch {
-          // Ignore non-JSON SSE keepalive frames
-        }
-        return false
-      })
+          return false
+        })
+      } finally {
+        reportStreamUsage(provider, model, startedAt, usage)
+      }
       return
     }
-
     const rawText = await res.text()
     const json = JSON.parse(rawText) as {
       choices?: Array<{ message?: { content?: string } }>
+      usage?: { prompt_tokens?: number; completion_tokens?: number }
     }
+    reportStreamUsage(
+      provider,
+      model,
+      startedAt,
+      json.usage ? { promptTokens: Number(json.usage.prompt_tokens || 0), completionTokens: Number(json.usage.completion_tokens || 0) } : null
+    )
     const content = json.choices?.[0]?.message?.content || ''
     if (content && !signal.aborted) {
       onChunk(content)
@@ -262,16 +308,44 @@ export class LocalGeminiProvider implements AiProvider {
       throw new Error(`Claude HTTP ${res.status}: ${rawText.slice(0, 300)}`)
     }
 
+    const startedAt = Date.now()
+    let inputTokens = 0
+    let outputTokens = 0
+    let cacheRead = 0
+    let cacheWrite = 0
+    let sawUsage = false
+    const claudeUsage = (): LlmUsageStats | null =>
+      sawUsage
+        ? {
+            // Claude's input_tokens leaves out cache reads and writes; the router's prompt count includes them.
+            promptTokens: inputTokens + cacheRead + cacheWrite,
+            completionTokens: outputTokens,
+            cachedReadTokens: cacheRead,
+            cachedWriteTokens: cacheWrite
+          }
+        : null
+    const takeUsage = (u: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number }): void => {
+      sawUsage = true
+      if (u.input_tokens !== undefined) inputTokens = Number(u.input_tokens)
+      if (u.output_tokens !== undefined) outputTokens = Number(u.output_tokens)
+      if (u.cache_read_input_tokens !== undefined) cacheRead = Number(u.cache_read_input_tokens)
+      if (u.cache_creation_input_tokens !== undefined) cacheWrite = Number(u.cache_creation_input_tokens)
+    }
     const contentType = res.headers.get('content-type') || ''
     if (contentType.includes('text/event-stream') && res.body) {
       let streamError: string | null = null
+      try {
       await readSseLines(res.body, signal, (data) => {
         try {
           const parsed = JSON.parse(data) as {
             type?: string
             delta?: { type?: string; text?: string }
             error?: { message?: string }
+            message?: { usage?: Parameters<typeof takeUsage>[0] }
+            usage?: Parameters<typeof takeUsage>[0]
           }
+          if (parsed.type === 'message_start' && parsed.message?.usage) takeUsage(parsed.message.usage)
+          else if (parsed.type === 'message_delta' && parsed.usage) takeUsage(parsed.usage)
           if (
             parsed.type === 'content_block_delta' &&
             parsed.delta?.type === 'text_delta' &&
@@ -288,6 +362,9 @@ export class LocalGeminiProvider implements AiProvider {
         }
         return false
       })
+      } finally {
+        reportStreamUsage('anthropic', model, startedAt, claudeUsage())
+      }
       if (streamError) throw new Error(streamError)
       return
     }
@@ -295,7 +372,10 @@ export class LocalGeminiProvider implements AiProvider {
     const rawText = await res.text()
     const json = JSON.parse(rawText) as {
       content?: Array<{ type?: string; text?: string }>
+      usage?: Parameters<typeof takeUsage>[0]
     }
+    if (json.usage) takeUsage(json.usage)
+    reportStreamUsage('anthropic', model, startedAt, claudeUsage())
     const text = (json.content ?? [])
       .filter((b) => b.type === 'text' && typeof b.text === 'string')
       .map((b) => b.text)

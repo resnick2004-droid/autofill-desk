@@ -275,6 +275,7 @@ export function createEvalTap(opts: EvalTapOptions): EvalTap {
       webSearch: Boolean(req.webSearch),
       requestHash: hash,
       answeredBy,
+      model,
       responseText: text
     })
     return {
