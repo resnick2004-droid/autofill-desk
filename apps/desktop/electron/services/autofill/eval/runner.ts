@@ -97,6 +97,7 @@ import {
   baselineText,
   createRealWriter,
   DailyLimitReached,
+  HandoffPending,
   realAiStartProblem,
   writeRealAiOutputs,
   type RealWriter
@@ -318,6 +319,8 @@ export function startEvalRun(access: EvalControllerAccess, req: EvalRunRequest):
  * Time spent waiting out a rate limit goes to `pauseClock` (not counted toward the case limit).
  */
 function makeLiveCall(): ((req: LlmJsonRequest) => Promise<LlmJsonResponse>) | null {
+  // In-house mode answers every request from the handoff folder; the writer never reaches a model
+  if (process.env.AUTOFILL_EVAL_HANDOFF_DIR) return async () => { throw new Error('no live model in in-house mode') }
   const realConfig = join(app.getPath('appData'), app.getName(), 'config.json')
   // A key handed in for one run (Secrets) is used instead of the saved one; it is never printed or saved
   const key = process.env.AUTOFILL_EVAL_API_KEY?.trim() || new AutoFillConfigStore('', realConfig).getApiKey().key
@@ -408,7 +411,7 @@ async function runAll(
         ...(req.llmMode === 'real-ai' && live
           ? {
               realAi: {
-                writer: createRealWriter({ ledgerPath: join(runsRoot, REAL_AI_DIR, c.id, 'ledger.json'), caseId: c.id, call: live, onLog: log }),
+                writer: createRealWriter({ ledgerPath: join(runsRoot, REAL_AI_DIR, c.id, process.env.AUTOFILL_EVAL_HANDOFF_DIR ? 'ledger-inhouse.json' : 'ledger.json'), caseId: c.id, call: live, onLog: log, ...(process.env.AUTOFILL_EVAL_HANDOFF_DIR ? { handoffDir: process.env.AUTOFILL_EVAL_HANDOFF_DIR } : {}) }),
                 strongBaseline: req.strongBaseline === true
               }
             }
@@ -504,26 +507,30 @@ async function finishRealAi(
     signal: AbortSignal.timeout(180_000)
   })
   baselineOpen = true
+  // Each arm is asked on its own: an in-house arm still waiting for its reply must not hide the others' requests
+  const arm = async (kind: 'baseline' | 'baseline-strong' | 'baseline-fair' | 'baseline-fair-strong', req: LlmJsonRequest): Promise<{ text: string; model: string } | undefined> => {
+    try {
+      const res = await realAi.writer.ask(req, kind)
+      return { text: baselineText(res.text), model: res.model }
+    } catch (err) {
+      if (err instanceof HandoffPending) baselineNote = 'waiting for in-house replies'
+      else if (err instanceof DailyLimitReached) baselineNote = 'the daily limit'
+      else baselineNote = errorDetail(err instanceof Error ? err.message : String(err))
+      return undefined
+    }
+  }
   try {
     if (!p.entryText.trim()) throw new Error('the saved page showed no assignment text')
-    const res = await realAi.writer.ask(baselineRequest(), 'baseline')
-    baseline = { text: baselineText(res.text), model: res.model }
-    if (realAi.strongBaseline && res.model !== STRONGEST_FREE_MODEL) {
-      const strong = await realAi.writer.ask(baselineRequest(STRONGEST_FREE_MODEL), 'baseline-strong')
-      baselineStrong = { text: baselineText(strong.text), model: strong.model }
-    }
+    baseline = await arm('baseline', baselineRequest())
+    if (baseline && realAi.strongBaseline && baseline.model !== STRONGEST_FREE_MODEL) baselineStrong = await arm('baseline-strong', baselineRequest(STRONGEST_FREE_MODEL))
     // Only when the assignment has documents beyond the page: otherwise this arm is the one above
     if (p.instructionDocs.length > 0) {
       const fairPrompt = fairBaselinePrompt(p.c.course, p.c.title, p.entryText, p.instructionDocs)
-      const fair = await realAi.writer.ask(baselineRequest(undefined, fairPrompt), 'baseline-fair')
-      baselineFair = { text: baselineText(fair.text), model: fair.model }
-      if (realAi.strongBaseline && fair.model !== STRONGEST_FREE_MODEL) {
-        const fairStrong = await realAi.writer.ask(baselineRequest(STRONGEST_FREE_MODEL, fairPrompt), 'baseline-fair-strong')
-        baselineFairStrong = { text: baselineText(fairStrong.text), model: fairStrong.model }
-      }
+      baselineFair = await arm('baseline-fair', baselineRequest(undefined, fairPrompt))
+      if (baselineFair && realAi.strongBaseline && baselineFair.model !== STRONGEST_FREE_MODEL) baselineFairStrong = await arm('baseline-fair-strong', baselineRequest(STRONGEST_FREE_MODEL, fairPrompt))
     }
   } catch (err) {
-    baselineNote = err instanceof DailyLimitReached ? 'the daily limit' : errorDetail(err instanceof Error ? err.message : String(err))
+    baselineNote = errorDetail(err instanceof Error ? err.message : String(err))
   } finally {
     baselineOpen = false
   }

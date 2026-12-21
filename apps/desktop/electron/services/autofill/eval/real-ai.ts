@@ -61,6 +61,19 @@ export class DailyLimitReached extends Error {
   }
 }
 
+/**
+ * In-house mode: a request with no saved answer is written out for a person or agent to answer, and
+ * the run stops there. The pending request's hash names its files in the handoff folder.
+ */
+export class HandoffPending extends Error {
+  readonly hash: string
+  constructor(hash: string) {
+    super(`waiting for an in-house reply to request ${hash}`)
+    this.name = 'HandoffPending'
+    this.hash = hash
+  }
+}
+
 export interface RealWriterStats {
   /** Requests made to the model by this run, by kind. */
   requests: Record<RealCallKind, number>
@@ -78,6 +91,11 @@ export interface RealWriterOptions {
   caseId: string
   /** The real model call (the app's router with the owner's key). */
   call: (req: LlmJsonRequest) => Promise<LlmJsonResponse>
+  /**
+   * In-house mode (no live model): where requests are written for an agent and replies are read back.
+   * `<hash>.request.json` holds the request; `<hash>.reply.txt` is the model's reply text.
+   */
+  handoffDir?: string
   now?: () => number
   onLog?: (msg: string) => void
 }
@@ -135,6 +153,22 @@ export function createRealWriter(opts: RealWriterOptions): RealWriter {
       fromLedger += 1
       if (kind === 'answer') ledgerMs += saved.ms
       return { text: saved.responseText, provider: 'gemini', model: saved.model, finishReason: 'STOP', usedBackup: false }
+    }
+    if (opts.handoffDir) {
+      const replyFile = join(opts.handoffDir, `${hash}.reply.txt`)
+      if (existsSync(replyFile)) {
+        const text = readFileSync(replyFile, 'utf8')
+        ledger.entries[hash] = { kind, responseText: text, model: 'in-house', ms: 0, day: quotaDay(now()) }
+        saveLedger(opts.ledgerPath, ledger)
+        return { text, provider: 'gemini', model: 'in-house', finishReason: 'STOP', usedBackup: false }
+      }
+      mkdirSync(opts.handoffDir, { recursive: true, mode: 0o700 })
+      writeFileSync(
+        join(opts.handoffDir, `${hash}.request.json`),
+        JSON.stringify({ hash, kind, caseId: opts.caseId, systemInstruction: req.systemInstruction, cacheableContext: req.cacheableContext ?? '', promptText: req.promptText, imageCount: req.images?.length ?? 0, jsonSchema: Boolean(req.geminiSchema) }, null, 2),
+        { mode: 0o600 }
+      )
+      throw new HandoffPending(hash)
     }
     const t = now()
     if (ledger.blockedUntil && ledger.blockedUntil > t) throw new DailyLimitReached(ledger.blockedUntil)

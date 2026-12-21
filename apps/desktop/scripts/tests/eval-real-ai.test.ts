@@ -6,7 +6,7 @@
  * outgoing request.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DOM_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/dom-solver'
@@ -18,6 +18,7 @@ import {
   baselineText,
   createRealWriter,
   DailyLimitReached,
+  HandoffPending,
   formatRealAiScorecard,
   quotaDay,
   realAiStartProblem,
@@ -219,6 +220,21 @@ export const suite: TestSuite = {
       await fairWriter.ask(req('b', 'same words'), 'baseline-fair')
       assert.equal(fairCalls, 2)
       assert.equal(fairWriter.stats().requests['baseline-fair'], 1)
+
+      ctx.step?.('in-house mode: an unanswered request is written out and stops the run; a reply file answers it with no model call')
+      const handoffDir = join(dir, 'handoff')
+      let handoffCalls = 0
+      const inHouse = () => createRealWriter({ ledgerPath: join(dir, 'ih', 'ledger.json'), caseId: 'ih', handoffDir, call: async () => { handoffCalls++; return ok('never') }, now: () => DAY1 })
+      const pending = await inHouse().ask(req('writer', 'Q1. Explain supply.'), 'answer').catch((e: unknown) => e)
+      assert.ok(pending instanceof HandoffPending)
+      const written = JSON.parse(readFileSync(join(handoffDir, `${(pending as HandoffPending).hash}.request.json`), 'utf8'))
+      assert.equal(written.promptText, 'Q1. Explain supply.')
+      assert.equal(written.kind, 'answer')
+      writeFileSync(join(handoffDir, `${(pending as HandoffPending).hash}.reply.txt`), 'Supply rises with price.')
+      const served = await inHouse().ask(req('writer', 'Q1. Explain supply.'), 'answer')
+      assert.deepEqual([served.text, served.model], ['Supply rises with price.', 'in-house'])
+      assert.equal(handoffCalls, 0, 'no model was called')
+      assert.deepEqual(inHouse().stats().requests, { answer: 0, baseline: 0, 'baseline-strong': 0, 'baseline-fair': 0, 'baseline-fair-strong': 0 }, 'an in-house reply is not counted as a quota request')
 
       ctx.step?.('refused without the key, without exactly one named case, and beside messy mode')
       const base = { ids: ['econ-post'], hasKey: true, messy: false, typeOnSavingPages: false }
