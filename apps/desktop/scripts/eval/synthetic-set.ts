@@ -98,8 +98,8 @@
  *                          though no rule places the control (gate stage `writing-chooser`,
  *                          docs/decisions.md 2026-12-20) → the piece in the rich-text box, on the page.
  *
- * `syn-deliverable-pair` fails delivery on purpose too (docs/archive/handoff-2026-12-11.md §7: a "short paper" wording
- * gets no .docx). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
+ * `syn-deliverable-pair` is a regression guard: a "short paper" title must still produce the paper's .docx
+ * (docs/quality/benchmark.md, fix 5). A failing case never makes the command exit non-zero (scripts/eval/run.ts).
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
