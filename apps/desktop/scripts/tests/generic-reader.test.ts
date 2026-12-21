@@ -259,6 +259,33 @@ async function discussionPostButton(ctx: SuiteContext): Promise<void> {
   assert.equal(await run<string>(win, 'JSON.stringify(window.hit)'), 'submit', 'the Reply beside the open editor posts, not the opener')
   await load(win, `<!DOCTYPE html><html><body><main><button>Reply</button><p>${'text '.repeat(40)}</p></main></body></html>`)
   assert.equal((await run<{ kind: string }>(win, buildStepNavigationScript('final-submit'))).kind, 'none', 'with no editor open, Reply only opens one')
+
+  // The reply area as read on the practice Canvas (Submit for me typed the reply and never pressed
+  // Reply): the editor is a rich-text frame, its own status line ("p span"), an Attach and a Cancel
+  // button sit between it and Reply, and Reply sits six levels out from the box the two share. A
+  // classmate's post with a Reply of its own follows.
+  const replyArea = (ownButton: string, between = ''): string =>
+    `<!DOCTYPE html><html><body><main><h1>Week 2 Discussion</h1><p>Pick one claim and say which research method you would use.</p>
+     <div id="box"><span><label for="m">Write a reply</label><div><button aria-label="Bold">B</button></div>
+       <iframe id="message-body-root_ifr" style="width:600px;height:220px"></iframe>
+       <div><span>p</span> <span>span</span><button>0 words</button><button aria-label="Fullscreen">[ ]</button></div></span>
+       ${between}<div><div><div><span><button id="attach">Attach</button></span><span><button id="cancel">Cancel</button></span>
+       <span><span>${ownButton}</span></span></div></div></div></div>
+     <article><a href="#u">Practice Classmate</a><p>A survey of working students would show whether hours worked and grades move together.</p><button id="classmate">Reply</button></article>
+     </main><script>document.addEventListener('click',(e)=>{const b=e.target.closest('button');if(b)window.hit=b.id})</script></body></html>`
+  const pressed = async (html: string): Promise<{ kind: string; hit: string | null }> => {
+    await load(win, html)
+    const { kind } = await run<{ kind: string }>(win, buildStepNavigationScript('final-submit'))
+    return { kind, hit: await run<string | null>(win, 'JSON.stringify(window.hit || null)') }
+  }
+  assert.deepEqual(await pressed(replyArea('<button id="submit">Reply</button>')), { kind: 'clicked', hit: 'submit' }, 'the open editor’s own Reply, six levels out, posts the reply')
+  // What keeps a far Reply or Save from counting as the editor's own: something to read between them
+  assert.deepEqual(await pressed(replyArea('<button id="submit">Enviar</button>')), { kind: 'none', hit: null }, 'a classmate’s Reply after their post is not the editor’s own')
+  assert.deepEqual(
+    await pressed(replyArea('<button id="submit">Save</button>', '<h2>Notifications</h2><label><input type="checkbox"> Email me</label>')),
+    { kind: 'none', hit: null },
+    'a Save under a heading of its own belongs to that section'
+  )
   win.destroy()
 }
 
