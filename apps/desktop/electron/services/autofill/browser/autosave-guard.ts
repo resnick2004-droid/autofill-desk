@@ -164,6 +164,11 @@ export function autosaveHoldNote(count: number, isWriting: boolean): string {
   return `This page saves answers as soon as they're typed, so the app didn't enter anything. It prepared ${what} in a file for you to check and enter yourself.`
 }
 
+/** The status line when nothing could show that the page does not save as you type (screenshot fill). */
+export function unwatchedHoldNote(count: number): string {
+  return `The app can't tell whether this page saves answers as they're typed, so it didn't enter anything. It prepared ${count} answer${count === 1 ? '' : 's'} in a file for you to check and enter yourself.`
+}
+
 /**
  * The status line when the page was caught sending an answer by itself while the app typed
  * (browser/typing-save-watch.ts): the request was held back and the page put back. Fields that

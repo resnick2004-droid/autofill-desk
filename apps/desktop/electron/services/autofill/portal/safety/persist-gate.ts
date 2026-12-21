@@ -24,7 +24,7 @@ import type { PortalCompletionMode } from '@copilot/shared'
 import { DEFAULT_COMPLETION_MODE, executionPolicy, isPortalCompletionMode, isTestBuild } from '../../policy/execution-policy'
 import type { DomStepSubmitGroup } from '../../browser/types'
 import type { UniversalNavElement } from '../types'
-import { gateScreenInput, issueTicket, logGateDecision, requireTicket, type GateAction, type GateContext, type GateTicket, type InputGateDecision } from './action-gate'
+import { gateScreenInput, issueTicket, logGateDecision, requireTicket, type GateAction, type GateContext, type GateTicket, type InputGateDecision, type ScreenPageState } from './action-gate'
 
 export type ControlEffect = 'persist' | 'reveal' | 'navigate' | 'unknown'
 
@@ -449,16 +449,18 @@ function decideClick(
 /**
  * A field a screenshot model located (vision.ts) is acted on through the screen, where the page's
  * structure is not visible: only its label is. A field whose label reads as a control that saves,
- * submits or pays is never typed into or clicked; the rest take the answer gate.
+ * submits or pays is never typed into or clicked; the rest take the answer gate, which also holds
+ * them in a mode that never clicks a persisting control when the page saves as you type or cannot
+ * be shown not to (`ScreenPageState`).
  */
-export function gateScreenField(label: string, mode: PortalCompletionMode, ctx?: Partial<GateContext>): InputGateDecision {
+export function gateScreenField(label: string, mode: PortalCompletionMode, ctx?: Partial<GateContext>, screenPage?: ScreenPageState): InputGateDecision {
   const cls = classifyControl({ label })
   if (cls.payment || cls.effect === 'persist') {
     const reason = `Not touching "${String(label).trim().slice(0, 60)}" on the screen — ${cls.reason}.`
     logGateDecision('screen-input', mode, false, reason, { label, effect: cls.effect, ctx })
     return { allowed: false, reason }
   }
-  return gateScreenInput(mode, { label, ctx })
+  return gateScreenInput(mode, { label, ctx, screenPage })
 }
 
 /**

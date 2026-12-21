@@ -105,32 +105,53 @@ export function logGateDecision(
   }
 }
 
+/**
+ * What the screenshot path knows about the page it types into (it cannot see the page's structure):
+ *  - clear:     the page shows no autosave signal and the app can watch what it sends while typing.
+ *  - saves:     the page saves answers as they are typed (autosave guard, remembered route, or a request the save watch held).
+ *  - unwatched: nothing could be read or watched (no readable tab, a window outside the app's own browser,
+ *               or a check that failed), so the page cannot be shown not to save.
+ * Absent counts as unwatched: a caller that never looked does not get to type.
+ */
+export type ScreenPageState = 'clear' | 'saves' | 'unwatched'
+
 export interface InputGateDecision {
   allowed: boolean
   reason: string
   ticket?: GateTicket
+  /** Set when the refusal is about the page, not the field: the answer is still worth preparing in a file. */
+  pageHold?: boolean
 }
 
 function decideInput(
   action: 'answer' | 'final-submit' | 'screen-input',
   mode: PortalCompletionMode,
-  opts: { label?: string; ctx?: Partial<GateContext>; autosavingPage?: boolean } = {}
+  opts: { label?: string; ctx?: Partial<GateContext>; autosavingPage?: boolean; screenPage?: ScreenPageState } = {}
 ): InputGateDecision {
   const p = executionPolicy(mode)
   let allowed: boolean
   let reason: string
+  let pageHold = false
   if (action === 'final-submit') {
     allowed = p.finalSubmit && p.clickPersist
     reason = allowed ? `${p.label}: the final submit is allowed.` : `${p.label}: never makes the final submit; that is left to you.`
   } else if (opts.autosavingPage && !p.typeIntoAutosavingPage) {
     allowed = false
     reason = `${p.label}: this page saves answers as they are typed, so nothing is entered.`
+  } else if (action === 'screen-input' && p.typeAnswers && !p.typeIntoAutosavingPage && !p.clickPersist && (opts.screenPage ?? 'unwatched') !== 'clear') {
+    allowed = false
+    pageHold = true
+    reason =
+      opts.screenPage === 'saves'
+        ? `${p.label}: this page saves answers as they are typed, so nothing is typed; the answers are prepared in a file instead.`
+        : `${p.label}: the app cannot tell whether this page saves answers as they are typed, so nothing is typed; the answers are prepared in a file instead.`
   } else {
     allowed = p.typeAnswers
     reason = allowed ? `${p.label}: answers may be entered.` : `${p.label}: nothing is entered on the page.`
+    pageHold = !allowed && action === 'screen-input'
   }
   logGateDecision(action, mode, allowed, reason, { label: opts.label, ctx: opts.ctx })
-  return allowed ? { allowed, reason, ticket: issueTicket(action, mode) } : { allowed, reason }
+  return allowed ? { allowed, reason, ticket: issueTicket(action, mode) } : { allowed, reason, ...(pageHold ? { pageHold } : {}) }
 }
 
 /** Before typing or selecting an answer in the page. */
@@ -147,6 +168,6 @@ export function gateFinalSubmit(mode: PortalCompletionMode, opts?: { label?: str
 }
 
 /** Before an answer is typed or selected through the screen (screenshot fallback, vision-located fields). */
-export function gateScreenInput(mode: PortalCompletionMode, opts?: { label?: string; ctx?: Partial<GateContext> }): InputGateDecision {
+export function gateScreenInput(mode: PortalCompletionMode, opts?: { label?: string; ctx?: Partial<GateContext>; screenPage?: ScreenPageState }): InputGateDecision {
   return decideInput('screen-input', mode, opts)
 }

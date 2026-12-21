@@ -62,7 +62,8 @@ const DEFAULT_DEPS: TypingSaveWatchDeps = {
 }
 
 export interface WrittenField {
-  answer: DomAnswerAction
+  /** Null for a field typed through the screen: it has no page address to read or put back. */
+  answer: DomAnswerAction | null
   label: string
   /** The field's state before the write; null when it could not be read */
   saved: SavedFieldState | null
@@ -151,6 +152,20 @@ export class TypingSaveWatch {
   }
 
   /**
+   * Just before text is typed through the screen (the screenshot path): watch on and the text's
+   * tokens given to the watch. The field cannot be read or put back, so a held request leaves it
+   * reported as not put back.
+   */
+  noteScreenTyped(texts: Array<string | null | undefined>, label: string): void {
+    this.ensureOn()
+    const toks = answerTokens({ texts })
+    for (const t of toks) this.tokens.add(t)
+    this.watch?.addTokens(toks)
+    this.written.push({ answer: null, label, saved: null })
+    this.unsettled++
+  }
+
+  /**
    * After the last write: keeps watching for the settle time. Returns whether the page sent a
    * written value by itself; when it did not, the watch is stopped (the fill stands).
    */
@@ -171,8 +186,8 @@ export class TypingSaveWatch {
     const restored: string[] = []
     const notRestored: Array<{ label: string; reason: string }> = []
     for (const w of [...this.written].reverse()) {
-      if (!w.saved) {
-        notRestored.push({ label: w.label, reason: 'its earlier state could not be read' })
+      if (!w.saved || !w.answer) {
+        notRestored.push({ label: w.label, reason: w.answer ? 'its earlier state could not be read' : 'it was typed through the screen, which cannot put it back' })
         continue
       }
       let r: { ok: boolean; reason?: string }

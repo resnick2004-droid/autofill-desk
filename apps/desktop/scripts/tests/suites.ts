@@ -16,6 +16,7 @@ import { suite as courseSpanSuite } from './course-span.test'
 import { suite as pageDialogSuite } from './page-dialog.test'
 import { suite as relevanceSuite } from './relevance.test'
 import { suite as autosaveGuardSuite } from './autosave-guard.test'
+import { suite as screenFillGuardSuite } from './screen-fill-guard.test'
 import { suite as coverageRepairSuite } from './coverage-repair.test'
 import { suite as outsideResearchSuite } from './outside-research.test'
 import { suite as openResearchSuite } from './open-research.test'
@@ -152,6 +153,7 @@ export const SUITES: TestSuite[] = [
   editorLabelSuite,
   diagnosticsSuite,
   stepScopeSuite,
+  screenFillGuardSuite,
   questionAskSuite,
   ariaWidgetsSuite,
   ocrResponsivenessSuite,
