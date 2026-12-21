@@ -16,7 +16,7 @@ import { configureActionLog, readActionLog } from '../../electron/services/autof
 import { buildAutosaveProbeScript, parseAutosaveVerdict, savePreparedAnswers } from '../../electron/services/autofill/browser/autosave-guard'
 import type { OwnedSaveWatch } from '../../electron/services/autofill/browser/transport-owned'
 import type { BrowserTabTarget } from '../../electron/services/autofill/browser/types'
-import { ScreenFillGuard } from '../../electron/services/autofill/controller/screen-fill-guard'
+import { ScreenFillGuard, tabOnScreen } from '../../electron/services/autofill/controller/screen-fill-guard'
 import type { DetectedField } from '../../electron/services/autofill/vision'
 import type { TestSuite } from './suites'
 
@@ -44,7 +44,7 @@ interface Rig {
   heldRequests: Array<{ method: string; url: string; at: number }>
 }
 
-function rig(win: BrowserWindow | null, tab: BrowserTabTarget | null, mode: PortalCompletionMode, saveDir: string): Rig {
+function rig(win: BrowserWindow | null, tab: BrowserTabTarget | null, mode: PortalCompletionMode, saveDir: string, title = 'Quiz 3'): Rig {
   const r: Rig = { guard: null as unknown as ScreenFillGuard, logs: [], routes: [], watchLog: [], heldRequests: [] }
   const watch: OwnedSaveWatch = {
     addTokens: (t) => void r.watchLog.push(`tokens ${t.join('|')}`),
@@ -52,7 +52,7 @@ function rig(win: BrowserWindow | null, tab: BrowserTabTarget | null, mode: Port
     isOn: () => true,
     stop: () => void r.watchLog.push('stop')
   }
-  r.guard = new ScreenFillGuard(tab, 'Quiz 3', mode, new AbortController().signal, {
+  r.guard = new ScreenFillGuard(tab, title, mode, new AbortController().signal, {
     detect: async () => (win ? parseAutosaveVerdict(await win.webContents.executeJavaScript(buildAutosaveProbeScript())) : null),
     log: (_l, m) => void r.logs.push(m),
     recordRoute: (u) => void r.routes.push(u),
@@ -148,8 +148,67 @@ export const suite: TestSuite = {
       const after = await screenFill(r, typer, rows)
       assert.equal(after.selected, 0, 'a retry in the same fill types nothing more')
       assert.equal(typer.calls, 1)
-      assert.match(r.guard.finish()!.note, /sent an answer by itself.*could not put back 2 fields/)
+      assert.match(r.guard.finish()!.note, /sent an answer by itself.*prepared 2 answers.*still in the fields.*clear them/)
       assert.equal(r.routes.length, 1, 'the route is remembered for later runs')
+
+      ctx.step?.('only an app-browser tab whose window is in front counts')
+      assert.equal(tabOnScreen(appTab, () => true), appTab)
+      assert.equal(tabOnScreen(appTab, () => false), null, 'a reading tab left open behind another browser is not the page on screen')
+      assert.equal(tabOnScreen(null, () => true), null)
+      const outside = { ...appTab, engine: 'chromium' } as BrowserTabTarget
+      assert.equal(tabOnScreen(outside, () => false), outside, 'another browser\'s tab is the page the read found')
+      // a background app-browser tab holds the answers even though the page it holds is plain
+      r = rig(win, tabOnScreen(appTab, () => false), 'fill-and-review', dir)
+      typer = { calls: 0 }
+      await screenFill(r, typer, (rows = []))
+      assert.equal(typer.calls, 0)
+      assert.equal(r.guard.finish()?.cause, 'unwatched')
+
+      ctx.step?.('each cause gives its own note, status line and file reason')
+      const reasons: Record<string, RegExp> = {
+        autosave: /saves answers as soon as they are typed/,
+        unwatched: /could not tell whether this page saves/,
+        'prepare-only': /You chose Prepare only/,
+        'typed-then-caught': /tried to save the answers by itself.*clear the fields/
+      }
+      const causes: Array<[string, string, () => Rig]> = [
+        ['autosave', SAVING_PAGE, () => rig(win, appTab, 'fill-and-review', dir)],
+        ['unwatched', PLAIN_PAGE, () => rig(null, null, 'fill-and-review', dir)],
+        ['prepare-only', SAVING_PAGE, () => rig(win, appTab, 'prepare-only', dir)],
+        ['typed-then-caught', PLAIN_PAGE, () => {
+          const c = rig(win, appTab, 'fill-and-review', dir)
+          c.heldRequests.push({ method: 'POST', url: 'https://lms.school.test/quiz/3/answers', at: 1 })
+          return c
+        }]
+      ]
+      const huds = new Set<string>()
+      for (const [cause, page, make] of causes) {
+        await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
+        const x = make()
+        await screenFill(x, { calls: 0 }, [])
+        const h = x.guard.finish()!
+        assert.equal(h.cause, cause)
+        assert.match(readFileSync(h.path, 'utf8'), reasons[cause], cause)
+        huds.add(h.hud)
+        if (cause === 'typed-then-caught') {
+          assert.doesNotMatch(h.note, /put the page back|nothing was typed/i)
+          assert.match(h.note, /typed text is still in the fields.*clear them/)
+          assert.match(h.hud, /clear the fields/)
+        } else {
+          assert.doesNotMatch(h.hud + h.note, /still in the field/)
+        }
+      }
+      assert.equal(huds.size, 4, 'one status line per cause')
+
+      ctx.step?.('a section that shows the same question again adds no second copy; untitled fills get their own file')
+      r = rig(win, appTab, 'prepare-only', dir)
+      await screenFill(r, { calls: 0 }, (rows = []))
+      await screenFill(r, { calls: 0 }, rows)
+      assert.equal(r.guard.finish()?.count, 2, 'Question 1 and 2 once each across two sections')
+      const a = rig(null, null, 'fill-and-review', dir, '')
+      await screenFill(a, { calls: 0 }, [])
+      const first = a.guard.finish()!.path
+      assert.match(first, /Screen fill \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}/, 'named by the time, not "This page"')
 
       ctx.step?.('Submit for me and Step by step keep their rules')
       for (const mode of ['fill-and-submit', 'submit-steps'] as const) {
@@ -160,6 +219,7 @@ export const suite: TestSuite = {
         assert.equal(r.guard.finish(), null)
       }
     } finally {
+      configureActionLog(null)
       rmSync(dir, { recursive: true, force: true })
     }
   }

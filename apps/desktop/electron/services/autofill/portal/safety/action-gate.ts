@@ -109,8 +109,9 @@ export function logGateDecision(
  * What the screenshot path knows about the page it types into (it cannot see the page's structure):
  *  - clear:     the page shows no autosave signal and the app can watch what it sends while typing.
  *  - saves:     the page saves answers as they are typed (autosave guard, remembered route, or a request the save watch held).
- *  - unwatched: nothing could be read or watched (no readable tab, a window outside the app's own browser,
- *               or a check that failed), so the page cannot be shown not to save.
+ *  - unwatched: nothing could be read or watched (no readable tab, or a window outside the app's own
+ *               browser or behind another window), so the page cannot be shown not to save. A static
+ *               check that fails to run is no signal: the page is then `clear` only with the save watch on.
  * Absent counts as unwatched: a caller that never looked does not get to type.
  */
 export type ScreenPageState = 'clear' | 'saves' | 'unwatched'

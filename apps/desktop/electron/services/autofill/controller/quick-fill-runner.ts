@@ -7,12 +7,12 @@ import { createRelevanceRanker } from '../portal/fallback/relevance-ranker'
 import { settleScanningStatus } from '../portal/mission/run-control'
 import { type AutoFillRunItem } from '@copilot/shared'
 import { capturePrimaryScreen, fingerprintDiff, type PrimaryScreenCapture } from '../../capture'
-import { applyBrowserDomAnswerAnimated, captureBrowserDomSnapshot, captureExternalPortalScout, detectActiveBrowserTab, recaptureBrowserDomSnapshot, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
+import { applyBrowserDomAnswerAnimated, captureBrowserDomSnapshot, captureExternalPortalScout, detectActiveBrowserTab, isAppBrowserTabFocused, recaptureBrowserDomSnapshot, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
 import { autosaveHoldNote, savePreparedAnswers, type AutosaveVerdict, preparedAnswerText, runtimeHoldNote, type PreparedAnswer } from '../browser/autosave-guard'
 import { runtimeAutosaveVerdict, TypingSaveWatch } from '../browser/typing-save-watch'
 import { executionPolicy } from '../policy/execution-policy'
 import { gateAnswer } from '../portal/safety/action-gate'
-import { ScreenFillGuard } from './screen-fill-guard'
+import { ScreenFillGuard, tabOnScreen } from './screen-fill-guard'
 import { AutoFillConfigStore } from '../config-store'
 import { solveDomSnapshot, type SolvedDomAnswer } from '../dom-solver'
 import { isInputAutomationSupported, runFillSteps, scrollPageDown, scrollPageUp, type FillStep, type ScreenRect } from '../input-driver'
@@ -56,7 +56,7 @@ export class QuickFillRunner {
     // and verifies every single filled value via DOM read-back.
     // -------------------------------------------------------------------------
     // The tab behind the screen when the page read found nothing to fill, for the screenshot fill's saving-page check
-    let screenTab: { target: DomPageSnapshot['target']; title: string } | null = null
+    let screenTab: { target: DomPageSnapshot['target'] | null; title: string } | null = null
     let screenGuard: ScreenFillGuard | null = null
     if (process.platform === 'darwin') {
       try {
@@ -120,7 +120,7 @@ export class QuickFillRunner {
             await this.runDomFill(snapshot, apiKey, settings, run)
             return
           }
-          screenTab = { target: snapshot.target, title: snapshot.title || snapshot.url }
+          screenTab = { target: tabOnScreen(snapshot.target, isAppBrowserTabFocused), title: snapshot.title || snapshot.url }
           this.ctx.log(
             'info',
             `HTML mode (${snapshot.target.appName}) found 0 standard DOM inputs — falling back to screenshot mode.`
@@ -215,6 +215,11 @@ export class QuickFillRunner {
       let currentCapture = await captureFull()
       if (run.signal.aborted) return
 
+      // No page read ran (Windows, or the read failed): the app-browser tab in front is still known and watchable
+      if (!screenTab) {
+        const front = await detectActiveBrowserTab().catch(() => null)
+        screenTab = { target: tabOnScreen(front, isAppBrowserTabFocused), title: front?.title || front?.url || '' }
+      }
       // The screenshot fill runs under Review First (as the fill-this-page hotkey does)
       const guard = new ScreenFillGuard(screenTab?.target ?? null, screenTab?.title ?? '', 'fill-and-review', run.signal, {
         detect: (tab, title, policy) => this.ctx.detectAutosaveHold(tab, title, policy),
@@ -475,8 +480,8 @@ export class QuickFillRunner {
         })
         if (held) {
           this.ctx.log('warn', `[Safety] ${held.note} Saved to "${held.path}".`)
-          this.ctx.emitHud('Answers prepared — nothing was typed on the page', 'warn', 6000)
-          this.ctx.emitOverlay('done', `Prepared ${held.count} answer${held.count === 1 ? '' : 's'}`, 'Open your prepared answers file', held.count, held.count, false, 8000, { label: 'Open Answers', path: held.path })
+          this.ctx.emitHud(held.hud, 'warn', 6000)
+          this.ctx.emitOverlay('done', `Prepared ${held.count} answer${held.count === 1 ? '' : 's'}`, held.detail, held.count, held.count, false, 8000, { label: 'Open Answers', path: held.path })
         } else if (totalAnswered > 0) {
           this.ctx.log(
             'success',

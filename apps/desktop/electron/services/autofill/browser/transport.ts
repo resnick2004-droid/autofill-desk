@@ -125,6 +125,11 @@ export function detectActiveBrowserTab(): Promise<BrowserTabTarget | null> {
   return forUntargeted().detectActiveBrowserTab()
 }
 
+/** Whether this app-browser tab's window has focus now (false for any other tab). */
+export function isAppBrowserTabFocused(tab: BrowserTabTarget): boolean {
+  return tab.engine === 'app' && owned.isOwnedTabFocused(tab)
+}
+
 /**
  * Always checks the student's desktop browser (Chrome/Safari/Arc/Brave/Edge), even when
  * `browserTransport` is set to `'app-browser'`, so single-page `"Fill this page"` works on
