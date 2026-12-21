@@ -139,10 +139,11 @@ export interface QuizPick {
 
 /**
  * Questions for a test: those of `conceptIds` (the whole course when there are none), the least
- * remembered first, one per concept before any concept's second. Formats the student's later recall favours
+ * remembered first, one per concept before any concept's second. Concepts the test names (`tiers`, from
+ * test-focus.ts) come before those it does not, so a short quiz still reaches what the test is about. Formats the student's later recall favours
  * come first among equals once there are samples to say so.
  */
-export function buildQuiz(p: { items: readonly PracticeItem[]; data: CoursePractice; conceptIds: readonly string[]; nowMs: number; size?: number }): QuizPick[] {
+export function buildQuiz(p: { items: readonly PracticeItem[]; data: CoursePractice; conceptIds: readonly string[]; nowMs: number; size?: number; tiers?: ReadonlyMap<string, number>; titles?: ReadonlyMap<string, string> }): QuizPick[] {
   const want = new Set(p.conceptIds)
   const pool = p.items.filter((i) => want.size === 0 || want.has(i.conceptId))
   const effects = new Map(formatEffects(p.data.log).filter((e) => e.recalls >= FORMAT_MIN_SAMPLES).map((e) => [e.format, e.weight]))
@@ -152,10 +153,35 @@ export function buildQuiz(p: { items: readonly PracticeItem[]; data: CoursePract
   }
   // Among equals a question with a fixed answer comes first (it is marked at once, and tests that name no format are mostly of this kind)
   const score = (i: PracticeItem): number => need(i) + 0.05 * (effects.get(i.format) ?? 0.5) + (i.madeBy === 'model' ? 0.01 : 0) + (OBJECTIVE_FORMATS.has(i.format) ? 0.02 : 0)
-  const ranked = [...pool].sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id))
+  const tier = (i: PracticeItem): number => p.tiers?.get(i.conceptId) ?? 0
+  const ranked = [...pool].sort((a, b) => tier(b) - tier(a) || score(b) - score(a) || a.id.localeCompare(b.id))
   const taken = new Set<string>()
   const picks: PracticeItem[] = []
   const size = p.size ?? QUIZ_SIZE
+  // A question also covers the concepts whose names it says (the writer files a question about ethnography under "Field Research"),
+  // so questions are first chosen to reach as many named, still unreached concepts as they can
+  if (p.titles && p.tiers) {
+    const topics = new Map<string, Set<string>>()
+    const named = [...p.titles].map(([id, title]) => ({ id, key: ` ${squash(title)} ` })).filter((t) => t.key.trim().length > 0 && (p.tiers!.get(t.id) ?? 0) > 0)
+    for (const i of pool) {
+      const text = ` ${squash([i.stem, ...(i.choices ?? []), i.explanation].join(' '))} `
+      topics.set(i.id, new Set([i.conceptId, ...named.filter((t) => text.includes(t.key)).map((t) => t.id)]))
+    }
+    const reached = new Set<string>()
+    for (;;) {
+      let best: PracticeItem | undefined
+      let bestGain = 0
+      for (const i of ranked) {
+        if (taken.has(i.id)) continue
+        const gain = [...topics.get(i.id)!].reduce((n, t) => n + (reached.has(t) ? 0 : 1 + (p.tiers!.get(t) ?? 0)), 0)
+        if (gain > bestGain) (best = i, (bestGain = gain))
+      }
+      if (!best || picks.length >= size) break
+      taken.add(best.id)
+      picks.push(best)
+      for (const t of topics.get(best.id)!) reached.add(t)
+    }
+  }
   for (const pass of [0, 1, 2, 3]) {
     const perConcept = new Map<string, number>()
     for (const i of ranked) {

@@ -14,6 +14,7 @@ import { passageAround } from '../../course-model/concept-distill'
 import { topicsOfCourse } from '../study-engine'
 import { masteryByConcept, masteryOfConcept } from './concept-mastery'
 import { PracticeStore, type CoursePractice } from './practice-store'
+import { conceptTiers, NAMED_BONUS, testAboutIsFull, testFocusText } from './test-focus'
 import { applyGradedResults, buildQuiz, gradeKey, checkResponse, formatEffects, recordAnswer, statedQuizLength, FORMAT_MIN_SAMPLES, QUIZ_SIZE, type QuizPick } from './practice-session'
 import type { PracticeItem, UnitPractice } from './practice-types'
 import type { PracticeWriterFn, WrittenGraderFn } from './question-writer'
@@ -200,9 +201,19 @@ export class PracticeService {
     const items = got.units.flatMap((u) => u.items)
     // A test that states its length is practised at that length
     const statedLength = statedQuizLength(got.units)
-    const picks = buildQuiz({ items, data, conceptIds: link?.conceptIds ?? [], nowMs: this.now(), size: Math.min(30, Math.max(3, Math.round(input.size ?? statedLength ?? QUIZ_SIZE))) })
+    // What the test is about: its own words, and its linked reading when the page says little
+    const sources = this.sourceTexts(input.course)
+    const reading = (link?.sourceIds ?? []).flatMap((id) => (sources.get(id) ? [sources.get(id)!.text] : []))
+    const focus = testFocusText(testAbout, reading)
+    const named = new Set(link?.conceptIds ?? [])
+    // A page that says little about its test (its reading fills in) is practised on the whole of its units, the concepts it names first
+    const thin = !testAboutIsFull(testAbout)
+    const titles = new Map(got.index.entries.map((e) => [e.id, e.title] as const))
+    const tiers = new Map([...conceptTiers(got.index.entries.map((e) => ({ id: e.id, title: e.title })), focus)].map(([id, t]) => [id, t + (named.has(id) ? NAMED_BONUS : 0)]))
+    const size = Math.min(30, Math.max(3, Math.round(input.size ?? statedLength ?? QUIZ_SIZE)))
+    const picks = buildQuiz({ items, data, conceptIds: thin ? [] : [...named], nowMs: this.now(), size, tiers, titles })
     // A test whose concepts hold no question yet is practised on its units' questions instead
-    const chosen = picks.length > 0 || !link?.conceptIds.length ? picks : buildQuiz({ items, data, conceptIds: [], nowMs: this.now(), size: input.size ?? statedLength })
+    const chosen = picks.length > 0 || !named.size ? picks : buildQuiz({ items, data, conceptIds: [], nowMs: this.now(), size, tiers, titles })
     const unitOf = new Map(got.units.flatMap((u) => u.items.map((i) => [i.id, u.unitTitle] as const)))
     return {
       course: got.index.courseName,

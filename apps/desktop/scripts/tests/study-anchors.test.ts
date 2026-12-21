@@ -10,6 +10,7 @@ import http from 'node:http'
 import { distillSourceDeterministic, verbatimAnchor } from '../../electron/services/autofill/portal/course-model/concept-distill'
 import { checkDrafts } from '../../electron/services/autofill/portal/study/practice/question-check'
 import { createPracticeWriter, shares, WRITER_READ_CHARS } from '../../electron/services/autofill/portal/study/practice/question-writer'
+import { conceptTiers, NAMED_BONUS, testFocusText } from '../../electron/services/autofill/portal/study/practice/test-focus'
 import { buildQuiz, statedQuizLength } from '../../electron/services/autofill/portal/study/practice/practice-session'
 import { hasUnreadRun } from '../../electron/services/autofill/portal/study/practice/unit-practice'
 import type { PracticeDraft, PracticeItem } from '../../electron/services/autofill/portal/study/practice/practice-types'
@@ -71,6 +72,35 @@ function quizOrderCases(): void {
   assert.deepEqual(picks.map((p) => p.item.id), ['b-choice'])
 }
 
+/** NOT-42's finding: a quiz shorter than the practice took one question per concept by id order, so topics the test names were missed (20 of 33 covered). */
+function testFocusCases(): void {
+  const item = (id: string, conceptId: string): PracticeItem => ({ id, unitKey: 'u', conceptId, format: 'multiple-choice', stem: `Question ${id}`, answer: 'a', explanation: 'e', sourceId: 's1', sourceTitle: 'Chapter 4', anchor: 'A price ceiling keeps the price of a good below', madeBy: 'model' })
+  const concepts = [{ id: 'c-a', title: 'Ethnocentrism' }, { id: 'c-b', title: 'Participant Observation' }, { id: 'c-c', title: 'Hawthorne Effect' }]
+  // The test page of the recorded sociology case names its topics only in the linked reading
+  const thinPage = 'Ten questions on Chapters 1 to 3. Open book is allowed.'
+  const reading = ['Field research includes participant observation, where the researcher joins the group. Participant observation takes months.']
+  assert.equal(testFocusText(thinPage, reading).includes('participant observation'), true, 'a thin page is filled in with its reading')
+  const full = `${'The quiz covers the readings listed in the course schedule. '.repeat(5)}`
+  assert.equal(testFocusText(full, reading), full, 'a page that says enough is not padded')
+  const tiers = conceptTiers(concepts, testFocusText(thinPage, reading))
+  assert.deepEqual([...tiers.entries()], [['c-a', 0], ['c-b', 3], ['c-c', 0]], 'named twice in the reading is the top tier; the unnamed are zero')
+  assert.equal(conceptTiers([{ id: 'x', title: 'Cross-Price Elasticity' }], 'how price changes move demand: price elasticity').get('x'), 1, 'a shared long word is a weak mention')
+
+  // Ids sort a, b, c and nothing was answered yet: without the tiers the quiz of two takes c-a and c-b; with them it takes the named
+  const items = [item('1-a', 'c-a'), item('2-b', 'c-b'), item('3-c', 'c-c')]
+  const data = { version: 1 as const, units: {}, cards: {}, log: [], applied: [] }
+  assert.deepEqual(buildQuiz({ items, data, conceptIds: [], nowMs: 0, size: 2 }).map((p) => p.item.id), ['1-a', '2-b'])
+  const tiered = new Map([['c-a', 0], ['c-b', 3], ['c-c', NAMED_BONUS]])
+  assert.deepEqual(buildQuiz({ items, data, conceptIds: [], nowMs: 0, size: 2, tiers: tiered }).map((p) => p.item.id), ['3-c', '2-b'], 'named concepts first, the link\'s above the text\'s')
+
+  // The writer filed a question on ethnography under "Field Research": the quiz of two still reaches both named topics
+  const filed = [{ ...item('3-a', 'c-fr'), stem: 'Which method studies a group by living among it, as in ethnography?' }, item('0-d', 'c-x'), item('1-b', 'c-hw')]
+  const titles = new Map([['c-fr', 'Field Research'], ['c-eth', 'Ethnography'], ['c-hw', 'Hawthorne Effect'], ['c-x', 'Introduction']])
+  const named = new Map([['c-fr', 0], ['c-eth', 2], ['c-hw', 2], ['c-x', 0]])
+  assert.deepEqual(buildQuiz({ items: filed, data, conceptIds: [], nowMs: 0, size: 2, tiers: named, titles }).map((p) => p.item.id).sort(), ['1-b', '3-a'], 'a question that says a named topic counts for it, though filed under another concept')
+  assert.deepEqual(buildQuiz({ items: filed, data, conceptIds: [], nowMs: 0, size: 2, tiers: named }).map((p) => p.item.id).sort(), ['0-d', '1-b'], 'without the titles the filing decides')
+}
+
 function shareCases(): void {
   // A short source is read whole and its unused share goes to the long ones
   assert.deepEqual(shares([2_000, 500_000, 500_000], 120_000), [2_000, 59_000, 59_000])
@@ -123,6 +153,7 @@ export const suite: TestSuite = {
     questionShapeCases()
     shareCases()
     quizOrderCases()
+    testFocusCases()
     await writerReadsLateInTheChapter()
   }
 }
