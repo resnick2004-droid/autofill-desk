@@ -7,8 +7,9 @@
  *  - Identity: a tab is a window. `appName: 'AutoFill Desk'`, `engine: 'app'`, `windowId` = the
  *    BrowserWindow id, `tabId` = its webContents id. All the app's windows count as one browser
  *    window when tabs are listed.
- *  - Windows are never shown, except the sign-in window (`openPortalSignInWindow`), a tab put in
- *    front on purpose, and a page's own new window when its opener is shown. The student signs in by
+ *  - Windows are never shown, except the sign-in window (`openPortalSignInWindow`, also in a hidden
+ *    run that allows it: browser/hidden-sign-in.ts), a tab put in front on purpose, and a page's own
+ *    new window when its opener is shown. The student signs in by
  *    hand; the app never types, reads or stores a password. The browser keeps its own identity (the
  *    user agent is not rewritten).
  *  - A page's new window (a link with a target, a tool launch that opens an EMPTY named window and
@@ -69,6 +70,7 @@ import { pageScriptCall } from './page-script-call'
 import { readingTabRefuses, refusedSiteOf } from './reading-tabs'
 import { appBrowserRequestHub, NETWORK_QUIET_MAX_MS, type BeforeRequestDelegate, type HubSession } from './request-hub'
 import { decideWatchedRequest, isChangingMethod, type HeldRequest } from './save-watch'
+import { revealSignInWindow } from './hidden-sign-in'
 import { matchOpenTab, type OpenTabMatchHints } from './tab-match'
 import type { BrowserEngine, BrowserTabTarget, DomCaptureOutcome, OpenTabOptions } from './types'
 
@@ -657,6 +659,7 @@ export function openPortalSignInWindow(
   }
   if (parsed.protocol !== 'https:') return null
   const tab = openWindow(parsed.href, true)
+  revealSignInWindow(tab.win)
   tab.lastActive = Date.now()
   if (onNavigated) {
     const notify = (): void => {

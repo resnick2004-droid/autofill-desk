@@ -7,6 +7,7 @@
  *   npm run corpus:replay                 # every saved page
  *   npm run corpus:replay -- checklist    # only pages whose file name contains "checklist"
  *   npm run corpus:replay -- discussion -v   # also list every non-navigation control and its effect
+ *   npm run corpus:replay -- --capture <folder>   # the pages of a course capture instead (bench/course-capture.ts)
  */
 import { app, BrowserWindow, session } from 'electron'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -45,7 +46,28 @@ interface CorpusPage {
   url: string
   title: string
   html: string
-  capture?: { itemId?: string; title?: string }
+  capture?: { itemId?: string; title?: string; itemType?: string }
+}
+
+/**
+ * Every page state a course capture saved (`POST /bench/course`, docs/live-testing.md), named by
+ * the activity it was opened for: the capture's own list gives its title and item type.
+ */
+function capturePages(dir: string): Array<{ name: string; page: CorpusPage }> {
+  const index = JSON.parse(readFileSync(join(dir, 'capture.json'), 'utf8')) as {
+    assignments?: Array<{ id: string; title: string; itemType?: string }>
+    pages: Record<string, { file: string; title: string; finalUrl: string }>
+  }
+  const listed = new Map((index.assignments ?? []).map((a) => [a.id, a]))
+  return Object.entries(index.pages).map(([key, p]) => {
+    // a page key is "<mode>:<activity id>::<address>" (the run it was saved in)
+    const id = key.includes('::') ? key.slice(0, key.indexOf('::')).replace(/^[a-z]+:/, '') : ''
+    const a = listed.get(id)
+    return {
+      name: `${id || 'page'}.json`,
+      page: { url: p.finalUrl, title: p.title, html: readFileSync(join(dir, 'files', p.file), 'utf8'), capture: { itemId: id, title: a?.title, itemType: a?.itemType } }
+    }
+  })
 }
 
 /**
@@ -76,13 +98,19 @@ const redact = (u: string): string => {
 }
 
 async function main(): Promise<void> {
-  const filter = process.argv.slice(2).find((a) => !a.startsWith('-'))
+  const args = process.argv.slice(2)
+  const captureDir = args.includes('--capture') ? args[args.indexOf('--capture') + 1] : undefined
+  const filter = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '--capture')
   const verbose = process.argv.includes('-v') || process.argv.includes('--verbose')
-  const files = readdirSync(corpusDir)
-    .filter((f) => f.endsWith('.json'))
-    .filter((f) => !filter || f.includes(filter))
-  if (!files.length) {
-    console.log(`no corpus pages${filter ? ` matching "${filter}"` : ''} in ${corpusDir}`)
+  const pages = (
+    captureDir
+      ? capturePages(captureDir)
+      : readdirSync(corpusDir)
+          .filter((f) => f.endsWith('.json'))
+          .map((f) => ({ name: f, page: JSON.parse(readFileSync(join(corpusDir, f), 'utf8')) as CorpusPage }))
+  ).filter((x) => !filter || x.name.includes(filter))
+  if (!pages.length) {
+    console.log(`no pages${filter ? ` matching "${filter}"` : ''} in ${captureDir || corpusDir}`)
     return
   }
   // Offline: only the local file itself may load.
@@ -90,8 +118,7 @@ async function main(): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), 'corpus-replay-'))
   const win = new BrowserWindow({ show: false, width: 1280, height: 900 })
   try {
-    for (const f of files) {
-      const page = JSON.parse(readFileSync(join(corpusDir, f), 'utf8')) as CorpusPage
+    for (const { name: f, page } of pages) {
       const file = join(tmp, 'page.html')
       writeFileSync(file, inertHtml(page.html, page.url))
       await win.loadFile(file).catch(() => undefined)
@@ -106,7 +133,7 @@ async function main(): Promise<void> {
         stepSubmitGroups: raw.stepSubmitGroups || []
       } as DomPageSnapshot))
       // Same hints the live task run passes (title + the checklist's item type), so replay decides like the app.
-      const missionItem = page.capture?.itemId ? missionItemsById().get(page.capture.itemId) : undefined
+      const missionItem = page.capture?.itemType ? { itemType: page.capture.itemType } : page.capture?.itemId ? missionItemsById().get(page.capture.itemId) : undefined
       const deliv = detectDeliverablePage(snap, { titleHint: page.capture?.title, itemTypeHint: missionItem?.itemType })
       console.log(`\n■ ${f}\n  ${redact(page.url)} — "${page.title}"`)
       console.log(`  text=${snap.documentText.length} chars  fields=${snap.fields.length} (raw ${raw.fields?.length ?? 0})  questionBlocks=${snap.stepSubmitGroups?.length ?? 0}  alreadyAnswered=${snap.alreadyAnsweredCount ?? 0}  fileUpload=${Boolean(snap.hasFileUpload)}${missionItem?.itemType ? `  itemType=${missionItem.itemType}` : ''}`)

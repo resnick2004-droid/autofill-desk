@@ -3,17 +3,19 @@ import { BenchAndRefineRunner } from './controller/bench-and-refine'
 import { SweepRunner } from './controller/sweep-runner'
 import { MissionRunner } from './controller/mission-runner'
 import { QuickFillRunner } from './controller/quick-fill-runner'
+import { PastCourseBench } from './controller/past-course-bench'
 
 export type { StealthHudBridge } from './controller/helpers'
 
 /**
  * AutoFillController — the one object the rest of the app talks to. It keeps the shared state and
- * lifecycle (controller/core.ts) and owns four runners, each built on a narrow context type
+ * lifecycle (controller/core.ts) and owns five runners, each built on a narrow context type
  * (controller/contexts.ts) rather than inheriting the controller:
  *  - controller/bench-and-refine.ts  (grounding bench capture/replay, deliverable & writing refine)
  *  - controller/sweep-runner.ts      (portal discovery, class mapping, daily sweep)
  *  - controller/mission-runner.ts    (autonomous multi-step mission execution)
  *  - controller/quick-fill-runner.ts (screen/DOM quick-fill & quick deliverables)
+ *  - controller/past-course-bench.ts (dev only: the student's past courses saved for the eval)
  * The methods below only forward to the runner that owns them.
  */
 export class AutoFillController extends ControllerCore {
@@ -21,6 +23,20 @@ export class AutoFillController extends ControllerCore {
   private readonly sweepRunner = new SweepRunner(this, this.benchRunner)
   private readonly missionRunner = new MissionRunner(this, this.benchRunner)
   private readonly quickFillRunner = new QuickFillRunner(this, this.sweepRunner)
+  private readonly pastCourseBench = new PastCourseBench(this)
+
+  // past-course-bench.ts (dev harness only)
+  listEnrolledCourses(): ReturnType<PastCourseBench['listCourses']> {
+    return this.pastCourseBench.listCourses()
+  }
+
+  startPastCourseSnapshots(...args: Parameters<PastCourseBench['startSnapshots']>): ReturnType<PastCourseBench['startSnapshots']> {
+    return this.pastCourseBench.startSnapshots(...args)
+  }
+
+  pastCourseReport(): ReturnType<PastCourseBench['report']> {
+    return this.pastCourseBench.report()
+  }
 
   // bench-and-refine.ts
   runResearchProbe(...args: Parameters<BenchAndRefineRunner['runResearchProbe']>): ReturnType<BenchAndRefineRunner['runResearchProbe']> {

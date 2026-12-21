@@ -411,6 +411,53 @@ curl -s -X POST http://127.0.0.1:17923/bench/course -H 'Content-Type: applicatio
   rule guard rails. Judged replays reuse the AI capture's pages first; the summary also counts
   **noise** — to-do/list pages, thin pages and other assignments' prompts that reached the writer.
 
+### Past and closing courses (read-only, hidden, names and grades out)
+
+One of the student's own courses read into private test material: the course's data as a course
+snapshot an eval case reads offline (`eval/course-snapshot-fetch.ts`), and each activity's page and
+the pages that list its due dates as a page capture. D2L Brightspace only. Read-only: the
+connector's GETs, and pages opened in tabs never shown; nothing is clicked or typed; no model is asked.
+A discussion topic's own page is not opened (the portal can mark its posts read, which the teacher
+sees); its words are in the snapshot.
+
+```bash
+PAST_COURSES_PORTAL=https://lms.example.edu/ PAST_COURSES_DATA=<new folder> bash apps/desktop/scripts/past-courses/app.sh
+curl -s http://127.0.0.1:17973/bench/enrolled-courses        # every course: code, dates, open or closed, past
+curl -s -X POST http://127.0.0.1:17973/bench/past-courses -H 'Content-Type: application/json' -d '{"ous":["12345"]}'
+curl -s http://127.0.0.1:17973/bench/past-courses            # report: saved, left out, replays the same
+curl -s -X POST http://127.0.0.1:17973/bench/course -H 'Content-Type: application/json' \
+  -d @<new folder>/benchmark/past-courses/<course>/capture-request.json   # the pages, nothing clicked
+```
+
+- A second app on its own data folder and port 17973, hidden (`AUTOFILL_HIDDEN=1`); with
+  `AUTOFILL_HIDDEN_SHOW_SIGN_IN=1` the portal's sign-in window is the one window shown
+  (`browser/hidden-sign-in.ts`), and the student signs in there. Stop the app and delete its data
+  folder afterwards: the folder holds the signed-in session.
+- Before anything is written, the student's own name, sign-in name, student number and email, the
+  names of everyone else in the course (the whole class list, teachers too, since a course may list
+  its students under any role, and discussion post authors not on it: a student who left) and the
+  student's own grade values (each grade item and the final grade) are replaced with stand-ins
+  ("Student One", "Peer Classmate1", "–"), in file addresses too; every other name in a written list
+  that holds one of them (a group roster: names separated by commas, semicolons or colons) becomes
+  "Peer", and grade and comment fields of the portal's answers are
+  emptied (`bench/private-scrub.ts`). The words stay in memory only, so a capture with
+  `"scrub":true` is refused after the app restarts: run `POST /bench/past-courses` again first. A
+  document that is not text (PDF, Word, slides) is left out when its text layer names someone or
+  shows a grade (a syllabus or slides naming the teacher among them); pages with no text layer are
+  counted as not checked. The student's initials, drawn where a profile picture has no photo, become
+  "SO". Not caught: a name or grade in a picture, a classmate's initials, a grade shown as letters
+  only, a quiz score that is not in the grade book, a nickname written outside a list of names. The app's
+  log line `… reading (classmates from class list: N …)` shows how many names were taken.
+- After the write, the snapshot is read again from itself and compared with the live read (course
+  tree, due dates and states, files): `replay.same` in the report.
+- Saved under `<data folder>/benchmark/past-courses/<course>/` (`snapshot/`, `items.json`,
+  `capture-request.json`) and `benchmark/course-capture/<course>/`: private, never committed. Copy
+  what you keep into the student's data folder before deleting the second app's.
+- UH Lamaku closes a course to its students when its end date passes: the enrollment list still
+  names it (`canAccess: false`) and every read answers 403. Save a course before its end date. In
+  a course still open, an assignment folder whose own end date has passed answers its submit page
+  with "Not authorized" (403); the capture keeps that page as the portal drew it.
+
 ## 7. Report
 
 Compare the new deliverable with the previous ones: real course material used (which docs, how many

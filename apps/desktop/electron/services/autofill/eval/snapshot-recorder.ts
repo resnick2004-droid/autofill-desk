@@ -1,8 +1,10 @@
 /**
- * Saves what a test-bed probe's reader was answered as a course snapshot
+ * Saves what a course reader was answered as a course snapshot
  * (eval/course-snapshot-fetch.ts `CourseSnapshotManifest`): the saved course an offline eval case
- * reads instead of the network. Used by the probes of the local test beds only; the courses there
- * are invented, so nothing saved is private.
+ * reads instead of the network. Used by the probes of the local test beds (invented courses) and by
+ * the read of a student's past courses on a real portal (bench/past-course-read.ts), which hands it
+ * bodies with the student's name, classmates' names and grades already taken out. It saves exactly
+ * the bodies it is given.
  *
  * One path asked with several queries (the pages of a list, the activities of one module type) gets
  * one entry per query, told apart by the parameters whose values differ; a path asked once is
@@ -63,7 +65,8 @@ export function createSnapshotRecorder(dir: string, sourceId: string, origin: st
           const file = `r${String(++n).padStart(3, '0')}.${ext}`
           writeFileSync(join(dir, file), r.body)
           const query = Object.fromEntries(differing.filter((k) => r.query[k] !== undefined).map((k) => [k, r.query[k]]))
-          responses.push({ path, ...(group.length > 1 && Object.keys(query).length ? { query } : {}), file, mime: r.mime, ...(r.status !== 200 ? { status: r.status } : {}) })
+          // the manifest's path is read decoded and holds no query or fragment: a file named "Quiz #3" or "100%" keeps its "#" or "%" encoded
+          responses.push({ path: path.replace(/[%?#]/g, (c) => encodeURIComponent(c)), ...(group.length > 1 && Object.keys(query).length ? { query } : {}), file, mime: r.mime, ...(r.status !== 200 ? { status: r.status } : {}) })
         }
       }
       writeFileSync(join(dir, 'snapshot.json'), JSON.stringify({ version: 1, sourceId, origin, responses }, null, 2))

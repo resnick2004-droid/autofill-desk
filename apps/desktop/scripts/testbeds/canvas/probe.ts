@@ -21,7 +21,7 @@ import { canvasCourseSource } from '../../../electron/services/autofill/portal/c
 import type { CourseNode, CourseSourceContext, PortalFetch, PortalFetchResult } from '../../../electron/services/autofill/portal/course/course-source'
 import { readDocument } from '../../../electron/services/autofill/portal/documents/document-reader'
 import { shutdownTextRecognition } from '../../../electron/services/autofill/portal/documents/text-recognition'
-import { createSnapshotRecorder } from '../snapshot-recorder'
+import { createSnapshotRecorder } from '../../../electron/services/autofill/eval/snapshot-recorder'
 
 const DIR = process.env.CANVAS_TESTBED_DIR || join(homedir(), 'canvas-lms-testbed')
 const seeded = JSON.parse(readFileSync(join(DIR, 'seed-result.json'), 'utf8')) as {
@@ -40,7 +40,7 @@ if (!['localhost', '127.0.0.1'].includes(new URL(origin).hostname)) {
 
 const requests: Array<{ path: string; status: number; mime: string; bytes: number }> = []
 
-/** Snapshot mode: every answered request is also kept (testbeds/snapshot-recorder.ts). */
+/** Snapshot mode: every answered request is also kept (electron/services/autofill/eval/snapshot-recorder.ts). */
 const snapshot = createSnapshotRecorder(process.env.CANVAS_TESTBED_SNAPSHOT_DIR || '', 'canvas', origin)
 
 /** GET only, this instance only, as the test student. */

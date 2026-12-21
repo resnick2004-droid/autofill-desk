@@ -32,6 +32,7 @@ import { suite as evalRunnerSuite } from './eval-runner.test'
 import { suite as portalFetchTabSuite } from './portal-fetch-tab.test'
 import { suite as outsidePageReaderSuite } from './outside-page-reader.test'
 import { suite as d2lConnectorSuite } from './d2l-connector.test'
+import { suite as pastCourseReadSuite } from './past-course-read.test'
 import { suite as canvasConnectorSuite } from './canvas-connector.test'
 import { suite as moodleConnectorSuite } from './moodle-connector.test'
 import { suite as evalCourseSnapshotSuite } from './eval-course-snapshot.test'
@@ -142,6 +143,7 @@ export const SUITES: TestSuite[] = [
   portalFetchTabSuite,
   outsidePageReaderSuite,
   d2lConnectorSuite,
+  pastCourseReadSuite,
   canvasConnectorSuite,
   moodleConnectorSuite,
   evalCourseSnapshotSuite,

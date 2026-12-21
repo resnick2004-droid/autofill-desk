@@ -12,7 +12,7 @@
  *   npm run testbed:moodle            (from the repo root, after the test bed is up and seeded)
  *
  * With MOODLE_TESTBED_SNAPSHOT_DIR=<folder> every answer the reader got is also saved there as a
- * course snapshot (testbeds/snapshot-recorder.ts): the saved course an offline eval case reads
+ * course snapshot (electron/services/autofill/eval/snapshot-recorder.ts): the saved course an offline eval case reads
  * instead of the network. The course is invented, so nothing in it is private.
  */
 import { readFileSync } from 'node:fs'
@@ -22,7 +22,7 @@ import { moodleCourseSource } from '../../../electron/services/autofill/portal/c
 import type { CourseNode, CourseSourceContext, PortalFetch, PortalFetchResult } from '../../../electron/services/autofill/portal/course/course-source'
 import { readDocument } from '../../../electron/services/autofill/portal/documents/document-reader'
 import { shutdownTextRecognition } from '../../../electron/services/autofill/portal/documents/text-recognition'
-import { createSnapshotRecorder } from '../snapshot-recorder'
+import { createSnapshotRecorder } from '../../../electron/services/autofill/eval/snapshot-recorder'
 
 const DIR = process.env.MOODLE_TESTBED_DIR || join(homedir(), 'moodle-testbed')
 const WHO = process.env.MOODLE_TESTBED_STUDENT || 'tstudent'

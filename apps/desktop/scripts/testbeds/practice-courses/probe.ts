@@ -20,7 +20,7 @@ import { moodleCourseSource } from '../../../electron/services/autofill/portal/c
 import type { CourseNode, CourseSourceContext, PortalFetch, PortalFetchResult } from '../../../electron/services/autofill/portal/course/course-source'
 import { readDocument } from '../../../electron/services/autofill/portal/documents/document-reader'
 import { shutdownTextRecognition } from '../../../electron/services/autofill/portal/documents/text-recognition'
-import { createSnapshotRecorder } from '../snapshot-recorder'
+import { createSnapshotRecorder } from '../../../electron/services/autofill/eval/snapshot-recorder'
 
 const platform = process.env.PRACTICE_PLATFORM === 'moodle' ? 'moodle' : 'canvas'
 const courseKey = process.env.PRACTICE_COURSE === 'soc' ? 'soc' : 'econ'

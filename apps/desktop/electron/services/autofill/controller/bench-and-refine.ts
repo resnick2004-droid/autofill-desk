@@ -21,6 +21,8 @@ import { liveGroundingBrowser, type GroundingBrowser } from '../portal/fallback/
 import { runCourseFirstProbeCase, type CourseFirstProbeCase } from '../bench/course-first-probe'
 import { buildDescribeNavControlScript, CourseCaptureStore, createRecordingBrowser, createReplayBrowser, type CapturedAssignment, type ItemAct, type ItemActControl, type ReplayMiss } from '../bench/course-capture'
 import { openEditorByChooserForCapture } from '../bench/item-act-chooser'
+import { courseScrubber, type Scrubber } from '../bench/private-scrub'
+import { savePageOnly } from '../bench/past-course-read'
 import { runGroundingCase, type GroundingCaseResult } from '../bench/grounding-batch'
 import { clearReplayServing, makeReplayWindow, setReplayServing } from '../bench/replay-session'
 import { deliverablesRoot } from '../portal/deliver/deliverables-root'
@@ -93,8 +95,11 @@ export class BenchAndRefineRunner {
     ids?: string[]
     /** Replay: share one store across assignments in list order (as the app does over a term) */
     sequential?: boolean
-    /** Capture: 'item-acts' = only the saved after-click states of open-writing pages (no grounding run) */
-    only?: 'item-acts'
+    /**
+     * Capture: 'item-acts' = only the saved after-click states of open-writing pages (no grounding
+     * run); 'pages' = only each page as it opens, nothing clicked (a past course)
+     */
+    only?: 'item-acts' | 'pages'
     /**
      * A label added to the course's folder name (letters, digits, dashes): the capture goes to
      * `<course>--<label>` and leaves the course's own capture — which eval cases point at — untouched.
@@ -102,6 +107,8 @@ export class BenchAndRefineRunner {
     label?: string
     /** Capture: 'outline' = the course-first pass leaves the portal's connector out (the generic outline reader's walk is what is saved). */
     reader?: 'outline'
+    /** Capture: through the scrubber a past-course read left for this course (refused without one) */
+    scrub?: boolean
   }): { ok: boolean; error?: string; dir?: string } {
     if (this.courseBenchRunning) return { ok: false, error: 'a course benchmark is already running' }
     const courseEntry = this.ctx.courseModel.routes.list().find((c) => this.ctx.courseNameMatchesItem(c.name, input.course))
@@ -111,10 +118,13 @@ export class BenchAndRefineRunner {
     const dir = join(app.getPath('userData'), 'benchmark', 'course-capture', label ? `${slug}--${label}` : slug)
     if (input.mode === 'capture' && !input.assignments?.length) return { ok: false, error: 'assignments are required to capture' }
     if (input.mode === 'replay' && !existsSync(join(dir, 'capture.json'))) return { ok: false, error: 'no capture for this course yet' }
+    const scrub = input.scrub ? courseScrubber(courseEntry.name) : undefined
+    if (input.scrub && !scrub) return { ok: false, error: 'no past-course read of this course in this run of the app (POST /bench/past-courses first)' }
+    if (input.scrub && input.only !== 'pages') return { ok: false, error: "a capture through the scrubber is of a past course: pages only (only: 'pages'), nothing clicked" }
     this.courseBenchRunning = true
     const judge = input.ai !== false && Boolean(input.judge)
     const run = input.mode === 'capture'
-      ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge, input.only, input.reader)
+      ? this.captureCourseForBench(dir, courseEntry.name, courseEntry.courseUrl, input.assignments || [], input.ai !== false, judge, input.only, input.reader, scrub)
       : this.replayCourseGrounding(dir, input.ai !== false, input.ids, Boolean(input.sequential), judge)
     run
       .catch((err: unknown) => this.ctx.log('warn', `[Bench] ${input.mode} failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`))
@@ -434,7 +444,7 @@ export class BenchAndRefineRunner {
     return !ai ? 'rules' : judge ? 'judged' : 'ai'
   }
 
-  protected async captureCourseForBench(dir: string, course: string, courseUrl: string, assignments: CapturedAssignment[], ai: boolean, judge = false, only?: 'item-acts', reader?: 'outline'): Promise<void> {
+  protected async captureCourseForBench(dir: string, course: string, courseUrl: string, assignments: CapturedAssignment[], ai: boolean, judge = false, only?: 'item-acts' | 'pages', reader?: 'outline', scrub?: Scrubber): Promise<void> {
     const serializePath = join(app.getAppPath(), 'scripts', 'page-corpus', 'capture-page.js')
     if (!existsSync(serializePath)) throw new Error('page serializer (scripts/page-corpus/capture-page.js) not found')
     const serializeJs = readFileSync(serializePath, 'utf8')
@@ -443,16 +453,28 @@ export class BenchAndRefineRunner {
     if (appStart && 'error' in appStart) throw new Error(appStart.error)
     const fromTab = appStart ? appStart.tab : await detectActiveBrowserTab()
     if (!fromTab) throw new Error('no Chrome window to open background tabs in')
-    const capture = new CourseCaptureStore(dir, { course, courseUrl, assignments })
+    const capture = new CourseCaptureStore(dir, { course, courseUrl, assignments }, scrub)
     const browser = createRecordingBrowser(liveGroundingBrowser, capture, serializeJs, (m) => this.ctx.log('warn', `[Bench] ${m}`))
     const ctl = new AbortController()
-    this.ctx.log('info', `[Bench] Capturing ${assignments.length} assignment(s) of ${course} (read-only, background tabs${only === 'item-acts' ? ', editor states only' : ''})`)
+    this.ctx.log('info', `[Bench] Capturing ${assignments.length} assignment(s) of ${course} (read-only, background tabs${only === 'item-acts' ? ', editor states only' : only === 'pages' ? ', pages only, nothing clicked' : ''})`)
     for (const [i, a] of assignments.entries()) {
       this.ctx.log('info', `[Bench] ${i + 1}/${assignments.length} "${a.title.slice(0, 70)}"`)
       const mode = this.benchMode(ai, judge)
       capture.scope = `${mode}:${a.id}`
       if (only === 'item-acts') {
         await this.captureItemActs({ capture, browser, fromTab, a, serializeJs, signal: ctl.signal, ai })
+        capture.save()
+        continue
+      }
+      if (only === 'pages') {
+        const got = await savePageOnly(browser, fromTab, a.url, ctl.signal)
+        if (got === 'signed-out') {
+          capture.dropScope(capture.scope)
+          capture.save()
+          this.ctx.log('warn', '[Bench] Signed out of the portal (its sign-in page came back) — capture stopped. Sign in and run it again.')
+          return
+        }
+        this.ctx.log(got === 'saved' ? 'info' : 'warn', `[Bench]   page ${got === 'saved' ? 'saved' : 'did not open'}`)
         capture.save()
         continue
       }

@@ -341,12 +341,14 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           judge?: boolean
           ids?: string[]
           sequential?: boolean
-          /** capture only: 'item-acts' = saved editor states of open-writing pages, no grounding run */
-          only?: 'item-acts'
+          /** capture only: 'item-acts' = saved editor states of open-writing pages, no grounding run; 'pages' = each page as it opens, nothing clicked */
+          only?: 'item-acts' | 'pages'
           /** saves to `<course>--<label>`: a second capture that leaves the first untouched */
           label?: string
           /** capture only: 'outline' = the course is read by the generic outline reader, the portal's connector left out */
           reader?: 'outline'
+          /** capture only: through the scrubber a past-course read of this course left (POST /bench/past-courses) */
+          scrub?: boolean
         }>(req)
         if (payload.mode !== 'capture' && payload.mode !== 'replay') return sendJson(400, { ok: false, error: 'mode must be capture or replay' })
         if (!payload.course) return sendJson(400, { ok: false, error: 'course is required' })
@@ -361,9 +363,10 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
           judge: payload.judge,
           ids: payload.ids,
           sequential: payload.sequential,
-          only: payload.only === 'item-acts' ? 'item-acts' : undefined,
+          only: payload.only === 'item-acts' || payload.only === 'pages' ? payload.only : undefined,
           label: typeof payload.label === 'string' ? payload.label : undefined,
-          reader: payload.reader === 'outline' ? 'outline' : undefined
+          reader: payload.reader === 'outline' ? 'outline' : undefined,
+          scrub: payload.scrub === true
         })
         return sendJson(res.ok ? 200 : 400, { ok: res.ok, error: res.error, started: res.ok })
       }
@@ -418,6 +421,22 @@ export function startDevHarnessServer(deps: DevHarnessDeps): Server | null {
       if (req.method === 'GET' && urlPath === '/bench/due-list') {
         const res = await autofill.listCoursesDue()
         return sendJson(res.ok ? 200 : 400, res)
+      }
+
+      // The student's courses on the portal, past ones included (read-only; controller/past-course-bench.ts)
+      if (req.method === 'GET' && urlPath === '/bench/enrolled-courses') {
+        const res = await autofill.listEnrolledCourses()
+        return sendJson(res.ok ? 200 : 400, res)
+      }
+
+      // Chosen courses saved as eval course snapshots, private words taken out (runs in the background)
+      if (urlPath === '/bench/past-courses' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'GET') return sendJson(200, autofill.pastCourseReport())
+        const payload = await readJsonBody<{ ous?: unknown }>(req)
+        const ous = Array.isArray(payload.ous) ? payload.ous.map(String).filter((s) => /^\d+$/.test(s)) : []
+        if (!ous.length) return sendJson(400, { ok: false, error: 'ous: the org unit ids of the courses to save' })
+        const res = autofill.startPastCourseSnapshots(ous)
+        return sendJson(res.ok ? 200 : 400, { ...res, started: res.ok })
       }
 
       // Offline eval run (docs/quality/process.md §0): only in an app started with AUTOFILL_EVAL=1

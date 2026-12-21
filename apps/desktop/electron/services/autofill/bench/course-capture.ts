@@ -35,6 +35,7 @@ import type { BrowserTabTarget } from '../browser/types'
 import { handInList, normalizeFileTypes } from '../portal/course/hand-in'
 import type { BrowserAttachmentFetchResult } from '../portal/documents/document-extractor'
 import type { GroundingBrowser } from '../portal/fallback/grounding-browser'
+import type { Scrubber } from './private-scrub'
 
 export interface CapturedAssignment {
   id: string
@@ -446,9 +447,15 @@ export function inertCapturedHtml(html: string, opts: { scripts?: 'drop' | 'iner
 export class CourseCaptureStore {
   readonly index: CaptureIndex
 
+  /**
+   * `scrub`: a capture of a past course read with the student's private words in hand
+   * (bench/past-course-read.ts): every page, frame, answer and the index pass through it before
+   * they are written.
+   */
   constructor(
     readonly dir: string,
-    init?: { course: string; courseUrl: string; assignments: CapturedAssignment[] }
+    init?: { course: string; courseUrl: string; assignments: CapturedAssignment[] },
+    private readonly scrub?: Scrubber
   ) {
     const indexPath = join(dir, 'capture.json')
     if (init) {
@@ -489,7 +496,7 @@ export class CourseCaptureStore {
   }
 
   save(): void {
-    writeFileSync(join(this.dir, 'capture.json'), JSON.stringify(this.index), { mode: 0o600 })
+    writeFileSync(join(this.dir, 'capture.json'), JSON.stringify(this.scrub ? this.scrub.json(this.index) : this.index), { mode: 0o600 })
   }
 
   /**
@@ -518,7 +525,8 @@ export class CourseCaptureStore {
     for (const f of new Set(dropped)) if (!still.has(f)) rmSync(join(this.dir, 'files', f), { force: true })
   }
 
-  writeFile(content: string): string {
+  writeFile(raw: string): string {
+    const content = this.scrub ? (this.scrub.body(Buffer.from(raw, 'utf8'), 'text/plain') as Buffer).toString('utf8') : raw
     const name = `${hash(content)}.dat`
     const p = join(this.dir, 'files', name)
     if (!existsSync(p)) writeFileSync(p, content, { mode: 0o600 })
