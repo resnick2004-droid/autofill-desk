@@ -26,6 +26,8 @@ import { suite as groundingJudgeSuite } from './grounding-judge.test'
 import { suite as evalScoreSuite } from './eval-score.test'
 import { suite as evalTapSuite } from './eval-tap.test'
 import { suite as evalRealAiSuite } from './eval-real-ai.test'
+import { suite as evalAnswerKeySuite } from './eval-answer-key.test'
+import { suite as benchmarkFlawsSuite } from './benchmark-flaws.test'
 import { suite as evalRunnerSuite } from './eval-runner.test'
 import { suite as portalFetchTabSuite } from './portal-fetch-tab.test'
 import { suite as outsidePageReaderSuite } from './outside-page-reader.test'
@@ -130,6 +132,8 @@ export const SUITES: TestSuite[] = [
   evalScoreSuite,
   evalTapSuite,
   evalRealAiSuite,
+  evalAnswerKeySuite,
+  benchmarkFlawsSuite,
   evalRunnerSuite,
   portalFetchTabSuite,
   outsidePageReaderSuite,

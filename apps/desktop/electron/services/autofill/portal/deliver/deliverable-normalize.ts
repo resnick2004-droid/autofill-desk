@@ -1,4 +1,5 @@
 import { Type, type Schema } from '@google/genai'
+import { decodeEntitiesDeep } from './text-entities'
 import { DeliverableMetricCard, DeliverableProcessStep, DeliverableSectionSpec, DeliverableSlideLayout, DeliverableSlideSpec } from './deliverable-types'
 
 export const SLIDE_ITEM_SCHEMA: Schema = {
@@ -149,7 +150,7 @@ export function normalizeProcessSteps(raw: unknown): DeliverableProcessStep[] | 
 
 export function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as Record<string, unknown>
+  const r = decodeEntitiesDeep(raw) as Record<string, unknown>
   const heading = typeof r.heading === 'string' ? r.heading.trim() : ''
   if (!heading) return null
   const bullets = Array.isArray(r.bullets)
@@ -208,7 +209,7 @@ export function normalizeSlideSpec(raw: unknown): DeliverableSlideSpec | null {
 
 export function normalizeSectionSpec(raw: unknown): DeliverableSectionSpec | null {
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as Record<string, unknown>
+  const r = decodeEntitiesDeep(raw) as Record<string, unknown>
   const heading = typeof r.heading === 'string' ? r.heading.trim() : ''
   const paragraphs = Array.isArray(r.paragraphs)
     ? r.paragraphs.map((p) => String(p ?? '').trim()).filter(Boolean)

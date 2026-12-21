@@ -91,6 +91,8 @@ import { buildCaseResult, errorDetail, summarize } from './report'
 import {
   BASELINE_SYSTEM_INSTRUCTION,
   baselinePrompt,
+  fairBaselinePrompt,
+  type InstructionDoc,
   baselineText,
   createRealWriter,
   DailyLimitReached,
@@ -466,6 +468,8 @@ async function finishRealAi(
     outDir: string
     tap: EvalTap
     entryText: string
+    /** Instruction and rubric documents the app's grounding read for the assignment (the fairer paste adds them). */
+    instructionDocs: InstructionDoc[]
     result: CaseResult
     itemStatus: string
     itemNote?: string
@@ -481,13 +485,15 @@ async function finishRealAi(
   let baseline: { text: string; model: string } | undefined
   let baselineStrong: { text: string; model: string } | undefined
   let baselineNote: string | undefined
-  const baselineRequest = (explicitModelOverride?: string): LlmJsonRequest => ({
+  let baselineFair: { text: string; model: string } | undefined
+  let baselineFairStrong: { text: string; model: string } | undefined
+  const baselineRequest = (explicitModelOverride?: string, promptText = baselinePrompt(p.c.course, p.c.title, p.entryText)): LlmJsonRequest => ({
     apiKey: '',
     tier: 'turbo',
     taskRole: role,
     ...(explicitModelOverride ? { explicitModelOverride } : {}),
     systemInstruction: BASELINE_SYSTEM_INSTRUCTION,
-    promptText: baselinePrompt(p.c.course, p.c.title, p.entryText),
+    promptText,
     maxOutputTokens: 8192,
     signal: AbortSignal.timeout(180_000)
   })
@@ -499,6 +505,16 @@ async function finishRealAi(
     if (realAi.strongBaseline && res.model !== STRONGEST_FREE_MODEL) {
       const strong = await realAi.writer.ask(baselineRequest(STRONGEST_FREE_MODEL), 'baseline-strong')
       baselineStrong = { text: baselineText(strong.text), model: strong.model }
+    }
+    // Only when the assignment has documents beyond the page: otherwise this arm is the one above
+    if (p.instructionDocs.length > 0) {
+      const fairPrompt = fairBaselinePrompt(p.c.course, p.c.title, p.entryText, p.instructionDocs)
+      const fair = await realAi.writer.ask(baselineRequest(undefined, fairPrompt), 'baseline-fair')
+      baselineFair = { text: baselineText(fair.text), model: fair.model }
+      if (realAi.strongBaseline && fair.model !== STRONGEST_FREE_MODEL) {
+        const fairStrong = await realAi.writer.ask(baselineRequest(STRONGEST_FREE_MODEL, fairPrompt), 'baseline-fair-strong')
+        baselineFairStrong = { text: baselineText(fairStrong.text), model: fairStrong.model }
+      }
     }
   } catch (err) {
     baselineNote = err instanceof DailyLimitReached ? 'the daily limit' : errorDetail(err instanceof Error ? err.message : String(err))
@@ -520,12 +536,22 @@ async function finishRealAi(
     stats,
     ...(baseline ? { baseline } : {}),
     ...(baselineStrong ? { baselineStrong } : {}),
+    ...(baselineFair ? { baselineFair } : {}),
+    ...(baselineFairStrong ? { baselineFairStrong } : {}),
     ...(baselineNote ? { baselineNote } : {}),
     persistedClicks: p.persistedClicks,
     refusedFetches: p.refusedFetches,
     portalWrites: p.portalWrites,
     stoppedUntil: stats.limitReachedUntil
   })
+}
+
+/** The instruction and rubric documents the grounding read, in full as saved. */
+function instructionDocsOf(sources: Array<{ title: string; sourceKind: string }> | null, snippets: Array<{ title: string; excerpt: string }>): InstructionDoc[] {
+  return (sources ?? [])
+    .filter((s) => s.sourceKind === 'instructions' || s.sourceKind === 'rubric')
+    .map((s) => ({ title: s.title, text: snippets.find((sn) => sn.title === s.title)?.excerpt ?? '' }))
+    .filter((d) => d.text.trim().length > 0)
 }
 
 function lastAnswerModel(writer: RealWriter): string | null {
@@ -961,6 +987,7 @@ async function runOneCase(
       outDir,
       tap,
       entryText,
+      instructionDocs: instructionDocsOf(lastSources, access.courseSnippets(c.course)),
       result,
       itemStatus: itemStatusFinal,
       itemNote: itemNoteFinal,

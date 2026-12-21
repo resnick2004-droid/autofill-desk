@@ -1,5 +1,6 @@
 import { isAdministrativeSource, unitNumberOf } from '../course/course-span'
 import { STUDENT_NOTES_SOURCE_KIND } from '../course/course-source'
+import { decodeHtmlEntities } from './text-entities'
 import { DeliverableBlueprint } from './deliverable-types'
 
 /** Generic, fabricated placeholder "citations" that models invent when they lack real sources. */
@@ -33,8 +34,10 @@ export const CITATION_TITLE_STOPWORDS = new Set([
 export function citationTitleTokens(raw: string): Set<string> {
   let title = ''
   const apa = raw.match(/\((?:19|20)\d{2}[a-z]?\)\.?\s*(.+)/)
-  if (apa) {
-    title = apa[1].split(/\.\s|\s\[/)[0]
+  // "Author. 2013. Title. Publisher." puts the year between two full stops, not in brackets
+  const dotted = raw.match(/\.\s+(?:19|20)\d{2}[a-z]?\.\s*(.+)/)
+  if (apa || dotted) {
+    title = ((apa || dotted)![1]).split(/\.\s|\s\[/)[0]
   } else {
     const quoted = raw.match(/[“"‘]([^“”"’]{4,})[”"’]|\s'([^']{4,})'/)
     title = quoted ? quoted[1] || quoted[2] || '' : raw.split(/\.\s/).slice(1, 2).join(' ')
@@ -89,7 +92,7 @@ export function cleanAndDedupeCitations(
   const out: string[] = []
   for (const list of lists) {
     for (const raw of list) {
-      const cite = String(raw || '').replace(/^[•▪▸\-–—*\s]+/, '').trim()
+      const cite = decodeHtmlEntities(String(raw || '')).replace(/^[•▪▸\-–—*\s]+/, '').trim()
       if (!cite) continue
       const normalized = cite.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
       if (FABRICATED_CITATION_RE.test(cite)) {

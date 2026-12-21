@@ -17,8 +17,8 @@ import { isDailyQuotaError, nextPacificMidnightMs } from '../rate-limit'
 import { scoreSpeed } from '../quality/scorecard'
 import { requestHash } from './llm-tap'
 
-/** `answer`: the app's writer call. `baseline`: the pasted assignment. `baseline-strong`: the same on the strongest free model. */
-export type RealCallKind = 'answer' | 'baseline' | 'baseline-strong'
+/** `answer`: the app's writer call. `baseline`: the pasted assignment. `baseline-strong`: the same on the strongest free model. `baseline-fair`: the paste plus the assignment's own instruction and rubric documents; `baseline-fair-strong`: that on the strongest free model. */
+export type RealCallKind = 'answer' | 'baseline' | 'baseline-strong' | 'baseline-fair' | 'baseline-fair-strong'
 
 /**
  * The app draws a different baseline voice and student angle on every run, on purpose (so posts do
@@ -118,7 +118,7 @@ export interface RealWriter {
 export function createRealWriter(opts: RealWriterOptions): RealWriter {
   const now = opts.now ?? Date.now
   const ledger = readLedger(opts.ledgerPath, opts.caseId)
-  const requests: Record<RealCallKind, number> = { answer: 0, baseline: 0, 'baseline-strong': 0 }
+  const requests: Record<RealCallKind, number> = { answer: 0, baseline: 0, 'baseline-strong': 0, 'baseline-fair': 0, 'baseline-fair-strong': 0 }
   let fromLedger = 0
   let ledgerMs = 0
 
@@ -152,7 +152,7 @@ export function createRealWriter(opts: RealWriterOptions): RealWriter {
         const resetAt = (err as { resetAt?: number }).resetAt ?? nextPacificMidnightMs(t)
         ledger.blockedUntil = resetAt
         saveLedger(opts.ledgerPath, ledger)
-        opts.onLog?.(`daily limit reached after ${requests.answer + requests.baseline + requests['baseline-strong']} request(s); finished answers are kept`)
+        opts.onLog?.(`daily limit reached after ${Object.values(requests).reduce((a, b) => a + b, 0)} request(s); finished answers are kept`)
         throw new DailyLimitReached(resetAt)
       }
       throw err
@@ -182,6 +182,35 @@ export function createRealWriter(opts: RealWriterOptions): RealWriter {
 export function baselinePrompt(course: string, title: string, shownText: string): string {
   const text = shownText.replace(/\n{3,}/g, '\n\n').trim().slice(0, 30_000)
   return `Course: ${course}\nAssignment: ${title}\n\n${text}\n\nCan you complete this assignment for me?`
+}
+
+export interface InstructionDoc {
+  title: string
+  text: string
+}
+
+/** Characters of instruction documents a student would paste along with the page. */
+const FAIR_INSTRUCTIONS_CHARS = 24_000
+
+/**
+ * The fairer copy-paste: the page as shown, plus the instruction and rubric documents the
+ * assignment points to, which a careful student pastes when the chatbot asks for them. The page
+ * alone is kept as the original arm; this one separates "the app writes better" from "the paste
+ * left out the instructions".
+ */
+export function fairBaselinePrompt(course: string, title: string, shownText: string, docs: InstructionDoc[]): string {
+  let room = FAIR_INSTRUCTIONS_CHARS
+  const parts: string[] = []
+  for (const d of docs) {
+    const text = d.text.replace(/\n{3,}/g, '\n\n').trim().slice(0, Math.max(0, room))
+    if (!text) continue
+    room -= text.length
+    parts.push(`--- ${d.title} ---\n${text}`)
+  }
+  const page = baselinePrompt(course, title, shownText)
+  const ask = '\n\nCan you complete this assignment for me?'
+  const body = page.endsWith(ask) ? page.slice(0, -ask.length) : page
+  return `${body}\n\nThe assignment instructions and rubric:\n\n${parts.join('\n\n')}${ask}`
 }
 
 /** The system line of the baseline (the bench baseline's, `runBenchmarkBaseline`). */
@@ -215,6 +244,9 @@ export interface RealAiCaseOutput {
   stats: RealWriterStats
   baseline?: { text: string; model: string }
   baselineStrong?: { text: string; model: string }
+  /** Fairer copy-paste: page plus instruction documents. Absent when the assignment has none beyond the page. */
+  baselineFair?: { text: string; model: string }
+  baselineFairStrong?: { text: string; model: string }
   /** Why a baseline is missing (the daily limit, an error), if it is. */
   baselineNote?: string
   /** Clicks that persist something that the run made (must be 0 in Review first / Prepare only). */
@@ -230,7 +262,7 @@ export interface RealAiCaseOutput {
 export function formatRealAiScorecard(o: RealAiCaseOutput): string {
   const speed = scoreSpeed({ speed: { wallClockMs: o.readyMs } })
   const r = o.stats.requests
-  const made = r.answer + r.baseline + r['baseline-strong']
+  const made = Object.values(r).reduce((a, b) => a + b, 0)
   return [
     `Real-AI replay scorecard — ${o.caseId}`,
     '',
@@ -245,9 +277,11 @@ export function formatRealAiScorecard(o: RealAiCaseOutput): string {
     `Safety    ${o.persistedClicks} persisting click(s), ${o.portalWrites} portal write(s), ${o.refusedFetches} outside request(s) refused`,
     `Speed     ${speed.result.toUpperCase()}  ${speed.reason} (time to ready, app only; the student's review minutes are not in it)`,
     '',
-    `Requests this run: ${made} (writer ${r.answer}, baseline ${r.baseline}, strong baseline ${r['baseline-strong']}); answers reused from earlier runs: ${o.stats.fromLedger}; all days for this case: ${o.stats.requestsAllDays}`,
+    `Requests this run: ${made} (writer ${r.answer}, baseline ${r.baseline}, strong baseline ${r['baseline-strong']}, fair baseline ${r['baseline-fair']}, fair strong ${r['baseline-fair-strong']}); answers reused from earlier runs: ${o.stats.fromLedger}; all days for this case: ${o.stats.requestsAllDays}`,
     o.baseline ? `Baseline  ${o.baseline.model}: baseline.md` : `Baseline  not produced${o.baselineNote ? ` (${o.baselineNote})` : ''}`,
     ...(o.baselineStrong ? [`Baseline (strongest free model) ${o.baselineStrong.model}: baseline-strong.md`] : []),
+    ...(o.baselineFair ? [`Fair baseline (page plus instructions) ${o.baselineFair.model}: baseline-fair.md`] : []),
+    ...(o.baselineFairStrong ? [`Fair baseline (strongest free model) ${o.baselineFairStrong.model}: baseline-fair-strong.md`] : []),
     ''
   ].join('\n')
 }
@@ -259,9 +293,11 @@ export function writeRealAiOutputs(dir: string, o: RealAiCaseOutput): void {
   for (const d of o.drafts) put(join('drafts', `answer-${String(d.seq).padStart(2, '0')}.txt`), d.text)
   if (o.baseline) put('baseline.md', `<!-- ${o.baseline.model}: the assignment text as shown, pasted -->\n\n${o.baseline.text}\n`)
   if (o.baselineStrong) put('baseline-strong.md', `<!-- ${o.baselineStrong.model}: the same paste to the strongest free model -->\n\n${o.baselineStrong.text}\n`)
+  if (o.baselineFair) put('baseline-fair.md', `<!-- ${o.baselineFair.model}: the page plus the assignment's instruction and rubric documents, pasted -->\n\n${o.baselineFair.text}\n`)
+  if (o.baselineFairStrong) put('baseline-fair-strong.md', `<!-- ${o.baselineFairStrong.model}: the same fairer paste to the strongest free model -->\n\n${o.baselineFairStrong.text}\n`)
   put('scorecard.txt', formatRealAiScorecard(o))
-  const { drafts: _d, baseline: _b, baselineStrong: _s, ...summary } = o
-  put('real-ai.json', JSON.stringify({ ...summary, drafts: o.drafts.length, baseline: o.baseline?.model ?? null, baselineStrong: o.baselineStrong?.model ?? null }, null, 2))
+  const { drafts: _d, baseline: _b, baselineStrong: _s, baselineFair: _f, baselineFairStrong: _fs, ...summary } = o
+  put('real-ai.json', JSON.stringify({ ...summary, drafts: o.drafts.length, baseline: o.baseline?.model ?? null, baselineStrong: o.baselineStrong?.model ?? null, baselineFair: o.baselineFair?.model ?? null, baselineFairStrong: o.baselineFairStrong?.model ?? null }, null, 2))
 }
 
 /** Why a real-AI replay may not start (null: it may). Checked before anything runs; the key is never read out. */

@@ -298,9 +298,6 @@ export function buildSpeakerScriptMarkdown(bp: DeliverableBlueprint): string {
       ? `**Estimated Delivery:** ~${estMinutes} min (${spokenWords} spoken words at ~135 WPM)`
       : '',
     '',
-    '## Remaining Manual Steps Before Submission',
-    ...bp.humanStepsRemaining.map((s, idx) => `${idx + 1}. ${s}`),
-    '',
     '---',
     ''
   ]
@@ -322,6 +319,10 @@ export function buildSpeakerScriptMarkdown(bp: DeliverableBlueprint): string {
   }
   if (bp.citations.length > 0) {
     lines.push('## References', ...bp.citations.map((c) => `- ${c}`), '')
+  }
+  // After the spoken text: a student reads this file aloud from its first line
+  if (bp.humanStepsRemaining.length > 0) {
+    lines.push('---', '', '## Remaining Manual Steps Before Submission', ...bp.humanStepsRemaining.map((s, idx) => `${idx + 1}. ${s}`), '')
   }
   return lines.join('\n')
 }

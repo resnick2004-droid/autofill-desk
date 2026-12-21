@@ -13,6 +13,7 @@ import { DOM_SYSTEM_INSTRUCTION } from '../../electron/services/autofill/dom-sol
 import { createEvalTap } from '../../electron/services/autofill/eval/llm-tap'
 import {
   baselinePrompt,
+  fairBaselinePrompt,
   baselineText,
   createRealWriter,
   DailyLimitReached,
@@ -117,7 +118,7 @@ export const suite: TestSuite = {
       assert.equal(attempts, 5, 'only the unfinished calls were made')
       const s2 = day2.stats()
       assert.equal(s2.fromLedger, 2)
-      assert.deepEqual(s2.requests, { answer: 1, baseline: 1, 'baseline-strong': 0 })
+      assert.deepEqual(s2.requests, { answer: 1, baseline: 1, 'baseline-strong': 0, 'baseline-fair': 0, 'baseline-fair-strong': 0 })
       assert.equal(s2.requestsAllDays, 5)
       assert.equal(s2.limitReachedUntil, null)
       assert.deepEqual(day2.ledger().requestsByDay, { [quotaDay(DAY1)]: 3, [quotaDay(DAY2)]: 2 })
@@ -149,7 +150,7 @@ export const suite: TestSuite = {
         itemStatus: 'review-ready',
         contextLine: 'sources 3/3, requirement lines 5/5, noise 0%',
         readyMs: 245_000,
-        stats: { requests: { answer: 2, baseline: 1, 'baseline-strong': 0 }, fromLedger: 1, ledgerMs: 0, requestsAllDays: 4, limitReachedUntil: null },
+        stats: { requests: { answer: 2, baseline: 1, 'baseline-strong': 0, 'baseline-fair': 0, 'baseline-fair-strong': 0 }, fromLedger: 1, ledgerMs: 0, requestsAllDays: 4, limitReachedUntil: null },
         baseline: { text: 'Pasted answer', model: 'gemini-3.5-flash-lite' },
         persistedClicks: 0,
         refusedFetches: 0,
@@ -158,7 +159,7 @@ export const suite: TestSuite = {
       }
       const card = formatRealAiScorecard(out)
       assert.match(card, /PASS {2}ready in 4m 05s/)
-      assert.match(card, /Requests this run: 3 \(writer 2, baseline 1, strong baseline 0\); answers reused from earlier runs: 1; all days for this case: 4/)
+      assert.match(card, /Requests this run: 3 \(writer 2, baseline 1, strong baseline 0, fair baseline 0, fair strong 0\); answers reused from earlier runs: 1; all days for this case: 4/)
       assert.match(formatRealAiScorecard({ ...out, stoppedUntil: DAY2 }), /STOPPED at the free tier's daily limit/)
       assert.match(formatRealAiScorecard({ ...out, readyMs: 31 * 60_000 }), /WARN {2}ready in 31m 00s — past the 30-minute bar/)
       const caseDir = join(dir, 'run', 'econ-post', 'real-ai')
@@ -173,6 +174,27 @@ export const suite: TestSuite = {
       assert.equal(prompt, 'Course: ECON 130\nAssignment: Week 6 post\n\nWeek 6 post\n\nWrite 250 words on monopolistic competition.\n\nCan you complete this assignment for me?')
       assert.equal(baselineText('{"answer":"Hello"}'), 'Hello')
       assert.equal(baselineText('plain reply'), 'plain reply')
+
+      ctx.step?.('the fairer paste adds the instruction and rubric documents after the page, inside a size cap, and asks the same plain question')
+      const fair = fairBaselinePrompt('ECON 361', 'Mod 4 video reflection', 'Mod 4 video reflection\n\nSee the attached instructions.', [
+        { title: 'Reflection instructions', text: 'Record a 3 minute reflection on the assigned video.' },
+        { title: 'Rubric', text: 'Content 10 points. Delivery 5 points.' }
+      ])
+      assert.equal(
+        fair,
+        'Course: ECON 361\nAssignment: Mod 4 video reflection\n\nMod 4 video reflection\n\nSee the attached instructions.\n\nThe assignment instructions and rubric:\n\n--- Reflection instructions ---\nRecord a 3 minute reflection on the assigned video.\n\n--- Rubric ---\nContent 10 points. Delivery 5 points.\n\nCan you complete this assignment for me?'
+      )
+      const capped = fairBaselinePrompt('C', 'T', 'page', [{ title: 'Long', text: 'x'.repeat(40_000) }, { title: 'Second', text: 'never fits' }])
+      assert.ok(!capped.includes('never fits') && capped.length < 25_000, 'the documents stop at the size cap')
+
+      ctx.step?.('a fair-baseline answer is a different request from the same words asked as the plain baseline')
+      const fairDir = join(dir, 'fair')
+      let fairCalls = 0
+      const fairWriter = createRealWriter({ ledgerPath: join(fairDir, 'ledger.json'), caseId: 'fair', call: async () => { fairCalls++; return ok('x') }, now: () => DAY1 })
+      await fairWriter.ask(req('b', 'same words'), 'baseline')
+      await fairWriter.ask(req('b', 'same words'), 'baseline-fair')
+      assert.equal(fairCalls, 2)
+      assert.equal(fairWriter.stats().requests['baseline-fair'], 1)
 
       ctx.step?.('refused without the key, without exactly one named case, and beside messy mode')
       const base = { ids: ['econ-post'], hasKey: true, messy: false, typeOnSavingPages: false }
