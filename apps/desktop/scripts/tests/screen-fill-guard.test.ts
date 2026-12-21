@@ -64,8 +64,8 @@ function rig(win: BrowserWindow | null, tab: BrowserTabTarget | null, mode: Port
 }
 
 /** What the runner does with a selection: types the actionable fields through the screen stand-in. */
-async function screenFill(r: Rig, typer: { calls: number }, rows: AutoFillRunItem[]): Promise<{ turned: number; selected: number }> {
-  const sel = await r.guard.select(fields)
+async function screenFill(r: Rig, typer: { calls: number }, rows: AutoFillRunItem[], located: DetectedField[] = fields): Promise<{ turned: number; selected: number }> {
+  const sel = await r.guard.select(located)
   rows.push(...sel.rows)
   if (sel.actionable.length === 0) return { turned: 0, selected: 0 }
   const before = rows.length
@@ -205,10 +205,36 @@ export const suite: TestSuite = {
       await screenFill(r, { calls: 0 }, (rows = []))
       await screenFill(r, { calls: 0 }, rows)
       assert.equal(r.guard.finish()?.count, 2, 'Question 1 and 2 once each across two sections')
+      // Several correct choices of one question share its label; only the same answer shown again is a repeat
+      const multi: DetectedField[] = ['Mitochondria', 'Chloroplasts', 'Nucleus'].map((v) => ({ label: 'Question 3. Select every organelle that contains its own DNA.', fieldType: 'checkbox', action: 'click', value: v, box, reason: '' }))
+      r = rig(win, appTab, 'prepare-only', dir)
+      await screenFill(r, { calls: 0 }, (rows = []), multi)
+      await screenFill(r, { calls: 0 }, rows, multi)
+      await screenFill(r, { calls: 0 }, rows, [])
+      await screenFill(r, { calls: 0 }, rows, multi)
+      const mh = r.guard.finish()!
+      assert.equal(mh.count, 6, 'all three choices kept; only the section right after repeats nothing, a gap section lets them in again')
+      const mfile = readFileSync(mh.path, 'utf8')
+      for (const v of ['Mitochondria', 'Chloroplasts', 'Nucleus']) assert.match(mfile, new RegExp(v))
+
+      // Caught in a later section: fields typed in the earlier section are named and prepared too
+      await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PLAIN_PAGE))
+      r = rig(win, appTab, 'fill-and-review', dir)
+      rows = []
+      const sectionOne = await screenFill(r, { calls: 0 }, rows, [fields[0]])
+      assert.equal(sectionOne.turned, 0, 'quiet so far')
+      r.heldRequests.push({ method: 'POST', url: 'https://lms.school.test/quiz/3/answers', at: 2 })
+      const sectionTwo = await screenFill(r, { calls: 0 }, rows, [fields[1]])
+      assert.equal(sectionTwo.turned, 2, 'the earlier section\'s answer is turned back with this one')
+      assert.ok(rows.every((x) => x.outcome === 'skipped' && x.held === 'left-in-field'))
+      const caughtHold = r.guard.finish()!
+      assert.equal(caughtHold.count, 2)
+      assert.match(caughtHold.note, /Which organelle.*Explain why the inner membrane/)
+
       const a = rig(null, null, 'fill-and-review', dir, '')
       await screenFill(a, { calls: 0 }, [])
       const first = a.guard.finish()!.path
-      assert.match(first, /Screen fill \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}/, 'named by the time, not "This page"')
+      assert.ok(first.includes(`Screen fill ${new Date().toLocaleDateString('en-CA')} `), 'named by the student\'s own date, not "This page"')
 
       ctx.step?.('Submit for me and Step by step keep their rules')
       for (const mode of ['fill-and-submit', 'submit-steps'] as const) {

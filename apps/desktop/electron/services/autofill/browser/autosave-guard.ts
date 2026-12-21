@@ -186,8 +186,11 @@ export function unwatchedHoldNote(count: number): string {
  * saving by itself: the request was held back, but the screen cannot put typed text back, so the
  * student is told to clear the fields.
  */
-export function screenCaughtNote(count: number): string {
-  return `This page sent an answer by itself while the app was typing it. The app held that request back and prepared ${count} answer${count === 1 ? '' : 's'} in a file, but the typed text is still in the field${count === 1 ? '' : 's'} on the page: clear ${count === 1 ? 'it' : 'them'} before you leave, then enter the answers yourself.`
+export function screenCaughtNote(count: number, typed: readonly string[] = []): string {
+  const names = typed.map((l) => `"${String(l).replace(/\s+/g, ' ').trim().slice(0, 60)}"`).slice(0, 3).join(', ')
+  const more = typed.length > 3 ? ` and ${typed.length - 3} more` : ''
+  const where = typed.length > 0 ? ` (${names}${more})` : ''
+  return `This page sent an answer by itself while the app was typing it. The app held that request back and prepared ${count} answer${count === 1 ? '' : 's'} in a file, but the typed text is still in the field${typed.length === 1 ? '' : 's'}${where} on the page: clear ${typed.length === 1 ? 'it' : 'them'} before you leave, then enter the answers yourself.`
 }
 
 /**

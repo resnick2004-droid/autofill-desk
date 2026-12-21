@@ -45,6 +45,12 @@ export function tabOnScreen(target: BrowserTabTarget | null, appTabFocused: (tab
   return target.engine === 'app' && !appTabFocused(target) ? null : target
 }
 
+/** The student's own clock, as 2026-12-21 15-04-09 (a file name takes no colon). */
+function localStamp(d: Date): string {
+  const t = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${t(d.getMonth() + 1)}-${t(d.getDate())} ${t(d.getHours())}-${t(d.getMinutes())}-${t(d.getSeconds())}`
+}
+
 export interface ScreenHold {
   note: string
   path: string
@@ -55,7 +61,8 @@ export interface ScreenHold {
   detail: string
 }
 
-const normalizeLabel = (label: string): string => label.replace(/\s+/g, ' ').trim().toLowerCase()
+/** A question with its answer: several choices of one question differ by answer, so only both together repeat. */
+const answerKey = (label: string, value: string): string => `${label.replace(/\s+/g, ' ').trim().toLowerCase()}\u0000${value.replace(/\s+/g, ' ').trim().toLowerCase()}`
 
 export interface ScreenSelection {
   actionable: DetectedField[]
@@ -70,8 +77,13 @@ export class ScreenFillGuard {
   private watch: TypingSaveWatch | null = null
   private runtime = false
   private readonly prepared: PreparedAnswer[] = []
-  /** Labels already in the file: half-screen scrolling shows the same still-empty question again */
-  private readonly preparedLabels = new Set<string>()
+  /** Questions with answers prepared in the previous and the current section: a half-screen scroll shows the same still-empty question again, and reaches no further back */
+  private prevSection = new Set<string>()
+  private thisSection = new Set<string>()
+  /** Everything typed through the screen so far, so a late catch can name fields from earlier sections too */
+  private readonly typedFields: DetectedField[] = []
+  private readonly typedRows: AutoFillRunItem[] = []
+  private typedLabels: string[] = []
 
   constructor(
     private readonly tab: BrowserTabTarget | null,
@@ -109,6 +121,8 @@ export class ScreenFillGuard {
    */
   async select(fields: DetectedField[]): Promise<ScreenSelection> {
     const state = await this.pageState()
+    this.prevSection = this.thisSection
+    this.thisSection = new Set()
     const actionable: DetectedField[] = []
     const rows: AutoFillRunItem[] = []
     let ticket: GateTicket | undefined
@@ -120,7 +134,7 @@ export class ScreenFillGuard {
         actionable.push(f)
         continue
       }
-      if (g.pageHold && this.preparedLabels.has(normalizeLabel(f.label))) continue
+      if (g.pageHold && this.prevSection.has(answerKey(f.label, this.valueOf(f)))) continue
       rows.push({ label: f.label, value: '', outcome: 'skipped', reason: g.reason })
       this.deps.log('info', g.reason)
       if (g.pageHold) this.keep(f, rows)
@@ -128,17 +142,20 @@ export class ScreenFillGuard {
     return { actionable, ticket, rows }
   }
 
+  private valueOf(f: DetectedField): string {
+    return f.action === 'type' ? f.value : f.value || PREPARED_TICK_TEXT
+  }
+
   private keep(f: DetectedField, rows: AutoFillRunItem[]): void {
-    const value = f.action === 'type' ? f.value : f.value || PREPARED_TICK_TEXT
-    this.addPrepared(f.label, preparedAnswerText(value, undefined, f.fieldType))
+    this.addPrepared(f, preparedAnswerText(this.valueOf(f), undefined, f.fieldType))
     const row = rows[rows.length - 1]
     row.held = 'prepared'
     row.value = f.value
   }
 
-  private addPrepared(label: string, value: string): void {
-    this.preparedLabels.add(normalizeLabel(label))
-    this.prepared.push({ label, value })
+  private addPrepared(f: DetectedField, value: string): void {
+    this.thisSection.add(answerKey(f.label, this.valueOf(f)))
+    this.prepared.push({ label: f.label, value })
   }
 
   /** Just before the app types this section: the watch learns what to look for in a request. */
@@ -152,6 +169,8 @@ export class ScreenFillGuard {
    * could not be put back are named. Returns how many typed rows it turned back (0 when the fill stands).
    */
   async afterTyping(typed: DetectedField[], typedRows: AutoFillRunItem[]): Promise<number> {
+    this.typedFields.push(...typed)
+    this.typedRows.push(...typedRows)
     if (!this.watch || !this.watch.hasUnsettledWrites()) return 0
     if (!(await this.watch.settle())) return 0
     const res = await this.watch.restoreAndStop()
@@ -162,11 +181,11 @@ export class ScreenFillGuard {
     this.watch = null
     this.deps.recordRoute?.(this.tab?.url || '')
     this.deps.log('warn', `[Safety] "${this.title}": ${verdict.signals.join('; ')} (${res.held.map((h) => `${h.method} ${h.url}`).join(', ')}) — preparing the answers in a file; nothing more is typed.`)
-    for (const f of typed) {
-      this.addPrepared(f.label, preparedAnswerText(f.action === 'type' ? f.value : f.value || PREPARED_TICK_TEXT, undefined, f.fieldType))
-    }
+    // Every field typed this fill is on a page now known to save, and the held request may carry any of them
+    for (const f of this.typedFields) this.addPrepared(f, preparedAnswerText(this.valueOf(f), undefined, f.fieldType))
+    this.typedLabels = this.typedFields.map((f) => f.label)
     let turned = 0
-    for (const row of typedRows) {
+    for (const row of this.typedRows) {
       if (row.outcome !== 'verified') continue
       turned += 1
       row.outcome = 'skipped'
@@ -188,14 +207,14 @@ export class ScreenFillGuard {
     const count = this.prepared.length
     const cause: PreparedCause = !executionPolicy(this.mode).typeAnswers ? 'prepare-only' : this.runtime ? 'typed-then-caught' : this.state === 'unwatched' ? 'unwatched' : 'autosave'
     // A fill with no readable page has no title: the time keeps it from overwriting an earlier file
-    const title = this.title || `Screen fill ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-')}`
+    const title = this.title || `Screen fill ${localStamp(new Date())}`
     const saved = (this.deps.saveAnswers ?? savePreparedAnswers)({ course: '', title, answers: this.prepared, signals: this.signals, cause })
     const path = saved.files[0]?.path ?? saved.folderPath
     switch (cause) {
       case 'prepare-only':
         return { note: prepareOnlyNote(count, false), path, count, cause, hud: 'Answers prepared — Prepare only', detail: 'Prepare only — open your prepared answers file' }
       case 'typed-then-caught':
-        return { note: screenCaughtNote(count), path, count, cause, hud: 'Typed, then the page tried to save — clear the fields', detail: 'Clear the typed fields, then use your prepared answers file' }
+        return { note: screenCaughtNote(count, this.typedLabels), path, count, cause, hud: 'Typed, then the page tried to save — clear the fields', detail: 'Clear the typed fields, then use your prepared answers file' }
       case 'unwatched':
         return { note: unwatchedHoldNote(count), path, count, cause, hud: 'Answers prepared — could not tell if the page saves', detail: 'Could not tell if the page saves as you type — open your prepared answers file' }
       default:
