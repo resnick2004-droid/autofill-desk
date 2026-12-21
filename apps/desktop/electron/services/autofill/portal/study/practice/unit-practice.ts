@@ -32,6 +32,10 @@ export interface UnitInput {
 export const NOTE_FEW_CHECKED = 'Only a few questions could be tied to a quote from your course pages, so quick cards made straight from the pages fill in.'
 export const NOTE_NO_MODEL = 'Questions written for the test are not available yet, so these quick cards are made straight from your course pages.'
 
+/** A run of one mark ("????") or of one letter ("xxxx") is a scan's stand-in for words it could not read. */
+const UNREAD_RUN_RE = /([?!#*~^<>|])\1+|(\p{L})\2{3,}/u
+export const hasUnreadRun = (text: string): boolean => UNREAD_RUN_RE.test(text)
+
 /** The entries of a unit that can ground a question: they say something, and cite a source we hold. */
 function groundedEntries(u: UnitInput): KnowledgeEntry[] {
   return entriesOfTopic(u.index, u.unitKey).filter((e) => e.citations.some((c) => u.sourceTexts.has(c.sourceId)))
@@ -63,7 +67,7 @@ export function ruleItems(u: UnitInput, skip: ReadonlySet<string>, limit: number
   const out: PracticeItem[] = []
   for (const e of groundedEntries(u)) {
     if (out.length >= limit) break
-    if (skip.has(e.id)) continue
+    if (skip.has(e.id) || hasUnreadRun(e.summary)) continue
     const cite = e.citations.find((c) => c.anchor && u.sourceTexts.has(c.sourceId))
     if (!cite?.anchor) continue
     const card = gapOf(e, e.title) ?? (namedByOwnWords(e.title, e.summary) ? null : { front: e.title, back: e.summary })
@@ -127,6 +131,7 @@ export async function practiceForUnit(u: UnitInput, write: PracticeWriterFn, kep
     written: checked.written,
     droppedNoAnchor: checked.droppedNoAnchor,
     droppedOther: checked.droppedOther,
+    ...(drafts.testQuestions ? { testQuestions: drafts.testQuestions } : {}),
     ...(thin ? { note: NOTE_FEW_CHECKED } : {}),
     madeAt: now
   }

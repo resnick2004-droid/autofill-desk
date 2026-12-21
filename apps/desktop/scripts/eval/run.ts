@@ -52,7 +52,7 @@
  * URL query strings. The app's own log goes to <runs>/<run-id>/app.log (private).
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { formatEvalReport } from '../../electron/services/autofill/eval/report'
@@ -124,7 +124,7 @@ function parseArgs(argv: string[]): Args {
 
 /** Runs the study cases of the set (replay, or record with the owner's own key); prints their report. */
 async function runStudyEval(root: string, args: Args): Promise<StudyCaseResult[]> {
-  const { cases, problems } = loadStudyCases(root, args.cases)
+  const { cases, problems } = loadStudyCases(root, args.cases, { recording: args.recordStudy })
   for (const p of problems) console.log(`[eval] study set problem: ${p}`)
   if (cases.length === 0) {
     console.log('[eval] no study cases (<root>/_study)')
@@ -133,13 +133,24 @@ async function runStudyEval(root: string, args: Args): Promise<StudyCaseResult[]
   const key = process.env.GEMINI_API_KEY || ''
   if (args.recordStudy && !key) throw new Error('--record-study needs GEMINI_API_KEY (your own key)')
   const ctl = new AbortController()
-  const live = args.recordStudy ? (req: Parameters<typeof routeStructuredJson>[0]) => routeStructuredJson({ ...req, apiKey: key, signal: ctl.signal }) : undefined
+  // A model call that fails is kept as a short reason beside the cases: the run goes on without its answer
+  const live = args.recordStudy
+    ? (req: Parameters<typeof routeStructuredJson>[0]) =>
+        routeStructuredJson({ ...req, apiKey: key, endpointOverride: undefined, signal: ctl.signal }).catch((e: unknown) => {
+          appendFileSync(join(root, 'study-record.log'), `${String(e instanceof Error ? e.message : e).replace(/AIza\S+/g, '').slice(0, 300)}\n`)
+          throw e
+        })
+    : undefined
   const results: StudyCaseResult[] = []
   for (const { case: c, cassette } of cases) {
     console.log(`[eval] study ${results.length + 1}/${cases.length} — ${c.id}`)
     const run = await runStudyCase(c, cassette, { live, signal: ctl.signal })
     results.push(run.result)
-    if (args.recordStudy) writeFileSync(join(root, STUDY_CASES_DIR, c.id, 'cassette.json'), JSON.stringify(run.cassette, null, 2), { mode: 0o600 })
+    if (args.recordStudy) {
+      writeFileSync(join(root, STUDY_CASES_DIR, c.id, 'cassette.json'), JSON.stringify(run.cassette, null, 2), { mode: 0o600 })
+      // What the run kept, in full, for the blind answer check and for choosing the sheet's concepts (private, next to the case)
+      if (run.facts) writeFileSync(join(root, STUDY_CASES_DIR, c.id, 'recording.json'), JSON.stringify({ questions: run.facts.questions.map(({ sourceText: _text, ...q }) => ({ ...q, shown: run.facts?.handedIds?.includes(q.id) ?? false })), quizConcepts: run.facts.quizConcepts }, null, 2), { mode: 0o600 })
+    }
   }
   console.log('')
   console.log(formatStudyReport(summarizeStudy(results)))

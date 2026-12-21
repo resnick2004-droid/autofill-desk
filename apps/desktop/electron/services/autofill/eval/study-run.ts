@@ -11,11 +11,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setLlmInterceptor, type LlmJsonRequest, type LlmJsonResponse } from '../llm-router'
 import { CourseModel } from '../portal/course-model/course-model'
+import { createModelDistiller } from '../portal/course-model/model-distiller'
 import type { CourseTree } from '../portal/course/course-source'
 import { PracticeStore } from '../portal/study/practice/practice-store'
 import { createPracticeWriter } from '../portal/study/practice/question-writer'
 import { StudyService } from '../portal/study/study-service'
-import { failedStudyCase, scoreStudyCase, studyRequestHash, type StudyCaseResult, type StudyCassette, type StudyEvalCase, type StudyQuestionFact } from './study-eval'
+import { failedStudyCase, scoreStudyCase, studyRequestHash, type StudyCaseResult, type StudyCassette, type StudyEvalCase, type StudyQuestionFact, type StudyRunFacts } from './study-eval'
 
 /** Monday 2031-03-03, 09:00 local: a date no real course is on, so the exam is always ten days out. */
 const NOW = new Date(2031, 2, 3, 9, 0).getTime()
@@ -27,13 +28,15 @@ const localAt = (ms: number): string => {
 }
 const DEAD_ENDPOINT = 'http://127.0.0.1:9'
 /** Questions of the quiz the case's coverage is read from: the quiz's largest size. */
-const QUIZ_SIZE = 30
 
 export interface StudyRunOptions {
   /** Record mode: a request the cassette lacks goes here and its answer is saved. Absent: replay only. */
   live?: (req: LlmJsonRequest) => Promise<LlmJsonResponse>
   signal?: AbortSignal
 }
+
+/** The quiz page of a course that states it: a dated quiz node, as a school's course data lists it. */
+const EXAM_NODE_ID = 'quiz:eval-exam'
 
 function treeOf(c: StudyEvalCase): { tree: CourseTree; nodeText: Map<string, { title: string; text: string }> } {
   const nodes: CourseTree['nodes'] = []
@@ -46,6 +49,7 @@ function treeOf(c: StudyEvalCase): { tree: CourseTree; nodeText: Map<string, { t
       nodeText.set(id, { title: s.title, text: s.text })
     })
   })
+  if (c.exam.about) nodes.push({ id: EXAM_NODE_ID, parentId: null, kind: 'quiz', title: c.exam.title, order: c.units.length, readable: false, description: c.exam.about, dueAt: localAt(NOW + 10 * DAY) })
   return { tree: { version: 1, sourceId: 'eval', courseName: c.course, courseUrl: 'https://lms.eval.test/course', readAt: NOW, nodes }, nodeText }
 }
 
@@ -64,7 +68,7 @@ export async function studyConceptsOf(c: StudyEvalCase): Promise<Array<{ id: str
   }
 }
 
-export async function runStudyCase(c: StudyEvalCase, cassette: StudyCassette, opts: StudyRunOptions = {}): Promise<{ result: StudyCaseResult; cassette: StudyCassette }> {
+export async function runStudyCase(c: StudyEvalCase, cassette: StudyCassette, opts: StudyRunOptions = {}): Promise<{ result: StudyCaseResult; cassette: StudyCassette; facts?: StudyRunFacts }> {
   const dir = mkdtempSync(join(tmpdir(), 'af-eval-study-'))
   const ctl = new AbortController()
   const saved: StudyCassette = { version: 1, entries: { ...cassette.entries }, ...(cassette.fixed !== undefined ? { fixed: cassette.fixed } : {}) }
@@ -78,10 +82,12 @@ export async function runStudyCase(c: StudyEvalCase, cassette: StudyCassette, op
     const { tree, nodeText } = treeOf(c)
     model.tree.saveTree(tree)
     for (const [nodeId, t] of nodeText) model.tree.saveItem(c.course, { nodeId, doc: { text: t.text, quality: 'text', kind: 'pdf', byteLength: t.text.length } })
-    await model.refresh(c.course)
 
+    // With the student's key the app reads each source with the model before it writes any practice, so the
+    // course's concepts are the model's; both kinds of request are answered from the cassette
+    let writing = false
     setLlmInterceptor(async (req) => {
-      requests++
+      if (writing) requests++
       const hash = studyRequestHash(req)
       let text = saved.entries[hash]?.responseText ?? saved.fixed
       let from = 'eval-cassette'
@@ -98,6 +104,8 @@ export async function runStudyCase(c: StudyEvalCase, cassette: StudyCassette, op
       }
       return { text, provider: 'gemini', model: from, finishReason: 'STOP', usedBackup: false }
     })
+    await model.refresh(c.course, { modelDistiller: createModelDistiller({ apiKey: 'AIzaEVAL-placeholder-not-a-real-key', signal: opts.signal ?? ctl.signal, pauseOnRateLimit: false, endpointOverride: { gemini: DEAD_ENDPOINT } }) })
+    writing = true
 
     const examItem = { id: 'eval-exam', title: c.exam.title, course: c.course, itemType: 'Assignment', bucket: 'task' as const, status: 'pending' as const, dueAt: localAt(NOW + 10 * DAY) }
     const study = new StudyService({
@@ -110,9 +118,13 @@ export async function runStudyCase(c: StudyEvalCase, cassette: StudyCassette, op
     })
     const exam = (await study.overview()).exams[0]
     if (!exam) throw new Error('the exam did not reach the study plan')
-    const quiz = await study.practiceQuiz({ course: c.course, examId: exam.id, size: QUIZ_SIZE })
+    // The quiz a student is handed (as long as the test says it is), and the practice set the engine can draw on for the
+    // test, which is what the test's topics are measured against: a ten-question test cannot show fourteen topics
+    const quiz = await study.practiceQuiz({ course: c.course, examId: exam.id })
+    const pool = await study.practiceQuiz({ course: c.course, examId: exam.id, size: 30 })
 
     const sources = new Map(model.learnableSources(c.course).map((s) => [s.sourceId, s.text]))
+    const conceptTitle = new Map((model.concepts.load(c.course)?.entries ?? []).map((e) => [e.id, e.title]))
     const data = new PracticeStore(base).load(c.course)
     const questions: StudyQuestionFact[] = []
     let written = 0
@@ -124,19 +136,21 @@ export async function runStudyCase(c: StudyEvalCase, cassette: StudyCassette, op
         droppedNoAnchor += u.droppedNoAnchor
         droppedOther += u.droppedOther
       }
-      for (const i of u.items) questions.push({ id: i.id, madeBy: i.madeBy, format: i.format, anchor: i.anchor, sourceText: sources.get(i.sourceId) ?? '', answer: i.answer })
+      for (const i of u.items) questions.push({ id: i.id, madeBy: i.madeBy, format: i.format, anchor: i.anchor, sourceText: sources.get(i.sourceId) ?? '', answer: i.answer, stem: i.stem, ...(i.choices ? { choices: i.choices } : {}), explanation: i.explanation, sourceTitle: i.sourceTitle, conceptTitle: conceptTitle.get(i.conceptId) ?? '' })
     }
-    const result = scoreStudyCase(c, {
+    const facts: StudyRunFacts = {
       questions,
-      quizConcepts: quiz.questions.map((q) => q.conceptTitle),
+      quizConcepts: pool.questions.map((q) => q.conceptTitle),
+      quizIds: pool.questions.map((q) => q.id),
+      handedIds: quiz.questions.map((q) => q.id),
       written,
       droppedNoAnchor,
       droppedOther,
       writerRequests: requests,
       cassetteMisses: misses,
       liveCalls: live
-    })
-    return { result, cassette: saved }
+    }
+    return { result: scoreStudyCase(c, facts), cassette: saved, facts }
   } catch (err) {
     return { result: failedStudyCase(c, err), cassette: saved }
   } finally {

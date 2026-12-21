@@ -90,6 +90,7 @@ import { suite as outsideSourcesSuite } from './outside-sources.test'
 import { suite as coursePageSuite } from './course-page.test'
 import { suite as studyPageSuite } from './study-page.test'
 import { suite as studyEvalSuite } from './study-eval.test'
+import { suite as studyAnchorsSuite } from './study-anchors.test'
 import { suite as studyRealCourseSuite } from './study-real-course.test'
 import { suite as courseDefinitionTermsSuite } from './course-definition-terms.test'
 import { suite as courseClaimTitlesSuite } from './course-claim-titles.test'
@@ -193,6 +194,7 @@ export const SUITES: TestSuite[] = [
   coursePageSuite,
   studyPageSuite,
   studyEvalSuite,
+  studyAnchorsSuite,
   studyRealCourseSuite,
   courseDefinitionTermsSuite,
   courseClaimTitlesSuite,

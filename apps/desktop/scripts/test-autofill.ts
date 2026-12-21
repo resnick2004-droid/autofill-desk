@@ -1508,6 +1508,12 @@ async function runCourseNavigatorTests(): Promise<void> {
 // Suites destroy their windows when they finish; a suite that opens none (pure node work) would
 // otherwise leave zero windows and trigger Electron's default quit-on-last-window mid-run, which
 // destroys the next suite's window ("Object has been destroyed" / ERR_FAILED). We exit explicitly.
+// An Electron process opens in the Dock and can take focus even when no window is shown; a test run must
+// never interrupt the person working at the machine
+if (process.platform === 'darwin') {
+  app.setActivationPolicy('accessory')
+  app.dock?.hide()
+}
 app.on('window-all-closed', () => {})
 
 // Opt-in (PAGE_PARITY=1): every page script compared with its baseline build on every page the

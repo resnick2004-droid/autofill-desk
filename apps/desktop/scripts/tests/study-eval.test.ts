@@ -98,7 +98,7 @@ export const suite: TestSuite = {
           return { text: cassette.fixed!, provider: 'gemini', model: 'scripted', usedBackup: false }
         }
       })
-      assert.deepEqual([rec.result.liveCalls, rec.result.failures], [1, ['live-model-call']], 'a recording run is not a standing measure: its one live call is flagged and nothing else fails')
+      assert.deepEqual([rec.result.liveCalls, rec.result.failures], [2, ['live-model-call']], 'a recording run is not a standing measure: its live calls (the model reading the one source, then the writer) are flagged and nothing else fails')
       assert.deepEqual(Object.keys(rec.cassette.entries), seen, 'the answer is saved under the hash of the request that asked for it')
       const replay = await runStudyCase(c, rec.cassette)
       assert.deepEqual([replay.result.liveCalls, replay.result.cassetteMisses, replay.result.failures], [0, 0, []])

@@ -37,6 +37,8 @@ export interface StudyEvalUnit {
 export interface StudyAnswerKeyEntry {
   /** Words of the question's anchor, enough to tell which fact it is about (matched after normalising). */
   anchor: string
+  /** The question's opening words, when several questions are about one fact and have different answers. */
+  stem?: string
   /** What is right for a question on that fact: a choice, "true"/"false", a number, or the model answer's key words. */
   answer: string
 }
@@ -49,6 +51,8 @@ export interface StudyEvalCase {
     title: string
     /** Titles (or parts of titles) of the concepts the test covers; each needs a question in the quiz. */
     expectedConcepts: string[]
+    /** The portal's own words about the test (its format, length, chapters), as its quiz page says them. */
+    about?: string
   }
   answerKey: StudyAnswerKeyEntry[]
   notes?: string
@@ -74,6 +78,13 @@ export interface StudyQuestionFact {
   /** The text of the source the question names; empty when the source is gone. */
   sourceText: string
   answer: string
+  /** What a student reads, kept for the blind answer check and for reading a recording; never printed. */
+  stem?: string
+  choices?: string[]
+  explanation?: string
+  sourceTitle?: string
+  /** The concept title a student sees above the question. */
+  conceptTitle?: string
 }
 
 /** What one run of a case leaves for the scorer: the facts of every question kept, and what was asked of the model. */
@@ -81,6 +92,10 @@ export interface StudyRunFacts {
   questions: StudyQuestionFact[]
   /** Concept titles of the questions in the exam's practice quiz. */
   quizConcepts: string[]
+  /** Ids of the questions of the 30-question practice set for the test, which its topics are measured against (a subset of `questions`). */
+  quizIds?: string[]
+  /** Ids of the questions of the quiz as long as the test says it is (a subset of `quizIds`). */
+  handedIds?: string[]
   written: number
   droppedNoAnchor: number
   droppedOther: number
@@ -172,10 +187,11 @@ export function scoreStudyCase(c: StudyEvalCase, f: StudyRunFacts): StudyCaseRes
   const anchorsFound = questions.filter((q) => q.sourceText && norm(q.anchor).length > 0 && norm(q.sourceText).includes(norm(q.anchor))).length
   const keyAt = (q: StudyQuestionFact): StudyAnswerKeyEntry | undefined => {
     const a = norm(q.anchor)
-    return c.answerKey.find((k) => {
+    const onFact = c.answerKey.filter((k) => {
       const ka = norm(k.anchor)
       return ka.length > 0 && (a.includes(ka) || ka.includes(a))
     })
+    return onFact.find((k) => k.stem && norm(q.stem ?? '').startsWith(norm(k.stem))) ?? onFact.find((k) => !k.stem)
   }
   let keyed = 0
   let keyedRight = 0
@@ -185,7 +201,9 @@ export function scoreStudyCase(c: StudyEvalCase, f: StudyRunFacts): StudyCaseRes
     keyed++
     if (answerMatches(q, k.answer)) keyedRight++
   }
-  const have = f.quizConcepts.map(norm)
+  // A topic is covered when a question the quiz shows is about it: its title above the question, or its words
+  const shown = f.quizIds ? questions.filter((q) => f.quizIds!.includes(q.id)) : questions
+  const have = [...f.quizConcepts, ...shown.map((q) => [q.conceptTitle, q.stem, ...(q.choices ?? []), q.explanation].filter(Boolean).join(' '))].map(norm)
   const uncovered = c.exam.expectedConcepts.filter((e) => !have.some((h) => h.includes(norm(e))))
   const modelQuestions = questions.filter((q) => q.madeBy === 'model').length
 
@@ -287,7 +305,7 @@ export function formatStudyReport(s: StudyEvalSummary): string {
 }
 
 /** Cases of `<root>/_study`, those whose id contains one of `ids` (all when none), and what is wrong with the set. */
-export function loadStudyCases(root: string, ids: readonly string[] = []): { cases: Array<{ case: StudyEvalCase; cassette: StudyCassette }>; problems: string[] } {
+export function loadStudyCases(root: string, ids: readonly string[] = [], opts: { recording?: boolean } = {}): { cases: Array<{ case: StudyEvalCase; cassette: StudyCassette }>; problems: string[] } {
   const dir = join(root, STUDY_CASES_DIR)
   const out: Array<{ case: StudyEvalCase; cassette: StudyCassette }> = []
   const problems: string[] = []
@@ -300,8 +318,8 @@ export function loadStudyCases(root: string, ids: readonly string[] = []): { cas
       const cassette: StudyCassette = existsSync(cassettePath) ? (JSON.parse(readFileSync(cassettePath, 'utf8')) as StudyCassette) : { version: 1, entries: {} }
       if (c.id !== name) problems.push(`${label(name)}: id does not match its folder`)
       else if (!c.units?.some((u) => u.sources?.length)) problems.push(`${label(name)}: no course text`)
-      else if (!c.exam?.expectedConcepts?.length) problems.push(`${label(name)}: no expected concepts, so coverage proves nothing`)
-      else if (!c.answerKey?.length) problems.push(`${label(name)}: no answer key, so answers are unchecked`)
+      else if (!opts.recording && !c.exam?.expectedConcepts?.length) problems.push(`${label(name)}: no expected concepts, so coverage proves nothing`)
+      else if (!opts.recording && !c.answerKey?.length) problems.push(`${label(name)}: no answer key, so answers are unchecked`)
       else out.push({ case: c, cassette })
     } catch {
       problems.push(`${label(name)}: study-case.json is missing or not valid`)
