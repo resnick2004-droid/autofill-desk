@@ -13,6 +13,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PortalDeliverableSummary } from '@copilot/shared'
+import { app, type BrowserWindow } from 'electron'
 import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
 import { fileLanding, listOutFiles, observeDocxLayout } from '../../electron/services/autofill/eval/delivery-observe'
 import { statedFormatFaults } from '../../electron/services/autofill/eval/delivery-score'
@@ -166,6 +167,64 @@ async function inspectPdfGeometry(buf: Buffer): Promise<{
   } finally {
     await task.destroy()
   }
+}
+
+/**
+ * Runs `render` and hands the first window it opens to `watch` as the window is made, before its
+ * page starts loading. `acted` is what `watch` resolved to: whether it did what it set out to.
+ */
+async function withFirstWindow<T>(watch: (win: BrowserWindow) => Promise<boolean>, render: () => Promise<T>): Promise<{ result: T; acted: boolean }> {
+  let watching: Promise<boolean> = Promise.resolve(false)
+  const onWindow = (_event: unknown, win: BrowserWindow): void => {
+    watching = watch(win)
+  }
+  app.once('browser-window-created', onWindow)
+  try {
+    const result = await render()
+    return { result, acted: await watching }
+  } finally {
+    app.removeListener('browser-window-created', onWindow)
+  }
+}
+
+/**
+ * The operating system does not run the window's renderer for `ms`, as a computer short of memory
+ * leaves a process waiting. The pause starts as soon as the renderer exists, which is before its page
+ * can load: here the process is known 10–35 ms after the navigation starts and the page loads about
+ * 100 ms later.
+ */
+function pauseRendererFor(ms: number): (win: BrowserWindow) => Promise<boolean> {
+  return async (win) => {
+    let pid = 0
+    while (!win.isDestroyed() && !(pid = win.webContents.getOSProcessId())) await new Promise((r) => setImmediate(r))
+    if (!pid) return false
+    process.kill(pid, 'SIGSTOP')
+    try {
+      await new Promise((r) => setTimeout(r, ms))
+    } finally {
+      try {
+        process.kill(pid, 'SIGCONT')
+      } catch {
+        // the renderer may have ended with its window
+      }
+    }
+    return true
+  }
+}
+
+/**
+ * Ends the window's renderer once its page has loaded, so printing it fails. Ended any earlier,
+ * Chromium may start the page again in a new renderer and the PDF is made (3 of 10 rounds here).
+ * This listener is added before the exporter's load waits for the page, so it runs first.
+ */
+function endRendererOnLoad(win: BrowserWindow): Promise<boolean> {
+  return new Promise((resolve) => {
+    win.webContents.once('did-finish-load', () => {
+      process.kill(win.webContents.getOSProcessId(), 'SIGKILL')
+      resolve(true)
+    })
+    win.once('closed', () => resolve(false))
+  })
 }
 
 // ── Suite ───────────────────────────────────────────────────────────────────────────────────────
@@ -358,6 +417,25 @@ export const suite: TestSuite = {
       assert.equal(exportRes.path, exportedPath)
       assert.ok((exportRes.byteLength ?? 0) > 5_000)
       assert.ok(existsSync(exportedPath) && hasPdfMagicHeader(readFileSync(exportedPath)))
+
+      // Bug fixed 2026-12-21 (docs/decisions.md): in a full check on a Mac short of memory, this export
+      // gave up after 15 s of waiting for the page while the computer did not run its renderer, and
+      // said the PDF renderer was unavailable. A student's PDF was left out the same way.
+      ctx.step?.('a render the computer does not run for 16 s still makes the PDF')
+      const pausedPath = join(work, 'paused', 'Carbon Pricing - Paper.pdf')
+      const paused = await withFirstWindow(pauseRendererFor(16_000), () => exportDeliverablePdf(RICH_ACADEMIC_PAPER, pausedPath))
+      assert.ok(paused.acted, 'the renderer was paused')
+      assert.equal(paused.result.ok, true, paused.result.error)
+      assert.ok(existsSync(pausedPath) && hasPdfMagicHeader(readFileSync(pausedPath)))
+
+      // Same bug: every failure said the renderer was unavailable, so the failed check named no cause
+      ctx.step?.('an export whose renderer ends before printing says the PDF was not printed')
+      const ended = await withFirstWindow(endRendererOnLoad, () =>
+        exportDeliverablePdf(RICH_ACADEMIC_PAPER, join(work, 'ended', 'Carbon Pricing - Paper.pdf'))
+      )
+      assert.ok(ended.acted, 'the renderer was ended')
+      assert.equal(ended.result.ok, false)
+      assert.match(ended.result.error ?? '', /^The PDF was not printed \(.+\)$/)
 
       // 3. file-format-check.ts: built PDF passes with zero convert-file step; absent/invalid PDF falls back cleanly
       ctx.step?.('file-format-check with built PDF vs fallback')

@@ -7,7 +7,7 @@
  * built-in Chromium `BrowserWindow.webContents.printToPDF()`.
  *
  * Pure HTML generation (`buildAcademicPdfHtml`) has zero Electron or filesystem dependencies.
- * `renderHtmlToPdfBuffer` lazily loads Electron and returns `null` when Electron is unavailable
+ * `renderHtmlToPdf` lazily loads Electron and says why it made no PDF when Electron is unavailable
  * or not ready (so plain Node unit tests never crash).
  */
 import { mkdirSync, writeFileSync } from 'fs'
@@ -486,20 +486,32 @@ function loadElectronRuntime(): ElectronPdfRuntime | null {
   }
 }
 
-const PDF_LOAD_TIMEOUT_MS = 15_000
+/** A rendered PDF, or why none was made in words safe to log (never the page: it holds the student's text). */
+export type PdfRenderResult = { pdf: Buffer } | { error: string }
+
+const RENDERER_UNAVAILABLE = 'PDF renderer unavailable in this environment'
+
+/** Electron's load error names its Chromium code (`ERR_FAILED`); its message also carries the whole page address. */
+function loadErrorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^ERR_[A-Z_]+$/.test(code) ? code : 'no error code'
+}
 
 /**
- * Renders self-contained HTML into a PDF Buffer via a hidden, sandboxed, JS-disabled Electron
- * `BrowserWindow`. Returns `null` cleanly when Electron is unavailable or not ready (e.g. plain
- * Node unit tests) or if rendering fails.
+ * Renders self-contained HTML into a PDF via a hidden, sandboxed, JS-disabled Electron
+ * `BrowserWindow`, or says why it made none: Electron is unavailable or not ready (e.g. plain Node
+ * unit tests), the page did not load, or printing failed.
+ *
+ * No clock limits the render. The page is local (a data: address with scripts off; the HTML this app
+ * builds for it loads nothing from outside), so nothing outside can hold it; Electron settles the
+ * load and the print when they finish or fail, and when the renderer ends. A time limit only measured
+ * how busy the computer was: on a Mac short of memory a render outran its 15 s limit and the PDF was
+ * left out (docs/decisions.md, 2026-12-21).
  */
-export async function renderHtmlToPdfBuffer(
-  html: string,
-  opts?: { landscape?: boolean }
-): Promise<Buffer | null> {
+export async function renderHtmlToPdf(html: string, opts?: { landscape?: boolean }): Promise<PdfRenderResult> {
   const electron = loadElectronRuntime()
-  if (!electron?.app || !electron?.BrowserWindow) return null
-  if (typeof electron.app.isReady !== 'function' || !electron.app.isReady()) return null
+  if (!electron?.app || !electron?.BrowserWindow) return { error: RENDERER_UNAVAILABLE }
+  if (typeof electron.app.isReady !== 'function' || !electron.app.isReady()) return { error: RENDERER_UNAVAILABLE }
 
   const landscape = opts?.landscape === true
   const renderHtml = landscape
@@ -522,44 +534,28 @@ export async function renderHtmlToPdfBuffer(
       }
     })
 
-    const targetWin = win
-    await new Promise<void>((resolve, reject) => {
-      let settled = false
-      const finish = (err?: Error): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        if (!targetWin.isDestroyed()) {
-          targetWin.webContents.removeListener('did-finish-load', onFinish)
-          targetWin.webContents.removeListener('did-fail-load', onFail)
-        }
-        if (err) reject(err)
-        else resolve()
-      }
-      const onFinish = (): void => finish()
-      const onFail = (_event: unknown, errorCode: number, errorDescription: string): void => {
-        finish(new Error(`PDF load failed (${errorCode}): ${errorDescription}`))
-      }
-      const timer = setTimeout(() => finish(new Error('PDF load timed out')), PDF_LOAD_TIMEOUT_MS)
+    try {
+      await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(renderHtml)}`)
+    } catch (err) {
+      return { error: `The page for the PDF did not load (${loadErrorCode(err)})` }
+    }
 
-      targetWin.webContents.once('did-finish-load', onFinish)
-      targetWin.webContents.once('did-fail-load', onFail)
-      targetWin
-        .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(renderHtml)}`)
-        .catch((err) => finish(err instanceof Error ? err : new Error(String(err))))
-    })
-
-    const rawPdf = await targetWin.webContents.printToPDF({
-      printBackground: true,
-      pageSize: 'Letter',
-      preferCSSPageSize: true,
-      ...(landscape ? { landscape: true } : {}),
-      margins: { top: 0, bottom: 0, left: 0, right: 0 }
-    })
+    let rawPdf: Buffer | Uint8Array
+    try {
+      rawPdf = await win.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'Letter',
+        preferCSSPageSize: true,
+        ...(landscape ? { landscape: true } : {}),
+        margins: { top: 0, bottom: 0, left: 0, right: 0 }
+      })
+    } catch (err) {
+      return { error: `The PDF was not printed (${(err instanceof Error ? err.message : String(err)).slice(0, 120)})` }
+    }
     const buf = Buffer.isBuffer(rawPdf) ? rawPdf : Buffer.from(rawPdf)
-    return hasPdfMagicHeader(buf) ? buf : null
-  } catch {
-    return null
+    return hasPdfMagicHeader(buf) ? { pdf: buf } : { error: 'The printed file is not a PDF' }
+  } catch (err) {
+    return { error: `The PDF window did not open (${(err instanceof Error ? err.message : String(err)).slice(0, 120)})` }
   } finally {
     if (win) {
       try {
@@ -569,6 +565,12 @@ export async function renderHtmlToPdfBuffer(
       }
     }
   }
+}
+
+/** `renderHtmlToPdf`'s PDF, or null when it made none. */
+export async function renderHtmlToPdfBuffer(html: string, opts?: { landscape?: boolean }): Promise<Buffer | null> {
+  const rendered = await renderHtmlToPdf(html, opts)
+  return 'pdf' in rendered ? rendered.pdf : null
 }
 
 /**
@@ -581,13 +583,11 @@ export async function exportDeliverablePdf(
 ): Promise<{ ok: boolean; path?: string; byteLength?: number; error?: string }> {
   try {
     const html = buildAcademicPdfHtml(bp)
-    const buf = await renderHtmlToPdfBuffer(html)
-    if (!buf) {
-      return { ok: false, error: 'PDF renderer unavailable in this environment' }
-    }
+    const rendered = await renderHtmlToPdf(html)
+    if ('error' in rendered) return { ok: false, error: rendered.error }
     mkdirSync(dirname(outPath), { recursive: true })
-    writeFileSync(outPath, buf)
-    return { ok: true, path: outPath, byteLength: buf.length }
+    writeFileSync(outPath, rendered.pdf)
+    return { ok: true, path: outPath, byteLength: rendered.pdf.length }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
