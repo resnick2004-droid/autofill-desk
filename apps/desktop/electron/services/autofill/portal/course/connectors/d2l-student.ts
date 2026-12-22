@@ -12,6 +12,7 @@
  *                                                                  the class list, or all when it is closed)
  *   GET /d2l/api/le/{v}/{ou}/grades/values/myGradeValues/        → the student's own grade values
  *   GET /d2l/api/le/{v}/{ou}/grades/final/values/myGradeValue    → their final grade, when released
+ *   GET /d2l/api/le/{v}/{ou}/dropbox/folders/                    → each assignment's own points possible
  *   and the pages `d2lDueLayoutPages` names, opened in a tab never shown and saved as they are.
  *
  * GET only, like every connector. Names and grades read here are held in memory by the caller and
@@ -188,6 +189,28 @@ export function d2lSelfFromWhoami(json: unknown): D2lPrivateWords['self'] | null
 }
 
 /**
+ * The student's score on each assignment's own scale. An assignment is scored out of its own points
+ * and its grade item may count other points (a live course: an assignment out of 10, its grade item
+ * out of 15). The assignment list shows the assignment's score ("10 / 10"), which no grade value
+ * holds. D2L carries a score to its grade item in proportion, so it is worked back from there.
+ */
+export function d2lFolderGrades(folders: unknown, gradeValues: unknown): D2lPrivateWords['grades'] {
+  if (!Array.isArray(folders) || !Array.isArray(gradeValues)) return []
+  const byItem = new Map(gradeValues.filter(isObj).map((g) => [str(g.GradeObjectIdentifier), g]))
+  const grades: D2lPrivateWords['grades'] = []
+  for (const f of folders.filter(isObj)) {
+    const outOf = num(isObj(f.Assessment) ? f.Assessment.ScoreDenominator : undefined)
+    const value = str(f.GradeItemId) ? byItem.get(str(f.GradeItemId)) : undefined
+    const points = num(value?.PointsNumerator)
+    const itemOutOf = num(value?.PointsDenominator)
+    if (!outOf || points === undefined || !itemOutOf || itemOutOf === outOf) continue
+    // to two places: the grade item keeps the score already rounded, so working back leaves a remainder (7 of 9 kept as 11.67 of 15 gives 7.002)
+    grades.push({ points: Math.round((points / itemOutOf) * outOf * 100) / 100, outOf })
+  }
+  return grades
+}
+
+/**
  * Classmates from the class list: everyone on it but the student, teachers too. A course names its
  * roles in its own words (a student may be listed as a Participant), so no role is trusted to mean
  * "not a student": a teacher's name withheld costs less than a classmate's name kept.
@@ -238,7 +261,9 @@ export async function readD2lPrivateWords(courseUrl: string, ctx: CourseSourceCo
   const unlisted = (authors ?? []).filter((a) => !known.has(a.others[0] ?? ''))
   const classmates = [...(listed ?? []), ...unlisted]
   const classmatesFrom: D2lPrivateWords['classmatesFrom'] = listed ? (unlisted.length ? 'class list and post authors' : 'class list') : authors ? 'post authors' : 'none'
-  const grades = d2lGradesFromValues((await getJson(`${base}/grades/values/myGradeValues/`, ctx)).json)
+  const values = (await getJson(`${base}/grades/values/myGradeValues/`, ctx)).json
+  const grades = d2lGradesFromValues(values)
+  grades.push(...d2lFolderGrades((await getJson(`${base}/dropbox/folders/`, ctx)).json, values))
   // the course's final grade is not among the grade items: its own value, when released
   const final = (await getJson(`${base}/grades/final/values/myGradeValue`, ctx)).json
   grades.push(...d2lGradesFromValues(isObj(final) ? [final] : []))

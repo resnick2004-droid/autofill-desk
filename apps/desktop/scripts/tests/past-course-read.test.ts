@@ -295,6 +295,26 @@ async function privateWordsCases(): Promise<void> {
     'each grade item and the final grade'
   )
 
+  // Intent (a bug a course saved from a live portal showed): an assignment scored out of 10 whose
+  // grade item counts 15 kept its "10 / 10" on the assignment list, a score no grade value holds
+  const rescaled = fakeFetch({
+    ...courseRoutes(),
+    [`${API}/dropbox/folders/`]: { status: 200, body: [{ Id: 502, Name: 'Field Journal', GradeItemId: 9502, Assessment: { ScoreDenominator: 10, Rubrics: [] }, SubmissionType: 0 }] },
+    [`${API}/grades/values/myGradeValues/`]: {
+      status: 200,
+      body: [{ GradeObjectIdentifier: 9502, GradeObjectName: 'Field Journal', PointsNumerator: 12, PointsDenominator: 15, DisplayedGrade: '80 %', Comments: rt('') }]
+    }
+  })
+  assert.deepEqual(
+    (await readD2lPrivateWords(COURSE.courseUrl, ctxFor(rescaled)))?.grades,
+    [
+      { points: 12, outOf: 15, shown: '80 %' },
+      { points: 8, outOf: 10 },
+      { points: 91, outOf: 100, shown: '91 %' }
+    ],
+    "the grade value, the same score on the assignment's own 10 points, and the final grade"
+  )
+
   // The class list closed to students: the authors of discussion posts stand in, the student left out
   const closed = fakeFetch({
     ...courseRoutes(),
