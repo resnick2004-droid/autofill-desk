@@ -745,6 +745,49 @@ off, the app drafts a file and the case fails.
 The case also passes in `--messy` and `--type-on-saving-pages`; synthetic 20/20. The data-gap codes
 are the same as before: `not-captured` on 7 cases and one `cassette-miss`, on cases that pass.
 
+### Study cases from the owner's saved statistics course (2026-12-21, 9 study cases)
+
+The four Fall 2026 courses saved on 2026-12-21 ([PLAN](../../PLAN.md) Bucket 2a) were read for eval
+cases. One gives study cases: the statistics course's prep pages say what each quiz covers and teach
+it, and the course lists an orientation quiz on its four orientation pages. Five cases, built by
+`scripts/eval/build-past-course-study-cases.ts`: the orientation quiz, quizzes 3, 4 and 5 (one prep
+page each) and the final (the three prep pages; the course no longer holds the earlier ones).
+Expected topics are each prep page's own topic list (the orientation quiz's are a judgement, below),
+chosen before any answer was recorded.
+
+Recorded in house with no key: the Course Model's reading requests (7) and the question writer's
+requests (7) went to Sonnet 5.5 stand-ins that saw only the request. An Opus stand-in wrote the answer
+key blind: each question, its choices and its passage, never the writer's answer.
+
+| | Cases | Questions kept / written | Anchors found | Keys right | Topics covered |
+|---|---|---|---|---|---|
+| The five new cases | 5/5 | 93/98 | 93/93 | 93/93 | 24/24 |
+| Whole study set (tree `a33cece`) | 9/9 | 220/232 | 220/220 | 220/220 | 57/57 |
+
+What the first pass found:
+- Quiz 4's continuity correction was asked as a short answer ("which step…?"). The scorer read a
+  question's concept title, stem, choices and explanation, not a written answer, so the topic counted
+  as missing. A written answer now counts as a right choice does (`study-eval.ts`;
+  `study-eval.test.ts` fails without it). The other four cases are unchanged.
+- The orientation quiz's "Academic Honesty" was taken out of its sheet after the first pass: the pages
+  name it only in how to hand in the statement, which the course reader skips by design. That quiz's
+  own questions were not saved, so its four topics are a judgement, not the course's list.
+- The blind key and the writer agreed on 78 of 93 answers as written. The other 15 were all short
+  answers saying the same thing in other words (a list joined differently, "four" for 4). Each was
+  read against its passage and judged right, and its key reworded to the answer's words. None was a
+  real disagreement.
+
+Why no new assignment case: the courses were saved at the end of term. The quiz pages show the one
+attempt already used (the app leaves them flagged, nothing pressed); folders past their end date answer
+"Not authorized" and the course data no longer holds their instructions; the read does not open
+discussions, by design. The three hand-in pages that still open (the feminist economics course) already
+have cases from earlier saves. A draft run on a closed folder's page found the app writing a paper from a "Not
+authorized" page (NOT-99). The saved copies also hold damaged Word and PowerPoint files and grades on
+two list pages (NOT-98).
+
+`npm run eval` on tree `a33cece`: study 9/9, context 42/42, delivery 42/42; `--synthetic` 20/20 and its
+study case 1/1.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

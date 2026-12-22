@@ -139,7 +139,12 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   (a request the cassette lacks is a `cassette-miss`; the writer's endpoint is a closed port as well).
   Reported, not gated: the share of the model's questions dropped for a missing anchor. A model's answers
   are recorded once with `npm run eval -- --record-study` (your own `GEMINI_API_KEY`; a recording run
-  flags its live calls and is not the standing measure). `--synthetic` adds one invented case.
+  flags its live calls and is not the standing measure). `--synthetic` adds one invented case. A topic
+  is covered by a question's concept title, stem, choices or explanation, or by a written answer (a
+  question that asks for a term names it only there). Cases from a course saved by the past-course read
+  are built with `npx tsx apps/desktop/scripts/eval/build-past-course-study-cases.ts <eval-set>
+  <past-courses>/<date>`: the course's own pages read with the app's HTML reader; a rebuild keeps the
+  sheet's expected concepts, answer key and notes.
 - **Expected sheets** are drafted by an agent from the saved pages and the course snapshot, checked
   by rule (every anchor must be found in its source text) and confirmed by the owner in samples; the
   report counts unconfirmed items.
