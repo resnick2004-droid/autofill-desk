@@ -41,6 +41,10 @@ function scorerCases(): void {
   assert.deepEqual([wrongKey.failures.includes('answer-wrong'), wrongKey.keyed, wrongKey.keyedRight], [true, 1, 0])
   const noTopic = scoreStudyCase(CASE, facts({ quizConcepts: ['Equilibrium Price'] }))
   assert.deepEqual([noTopic.failures.includes('topic-uncovered'), noTopic.uncovered], [true, ['Demand line']])
+  // NOT-89: a short answer that is the term a question asks for covers that term's topic, as a right choice does
+  // (a real Quiz #4 question asked which step applies the normal distribution to a binomial: the correction for continuity)
+  const termAsked = scoreStudyCase(CASE, facts({ quizConcepts: ['Market'], questions: [q({ format: 'short-answer', stem: 'What price makes the quantity supplied match the quantity demanded?', answer: 'The equilibrium price' })] }))
+  assert.deepEqual([termAsked.uncovered, termAsked.keyedRight], [['Demand line'], 1])
   // NOT-94: a model question with no key entry fails the case, so a re-recording cannot leave the answer check empty
   const newFact = { anchor: 'Qs = 20 + 6P', sourceText: `${SOURCE} Qs = 20 + 6P`, answer: '5' }
   const unkeyedQ = scoreStudyCase(CASE, facts({ questions: [q({}), q({ id: 'u', ...newFact })] }))

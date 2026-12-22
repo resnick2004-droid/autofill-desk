@@ -175,9 +175,11 @@ function sameAnswer(got: string, want: string): boolean {
   return Number.isFinite(gn) && Number.isFinite(wn) && g !== '' && w !== '' && Math.abs(gn - wn) <= Math.max(1e-9, Math.abs(wn) * 1e-9)
 }
 
+const writtenAnswer = (q: StudyQuestionFact): boolean => q.format === 'short-answer' || q.format === 'recall'
+
 /** A written answer is right when it says the key's words; every other format must match the key exactly. */
 function answerMatches(q: StudyQuestionFact, want: string): boolean {
-  if (q.format !== 'short-answer' && q.format !== 'recall') return sameAnswer(q.answer, want)
+  if (!writtenAnswer(q)) return sameAnswer(q.answer, want)
   return norm(q.answer).includes(norm(want))
 }
 
@@ -201,9 +203,10 @@ export function scoreStudyCase(c: StudyEvalCase, f: StudyRunFacts): StudyCaseRes
     keyed++
     if (answerMatches(q, k.answer)) keyedRight++
   }
-  // A topic is covered when a question the quiz shows is about it: its title above the question, or its words
+  // A topic is covered when a question the quiz shows is about it: its title above the question, or its words. A written
+  // answer counts as a right choice does, since a question that asks for a term ("what step…?") names it only there
   const shown = f.quizIds ? questions.filter((q) => f.quizIds!.includes(q.id)) : questions
-  const have = [...f.quizConcepts, ...shown.map((q) => [q.conceptTitle, q.stem, ...(q.choices ?? []), q.explanation].filter(Boolean).join(' '))].map(norm)
+  const have = [...f.quizConcepts, ...shown.map((q) => [q.conceptTitle, q.stem, ...(q.choices ?? []), q.explanation, writtenAnswer(q) ? q.answer : ''].filter(Boolean).join(' '))].map(norm)
   const uncovered = c.exam.expectedConcepts.filter((e) => !have.some((h) => h.includes(norm(e))))
   const modelQuestions = questions.filter((q) => q.madeBy === 'model').length
 
