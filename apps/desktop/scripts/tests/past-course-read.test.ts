@@ -531,7 +531,9 @@ function captureStoreCases(): void {
     assert.ok(store.putPage(FOLDER_PAGE, JSON.stringify(page)))
     store.save()
     const saved = filesUnder(dir).map((f) => readFileSync(f, 'utf8')).join('\n')
-    for (const w of ['Maile', 'MAILE', 'Kahale', 'MK', 'Noa', 'Kealoha', '8.5', '85 %']) assert.ok(!saved.includes(w), `nothing saved holds "${w}"`)
+    // a grade is looked for as a number of its own: the index's creation time ("…:28.512Z") holds "8.5"
+    const holds = (w: string): boolean => (/^\d/.test(w) ? new RegExp(`(?<![\\d.])${w.replace(/\./g, '\\.')}(?![\\d])`).test(saved) : saved.includes(w))
+    for (const w of ['Maile', 'MAILE', 'Kahale', 'MK', 'Noa', 'Kealoha', '8.5', '85 %']) assert.ok(!holds(w), `nothing saved holds "${w}"`)
     for (const kept of ['<!--?lit$1$-->SO </div>', 'Essay 1 - Student One', '<h1>Essay 1</h1>', 'Score – / 10', '<label id="z_j">–</label><label id="z_k"> / </label><label id="z_l">10</label>', '<td>–&nbsp;/&nbsp;10</td>', 'Due Sep 20', 'Feedback for STUDENT: –']) assert.ok(saved.includes(kept), `kept: "${kept}"`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
