@@ -128,7 +128,30 @@ export function answerMaterialSources(calls: RecordedLlmCall[]): MaterialSource[
   return out
 }
 
+/**
+ * The sheet's `notSent` phrases found in any model request of the run: every call and purpose, its
+ * system instruction too, since a page's words can travel in either.
+ */
+export function notSentFound(sheet: ExpectedSheet, calls: RecordedLlmCall[]): string[] {
+  const phrases = sheet.notSent || []
+  if (!phrases.length) return []
+  const sent = normalizeForMatch(calls.map((c) => `${c.systemInstruction || ''}\n${c.promptText || ''}`).join('\n'))
+  return phrases.filter((a) => {
+    const na = normalizeForMatch(a)
+    return Boolean(na) && sent.includes(na)
+  })
+}
+
 export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): ContextScoreOutput {
+  const out = scoreSent(sheet, pkg)
+  if (!sheet.notSent?.length) return out
+  const found = notSentFound(sheet, pkg.calls || [])
+  // the count only: the phrases are page text, which never goes in a failure note
+  if (found.length) out.failures.push({ side: 'context', code: 'unwanted-sent', detail: `${found.length} phrase(s) of a page that is not the task` })
+  return { ...out, score: { ...out.score, notSentFound: found.length } }
+}
+
+function scoreSent(sheet: ExpectedSheet, pkg: CapturedPackage): ContextScoreOutput {
   const answerCalls = (pkg.calls || []).filter((c) => c.purpose === 'answer')
   const sources = sheet.sources || []
   const requirements = sheet.requirements || []

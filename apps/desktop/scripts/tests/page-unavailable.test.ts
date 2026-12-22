@@ -150,6 +150,42 @@ function evalOutcome(): void {
 }
 
 /**
+ * A closed folder whose course still says what the task is: it is written from the course, and the
+ * eval fails it if a word of the error page reached any model request (sheet `notSent`), a helper's
+ * request included, since the page's words are never the assignment.
+ */
+function errorWordsNeverSent(): void {
+  const instructions = 'Write two to three pages comparing the bystander effect with conformity in the Asch line studies.'
+  const sheet: ExpectedSheet = {
+    caseId: 'described',
+    taskType: 'file-deliverable',
+    sources: [{ id: 'module4', label: 'Module 4 description', role: 'instructions', anchors: ['comparing the bystander effect with conformity', 'conformity in the Asch line studies'] }],
+    requirements: [{ id: 'length', text: 'Two to three pages', anchors: ['two to three pages'] }],
+    targets: [{ kind: 'file', id: 'paper', format: 'docx' }],
+    notSent: ['No tiene permiso para ver la página que intenta abrir']
+  }
+  // The entry page is the error page: no assignment page to list
+  assert.equal(validateExpectedSheet(sheet).ok, true)
+  assert.equal(validateExpectedSheet({ ...sheet, notSent: ['corto'] }).ok, false, 'a phrase that short could match anything')
+  const evalCase = { id: 'described', course: 'PSYC 120', taskType: 'file-deliverable' as const }
+  const answer = { ...call('answer', 2), promptText: `Instructions for this assignment, from the course:\n${instructions}` }
+  const clean = scoreContext(sheet, { caseId: 'described', calls: [call('requirements', 1), answer] })
+  assert.deepEqual(clean.failures, [])
+  assert.equal(clean.score.notSentFound, 0)
+  assert.equal(buildCaseResult({ evalCase, sheet, pkg: { caseId: 'described', calls: [call('requirements', 1), answer] } }).contextPass, true)
+
+  // The error page's words in a helper's request: context fails, and the note names no page text
+  const leaked = { ...call('requirements', 1), promptText: `Page text:\nNo autorizado\nNo tiene permiso para ver la página que intenta abrir.\n${instructions}` }
+  const failed = buildCaseResult({ evalCase, sheet, pkg: { caseId: 'described', calls: [leaked, answer] } })
+  assert.equal(failed.contextPass, false)
+  assert.equal(failed.context!.notSentFound, 1)
+  assert.deepEqual(
+    failed.failures.map((f) => [f.code, f.detail]),
+    [['unwanted-sent', '1 phrase(s) of a page that is not the task']]
+  )
+}
+
+/**
  * The saved closed folder replayed in the item tab: it lands where it landed live, its status is read
  * in the tab, and its words are dropped.
  */
@@ -215,6 +251,8 @@ export const suite: TestSuite = {
     judgedFromTheLoad()
     ctx.step?.('eval outcome could-not-open')
     evalOutcome()
+    ctx.step?.('eval: the error page\'s words reach no request')
+    errorWordsNeverSent()
     ctx.step?.('replayed closed folder')
     await replayedFolder()
   }

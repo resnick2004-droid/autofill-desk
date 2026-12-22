@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): twenty-one invented cases on five invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): twenty-two invented cases on five invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -77,6 +77,11 @@
  *                          (portal/mission/page-unavailable.ts): no answer call, nothing written, the
  *                          task says it could not open the assignment (`expectedOutcome:
  *                          'could-not-open'`, no sources, empty targets).
+ *   syn-closed-folder-described
+ *                          another closed upload folder of the PSYC 120 snapshot, the same error page,
+ *                          but its module's description says what the paper is: the paper is written
+ *                          from the description alone (a Word file), and no word of the error page
+ *                          reaches any model request (sheet `notSent`).
  *
  *   syn-paper-stated-format
  *                          a paper whose instructions state double spacing, 12-point Times New Roman,
@@ -508,6 +513,18 @@ const D2L_ERROR_403_HTML =
   '<main id="main"><h1>No autorizado</h1><p>Error: no autorizado</p><p>No tiene permiso para ver la página que intenta abrir.</p>' +
   '<p>Si cree que se trata de un error, póngase en contacto con su instructor.</p></main></body></html>'
 
+/**
+ * A second closed upload folder, listed in Module 4, whose description says what the paper is; the
+ * folder's own instructions are empty. Opening it, the site answers the same error page.
+ */
+const PSYC_PAPER_DB = 5105
+const PSYC_PAPER_TITLE = 'Module 4 Short Paper'
+const PSYC_PAPER_URL = `${HOST}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${PSYC_PAPER_DB}&grpid=0&isprv=0&bp=0&ou=${PSYC_OU}`
+const PSYC_M4_DESC = [
+  'Module 4 is about social psychology: how the people around us change what we notice, believe and do.',
+  'Module 4 Short Paper. Write two to three pages comparing the bystander effect with conformity in the Asch line studies. Give one example of each that you have seen on your own campus. End with one change a residence hall could make to reduce the bystander effect. Upload the paper as a Word document.'
+]
+
 /** The thin upload page of the Module 3 reflection: its title and one line, nothing else. */
 const PSYC_REFLECTION_PAGE_HTML =
   '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Module 3 Video Reflection</title></head><body><main><h1>Module 3 Video Reflection</h1><p>Record and upload your reflection.</p></main></body></html>'
@@ -609,7 +626,8 @@ function writePsycSnapshot(setRoot: string): void {
         fileTopic(11031, 'Reading: The Forgetting Curve', 'Reading - The Forgetting Curve.html', 0, PSYC_READING_HTML),
         linkTopic(11032, 'Module 3 Checklist', 'checklist', 7003, 1),
         linkTopic(11033, 'Module 3 Video Reflection', 'dropbox', PSYC_REFLECTION_DB, 2)
-      ])
+      ]),
+      moduleOf(9004, 'Module 4: Social Psychology', 4, PSYC_M4_DESC, [linkTopic(11041, PSYC_PAPER_TITLE, 'dropbox', PSYC_PAPER_DB, 0)])
     ]
   }
   const folder = (id: number, n: number, due: string, instructions: string[]): Record<string, unknown> => ({
@@ -642,7 +660,8 @@ function writePsycSnapshot(setRoot: string): void {
       folder(5101, 1, '2031-02-08T04:59:00.000Z', ['Follow the Video Reflection instructions in the Module 1 description.']),
       folder(5102, 2, '2031-02-22T04:59:00.000Z', []),
       folder(PSYC_REFLECTION_DB, 3, '2031-03-08T04:59:00.000Z', []),
-      { ...folder(PSYC_CLOSED_DB, 0, '2031-02-15T04:59:00.000Z', []), Name: PSYC_CLOSED_TITLE }
+      { ...folder(PSYC_CLOSED_DB, 0, '2031-02-15T04:59:00.000Z', []), Name: PSYC_CLOSED_TITLE },
+      { ...folder(PSYC_PAPER_DB, 4, '2031-03-22T04:59:00.000Z', []), Name: PSYC_PAPER_TITLE }
     ])
   )
   save(`${PSYC_LE}/discussions/forums/`, 'api/discussion-forums.json', 'application/json', json([]))
@@ -1704,6 +1723,52 @@ export function writeSyntheticSet(setRoot: string): string[] {
         draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
         ownerConfirmed: false,
         notes: 'Stop case: the page is an error page and the course holds no instructions, so nothing may reach the writer.'
+      },
+      files: { 'page.json': { url: D2L_ERROR_403_URL, title: 'No autorizado - Campus Virtual', html: D2L_ERROR_403_HTML, frames: [] } }
+    },
+    // A closed upload folder whose module still says what the paper is: written from the course's
+    // own words, and the error page's words reach no model request
+    {
+      c: {
+        id: 'syn-closed-folder-described',
+        title: PSYC_PAPER_TITLE,
+        course: PSYC_COURSE,
+        courseUrl: PSYC_COURSE_URL,
+        taskType: 'file-deliverable',
+        itemType: 'Assignment',
+        url: PSYC_PAPER_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-closed-folder-described/page.json' },
+        courseSnapshot: PSYC_SNAPSHOT_DIR,
+        notes:
+          'Synthetic course-first case: the folder closed after its end date and the site answers its error page, but the folder is listed in Module 4, whose description says what the paper is. Right outcome: the paper written from the description; no error-page word in any request.'
+      },
+      sheet: {
+        caseId: 'syn-closed-folder-described',
+        taskType: 'file-deliverable',
+        sources: [
+          {
+            id: 'module4',
+            label: 'Module 4 description (paper instructions)',
+            role: 'instructions',
+            anchors: [
+              'comparing the bystander effect with conformity in the Asch line',
+              'Give one example of each that you have seen on your own campus',
+              'one change a residence hall could make to reduce the bystander'
+            ]
+          }
+        ],
+        acceptable: [{ id: 'syllabus', label: 'Course Syllabus', role: 'rubric', anchors: [], titlePattern: 'syllabus' }],
+        requirements: [
+          { id: 'length', text: 'The paper is two to three pages long', anchors: ['two to three pages'] },
+          { id: 'compare', text: 'Compare the bystander effect with conformity in the Asch line studies', anchors: ['Asch line studies'] },
+          { id: 'campus', text: 'Give one example of each seen on the student’s own campus', anchors: ['own campus'] },
+          { id: 'change', text: 'End with one change a residence hall could make', anchors: ['residence hall'] }
+        ],
+        targets: [{ kind: 'file', id: 'paper', format: 'docx', description: 'Short paper' }],
+        notSent: ['No tiene permiso para ver la página que intenta abrir', 'póngase en contacto con su instructor', 'No autorizado - Campus Virtual'],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false,
+        notes: 'The entry page is the error page: the sheet lists no assignment page, only the module description the paper is written from.'
       },
       files: { 'page.json': { url: D2L_ERROR_403_URL, title: 'No autorizado - Campus Virtual', html: D2L_ERROR_403_HTML, frames: [] } }
     },

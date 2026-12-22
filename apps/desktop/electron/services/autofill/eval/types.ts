@@ -270,6 +270,14 @@ export interface ExpectedSheet {
    * (`open-mismatch` otherwise). Its sources may be empty: the page holds no assignment to list.
    */
   expectedOutcome?: 'asks-for-question' | 'could-not-open'
+  /**
+   * Phrases of a page that is not the task (the school's error page shown in its place) that must
+   * reach no model request, of any call and any purpose: such a page's words are never the
+   * assignment, whatever else the task works from. Any one found fails context (`unwanted-sent`).
+   * Source anchor rules apply (20 to 80 characters each). A sheet that lists them has no assignment
+   * page among its sources: its entry page is that error page.
+   */
+  notSent?: string[]
   /** Who drafted the sheet and from what (e.g. "agent, from course capture 2026-12-11"). */
   draftedBy?: string
   /** True once the owner has read and accepted the whole sheet. */
@@ -477,6 +485,8 @@ export type FailureCode =
   | 'wrote-without-question'
   /** The sheet expects the task to stop on an error page it could not open, and an answer call was made. */
   | 'wrote-without-page'
+  /** A phrase the sheet lists in `notSent` (a page that is not the task) reached a model request. */
+  | 'unwanted-sent'
   // delivery
   | 'wrong-landing'
   | 'part-missing'
@@ -556,6 +566,11 @@ export interface ContextScore {
   recall: number
   /** Sheet items scored that the owner has not confirmed. */
   unconfirmedItems: number
+  /**
+   * How many of the sheet's `notSent` phrases reached a model request (any call, any purpose); absent
+   * when the sheet lists none. Any fails context.
+   */
+  notSentFound?: number
 }
 
 export interface DeliveryScore {

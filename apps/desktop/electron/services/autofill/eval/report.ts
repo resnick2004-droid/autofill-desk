@@ -128,7 +128,7 @@ export function buildCaseResult(p: {
     taskType: p.evalCase.taskType,
     context,
     delivery,
-    contextPass: Boolean(context && context.recall >= 1 && context.noiseShare <= EVAL_NOISE_LIMIT),
+    contextPass: Boolean(context && context.recall >= 1 && context.noiseShare <= EVAL_NOISE_LIMIT && !context.notSentFound),
     // Messy stand-in: a formatting fault fails delivery too (absent in the default mode)
     // A file target's stated format not shown by the written file fails delivery too
     deliveryPass: Boolean(

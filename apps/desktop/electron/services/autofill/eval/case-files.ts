@@ -195,7 +195,9 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
     errors.push('sources must be a non-empty list (the assignment page is always one)')
   } else {
     raw.sources.forEach((s, i) => checkSource(s, `sources[${i}]`, false, errors, ids))
-    if (!pageless && !raw.sources.some((s) => isObj(s) && s.role === 'assignment-page')) errors.push('sources must include the assignment page (role "assignment-page")')
+    // A sheet whose entry page is the school's error page (`notSent` lists its words) has no assignment page to list
+    const errorEntry = raw.notSent !== undefined
+    if (!pageless && !errorEntry && !raw.sources.some((s) => isObj(s) && s.role === 'assignment-page')) errors.push('sources must include the assignment page (role "assignment-page")')
   }
   if (raw.acceptable !== undefined) {
     if (!Array.isArray(raw.acceptable)) errors.push('acceptable must be a list')
@@ -304,6 +306,15 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
     } else if (Array.isArray(raw.targets) && raw.targets.length > 0) {
       errors.push(`expectedOutcome "${raw.expectedOutcome}" needs an empty targets list (nothing may land)`)
     }
+  }
+  if (raw.notSent !== undefined) {
+    const { min, max } = SHEET_LIMITS.sourceAnchorChars
+    if (!isStrArr(raw.notSent) || raw.notSent.length === 0) errors.push('notSent must be a non-empty list of phrases')
+    else
+      raw.notSent.forEach((a, i) => {
+        const len = a.trim().length
+        if (len < min || len > max) errors.push(`notSent[${i}] must be ${min}–${max} characters (is ${len})`)
+      })
   }
   checkBool(raw.ownerConfirmed, 'ownerConfirmed', errors)
   checkOptStr(raw.draftedBy, 'draftedBy', errors)
