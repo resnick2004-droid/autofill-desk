@@ -436,15 +436,21 @@ curl -s -X POST http://127.0.0.1:17973/bench/course -H 'Content-Type: applicatio
 - Before anything is written, the student's own name, sign-in name, student number and email, the
   names of everyone else in the course (the whole class list, teachers too, since a course may list
   its students under any role, and discussion post authors not on it: a student who left) and the
-  student's own grade values (each grade item and the final grade) are replaced with stand-ins
+  student's own grade values (each grade item, each assignment's score on its own points when its
+  grade item counts other points, and the final grade) are replaced with stand-ins
   ("Student One", "Peer Classmate1", "–"), in file addresses too; every other name in a written list
   that holds one of them (a group roster: names separated by commas, semicolons or colons) becomes
   "Peer", and grade and comment fields of the portal's answers are
   emptied (`bench/private-scrub.ts`). The words stay in memory only, so a capture with
   `"scrub":true` is refused after the app restarts: run `POST /bench/past-courses` again first. A
   document that is not text (PDF, Word, slides) is left out when its text layer names someone or
-  shows a grade (a syllabus or slides naming the teacher among them); pages with no text layer are
-  counted as not checked. The student's initials, drawn where a profile picture has no photo, become
+  shows a grade (a syllabus or slides naming the teacher among them), and otherwise saved byte for
+  byte; pages with no text layer, and a document whose text cannot be read, are counted as not
+  checked. Only a text, JSON, XML or JavaScript body in UTF-8 is rewritten: an Office file's type
+  names XML but the file is a ZIP archive. A request that brought no body (failed, or over the
+  session fetch's size limit) is not saved and is counted as `notFetched`. A score is replaced when
+  the page draws its parts as separate elements too (`<label>96</label><label> / </label>…`, a D2L
+  assignment list). The student's initials, drawn where a profile picture has no photo, become
   "SO". Not caught: a name or grade in a picture, a classmate's initials, a grade shown as letters
   only, a quiz score that is not in the grade book, a nickname written outside a list of names. The app's
   log line `… reading (classmates from class list: N …)` shows how many names were taken.

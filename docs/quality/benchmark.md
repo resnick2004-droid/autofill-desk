@@ -782,8 +782,9 @@ attempt already used (the app leaves them flagged, nothing pressed); folders pas
 "Not authorized" and the course data no longer holds their instructions; the read does not open
 discussions, by design. The three hand-in pages that still open (the feminist economics course) already
 have cases from earlier saves. A draft run on a closed folder's page found the app writing a paper from a "Not
-authorized" page (NOT-99). The saved copies also hold damaged Word and PowerPoint files and grades on
-two list pages (NOT-98).
+authorized" page (NOT-99). The first saved copies held damaged Word and PowerPoint files and grades on
+two list pages; the courses were saved again the same day with both fixed, and the five cases rebuild
+from the new save with the same content.
 
 `npm run eval` on tree `a33cece`: study 9/9, context 42/42, delivery 42/42; `--synthetic` 20/20 and its
 study case 1/1.
