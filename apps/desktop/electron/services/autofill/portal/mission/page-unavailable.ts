@@ -12,6 +12,12 @@
  *   - the site sent the tab away from the address asked for to its error page: a path segment named
  *     `error` or `errors` (D2L closes a folder this way, to `/d2l/error/403`). A bare number in the
  *     path is never read as a status: `/assignments/450` is an item id after a module link's redirect;
+ *   - the site sent the tab away from the task's address to its course's own home page, the address
+ *     the class map holds for the course. A task's page is never its course's home page, and the
+ *     course page names other tasks, so its words are not read for this. Moodle answers an activity
+ *     hidden from students in a visible course this way: a 303 redirect to the course page with an
+ *     alert ("Sorry, this activity is currently hidden"), the course's other activities listed below
+ *     it (local Moodle 5.0 test bed, 2026-12-21);
  *   - the tab is not on a web address at all although one was asked for: the browser's own error
  *     page (`chrome-error://`), or nothing loaded (`about:blank`);
  *   - the site answered the asked address itself, with an OK status, with a page that is not the task's:
@@ -29,6 +35,8 @@ export interface UnavailablePage {
   why: string
   /** The HTTP status the site answered or put in its error page's address, when known. */
   status?: number
+  /** The site sent the tab to the course's own home page instead. */
+  courseHome?: true
 }
 
 /**
@@ -72,6 +80,19 @@ function statusInErrorPath(segments: string[]): number {
     if (Number.isInteger(n) && n >= 400 && n <= 599) return n
   }
   return 0
+}
+
+const COURSE_HOME_WHY = 'your school’s site sent you to the course page instead (it may be hidden, or not open yet)'
+
+/**
+ * Whether `landed` is the course's home page. A site's course pages are often one script told apart by
+ * its query (`/course/view.php?id=22` and `?id=23` are two courses), so each query value of the home
+ * address must be in the landed one too; extra values (a section) and the hash are left aside.
+ */
+function isCourseHome(landed: URL, home: URL | null): boolean {
+  if (!home || !/^https?:$/.test(home.protocol)) return false
+  if (landed.origin !== home.origin || landed.pathname.replace(/\/+$/, '') !== home.pathname.replace(/\/+$/, '')) return false
+  return [...home.searchParams].every(([k, v]) => landed.searchParams.getAll(k).includes(v))
 }
 
 function whyOf(status: number): string {
@@ -179,9 +200,10 @@ export function errorShownInPlace(page: ShownPage): boolean {
 /**
  * The error the site showed in place of the asked-for page, or null when the tab holds a page of
  * its own. `askedUrl` is the address the task opened; `landedUrl` the tab's address once loaded;
- * `page` what the tab shows, for an error answered at the asked address with an OK status.
+ * `page` what the tab shows, for an error answered at the asked address with an OK status;
+ * `courseUrl` the course's home page from the class map, when the task's course is mapped.
  */
-export function unavailablePage(p: { askedUrl: string; landedUrl: string; httpStatus?: number; page?: ShownPage }): UnavailablePage | null {
+export function unavailablePage(p: { askedUrl: string; landedUrl: string; httpStatus?: number; page?: ShownPage; courseUrl?: string }): UnavailablePage | null {
   const asked = parsed(p.askedUrl)
   const landed = parsed(p.landedUrl)
   if (!asked || !/^https?:$/.test(asked.protocol) || !landed) return null
@@ -190,6 +212,7 @@ export function unavailablePage(p: { askedUrl: string; landedUrl: string; httpSt
   if (status >= 400 && status <= 599) return { why: whyOf(status), status }
   const moved = landed.origin !== asked.origin || landed.pathname.replace(/\/+$/, '') !== asked.pathname.replace(/\/+$/, '')
   if (!moved) return p.page && errorShownInPlace(p.page) ? { why: whyOf(0) } : null
+  if (isCourseHome(landed, parsed(p.courseUrl ?? ''))) return { why: COURSE_HOME_WHY, courseHome: true }
   const segments = landed.pathname.split('/').filter(Boolean)
   if (!segments.some((s) => ERROR_SEGMENT.has(segmentName(s)))) return null
   const inPath = statusInErrorPath(segments)

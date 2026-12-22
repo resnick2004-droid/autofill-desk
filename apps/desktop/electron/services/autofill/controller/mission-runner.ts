@@ -511,14 +511,15 @@ export class MissionRunner {
             if (initialSnap && launchHop === 0) {
               // The site showed an error page instead of the task's page (an upload folder closed after
               // its end date answers "Not authorized"; a course hidden from students answers a notice at
-              // the asked address itself). The course's own data may still say what the
-              // task is; with nothing there, there is nothing to write from: the task stops, and no
-              // model is asked anything.
+              // the asked address itself; an activity hidden from students sends the tab to the course
+              // page). The course's own data may still say what the task is; with nothing there, there
+              // is nothing to write from: the task stops, and no model is asked anything.
               const pageError = unavailablePage({
                 askedUrl: effectiveUrl,
                 landedUrl: initialSnap.url,
                 httpStatus: parsePageResponseStatus(await executeInLockedTab(activeTab, PAGE_RESPONSE_STATUS_READ).catch(() => '0')),
-                page: shownPageOf(initialSnap, item.title)
+                page: shownPageOf(initialSnap, item.title),
+                courseUrl: this.courseEntryFor(item.course)?.courseUrl
               })
               if (pageError) {
                 errorPageUrl = initialSnap.url
@@ -534,8 +535,8 @@ export class MissionRunner {
                     handIn: item.handIn,
                     handInFileTypes: item.handInFileTypes
                   }).isDeliverablePage
-                this.ctx.flightRecorder.record('page_unavailable', { status: pageError.status ?? 0, courseInstructions: courseInstructionsHint.length, fromCourse })
-                const shown = pageError.status ? `an error page (status ${pageError.status})` : 'an error page'
+                this.ctx.flightRecorder.record('page_unavailable', { status: pageError.status ?? 0, courseHome: Boolean(pageError.courseHome), courseInstructions: courseInstructionsHint.length, fromCourse })
+                const shown = pageError.courseHome ? 'the course page instead' : pageError.status ? `an error page (status ${pageError.status})` : 'an error page'
                 if (fromCourse) {
                   this.ctx.log('info', `[Autopilot] "${item.title}": the site showed ${shown}; the course's own instructions describe the task — working from them.`)
                   break

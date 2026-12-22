@@ -14,8 +14,13 @@
  * 2026-12-21), so neither the status nor the address told it from the assignment. Such a page is
  * now told by what it shows: a few lines, nowhere to work, the task's name nowhere on it.
  *
+ * The third: an activity hidden from students in a visible course sends its address on to the course
+ * page (a 303 redirect, local Moodle 5.0 test bed, 2026-12-21). That page has no error in its address,
+ * answers 200, and is long and names other tasks, so neither check above caught it. The course's own
+ * home page, from the class map, is never a task's page: landing there now stops the task.
+ *
  * Invented addresses in the shapes D2L, Canvas and ASP.NET sites use; a temp folder for the saved
- * page; the item tab's session answers every request; zero network/API use. The two Moodle pages in
+ * page; the item tab's session answers every request; zero network/API use. The three Moodle pages in
  * fixtures/ are the test bed's own (an invented course and student), saved as the student's browser
  * received them, scripts, styles and icons taken out and the session key blanked; a server on this
  * machine answers them.
@@ -318,6 +323,88 @@ async function moodleHiddenCourse(): Promise<void> {
   }
 }
 
+const COURSE_HOME_NOTE =
+  'Couldn’t open this assignment: your school’s site sent you to the course page instead (it may be hidden, or not open yet). Nothing was written. Open it on the portal to check.'
+
+/**
+ * The test bed's address of an activity hidden from students in a visible course, as the student's
+ * browser gets it: a 303 redirect to the course page, which shows Moodle's alert above the course's
+ * other activities. A local server answers both; the app's test browser follows the redirect and the
+ * task's own page read and status read judge where it landed, as at the start of a task.
+ */
+async function moodleHiddenActivity(): Promise<void> {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/mod/assign/view.php?id=192') {
+      res.writeHead(303, { location: '/course/view.php?id=22' }).end()
+      return
+    }
+    if (req.url !== '/course/view.php?id=22') {
+      res.writeHead(404).end()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(readFileSync(desktopFile('scripts/tests/fixtures/moodle-course-page-hidden-activity.html')))
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const asked = `${origin}/mod/assign/view.php?id=192`
+  const courseUrl = `${origin}/course/view.php?id=22`
+  const prev = { mb: process.env.MOCK_BROWSER, hl: process.env.MOCK_BROWSER_HEADLESS }
+  process.env.MOCK_BROWSER = '1'
+  process.env.MOCK_BROWSER_HEADLESS = '1'
+  try {
+    const tab = await mockBrowser.navigate(asked, new AbortController().signal)
+    assert.ok(tab)
+    const snap = await recaptureBrowserDomSnapshot(tab!)
+    assert.ok(snap)
+    assert.equal(snap!.url, courseUrl, 'the redirect was followed to the course page')
+    assert.match(snap!.documentText, /Sorry, this activity is currently hidden/, 'the page read holds Moodle\'s alert')
+    assert.match(snap!.documentText, /Week 1 Response/, 'and the course\'s other activities')
+    const httpStatus = parsePageResponseStatus(await executeInLockedTab(tab!, PAGE_RESPONSE_STATUS_READ))
+    assert.equal(httpStatus, 200)
+    const title = 'Week 4 Response (not open yet)'
+    const judged = unavailablePage({ askedUrl: asked, landedUrl: snap!.url, httpStatus, page: shownPageOf(snap!, title), courseUrl })
+    assert.deepEqual(judged, { why: 'your school’s site sent you to the course page instead (it may be hidden, or not open yet)', courseHome: true })
+    assert.equal(unavailablePageNote(judged!), COURSE_HOME_NOTE)
+    // The page is long and lists other tasks, so what it shows alone would pass it as the task's page
+    assert.equal(errorShownInPlace(shownPageOf(snap!, title)), false)
+    assert.equal(unavailablePage({ askedUrl: asked, landedUrl: snap!.url, httpStatus, page: shownPageOf(snap!, title) }), null, 'the course is not mapped: nothing to tell it by')
+    // An activity not open yet stays listed on the course page under its own name, and is still stopped
+    assert.ok(unavailablePage({ askedUrl: asked, landedUrl: snap!.url, httpStatus, page: shownPageOf(snap!, 'Final Paper'), courseUrl })?.courseHome)
+  } finally {
+    mockBrowser.dispose()
+    await new Promise<void>((r) => server.close(() => r()))
+    if (prev.mb === undefined) delete process.env.MOCK_BROWSER
+    else process.env.MOCK_BROWSER = prev.mb
+    if (prev.hl === undefined) delete process.env.MOCK_BROWSER_HEADLESS
+    else process.env.MOCK_BROWSER_HEADLESS = prev.hl
+  }
+}
+
+/** Where a task's address may land next to its course's home page, and which of those is the course page. */
+function courseHomeEdges(): void {
+  const MOODLE = 'https://moodle.example.edu'
+  const courseUrl = `${MOODLE}/course/view.php?id=22`
+  const activity = `${MOODLE}/mod/assign/view.php?id=192`
+  const home = (landedUrl: string, askedUrl = activity, url = courseUrl): boolean => Boolean(unavailablePage({ askedUrl, landedUrl, httpStatus: 200, courseUrl: url })?.courseHome)
+  assert.equal(home(courseUrl), true)
+  // The course page with a section or an anchor is still the course page
+  assert.equal(home(`${courseUrl}&section=3#module-192`), true)
+  // Another course, the site's course list or another site is not this course's page
+  assert.equal(home(`${MOODLE}/course/view.php?id=23`), false)
+  assert.equal(home(`${MOODLE}/course/index.php?id=22`), false)
+  assert.equal(home(`https://other.example.edu/course/view.php?id=22`), false)
+  // A task whose own address is the course page (a note set into a week) was not sent anywhere
+  assert.equal(home(`${courseUrl}#section-3`, courseUrl), false)
+  // A module link's redirect to the item's own page, on a site whose course page has no query
+  assert.equal(home(`${CANVAS}/courses/7150/assignments/450`, `${CANVAS}/courses/7150/modules/items/77`, `${CANVAS}/courses/7150`), false)
+  assert.equal(home(`${CANVAS}/courses/7150/`, `${CANVAS}/courses/7150/modules/items/77`, `${CANVAS}/courses/7150`), true)
+  // No course address, or one that is not a web address: nothing to tell the course page by
+  assert.equal(home(courseUrl, activity, ''), false)
+  assert.equal(home(courseUrl, activity, 'not an address'), false)
+  // A status or an error address the site gave still says more than where the tab landed
+  assert.equal(unavailablePage({ askedUrl: activity, landedUrl: courseUrl, httpStatus: 403, courseUrl })?.status, 403)
+}
+
 /** The in-place rule's edges, each a way a real task's page could be taken for an error page. */
 function inPlaceEdges(): void {
   const notice = { title: 'Notice', text: 'Skip to main content\nHome Dashboard My courses\nThis course is currently unavailable to students\nContinue', ownText: 'This course is currently unavailable to students\nContinue', workable: false }
@@ -359,5 +446,9 @@ export const suite: TestSuite = {
     inPlaceEdges()
     ctx.step?.('error shown in place: the Moodle test bed\'s hidden course')
     await moodleHiddenCourse()
+    ctx.step?.('sent to the course page: edges')
+    courseHomeEdges()
+    ctx.step?.('sent to the course page: the Moodle test bed\'s hidden activity')
+    await moodleHiddenActivity()
   }
 }

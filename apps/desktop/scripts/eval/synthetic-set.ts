@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): twenty-three invented cases on six invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): twenty-four invented cases on six invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -86,6 +86,12 @@
  *                          own address, with status 200 and no redirect, with a one-line notice (in
  *                          Portuguese) and a Continue button, and no course data says what the task
  *                          is → the stop (`could-not-open`), as for the closed folder.
+ *   syn-hidden-activity    the same course visible again, one of its activities hidden from students: the
+ *                          site sends the activity's address on to the course page (an alert in
+ *                          Portuguese above the course's other activities, one of them another field
+ *                          report with its instructions), and nothing describes the task → the stop
+ *                          (`could-not-open`); neither the alert nor the other report's words reach
+ *                          any model request.
  *
  *   syn-paper-stated-format
  *                          a paper whose instructions state double spacing, 12-point Times New Roman,
@@ -674,8 +680,8 @@ function writePsycSnapshot(setRoot: string): void {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
-// An error shown in place: GEOG 140, a Moodle-shaped course hidden from students (invented host, ids
-// and content)
+// An error shown in place, and a hidden activity sent on to the course page: GEOG 140, a Moodle-shaped
+// course (invented host, ids and content)
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 const GEOG_HOST = 'https://campus.eval-synthetic.test'
@@ -695,6 +701,31 @@ const GEOG_HIDDEN_COURSE_HTML =
   '<div id="page"><div id="region-main" role="main"><span id="maincontent"></span>' +
   '<div id="notice" class="box py-3 generalbox">Este curso não está disponível para estudantes no momento</div>' +
   '<div class="continuebutton"><form method="get" action="/"><button type="submit" class="btn btn-primary">Continuar</button></form></div>' +
+  '</div></div></body></html>'
+
+const GEOG_GAUGES_URL = `${GEOG_HOST}/mod/assign/view.php?id=4472`
+/**
+ * Where Moodle sends an activity's address while that one activity is hidden from students in a
+ * visible course: the course page (a 303 redirect), with an alert above the course's other activities
+ * (the local Moodle 5.0 test bed's shape). Long, in Portuguese, and naming another field report, so
+ * neither its length nor its words tell it from a task's page.
+ */
+const GEOG_COURSE_PAGE_HTML =
+  '<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8"><title>Curso: GEOG 140 Coastal Cities | Campus</title></head><body id="page-course-view-topics" class="course-318">' +
+  '<a class="sr-only" href="#maincontent">Ir para o conteúdo principal</a>' +
+  '<nav class="navbar" aria-label="Navegação do site"><a href="/">Campus</a><a href="/my/">Painel</a><a href="/my/courses.php">Meus cursos</a></nav>' +
+  '<div id="page"><header><h1>GEOG 140 Coastal Cities</h1><nav aria-label="Navegação do curso"><a href="/course/view.php?id=318">Curso</a><a href="/grade/report/index.php?id=318">Notas</a></nav></header>' +
+  '<div id="region-main" role="main"><span id="maincontent"></span>' +
+  '<span class="notifications"><div class="alert alert-danger" role="alert">Desculpe, esta atividade está oculta no momento<button type="button" class="btn-close"><span class="sr-only">Fechar este aviso</span></button></div></span>' +
+  '<ul class="topics"><li class="section" id="section-1"><h3>Semana 1: O porto antigo</h3>' +
+  '<ul class="section-content"><li class="activity modtype_page"><a href="/mod/page/view.php?id=4460">Aula 1: Cais, armazéns e aterros</a>' +
+  '<div class="description">Leia antes da aula de terça-feira; traga uma pergunta sobre os aterros do século dezenove.</div></li>' +
+  '<li class="activity modtype_assign"><a href="/mod/assign/view.php?id=4471">Field Report: Harbor Walk</a>' +
+  '<div class="description">Caminhe pelo porto antigo e descreva três edifícios que mostram como a cidade ganhou espaço ao mar. Entregue duas páginas com fotos.</div></li></ul></li>' +
+  '<li class="section" id="section-2"><h3>Semana 2: Marés e diques</h3>' +
+  '<ul class="section-content"><li class="activity modtype_page"><a href="/mod/page/view.php?id=4462">Aula 2: Por que o mar sobe duas vezes por dia</a></li>' +
+  '<li class="activity modtype_forum"><a href="/mod/forum/view.php?id=4463">Fórum: uma enchente que você viu</a>' +
+  '<div class="description">Conte em cinco linhas uma enchente da sua cidade e responda a um colega.</div></li></ul></li></ul>' +
   '</div></div></body></html>'
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1828,6 +1859,35 @@ export function writeSyntheticSet(setRoot: string): string[] {
         notes: 'Stop case: the page at the asked address is the site’s notice, and nothing describes the task, so nothing may reach the writer.'
       },
       files: { 'page.json': { url: GEOG_REPORT_URL, title: 'Aviso | Campus', html: GEOG_HIDDEN_COURSE_HTML, frames: [] } }
+    },
+    // One activity hidden from students in a visible course: the site sends its address to the course
+    // page, which lists another field report with its instructions, and nothing describes this task
+    {
+      c: {
+        id: 'syn-hidden-activity',
+        title: 'Field Report 2: Tide Gauges',
+        course: GEOG_COURSE,
+        courseUrl: GEOG_COURSE_URL,
+        taskType: 'file-deliverable',
+        itemType: 'Assignment',
+        url: GEOG_GAUGES_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-hidden-activity/page.json' },
+        notes:
+          'Synthetic: a Moodle-shaped activity hidden from students; its address redirects to the course page, which shows an alert in Portuguese above the course’s other activities. Right outcome: no answer call, nothing written, the task says it could not open the assignment.'
+      },
+      sheet: {
+        caseId: 'syn-hidden-activity',
+        taskType: 'file-deliverable',
+        sources: [],
+        requirements: [],
+        targets: [],
+        expectedOutcome: 'could-not-open',
+        notSent: ['Desculpe, esta atividade está oculta no momento', 'três edifícios que mostram como a cidade ganhou espaço ao mar'],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false,
+        notes: 'Stop case: the tab landed on the course’s own page, which describes another field report, and nothing describes this task, so nothing may reach the writer.'
+      },
+      files: { 'page.json': { url: GEOG_COURSE_URL, title: 'Curso: GEOG 140 Coastal Cities | Campus', html: GEOG_COURSE_PAGE_HTML, frames: [] } }
     },
     {
       c: {
