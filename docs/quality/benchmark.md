@@ -818,6 +818,19 @@ request carried the notice); with the error page's words kept, `syn-closed-folde
 `npm run eval` on this change: study 9/9, context 43/43, delivery 43/43, and the new rule stopped none of the
 private cases; `--synthetic` 23/23 (ten runs in a row) and its study case 1/1.
 
+### An activity hidden from students, sent on to the course page (2026-12-21, synthetic 24 cases)
+
+On the local Moodle test bed, an activity hidden from students in a visible course redirects to the
+course page, which shows an alert above the course's other activities; neither check above caught it.
+The task now stops when its address lands on its course's own home page. New synthetic case
+`syn-hidden-activity`: that course page in Portuguese, listing another field report with its
+instructions, nothing describing the task. Its sheet lists the alert and the other report's
+instructions in `notSent`. Without the new rule it fails (`unwanted-sent`, `open-mismatch`: one request
+carried the course page).
+
+`npm run eval` on this change: study 9/9, context 43/43, delivery 43/43, and the new rule stopped none of the
+private cases; `--synthetic` 24/24 (ten runs in a row).
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

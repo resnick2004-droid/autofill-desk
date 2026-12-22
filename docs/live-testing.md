@@ -311,7 +311,10 @@ bash apps/desktop/scripts/testbeds/moodle/state.sh        # what Moodle has on r
 - A course hidden from students (the error page Moodle shows in place, 2026-12-21): as the site
   administrator, set the course's visibility to Hide. Each of its activity addresses then answers
   Moodle's notice page, status 200, at that same address. Show it again afterwards. A hidden activity
-  in a visible course answers differently: a redirect to the course page.
+  in a visible course answers differently: a 303 redirect to the course page, with an alert above the
+  course's other activities. The seed's "Week 4 Response (not open yet)" is one; it is on a student's
+  checklist only if it is shown while the checklist is built (as the site administrator, show it,
+  build the checklist, hide it again, then run its task).
 - Stop it: `(cd ~/moodle-testbed && docker-compose stop)`. Start it again: `colima start &&
   (cd ~/moodle-testbed && docker-compose up -d)`. Remove it for good:
   `(cd ~/moodle-testbed && docker-compose down -v); rm -rf ~/moodle-testbed`. Stop its app with

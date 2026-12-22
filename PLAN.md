@@ -128,7 +128,7 @@ Every task must belong to one bucket before work starts:
   - An assignment case on them (2026-12-21, Eval, in house, no live key): the statistics course's closed "Quiz #3 short answer upload" folder, whose page is the school's "Not authorized" page and whose course data holds no instructions. The app used to write a paper from that page; it now stops with "Couldn’t open" and nothing written, asking no model ([decisions](docs/decisions.md)).
   - Still open: the Spring 2027 courses saved before they close.
 - Real-school Canvas & Moodle live checks (currently verified on local Docker testbeds only).
-  - A course hidden from students (2026-12-21, Testbed, local Moodle 5.0, hidden app, stand-in AI): Moodle answers each activity's own address with status 200 and a one-line notice. The app now stops "Couldn’t open" with nothing written ([decisions](docs/decisions.md)). Still open: the same on a real school's Moodle, and a hidden activity in a visible course, which redirects to the course page and is not caught.
+  - A course hidden from students (2026-12-21, Testbed, local Moodle 5.0, hidden app, stand-in AI): Moodle answers each activity's own address with status 200 and a one-line notice. The app now stops "Couldn’t open" with nothing written ([decisions](docs/decisions.md)). A hidden activity in a visible course, which redirects to the course page, now stops the same way. Still open: both on a real school's Moodle.
 - School Email Scanner (`instructor-contacts.ts`, `email-sweep.ts`) on a real student inbox (read-only).
 - Direct `.pdf` export (`pdf-exporter.ts`) on a real paper assignment.
 - Cengage / LTI self-healing sweep on a real embedded external tool.
