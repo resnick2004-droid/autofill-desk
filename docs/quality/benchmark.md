@@ -789,6 +789,21 @@ from the new save with the same content.
 `npm run eval` on tree `a33cece`: study 9/9, context 42/42, delivery 42/42; `--synthetic` 20/20 and its
 study case 1/1.
 
+### A closed folder's error page ends the task (2026-12-21, 43 cases)
+
+The statistics course's "Quiz #3 short answer upload" folder is closed after its end date: its address
+lands on the school's "Not authorized" page, and the saved course data holds no instructions for it. On
+main the app took the error page as the assignment and built a paper (4 model calls). The new case
+`econ321-quiz3-upload-closed` expects the stop (`expectedOutcome: 'could-not-open'`): no answer call,
+nothing landed, the task says it could not open the assignment. It passes with 0 model calls. The
+synthetic `syn-closed-folder` is the same shape with the error page in Spanish.
+
+For the case to see what a live run sees, the item tab now follows a redirect the capture saw. Two
+existing cases start from an address the site redirected (`econ320-pm-13-1`, `econ320-cf-pm-13-1`, to the
+week's checklist); both still pass, with the same observation codes as on main.
+
+`npm run eval` on this change: study 9/9, context 43/43, delivery 43/43; `--synthetic` 21/21.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one

@@ -125,6 +125,12 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   (the control's visible label read from the page, equal after normalisation; role and tag break
   ties). The run clicks it through its own gate, the saved after-click state is served and delivery
   is scored on the page. The stand-in is built from the request and the saved capture only.
+- **Stop outcomes.** A sheet whose right outcome is a stop says so in `expectedOutcome` and lists no
+  targets. `asks-for-question`: the question is on a page that cannot be read (`wrote-without-question`,
+  `ask-mismatch`). `could-not-open`: the site shows an error page instead of the assignment and the course
+  holds no instructions for it; the sheet may list no sources (`wrote-without-page`, `open-mismatch`). Any
+  other case that ends in either stop fails delivery. The item tab replays a redirect the capture saw (a
+  page saved at another address than the one asked) as a real redirect, so the tab ends where it did live.
 - **Reading the report.** Failure codes are observations, not failure types: read the failing cases,
   then name the types (step 3). `not-captured`, `cassette-miss` and `snapshot-miss` (a request the saved course
   snapshot could not answer) are gaps in the saved data, not product failures. A file target is met
