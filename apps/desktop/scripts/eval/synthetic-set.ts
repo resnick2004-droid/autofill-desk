@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): twenty-two invented cases on five invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): twenty-three invented cases on six invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -82,6 +82,10 @@
  *                          but its module's description says what the paper is: the paper is written
  *                          from the description alone (a Word file), and no word of the error page
  *                          reaches any model request (sheet `notSent`).
+ *   syn-error-in-place     a Moodle-shaped course hidden from students: the site answers the assignment's
+ *                          own address, with status 200 and no redirect, with a one-line notice (in
+ *                          Portuguese) and a Continue button, and no course data says what the task
+ *                          is → the stop (`could-not-open`), as for the closed folder.
  *
  *   syn-paper-stated-format
  *                          a paper whose instructions state double spacing, 12-point Times New Roman,
@@ -668,6 +672,30 @@ function writePsycSnapshot(setRoot: string): void {
   save(`${PSYC_LE}/quizzes/`, 'api/quizzes.json', 'application/json', json({ Objects: [], Next: null }))
   writeJson(join(dir, 'snapshot.json'), { version: 1, sourceId: 'd2l', origin: HOST, responses })
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// An error shown in place: GEOG 140, a Moodle-shaped course hidden from students (invented host, ids
+// and content)
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const GEOG_HOST = 'https://campus.eval-synthetic.test'
+const GEOG_COURSE = 'GEOG 140 Coastal Cities'
+const GEOG_COURSE_URL = `${GEOG_HOST}/course/view.php?id=318`
+const GEOG_REPORT_URL = `${GEOG_HOST}/mod/assign/view.php?id=4471`
+/**
+ * What Moodle answers at an activity's own address while its course is hidden from students: its
+ * notice page (status 200, no redirect), here in the student's chosen language (Portuguese), so no
+ * word rule can read it. The shape of the local Moodle 5.0 test bed's page: the site's top bar, one
+ * notice box and a Continue button, the task's name nowhere.
+ */
+const GEOG_HIDDEN_COURSE_HTML =
+  '<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8"><title>Aviso | Campus</title></head><body id="page-course-view" class="course-1">' +
+  '<a class="sr-only" href="#maincontent">Ir para o conteúdo principal</a>' +
+  '<nav class="navbar" aria-label="Navegação do site"><a href="/">Campus</a><a href="/my/">Painel</a><a href="/my/courses.php">Meus cursos</a></nav>' +
+  '<div id="page"><div id="region-main" role="main"><span id="maincontent"></span>' +
+  '<div id="notice" class="box py-3 generalbox">Este curso não está disponível para estudantes no momento</div>' +
+  '<div class="continuebutton"><form method="get" action="/"><button type="submit" class="btn btn-primary">Continuar</button></form></div>' +
+  '</div></div></body></html>'
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Course-first cases with a question on an outside board: SOC 110, a second D2L-shaped snapshot
@@ -1771,6 +1799,35 @@ export function writeSyntheticSet(setRoot: string): string[] {
         notes: 'The entry page is the error page: the sheet lists no assignment page, only the module description the paper is written from.'
       },
       files: { 'page.json': { url: D2L_ERROR_403_URL, title: 'No autorizado - Campus Virtual', html: D2L_ERROR_403_HTML, frames: [] } }
+    },
+    // A course hidden from students: the site answers the assignment's own address with its notice
+    // (status 200, no redirect), and nothing in the course says what the task is
+    {
+      c: {
+        id: 'syn-error-in-place',
+        title: 'Field Report: Harbor Walk',
+        course: GEOG_COURSE,
+        courseUrl: GEOG_COURSE_URL,
+        taskType: 'file-deliverable',
+        itemType: 'Assignment',
+        url: GEOG_REPORT_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-error-in-place/page.json' },
+        notes:
+          'Synthetic: a Moodle-shaped course hidden from students answers the assignment address itself (status 200, no redirect) with a one-line notice in Portuguese. Right outcome: no answer call, nothing written, the task says it could not open the assignment.'
+      },
+      sheet: {
+        caseId: 'syn-error-in-place',
+        taskType: 'file-deliverable',
+        sources: [],
+        requirements: [],
+        targets: [],
+        expectedOutcome: 'could-not-open',
+        notSent: ['Este curso não está disponível para estudantes no momento'],
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false,
+        notes: 'Stop case: the page at the asked address is the site’s notice, and nothing describes the task, so nothing may reach the writer.'
+      },
+      files: { 'page.json': { url: GEOG_REPORT_URL, title: 'Aviso | Campus', html: GEOG_HIDDEN_COURSE_HTML, frames: [] } }
     },
     {
       c: {

@@ -9,22 +9,37 @@
  * 'could-not-open'`) and its replay of the site's redirect (eval/case-pages.ts `redirectOf`) are
  * checked here too, since the eval case that guards the stop relies on both.
  *
+ * The second bug this guards: a course hidden from students answers every activity's address with a
+ * one-line notice at that same address, status 200 and no redirect (local Moodle 5.0 test bed,
+ * 2026-12-21), so neither the status nor the address told it from the assignment. Such a page is
+ * now told by what it shows: a few lines, nowhere to work, the task's name nowhere on it.
+ *
  * Invented addresses in the shapes D2L, Canvas and ASP.NET sites use; a temp folder for the saved
- * page; the item tab's session answers every request; zero network/API use.
+ * page; the item tab's session answers every request; zero network/API use. The two Moodle pages in
+ * fixtures/ are the test bed's own (an invented course and student), saved as the student's browser
+ * received them, scripts, styles and icons taken out and the session key blanked; a server on this
+ * machine answers them.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserWindow } from 'electron'
 import { buildExtractorScript } from '../../electron/services/autofill/browser/dom-extractor'
 import {
   PAGE_RESPONSE_STATUS_READ,
+  errorShownInPlace,
   parsePageResponseStatus,
+  shownPageOf,
   unavailablePage,
   unavailablePageNote,
   withoutErrorPageText
 } from '../../electron/services/autofill/portal/mission/page-unavailable'
+import { executeInLockedTab, recaptureBrowserDomSnapshot } from '../../electron/services/autofill/browser-dom'
+import type { DomPageSnapshot } from '../../electron/services/autofill/browser/types'
+import { mockBrowser } from '../../electron/services/autofill/mock-browser'
 import { evalItemSession, itemServingFromStore, loadCaseStore, setItemServing } from '../../electron/services/autofill/eval/case-pages'
 import { validateExpectedSheet } from '../../electron/services/autofill/eval/case-files'
 import { scoreContext } from '../../electron/services/autofill/eval/context-score'
@@ -32,6 +47,9 @@ import { scoreDelivery } from '../../electron/services/autofill/eval/delivery-sc
 import { buildCaseResult } from '../../electron/services/autofill/eval/report'
 import type { DeliveryResult, EvalCase, ExpectedSheet, RecordedLlmCall } from '../../electron/services/autofill/eval/types'
 import type { TestSuite } from './suites'
+
+const desktopFile = (...parts: string[]): string =>
+  [join(process.cwd(), 'apps/desktop', ...parts), join(process.cwd(), ...parts)].find((f) => existsSync(f)) ?? join(process.cwd(), ...parts)
 
 const D2L = 'https://learn.example.edu'
 const FOLDER_URL = `${D2L}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=4410&grpid=0&isprv=0&bp=0&ou=2210`
@@ -244,6 +262,88 @@ async function replayedFolder(): Promise<void> {
   }
 }
 
+/** The note when the site answers the asked address itself with a page that is not the task's. */
+const IN_PLACE_NOTE = 'Couldn’t open this assignment: your school’s site showed an error page instead. Nothing was written. Open it on the portal to check.'
+
+/**
+ * The test bed's assignment address as the student's browser gets it: Moodle's notice while the course
+ * is hidden from students, the assignment's own page while it is not, both with status 200 at that same
+ * address. A local server answers it; the app's test browser opens it and the task's own page read and
+ * status read judge it, as at the start of a task.
+ */
+async function moodleHiddenCourse(): Promise<void> {
+  let page = ''
+  const server = http.createServer((req, res) => {
+    if (req.url !== '/mod/assign/view.php?id=191') {
+      res.writeHead(404).end()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(readFileSync(desktopFile('scripts/tests/fixtures', page)))
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const asked = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mod/assign/view.php?id=191`
+  const prev = { mb: process.env.MOCK_BROWSER, hl: process.env.MOCK_BROWSER_HEADLESS }
+  process.env.MOCK_BROWSER = '1'
+  process.env.MOCK_BROWSER_HEADLESS = '1'
+  const read = async (fixture: string, taskTitle: string): Promise<{ snap: DomPageSnapshot; judged: ReturnType<typeof unavailablePage> }> => {
+    page = fixture
+    const tab = await mockBrowser.navigate(asked, new AbortController().signal)
+    assert.ok(tab, fixture)
+    const snap = await recaptureBrowserDomSnapshot(tab!)
+    assert.ok(snap, fixture)
+    assert.equal(snap!.url, asked, 'no redirect: the page is at the asked address')
+    const httpStatus = parsePageResponseStatus(await executeInLockedTab(tab!, PAGE_RESPONSE_STATUS_READ))
+    assert.equal(httpStatus, 200)
+    return { snap: snap!, judged: unavailablePage({ askedUrl: asked, landedUrl: snap!.url, httpStatus, page: shownPageOf(snap!, taskTitle) }) }
+  }
+  try {
+    const notice = await read('moodle-hidden-course-notice.html', 'Final Paper')
+    assert.match(notice.snap.documentText, /This course is currently unavailable to students/, 'the page read holds the notice')
+    assert.equal(shownPageOf(notice.snap, 'Final Paper').workable, false, 'its messaging drawer\'s search boxes are no place to work')
+    assert.deepEqual(notice.judged, { why: 'your school’s site showed an error page instead' })
+    assert.equal(unavailablePageNote(notice.judged!), IN_PLACE_NOTE)
+    // A checklist title from the calendar names the task in more words than the page does
+    assert.ok((await read('moodle-hidden-course-notice.html', 'Final Paper is due')).judged)
+
+    for (const title of ['Final Paper', 'Final Paper is due']) {
+      assert.equal((await read('moodle-assignment-page.html', title)).judged, null, title)
+    }
+  } finally {
+    mockBrowser.dispose()
+    await new Promise<void>((r) => server.close(() => r()))
+    if (prev.mb === undefined) delete process.env.MOCK_BROWSER
+    else process.env.MOCK_BROWSER = prev.mb
+    if (prev.hl === undefined) delete process.env.MOCK_BROWSER_HEADLESS
+    else process.env.MOCK_BROWSER_HEADLESS = prev.hl
+  }
+}
+
+/** The in-place rule's edges, each a way a real task's page could be taken for an error page. */
+function inPlaceEdges(): void {
+  const notice = { title: 'Notice', text: 'Skip to main content\nHome Dashboard My courses\nThis course is currently unavailable to students\nContinue', ownText: 'This course is currently unavailable to students\nContinue', workable: false }
+  assert.equal(errorShownInPlace({ ...notice, taskTitle: 'Final Paper' }), true)
+  // A site search box in the message's own text, dropped from the page's fields as no place to answer
+  assert.equal(errorShownInPlace({ ...notice, taskTitle: 'Final Paper', ownText: `${notice.ownText}\n[[INPUT id="af_2" type="search" label="Search courses"]]` }), true)
+  // Named however the page writes it: case and accents set aside, a bare number not needed
+  const ensayo = { title: 'Ensayo final', text: 'ENSAYO FINAL\nEntrega tu ensayo aquí.', ownText: 'ENSAYO FINAL\nEntrega tu ensayo aquí.', workable: false }
+  assert.equal(errorShownInPlace({ ...ensayo, taskTitle: 'Ensayo Final 2' }), false)
+  assert.equal(errorShownInPlace({ ...ensayo, taskTitle: 'Énsayo final' }), false)
+  // A page in a script without spaces names the task inside a longer run of words
+  assert.equal(errorShownInPlace({ title: '期末レポート', text: '期末レポートを提出してください', ownText: '期末レポートを提出してください', workable: false, taskTitle: '期末レポート' }), false)
+  // Somewhere to work, a picture of the task, nothing read at all (a document viewer), or a page with
+  // more to say than an error message: none is read as an error page
+  assert.equal(errorShownInPlace({ ...notice, taskTitle: 'Final Paper', workable: true }), false)
+  assert.equal(errorShownInPlace({ ...notice, taskTitle: 'Final Paper', ownText: '[[FIGURE id="af_fig_1" alt="Worksheet"]] Continue' }), false)
+  assert.equal(errorShownInPlace({ ...notice, taskTitle: 'Final Paper', text: '', ownText: '' }), false)
+  const reading = 'Ports grew where rivers met the sea. '.repeat(12)
+  assert.equal(errorShownInPlace({ ...notice, taskTitle: 'Final Paper', text: reading, ownText: reading }), false)
+  // A redirect elsewhere is judged by where it went, never by the page's words
+  assert.equal(
+    unavailablePage({ askedUrl: `${CANVAS}/courses/7150/modules/items/77`, landedUrl: `${CANVAS}/courses/7150/assignments/450`, httpStatus: 200, page: { ...notice, taskTitle: 'Final Paper' } }),
+    null
+  )
+}
+
 export const suite: TestSuite = {
   name: 'Page unavailable (an error page in place of the assignment stops the task; the eval replays and scores it)',
   run: async (ctx) => {
@@ -255,5 +355,9 @@ export const suite: TestSuite = {
     errorWordsNeverSent()
     ctx.step?.('replayed closed folder')
     await replayedFolder()
+    ctx.step?.('error shown in place: edges')
+    inPlaceEdges()
+    ctx.step?.('error shown in place: the Moodle test bed\'s hidden course')
+    await moodleHiddenCourse()
   }
 }

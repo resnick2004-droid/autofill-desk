@@ -35,7 +35,7 @@ import { redactUrlForTrace, type FlightEvent } from '../flight-recorder'
 import { comparePortalItemsByDueDate, decideUniversalTaskStep } from '../portal-autopilot'
 import { formatWaitDuration } from '../rate-limit'
 import { QUESTION_NEEDED_LABEL, QuestionNeededError } from '../portal/writing/question-ask'
-import { PAGE_RESPONSE_STATUS_READ, parsePageResponseStatus, unavailablePage, unavailablePageNote, withoutErrorPageText } from '../portal/mission/page-unavailable'
+import { PAGE_RESPONSE_STATUS_READ, parsePageResponseStatus, shownPageOf, unavailablePage, unavailablePageNote, withoutErrorPageText } from '../portal/mission/page-unavailable'
 import type { CourseDueReader, MissionContext } from './contexts'
 import { delay, describeError } from './helpers'
 
@@ -510,13 +510,15 @@ export class MissionRunner {
             }
             if (initialSnap && launchHop === 0) {
               // The site showed an error page instead of the task's page (an upload folder closed after
-              // its end date answers "Not authorized"). The course's own data may still say what the
+              // its end date answers "Not authorized"; a course hidden from students answers a notice at
+              // the asked address itself). The course's own data may still say what the
               // task is; with nothing there, there is nothing to write from: the task stops, and no
               // model is asked anything.
               const pageError = unavailablePage({
                 askedUrl: effectiveUrl,
                 landedUrl: initialSnap.url,
-                httpStatus: parsePageResponseStatus(await executeInLockedTab(activeTab, PAGE_RESPONSE_STATUS_READ).catch(() => '0'))
+                httpStatus: parsePageResponseStatus(await executeInLockedTab(activeTab, PAGE_RESPONSE_STATUS_READ).catch(() => '0')),
+                page: shownPageOf(initialSnap, item.title)
               })
               if (pageError) {
                 errorPageUrl = initialSnap.url
