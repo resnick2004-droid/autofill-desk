@@ -129,7 +129,9 @@ one assignment at a time: re-run, patch, re-run. That is no longer allowed. The 
   targets. `asks-for-question`: the question is on a page that cannot be read (`wrote-without-question`,
   `ask-mismatch`). `could-not-open`: the site shows an error page instead of the assignment and the course
   holds no instructions for it; the sheet may list no sources (`wrote-without-page`, `open-mismatch`). Any
-  other case that ends in either stop fails delivery. The item tab replays a redirect the capture saw (a
+  other case that ends in either stop fails delivery. A sheet whose entry page is the site's error page
+  lists its phrases in `notSent`: any of them in any model request fails context (`unwanted-sent`), the
+  stop or not, and the sheet lists no assignment page. The item tab replays a redirect the capture saw (a
   page saved at another address than the one asked) as a real redirect, so the tab ends where it did live.
 - **Reading the report.** Failure codes are observations, not failure types: read the failing cases,
   then name the types (step 3). `not-captured`, `cassette-miss` and `snapshot-miss` (a request the saved course

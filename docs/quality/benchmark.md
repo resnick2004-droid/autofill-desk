@@ -804,6 +804,20 @@ week's checklist); both still pass, with the same observation codes as on main.
 
 `npm run eval` on this change: study 9/9, context 43/43, delivery 43/43; `--synthetic` 21/21.
 
+### An error shown at the asked address with an OK status (2026-12-21, synthetic 23 cases)
+
+On the local Moodle test bed, a course hidden from students answers its activities' own addresses with
+a one-line notice, status 200, no redirect; the closed-folder stop above did not catch it. Two synthetic
+cases: `syn-error-in-place` (that notice in Portuguese, nothing in the course: the stop) and
+`syn-closed-folder-described` (a closed folder whose module describes the paper: written from the
+description). Both sheets list the error page's phrases in `notSent`, so its words in any model request
+fail context. Without the new rule, `syn-error-in-place` fails (`unwanted-sent`, `open-mismatch`: one
+request carried the notice); with the error page's words kept, `syn-closed-folder-described` fails
+(`unwanted-sent`).
+
+`npm run eval` on this change: study 9/9, context 43/43, delivery 43/43, and the new rule stopped none of the
+private cases; `--synthetic` 23/23 (ten runs in a row) and its study case 1/1.
+
 ### Model use against the free key's limits (owner condition 5)
 
 **Measured 2026-12-12.** The free key's per-minute allowance was read from the provider itself: one
