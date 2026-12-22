@@ -26,6 +26,8 @@ import {
 import { createScrubber, type PrivateWords } from '../../electron/services/autofill/bench/private-scrub'
 import { snapshotPastCourse } from '../../electron/services/autofill/bench/past-course-read'
 import { CourseCaptureStore } from '../../electron/services/autofill/bench/course-capture'
+import { buildDocxBuffer, buildPptxBuffer } from '../../electron/services/autofill/portal/deliver/deliverable-engine'
+import { readDocument } from '../../electron/services/autofill/portal/documents/document-reader'
 import type { CourseSourceContext, DocumentReader, PortalFetch, PortalFetchResult } from '../../electron/services/autofill/portal/course/course-source'
 import type { TestSuite } from './suites'
 
@@ -422,7 +424,97 @@ async function snapshotCases(): Promise<void> {
   }
 }
 
-/** Intent: the pages of a past course are saved with the same names and grades taken out. */
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const PPTX_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+
+/**
+ * Intent (a bug courses saved from a live portal showed): a Word file or a slide deck is saved byte
+ * for byte when its text names no one and left out when it does, as a PDF is; an answer that never
+ * arrived is not saved as an empty file. Before, every Office type was rewritten as text: decks
+ * were saved damaged or empty, and a syllabus naming its teacher was saved instead of left out.
+ */
+async function officeFileCases(): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'past-course-office-'))
+  try {
+    // real Office files, written by the app's own exporters
+    const deck = buildPptxBuffer({
+      title: 'Week 2: Primary Succession',
+      subtitle: 'Lecture slides',
+      kind: 'presentation',
+      slides: [
+        { heading: 'Pioneer species', bullets: ['Lichens and mosses break down bare rock', 'Soil forms over decades'], speakerNotes: 'Start from the lava flow photo.' },
+        { heading: 'Climax community', bullets: ['A stable forest after centuries', 'Disturbance resets the sequence'], speakerNotes: '' }
+      ],
+      sections: [],
+      citations: [],
+      humanStepsRemaining: []
+    })
+    const syllabus = buildDocxBuffer({
+      title: 'Invented Ecology 210 Syllabus',
+      subtitle: '',
+      kind: 'paper',
+      slides: [],
+      sections: [{ heading: 'Contact', paragraphs: ['Instructor: Iris Moon. Office hours Tuesday 2 to 4 PM in the field station.'] }],
+      citations: [],
+      humanStepsRemaining: []
+    })
+    const file = (name: string): string => `/content/enforced/5150-ECO210/${name}`
+    const live = courseRoutes()
+    live[`${API}/content/toc`] = {
+      status: 200,
+      body: {
+        Modules: [
+          {
+            ModuleId: 20,
+            Title: 'Week 2: Succession',
+            SortOrder: 0,
+            IsHidden: false,
+            IsLocked: false,
+            Description: rt(''),
+            Modules: [],
+            Topics: [
+              { TopicId: 201, TypeIdentifier: 'File', Title: 'Week 2 Slides', Url: file('Week%202%20Slides.pptx'), SortOrder: 0, IsHidden: false, Description: rt('') },
+              { TopicId: 202, TypeIdentifier: 'File', Title: 'Syllabus', Url: file('Syllabus.docx'), SortOrder: 1, IsHidden: false, Description: rt('') },
+              { TopicId: 203, TypeIdentifier: 'File', Title: 'Field Trip Deck', Url: file('Field%20Trip%20Deck.pptx'), SortOrder: 2, IsHidden: false, Description: rt('') }
+            ]
+          }
+        ]
+      }
+    }
+    live[`${ORIGIN}${file('Week%202%20Slides.pptx')}`] = { status: 200, body: deck, mime: PPTX_TYPE }
+    live[`${ORIGIN}${file('Syllabus.docx')}`] = { status: 200, body: syllabus, mime: DOCX_TYPE }
+    const portal = fakeFetch(live)
+    // the session fetch's answer to a file over its size limit: the status, no body
+    const refused = `${ORIGIN}${file('Field%20Trip%20Deck.pptx')}`
+    const fetch: PortalFetch = {
+      get: async (url, signal) => (url === refused ? { ok: false, status: 200, mime: PPTX_TYPE, bytes: null, error: 'too large', finalUrl: url } : portal.get(url, signal))
+    }
+    const words = await readD2lPrivateWords(COURSE.courseUrl, ctxFor(fakeFetch(live)))
+    assert.ok(words)
+    const snap = await snapshotPastCourse({ source: d2lCourseSource, course: COURSE, fetch, readDocument, scrubber: createScrubber(words, D2L_GRADE_KEYS), dir, origin: ORIGIN, signal: new AbortController().signal })
+    assert.ok(snap)
+
+    const manifest = JSON.parse(readFileSync(join(dir, 'snapshot.json'), 'utf8')) as { responses: Array<{ path: string; file: string }> }
+    const savedAt = (name: string): Buffer | null => {
+      const hit = manifest.responses.find((r) => r.path === `/content/enforced/5150-ECO210/${name}`)
+      return hit ? readFileSync(join(dir, hit.file)) : null
+    }
+    assert.ok(savedAt('Week 2 Slides.pptx')?.equals(deck), 'the deck that names no one is saved byte for byte')
+    assert.equal(savedAt('Syllabus.docx'), null, 'the syllabus naming its teacher is left out')
+    assert.equal(snap.leftOutPrivate, 1)
+    assert.equal(savedAt('Field Trip Deck.pptx'), null, 'a deck refused as too large is not saved as an empty file')
+    assert.equal(snap.notFetched, 1)
+    assert.deepEqual([snap.replay.same, snap.replay.misses], [true, 0], 'the replay reads what the live read did, and asks for nothing unsaved but what was left out or never arrived')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Intent: the pages of a past course are saved with the same names and grades taken out, a list
+ * page's too: a live assignment list drew the student's score with each part in its own element,
+ * and the score was kept (a bug courses saved from a live portal showed).
+ */
 function captureStoreCases(): void {
   const dir = mkdtempSync(join(tmpdir(), 'past-capture-'))
   try {
@@ -431,14 +523,16 @@ function captureStoreCases(): void {
     const page = {
       url: FOLDER_PAGE,
       title: 'Essay 1 - Maile Kahale',
-      html: '<header><d2l-profile-image><template shadowrootmode="open"><div class="initials"><!--?lit$1$-->MK </div></template></d2l-profile-image><span class="d2l-navigation-s-personal-menu">Maile Kahale</span></header><main><h1>Essay 1</h1><p>Read Noa Kealoha\'s notes.</p><p>Score 8.5 / 10</p><p>Due Sep 20</p></main>',
+      html: '<header><d2l-profile-image><template shadowrootmode="open"><div class="initials"><!--?lit$1$-->MK </div></template></d2l-profile-image><span class="d2l-navigation-s-personal-menu">Maile Kahale</span></header><main><h1>Essay 1</h1><p>Read Noa Kealoha\'s notes.</p><p>Score 8.5 / 10</p><p>Due Sep 20</p></main>' +
+        '<table><tr><th>Essay 1</th><td><label id="z_j">8.5</label><label id="z_k"> / </label><label id="z_l">10</label><label id="z_m"> - </label><label id="z_n">85 %</label></td></tr>' +
+        '<tr><th>Essay 1 (late)</th><td>8.5&nbsp;/&nbsp;10</td></tr></table>',
       frames: [{ i: 0, url: null, html: '<p>Feedback for MAILE: 85 %</p>' }]
     }
     assert.ok(store.putPage(FOLDER_PAGE, JSON.stringify(page)))
     store.save()
     const saved = filesUnder(dir).map((f) => readFileSync(f, 'utf8')).join('\n')
     for (const w of ['Maile', 'MAILE', 'Kahale', 'MK', 'Noa', 'Kealoha', '8.5', '85 %']) assert.ok(!saved.includes(w), `nothing saved holds "${w}"`)
-    for (const kept of ['<!--?lit$1$-->SO </div>', 'Essay 1 - Student One', '<h1>Essay 1</h1>', 'Score – / 10', 'Due Sep 20', 'Feedback for STUDENT: –']) assert.ok(saved.includes(kept), `kept: "${kept}"`)
+    for (const kept of ['<!--?lit$1$-->SO </div>', 'Essay 1 - Student One', '<h1>Essay 1</h1>', 'Score – / 10', '<label id="z_j">–</label><label id="z_k"> / </label><label id="z_l">10</label>', '<td>–&nbsp;/&nbsp;10</td>', 'Due Sep 20', 'Feedback for STUDENT: –']) assert.ok(saved.includes(kept), `kept: "${kept}"`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -457,6 +551,8 @@ export const suite: TestSuite = {
     scrubberCases()
     ctx.step?.('snapshot')
     await snapshotCases()
+    ctx.step?.('office files')
+    await officeFileCases()
     ctx.step?.('capture store')
     captureStoreCases()
   }

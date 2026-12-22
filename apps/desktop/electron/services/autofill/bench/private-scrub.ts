@@ -14,9 +14,13 @@
  *    replaced: a student who has left the course is no longer on the class list.
  *  - The student's initials are replaced where an element holds nothing else ("SO").
  *  - A grade is replaced where it is written as points scored over points possible ("8.5 / 10"
- *    keeps "/ 10") or as the grade the portal shows when that holds a digit ("85 %"). A grade shown
- *    as letters only is not searched for: a single letter is everywhere in a page.
+ *    keeps "/ 10", and so does a page that draws each part in its own element) or as the grade the
+ *    portal shows when that holds a digit ("85 %"). A grade shown as letters only is not searched
+ *    for: a single letter is everywhere in a page.
  *  - In a JSON answer, a key that holds a grade or remarks on the student's work is kept with null.
+ *  - Only a body whose type is text, JSON, XML or JavaScript and whose bytes are UTF-8 is rewritten.
+ *    Anything else (a PDF, a Word file or a slide deck, whose type names XML though it is a ZIP
+ *    archive) comes back null and is the caller's to check: rewriting it as text destroys it.
  */
 
 export interface PrivatePerson {
@@ -43,7 +47,7 @@ export interface ScrubCounts {
 export interface Scrubber {
   text(s: string): string
   json(v: unknown): unknown
-  /** A saved body: JSON and text scrubbed; null for a body that is neither (the caller checks it). */
+  /** A saved body: JSON and text scrubbed; null for a body that is neither, untouched (the caller checks it). */
   body(bytes: Buffer, mime: string): Buffer | null
   /** How many private words are still in `s` (0 after `text`). */
   residue(s: string): number
@@ -117,13 +121,20 @@ function numberForms(n: number): string[] {
   return [...new Set([String(n), n.toFixed(1), n.toFixed(2)])]
 }
 
+/**
+ * What may stand between the points scored, the slash and the points possible: white space,
+ * non-breaking spaces and markup tags. A D2L assignment list draws a score as
+ * `<label>96</label><label> / </label><label>100</label>`.
+ */
+const GRADE_GAP = '(?:\\s|&#160;|&nbsp;|<[^>]*>)*'
+
 function gradeRules(grades: PrivateWords['grades']): Rule[] {
   const rules: Rule[] = []
   for (const g of grades) {
     if (g.points !== undefined && g.outOf !== undefined && g.outOf > 0) {
       const p = numberForms(g.points).map(escape).join('|')
       const o = numberForms(g.outOf).map(escape).join('|')
-      rules.push({ re: new RegExp(`(?<![\\d.])(?:${p})(\\s*/\\s*(?:${o}))(?![\\d])`, 'g'), to: (_m, rest) => `–${rest}`, who: 'grades' })
+      rules.push({ re: new RegExp(`(?<![\\d.])(?:${p})(${GRADE_GAP}/${GRADE_GAP}(?:${o}))(?![\\d])`, 'g'), to: (_m, rest) => `–${rest}`, who: 'grades' })
     }
     const shown = (g.shown || '').trim()
     if (shown.length >= MIN_WORD && /\d/.test(shown) && !/^\d+(?:\.\d+)?$/.test(shown)) {
@@ -133,6 +144,33 @@ function gradeRules(grades: PrivateWords['grades']): Rule[] {
     }
   }
   return rules
+}
+
+/**
+ * How a body of this type is read as text: JSON, markup (HTML, XML and the `+xml` types), other
+ * text, or null when it is not text. The type is matched by its parts, not by the letters in it:
+ * an Office file's type ("application/vnd.openxmlformats-officedocument.presentationml.presentation")
+ * names XML, but the file is a ZIP archive.
+ */
+function textType(mime: string): 'json' | 'markup' | 'text' | null {
+  const [type = '', subtype = ''] = mime.split(';')[0].trim().toLowerCase().split('/')
+  const suffix = subtype.slice(subtype.lastIndexOf('+') + 1)
+  if (suffix === 'json') return 'json'
+  if (suffix === 'xml' || subtype === 'html') return 'markup'
+  if (type === 'text' || ['javascript', 'x-javascript', 'ecmascript', 'csv'].includes(subtype)) return 'text'
+  return null
+}
+
+// ignoreBOM: a byte order mark is kept, so a text body with nothing to replace is saved as it came
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+/** The body as text, or null when its bytes are not UTF-8 (a binary file whatever its type says). */
+function utf8(bytes: Buffer): string | null {
+  try {
+    return UTF8.decode(bytes)
+  } catch {
+    return null
+  }
 }
 
 /** `gradeKeys`: keys of the portal's JSON answers that hold a grade or remarks (e.g. D2L_GRADE_KEYS). */
@@ -216,16 +254,18 @@ export function createScrubber(words: PrivateWords, gradeKeys: ReadonlySet<strin
   }
 
   const body = (bytes: Buffer, mime: string): Buffer | null => {
-    const raw = bytes.toString('utf8')
+    const raw = utf8(bytes)
+    if (raw === null) return null
+    const type = textType(mime)
     const trimmed = raw.replace(/^﻿/, '').replace(/^\s*while\s*\(\s*1\s*\)\s*;/, '').trim()
-    if (/json/i.test(mime) || ((trimmed[0] === '{' || trimmed[0] === '[') && !/html|xml/i.test(mime))) {
+    if (type === 'json' || ((trimmed[0] === '{' || trimmed[0] === '[') && type !== 'markup')) {
       try {
         return Buffer.from(JSON.stringify(json(JSON.parse(trimmed))), 'utf8')
       } catch {
         // not JSON after all: scrubbed as text below when it is text
       }
     }
-    if (/^text\/|html|xml|javascript|csv/i.test(mime)) return Buffer.from(text(raw), 'utf8')
+    if (type) return Buffer.from(text(raw), 'utf8')
     return null
   }
 

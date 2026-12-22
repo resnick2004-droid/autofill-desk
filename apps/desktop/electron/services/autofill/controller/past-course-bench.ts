@@ -133,7 +133,7 @@ export class PastCourseBench {
       this.ctx.log(
         snap.replay.same ? 'success' : 'warn',
         `[Past courses] ${name}: ${snap.saved} answers saved, ${snap.live.activities} activities (${snap.live.dated} dated), ${snap.live.files} files; ` +
-          `left out ${snap.leftOutPrivate} naming someone, ${snap.leftOutTooLarge} too large; replay ${snap.replay.same ? 'the same' : snap.replay.differences.join('; ')}`
+          `left out ${snap.leftOutPrivate} naming someone, ${snap.leftOutTooLarge} too large; ${snap.notFetched} not fetched; replay ${snap.replay.same ? 'the same' : snap.replay.differences.join('; ')}`
       )
       writeFileSync(join(this.root, 'report.json'), JSON.stringify({ at: new Date().toISOString(), courses: report }, null, 1), { mode: 0o600 })
     }

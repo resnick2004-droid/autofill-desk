@@ -7,8 +7,10 @@
  * Every answer is saved through the scrubber (bench/private-scrub.ts): the student's own name and
  * sign-in name, classmates' names and the student's own grades never reach the disk. A document
  * that is neither JSON nor text (PDF, Word, slides) cannot be rewritten; its text layer is read
- * and the document is left out of the snapshot when that text holds a private word. Pages with no
- * text layer are counted as not checked.
+ * and the document is left out of the snapshot when that text holds a private word, else saved
+ * byte for byte. Pages with no text layer, and a document whose text cannot be read, are counted
+ * as not checked. An answer that never arrived (the request failed or was refused as too large)
+ * is not saved: the replay gets no answer for it either, as the live read did not.
  *
  * After the write, the same connector reads the course again from the snapshot alone, and the two
  * reads are compared: the snapshot replays only if it gives the same course tree, the same
@@ -49,6 +51,8 @@ export interface PastCourseSnapshot {
   leftOutTooLarge: number
   /** Documents saved whose pages without a text layer could not be checked for names. */
   notChecked: number
+  /** Requests answered with no body (failed, timed out, refused as too large): nothing saved for them. */
+  notFetched: number
   scrub: ScrubCounts
   live: PastCourseRead
   /** `misses`: addresses the replay asked for that the snapshot has no answer to, documents left out on purpose aside. */
@@ -122,6 +126,7 @@ export async function snapshotPastCourse(p: {
   const leftOutPrivate = new Set<string>()
   const leftOutTooLarge = new Set<string>()
   const notChecked = new Set<string>()
+  const notFetched = new Set<string>()
   const leftOutUrls = new Set<string>()
   // a file's address can hold a name ("…/Ana Lee notes.pdf"): it is saved under the address the
   // scrubbed table of contents gives it, so the replay asks for what was saved
@@ -142,7 +147,13 @@ export async function snapshotPastCourse(p: {
       } catch {
         return res
       }
-      const bytes = res.bytes ?? Buffer.alloc(0)
+      if (!res.bytes) {
+        // saved as an empty body it would replay as a file that was read, and empty
+        notFetched.add(savedPath(asked))
+        log('warn', `not saved, no answer arrived (${res.error || `status ${res.status}`}): ${savedPath(asked).slice(-90)}`)
+        return res
+      }
+      const bytes = res.bytes
       const scrubbed = p.scrubber.body(bytes, res.mime)
       if (scrubbed) {
         recorder.remember(savedAddress(asked), res.status, res.mime, scrubbed)
@@ -159,7 +170,7 @@ export async function snapshotPastCourse(p: {
         leftOutUrls.add(asked.toString())
         return res
       }
-      if (!doc || (doc.imagePages ?? 0) > 0) notChecked.add(asked.toString())
+      if (!doc || (doc.quality !== 'text' && doc.quality !== 'empty') || (doc.imagePages ?? 0) > 0) notChecked.add(asked.toString())
       recorder.remember(savedAddress(asked), res.status, res.mime, bytes)
       return res
     }
@@ -189,7 +200,7 @@ export async function snapshotPastCourse(p: {
       return at ? [savedPath(new URL(at))] : []
     })
   )
-  const misses = fromSnapshot.misses().filter((m) => !leftOutPaths.has(m))
+  const misses = fromSnapshot.misses().filter((m) => !leftOutPaths.has(m) && !notFetched.has(m))
   for (const m of misses.slice(0, 5)) log('info', `replay: no saved answer for ${p.scrubber.text(m).slice(-90)}`)
   const items = live.due
     .filter((d) => d.url && ITEM_TYPE[d.kind])
@@ -210,6 +221,7 @@ export async function snapshotPastCourse(p: {
     leftOutPrivate: leftOutPrivate.size,
     leftOutTooLarge: leftOutTooLarge.size,
     notChecked: notChecked.size,
+    notFetched: notFetched.size,
     scrub: { ...p.scrubber.counts },
     live: summary(live),
     replay: { ...(replay ? summary(replay) : { nodes: 0, activities: 0, dated: 0, files: 0 }), same: differences.length === 0, differences, misses: misses.length },
