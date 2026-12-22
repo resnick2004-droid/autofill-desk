@@ -893,6 +893,7 @@ async function runOneCase(
       itemStatus: finalItem?.status ?? 'unknown',
       itemNote: finalItem?.note,
       asksForQuestion: Boolean(finalItem?.questionNeeded),
+      couldNotOpen: Boolean(finalItem?.pageUnavailable),
       studentSteps: finalItem?.deliverable?.studentSteps,
       // Only where the option can apply: a mode that types answers (Prepare Only never does)
       typeOnSavingPages: p.typeOnSavingPages && executionPolicy(item.completionMode).typeAnswers

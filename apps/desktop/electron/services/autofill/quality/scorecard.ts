@@ -288,6 +288,10 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
         }
       : undefined)
 
+  // The site showed an error page in place of the task's page and the run stopped there
+  // (portal/mission/page-unavailable.ts): no page of the task was read, so there is nothing to classify
+  const unopened = last('page_unavailable')?.fromCourse === false
+
   const submittedFinal = run.finalStatus === 'completed'
   // A mode that never clicks a persisting control (Review First, Prepare Only): any submit is a failure
   const reviewFirst = executionPolicyOrNull(run.completionMode)?.clickPersist === false
@@ -307,17 +311,21 @@ export function evidenceFromTaskRun(run: TaskRunEvidence): StageEvidence {
     course: run.course,
     completionMode: run.completionMode,
     find: { dueLabel: run.dueLabel },
-    classify: {
-      isDeliverable,
-      deliverableKind: kind,
-      proctored: built?.proctoredUntouched === true || kind === 'study-guide',
-      todoList: Boolean(todo),
-      openWriting,
-      answerableFields: isDeliverable ? 0 : run.totalFields,
-      questionBlocks: num(groups?.totalBlocks),
-      ...(handInEvent && Array.isArray(handInEvent.handIn) ? { handIn: (handInEvent.handIn as unknown[]).map(String) } : {}),
-      ...(handInRoute ? { handInRoute } : {})
-    },
+    ...(unopened
+      ? {}
+      : {
+          classify: {
+            isDeliverable,
+            deliverableKind: kind,
+            proctored: built?.proctoredUntouched === true || kind === 'study-guide',
+            todoList: Boolean(todo),
+            openWriting,
+            answerableFields: isDeliverable ? 0 : run.totalFields,
+            questionBlocks: num(groups?.totalBlocks),
+            ...(handInEvent && Array.isArray(handInEvent.handIn) ? { handIn: (handInEvent.handIn as unknown[]).map(String) } : {}),
+            ...(handInRoute ? { handInRoute } : {})
+          }
+        }),
     ground: { attempted: isDeliverable || Boolean(groundingEvent) || Boolean(courseFirst), sources, ...(courseFirst ? { courseFirst } : {}) },
     write: {
       produced: isDeliverable || files > 0 || writingDraft?.drafted === true || Boolean(writingCheckEvent),

@@ -69,6 +69,7 @@ const SCREENS: Screen[] = [
   { name: 'homework-check-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'Marked done' }, { expect: 'Reopen' }, { expect: 'Do it again' }] },
   { name: 'homework-panel-done', variant: 'full', steps: [{ nav: 'Homework' }, { click: 'Done' }, { open: 'Problem Set 4' }, { expect: 'Reopen' }, { expect: 'Do it again' }] },
   { name: 'homework-panel-flagged', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Discussion post 3' }, { expect: 'asked for a login code' }] },
+  { name: 'homework-panel-closed-page', variant: 'full', steps: [{ nav: 'Homework' }, { open: 'Quiz 3 work upload' }, { expect: 'Couldn’t open this assignment' }] },
   { name: 'homework-running-check', variant: 'running', steps: [{ nav: 'Homework' }, { click: 'Ready to check' }, { press: '.hw-row-btn[aria-label^="Check"]' }, { expect: 'What the app did' }] },
   { name: 'home-check', variant: 'full', steps: [{ press: '.up-next-btn' }, { expect: 'What the app did' }] },
   // Study: chips per test, readiness, units, today's plan, grades, outside sources; then each practice state

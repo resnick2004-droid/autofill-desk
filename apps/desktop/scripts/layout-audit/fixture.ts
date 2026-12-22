@@ -4,6 +4,7 @@
  * Nothing here is real coursework.
  */
 import { DEFAULT_KEYBINDS } from '@copilot/shared'
+import { unavailablePage, unavailablePageNote } from '../../electron/services/autofill/portal/mission/page-unavailable'
 import type { AutoFillActionLogEntry, AutoFillState, CoursePageView, PortalMissionItem, PortalMissionPlan, StudyAnswerResult, StudyBlockView, StudyBridgeApi, StudyCardView, StudyCourseView, StudyExamView, StudyGuideView, StudyNoteView, StudyOverview, StudyPracticeCourseView, StudyQuestionView } from '@copilot/shared'
 
 /** full: every list at its fullest · empty: nothing due · unread: a course the app has not read ·
@@ -255,6 +256,12 @@ function task(over: Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id' | 
   }
 }
 
+/** What the app reads when a closed upload folder's address lands on the school's error page */
+const CLOSED_FOLDER_PAGE = unavailablePage({
+  askedUrl: 'https://learn.example.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=4410&ou=2210',
+  landedUrl: 'https://learn.example.edu/d2l/error/403'
+})!
+
 function mission(variant: AuditVariant): PortalMissionPlan {
   const items: PortalMissionItem[] =
     variant === 'empty'
@@ -297,6 +304,20 @@ function mission(variant: AuditVariant): PortalMissionPlan {
           } as Partial<PortalMissionItem> & Pick<PortalMissionItem, 'id' | 'title' | 'course'>),
           // A task that stopped and says why in its own note
           task({ id: 'post', title: 'Discussion post 3', course: 'HIST 152', dueAt: `${day(2)}T09:00`, status: 'flagged', note: 'The page asked for a login code. Sign in on the portal, then start it again.' }),
+          // An upload folder the site closed after its end date: its page is the school's error page and
+          // the course holds no instructions, so the task stopped and wrote nothing
+          task({
+            id: 'closed',
+            title: 'Quiz 3 work upload',
+            course: COURSE,
+            dueAt: `${day(-2)}T23:59`,
+            itemType: 'Assignment',
+            handIn: ['file'],
+            workLane: 'copilot-prep',
+            status: 'flagged',
+            note: unavailablePageNote(CLOSED_FOLDER_PAGE),
+            pageUnavailable: { why: CLOSED_FOLDER_PAGE.why }
+          }),
           // A graded quiz: the label informs and never blocks
           task({ id: 'quiz', title: 'Chapter 7 graded quiz', course: 'BIO 110', dueAt: `${day(4)}T08:00`, assessment: { kind: 'quiz', proctored: false, signals: ['timer'] }, aiUseRule: 'Generative AI tools are not allowed on graded quizzes.' }),
           task({ id: 'note', title: 'Office hours move to Thursday', course: 'HIST 152', bucket: 'note', url: '' })

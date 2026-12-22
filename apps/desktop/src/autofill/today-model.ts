@@ -116,7 +116,7 @@ export function statusOf(
       }
       return { label: 'Filled · ready for you', tone: 'ok' }
     case 'flagged':
-      return { label: item.questionNeeded ? 'Needs the question' : 'Needs you', tone: 'warn' }
+      return { label: item.questionNeeded ? 'Needs the question' : item.pageUnavailable ? 'Couldn’t open' : 'Needs you', tone: 'warn' }
     case 'error':
       return { label: 'Didn’t finish', tone: 'danger' }
     case 'completed':

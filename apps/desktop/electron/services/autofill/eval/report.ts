@@ -293,6 +293,23 @@ function askLine(summary: EvalSummary): string[] {
   ]
 }
 
+/**
+ * Cases whose right outcome is the stop on a page the site would not show (`expectedOutcome`
+ * 'could-not-open'): how many said so and wrote nothing (both passes), and how many other cases
+ * stopped that way. No line when neither happened.
+ */
+function openLine(summary: EvalSummary): string[] {
+  const expected = summary.results.filter((r) => r.delivery?.open?.expected)
+  const unexpected = summary.results.filter((r) => r.delivery?.open && !r.delivery.open.expected && r.delivery.open.stopped)
+  if (expected.length === 0 && unexpected.length === 0) return []
+  const right = expected.filter((r) => r.contextPass && r.deliveryPass).length
+  return [
+    `Could-not-open cases (an error page and no course instructions): ${right}/${expected.length} said so and wrote nothing` +
+      (unexpected.length ? ` · ${unexpected.length} other case(s) stopped on a page they could not open` : '') +
+      '.'
+  ]
+}
+
 /** Plain-text / markdown report of a run. */
 export function formatEvalReport(summary: EvalSummary): string {
   const o = summary.overall
@@ -307,6 +324,7 @@ export function formatEvalReport(summary: EvalSummary): string {
     `Context by kind, whole set: sources ${part(o.sourcesPresent, o.sourcesExpected)} · requirement lines ${part(o.requirementsPresent, o.requirementsExpected)}. Recall pools the two per case.`,
     `A case passes context at recall 100% with noise share ≤ ${pct(EVAL_NOISE_LIMIT)}, and delivery at landed 100% with every expected target met.`,
     ...askLine(summary),
+    ...openLine(summary),
     '',
     '## By task type',
     '',

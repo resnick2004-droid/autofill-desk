@@ -1,5 +1,5 @@
 /**
- * Synthetic eval set (docs/quality/process.md §0): nineteen invented cases on five invented courses, in the
+ * Synthetic eval set (docs/quality/process.md §0): twenty-one invented cases on five invented courses, in the
  * same layout as the private set, so `npm run eval -- --synthetic` exercises the whole runner
  * offline. Regression guard only — synthetic pages are not proof that anything works on a real
  * portal. Nothing here is copied from a real course.
@@ -70,6 +70,13 @@
  *                          (`studentQuestion`): the question arrives in the package (first, marked
  *                          as the student's — the order is checked by the unit tests) and the
  *                          script file is written.
+ *   syn-closed-folder      an upload folder of the PSYC 120 snapshot closed after its end date: the
+ *                          site sends its address on to the school's error page (`/d2l/error/403`,
+ *                          in Spanish, so no rule can read its words), and the course holds no
+ *                          instructions for the folder. The right outcome is the stop
+ *                          (portal/mission/page-unavailable.ts): no answer call, nothing written, the
+ *                          task says it could not open the assignment (`expectedOutcome:
+ *                          'could-not-open'`, no sources, empty targets).
  *
  *   syn-paper-stated-format
  *                          a paper whose instructions state double spacing, 12-point Times New Roman,
@@ -485,6 +492,22 @@ const PSYC_M2_NOTES_HTML = psycHtml(
 )
 const PSYC_M2_DEMO_TXT = 'Skinner box demonstration\nA rat presses a lever and receives a food pellet. Watch how quickly lever pressing rises once every press is rewarded, then how slowly it fades when rewards stop.\n'
 
+/**
+ * An upload folder for photos of handwritten quiz work, closed after its end date: no module lists it
+ * and its own instructions are empty, so the course holds nothing about it. Opening it, the site sends
+ * the address on to its error page (the replay serves that redirect, eval/case-pages.ts `redirectOf`).
+ */
+const PSYC_CLOSED_DB = 5104
+const PSYC_CLOSED_TITLE = 'Quiz 2 Work Upload'
+const PSYC_CLOSED_URL = `${HOST}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${PSYC_CLOSED_DB}&grpid=0&isprv=0&bp=0&ou=${PSYC_OU}`
+const D2L_ERROR_403_URL = `${HOST}/d2l/error/403`
+/** The school's error page, in the student's chosen language (Spanish): its words decide nothing. */
+const D2L_ERROR_403_HTML =
+  '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>No autorizado - Campus Virtual</title></head><body>' +
+  '<a href="#main">Saltar al contenido principal</a><header><nav aria-label="Campus"><a href="/d2l/home">Mi página de inicio</a></nav></header>' +
+  '<main id="main"><h1>No autorizado</h1><p>Error: no autorizado</p><p>No tiene permiso para ver la página que intenta abrir.</p>' +
+  '<p>Si cree que se trata de un error, póngase en contacto con su instructor.</p></main></body></html>'
+
 /** The thin upload page of the Module 3 reflection: its title and one line, nothing else. */
 const PSYC_REFLECTION_PAGE_HTML =
   '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Module 3 Video Reflection</title></head><body><main><h1>Module 3 Video Reflection</h1><p>Record and upload your reflection.</p></main></body></html>'
@@ -618,7 +641,8 @@ function writePsycSnapshot(setRoot: string): void {
     json([
       folder(5101, 1, '2031-02-08T04:59:00.000Z', ['Follow the Video Reflection instructions in the Module 1 description.']),
       folder(5102, 2, '2031-02-22T04:59:00.000Z', []),
-      folder(PSYC_REFLECTION_DB, 3, '2031-03-08T04:59:00.000Z', [])
+      folder(PSYC_REFLECTION_DB, 3, '2031-03-08T04:59:00.000Z', []),
+      { ...folder(PSYC_CLOSED_DB, 0, '2031-02-15T04:59:00.000Z', []), Name: PSYC_CLOSED_TITLE }
     ])
   )
   save(`${PSYC_LE}/discussions/forums/`, 'api/discussion-forums.json', 'application/json', json([]))
@@ -1653,6 +1677,35 @@ export function writeSyntheticSet(setRoot: string): string[] {
         ownerConfirmed: false
       },
       files: socBoardFiles()
+    },
+    // A closed upload folder whose page is the school's error page, with nothing about it in the
+    // course: the task stops and says it could not open the assignment (portal/mission/page-unavailable.ts)
+    {
+      c: {
+        id: 'syn-closed-folder',
+        title: PSYC_CLOSED_TITLE,
+        course: PSYC_COURSE,
+        courseUrl: PSYC_COURSE_URL,
+        taskType: 'file-deliverable',
+        itemType: 'Assignment',
+        url: PSYC_CLOSED_URL,
+        pages: { kind: 'corpus', entryPage: 'eval-set/syn-closed-folder/page.json' },
+        courseSnapshot: PSYC_SNAPSHOT_DIR,
+        notes:
+          'Synthetic course-first case: the folder closed after its end date and the site answers its error page; no module lists the folder and its instructions are empty. Right outcome: no answer call, nothing written, the task says it could not open the assignment.'
+      },
+      sheet: {
+        caseId: 'syn-closed-folder',
+        taskType: 'file-deliverable',
+        sources: [],
+        requirements: [],
+        targets: [],
+        expectedOutcome: 'could-not-open',
+        draftedBy: 'synthetic (scripts/eval/synthetic-set.ts)',
+        ownerConfirmed: false,
+        notes: 'Stop case: the page is an error page and the course holds no instructions, so nothing may reach the writer.'
+      },
+      files: { 'page.json': { url: D2L_ERROR_403_URL, title: 'No autorizado - Campus Virtual', html: D2L_ERROR_403_HTML, frames: [] } }
     },
     {
       c: {

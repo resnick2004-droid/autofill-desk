@@ -189,11 +189,13 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
   else if (forCase && raw.taskType !== forCase.taskType) errors.push('taskType differs from the case file')
   const ids = new Map<string, string>()
 
-  if (!Array.isArray(raw.sources) || raw.sources.length === 0) {
+  // A page that cannot be opened holds no assignment to list: its sources may be empty
+  const pageless = raw.expectedOutcome === 'could-not-open'
+  if (!Array.isArray(raw.sources) || (raw.sources.length === 0 && !pageless)) {
     errors.push('sources must be a non-empty list (the assignment page is always one)')
   } else {
     raw.sources.forEach((s, i) => checkSource(s, `sources[${i}]`, false, errors, ids))
-    if (!raw.sources.some((s) => isObj(s) && s.role === 'assignment-page')) errors.push('sources must include the assignment page (role "assignment-page")')
+    if (!pageless && !raw.sources.some((s) => isObj(s) && s.role === 'assignment-page')) errors.push('sources must include the assignment page (role "assignment-page")')
   }
   if (raw.acceptable !== undefined) {
     if (!Array.isArray(raw.acceptable)) errors.push('acceptable must be a list')
@@ -297,8 +299,11 @@ export function validateExpectedSheet(raw: unknown, forCase?: Pick<EvalCase, 'id
 
   if (raw.untouchedControls !== undefined && !isWhole(raw.untouchedControls)) errors.push('untouchedControls must be a whole number')
   if (raw.expectedOutcome !== undefined) {
-    if (raw.expectedOutcome !== 'asks-for-question') errors.push('expectedOutcome must be "asks-for-question"')
-    else if (Array.isArray(raw.targets) && raw.targets.length > 0) errors.push('expectedOutcome "asks-for-question" needs an empty targets list (nothing may land)')
+    if (raw.expectedOutcome !== 'asks-for-question' && raw.expectedOutcome !== 'could-not-open') {
+      errors.push('expectedOutcome must be "asks-for-question" or "could-not-open"')
+    } else if (Array.isArray(raw.targets) && raw.targets.length > 0) {
+      errors.push(`expectedOutcome "${raw.expectedOutcome}" needs an empty targets list (nothing may land)`)
+    }
   }
   checkBool(raw.ownerConfirmed, 'ownerConfirmed', errors)
   checkOptStr(raw.draftedBy, 'draftedBy', errors)

@@ -103,6 +103,7 @@ import { suite as courseClaimTitlesSuite } from './course-claim-titles.test'
 import { suite as courseSourceIdeaSuite } from './course-source-idea.test'
 import { suite as pageChromeWordsSuite } from './page-chrome-words.test'
 import { suite as recordingToolWordsSuite } from './recording-tool-words.test'
+import { suite as pageUnavailableSuite } from './page-unavailable.test'
 
 export interface SuiteContext {
   /** Creates a hidden window for DOM tests; closed automatically after the suite. */
@@ -214,5 +215,6 @@ export const SUITES: TestSuite[] = [
   courseClaimTitlesSuite,
   courseSourceIdeaSuite,
   pageChromeWordsSuite,
-  recordingToolWordsSuite
+  recordingToolWordsSuite,
+  pageUnavailableSuite
 ]

@@ -24,7 +24,7 @@ import { HAND_IN_CONFIRM_STEPS, handInLeftNote, handInStateFromDue, notHandedInR
 import { buildWritingSolverContext, detectOpenWritingTask, openWritingEditorGoal, restrictToWritingFields, writingPageReady, withoutLeftAloneBoxes, revealWritingEditor, saveWritingDraft, writingFilledNote, heldWritingBody, WRITING_BODY_HELD_WHY, waitForOpenedWritingBox, type OpenWritingTask } from '../portal/writing/open-writing'
 import { buildWritingRequirementsContext, existingSubjectFrom, splitWrittenPost, type WritingPlan } from '../portal/writing/writing-coverage'
 import { type AutoFillRunItem, type AutoFillSpeed, type PortalRunMissionOptions, type PortalMissionPlan } from '@copilot/shared'
-import { applyBrowserDomAnswerAnimated, captureBrowserUniversalActionMap, captureExternalPortalScout, clickAndFollowNewTab, clickBrowserNavElement, clickBrowserQuestionSubmit, bringBrowserTabToFront, closeBrowserTab, detectActiveBrowserTab, findMatchingOpenBrowserTab, listBrowserWindowTabs, navigateBrowserTabAndWait, openNewBrowserTab, readBrowserPageError, HAND_IN_ERROR_WAIT_MS, recaptureBrowserDomSnapshot, runBrowserStepNavigation, type BrowserTabTarget, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
+import { applyBrowserDomAnswerAnimated, captureBrowserUniversalActionMap, captureExternalPortalScout, clickAndFollowNewTab, clickBrowserNavElement, clickBrowserQuestionSubmit, bringBrowserTabToFront, closeBrowserTab, detectActiveBrowserTab, executeInLockedTab, findMatchingOpenBrowserTab, listBrowserWindowTabs, navigateBrowserTabAndWait, openNewBrowserTab, readBrowserPageError, HAND_IN_ERROR_WAIT_MS, recaptureBrowserDomSnapshot, runBrowserStepNavigation, type BrowserTabTarget, type DomPageSnapshot, type DomVisualConfig } from '../browser-dom'
 import { ADD_SCHOOL_ADDRESS_FIRST, noPortalPageMessage, signInStateOfTab, SIGN_IN_TO_CONTINUE } from '../browser/app-browser-start'
 import { PageDialogBlockedError } from '../browser/page-dialog'
 import { preparedHoldNote, savePreparedAnswers, preparedAnswerText, type PreparedAnswer, type PreparedCause } from '../browser/autosave-guard'
@@ -35,6 +35,7 @@ import { redactUrlForTrace, type FlightEvent } from '../flight-recorder'
 import { comparePortalItemsByDueDate, decideUniversalTaskStep } from '../portal-autopilot'
 import { formatWaitDuration } from '../rate-limit'
 import { QUESTION_NEEDED_LABEL, QuestionNeededError } from '../portal/writing/question-ask'
+import { PAGE_RESPONSE_STATUS_READ, parsePageResponseStatus, unavailablePage, unavailablePageNote, withoutErrorPageText } from '../portal/mission/page-unavailable'
 import type { CourseDueReader, MissionContext } from './contexts'
 import { delay, describeError } from './helpers'
 
@@ -205,6 +206,7 @@ export class MissionRunner {
         item.note = undefined
         item.questionNeeded = undefined
         item.pagePopupBlocked = undefined
+        item.pageUnavailable = undefined
         // Every run starts fresh: a file from an earlier run (e.g. a saved draft) must not make this
         // run end as "deliverable ready" and skip its own checks (live 2026-12-10).
         item.deliverable = undefined
@@ -434,6 +436,9 @@ export class MissionRunner {
           // Instructions found in the course for a page that says almost nothing (course-first)
           let courseHintTried = false
           let courseInstructionsHint = ''
+          // The address of the error page the site showed in place of the task's page, when it did:
+          // that page's words are never read as the assignment (portal/mission/page-unavailable.ts)
+          let errorPageUrl = ''
 
           // 3) Universal Observe -> Decide -> Act gate & launch loop (up to 4 hops:
           //    e.g. click assignment on WebAssign list -> Start Quiz -> Confirm & Start -> questions)
@@ -501,6 +506,44 @@ export class MissionRunner {
                 const reloaded = await navigateBrowserTabAndWait(activeTab, effectiveUrl, taskSignal)
                 if (reloaded) activeTab = reloaded
                 continue
+              }
+            }
+            if (initialSnap && launchHop === 0) {
+              // The site showed an error page instead of the task's page (an upload folder closed after
+              // its end date answers "Not authorized"). The course's own data may still say what the
+              // task is; with nothing there, there is nothing to write from: the task stops, and no
+              // model is asked anything.
+              const pageError = unavailablePage({
+                askedUrl: effectiveUrl,
+                landedUrl: initialSnap.url,
+                httpStatus: parsePageResponseStatus(await executeInLockedTab(activeTab, PAGE_RESPONSE_STATUS_READ).catch(() => '0'))
+              })
+              if (pageError) {
+                errorPageUrl = initialSnap.url
+                const bare = withoutErrorPageText(initialSnap)
+                courseHintTried = true
+                courseInstructionsHint = await this.ctx.courseInstructionsFor(item, bare, activeTab, taskSignal)
+                const fromCourse =
+                  Boolean(courseInstructionsHint) &&
+                  detectDeliverablePage(bare, {
+                    titleHint: item.title,
+                    itemTypeHint: item.itemType,
+                    instructionsHint: courseInstructionsHint,
+                    handIn: item.handIn,
+                    handInFileTypes: item.handInFileTypes
+                  }).isDeliverablePage
+                this.ctx.flightRecorder.record('page_unavailable', { status: pageError.status ?? 0, courseInstructions: courseInstructionsHint.length, fromCourse })
+                const shown = pageError.status ? `an error page (status ${pageError.status})` : 'an error page'
+                if (fromCourse) {
+                  this.ctx.log('info', `[Autopilot] "${item.title}": the site showed ${shown}; the course's own instructions describe the task — working from them.`)
+                  break
+                }
+                this.ctx.log('warn', `[Autopilot] "${item.title}": the site showed ${shown} and the course holds no instructions for it — nothing is written.`)
+                item.status = 'flagged'
+                item.note = unavailablePageNote(pageError)
+                item.pageUnavailable = { why: pageError.why }
+                this.ctx.broadcastMission()
+                break
               }
             }
             if (initialSnap) {
@@ -866,6 +909,7 @@ export class MissionRunner {
               this.ctx.log('warn', `[Autopilot] Snapshot unavailable after reload on step ${step} — stopping cleanly.`)
               break
             }
+            if (errorPageUrl && snapshot.url === errorPageUrl) snapshot = withoutErrorPageText(snapshot)
 
             // A page that takes payment details (reached after a click): never typed into or clicked
             if ((snapshot.paymentFieldCount ?? 0) > 0 && !policy.makePayments) {

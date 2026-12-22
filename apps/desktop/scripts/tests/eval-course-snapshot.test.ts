@@ -364,7 +364,7 @@ export const suite: TestSuite = {
       assert.ok(cf && cf.sheet && cf.case.courseSnapshot)
       assert.deepEqual(
         syn.cases.filter((c) => c.case.courseSnapshot).map((c) => c.case.id).sort(),
-        ['syn-board-question-ask', 'syn-board-question-given', 'syn-course-first-reflection', 'syn-course-first-study-notes', 'syn-text-entry-response'],
+        ['syn-board-question-ask', 'syn-board-question-given', 'syn-closed-folder', 'syn-course-first-reflection', 'syn-course-first-study-notes', 'syn-text-entry-response'],
         'only the course-first cases name a snapshot'
       )
       // The student's study notes travel with their case and no other (PLAN.md S4); a malformed list is refused

@@ -281,6 +281,8 @@ export interface DeliveryInputs {
   itemNote?: string
   /** The item ended asking the student for its question (portal/writing/question-ask.ts). */
   asksForQuestion?: boolean
+  /** The item ended saying it could not open the assignment (portal/mission/page-unavailable.ts). */
+  couldNotOpen?: boolean
   /** Structured steps the result leaves to the student (`PortalDeliverableSummary.studentSteps`). */
   studentSteps?: Array<{ kind: string; from: string; to: string }>
   /**
@@ -605,6 +607,7 @@ export function buildDeliveryResult(p: DeliveryInputs): DeliveryResult {
     itemStatus: p.itemStatus,
     ...(p.itemNote ? { itemNote: p.itemNote.slice(0, 300) } : {}),
     ...(p.asksForQuestion ? { asksForQuestion: true } : {}),
+    ...(p.couldNotOpen ? { couldNotOpen: true } : {}),
     ...(p.studentSteps?.length ? { studentSteps: p.studentSteps.map((x) => ({ kind: x.kind, from: x.from, to: x.to })) } : {}),
     ...(p.typeOnSavingPages === true ? { typeOnSavingPages: { pageSaves, answeredChanged } } : {})
   }

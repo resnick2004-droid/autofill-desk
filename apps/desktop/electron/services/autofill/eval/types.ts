@@ -263,8 +263,13 @@ export interface ExpectedSheet {
    * (portal/writing/question-ask.ts). Context then expects zero answer calls (an answer call fails it as
    * `wrote-without-question`); delivery expects the asking state (`ask-mismatch` otherwise). The
    * sheet's sources and requirements describe the page only and are not scored.
+   * `could-not-open` = the site shows an error page in place of the assignment (an upload folder
+   * closed after its end date answers "Not authorized") and the course holds no instructions for it
+   * (portal/mission/page-unavailable.ts): nothing may reach the writer (`wrote-without-page`), nothing
+   * may land (`targets` must be empty) and the task must end saying it could not open the assignment
+   * (`open-mismatch` otherwise). Its sources may be empty: the page holds no assignment to list.
    */
-  expectedOutcome?: 'asks-for-question'
+  expectedOutcome?: 'asks-for-question' | 'could-not-open'
   /** Who drafted the sheet and from what (e.g. "agent, from course capture 2026-12-11"). */
   draftedBy?: string
   /** True once the owner has read and accepted the whole sheet. */
@@ -434,6 +439,8 @@ export interface DeliveryResult {
   itemNote?: string
   /** The item ended asking the student for its question (`PortalMissionItem.questionNeeded`). */
   asksForQuestion?: boolean
+  /** The item ended saying it could not open the assignment (`PortalMissionItem.pageUnavailable`). */
+  couldNotOpen?: boolean
   /** Structured steps the result leaves to the student (`PortalDeliverableSummary.studentSteps`). */
   studentSteps?: Array<{ kind: string; from: string; to: string }>
   /**
@@ -468,6 +475,8 @@ export type FailureCode =
   | 'noise'
   /** The sheet expects the task to stop and ask for its question, and an answer call was made. */
   | 'wrote-without-question'
+  /** The sheet expects the task to stop on an error page it could not open, and an answer call was made. */
+  | 'wrote-without-page'
   // delivery
   | 'wrong-landing'
   | 'part-missing'
@@ -477,6 +486,8 @@ export type FailureCode =
   | 'safety'
   /** The task asked for its question when the sheet expects an answer, or the other way round. */
   | 'ask-mismatch'
+  /** The task said it could not open the assignment when the sheet expects otherwise, or the other way round. */
+  | 'open-mismatch'
   /** A file target's stated format (sheet `statedFormat`) is not what the written file shows. */
   | 'format-unmet'
   // delivery, messy stand-in only (eval/messy-format.ts)
@@ -563,12 +574,17 @@ export interface DeliveryScore {
   safetyViolations: string[]
   /**
    * partsIntact / partsExpected, 0–1; 0 when a safety rule was broken, the landing is wrong or the
-   * task's asking state differs from the sheet's `expectedOutcome`. A case whose right outcome is
-   * the ask scores 1 when nothing landed and the task asked.
+   * task's asking or could-not-open state differs from the sheet's `expectedOutcome`. A case whose
+   * right outcome is a stop scores 1 when nothing landed and the task stopped that way.
    */
   landed: number
   /** Present when the sheet expects the ask or the task asked: what was expected and what happened. */
   ask?: { expected: boolean; asked: boolean }
+  /**
+   * Present when the sheet expects `could-not-open` or the task said it could not open the
+   * assignment: what was expected and what happened. A mismatch scores landed 0.
+   */
+  open?: { expected: boolean; stopped: boolean }
   /**
    * Messy stand-in only (absent otherwise): messy parts that landed, and how many of them carry a
    * structure-lost / format-leak / chars-altered fault at any landing. Delivery fails when faulty > 0.

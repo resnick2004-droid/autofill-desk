@@ -707,6 +707,13 @@ export interface PortalMissionItem {
    * bar (AutoFill Desk's browser). The app never answers it; cleared when the task runs again.
    */
   pagePopupBlocked?: { tab: string; answeredOn: 'browser' | 'status-bar' }
+  /**
+   * Set when the last run stopped because the task's page was an error the school's site showed in
+   * its place (a folder closed after its end date, an item not open to the student) and the course
+   * held no instructions for it either (portal/mission/page-unavailable.ts). `why` is what the site
+   * answered, in plain words. Nothing was written; cleared when the task runs again.
+   */
+  pageUnavailable?: { why: string }
   dueLabel: string
   /** Optional ISO local datetime (e.g. "2026-12-09T23:59") for exact chronological sorting */
   dueAt?: string

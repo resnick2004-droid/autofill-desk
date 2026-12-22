@@ -152,6 +152,12 @@ const ITEM_PARTITION = 'af-eval-item' // no "persist:" → memory only
 export interface ItemServing {
   /** The page for a URL, or null (404). `dest` is the request's sec-fetch-dest ('document', 'iframe', …). */
   resolve(url: string, dest?: string): string | null
+  /**
+   * The address the site sent this request on to when the page was saved, or null to answer it in
+   * place. Answered as a redirect, so the tab ends where it ended live (a closed upload folder on its
+   * school's error page) and the app reads the address it would read live.
+   */
+  redirectOf(url: string): string | null
   onWrite(method: string, path: string): void
   /** A top-level page (main frame) the saved pages don't hold. Frames and sub-resources are not reported. */
   onDocumentMiss(url: string): void
@@ -176,6 +182,8 @@ export function evalItemSession(): Electron.Session {
       s?.onWrite(req.method, path)
       return new Response('', { status: 405 })
     }
+    const to = s?.redirectOf(req.url) ?? null
+    if (to) return new Response(null, { status: 302, headers: { location: to, 'cache-control': 'no-store' } })
     const dest = (req.headers.get('sec-fetch-dest') || '').toLowerCase()
     const html = s?.resolve(req.url, dest) ?? null
     if (html != null) {
@@ -315,6 +323,16 @@ export function itemServingFromStore(
         }
       }
       return null
+    },
+    redirectOf(url) {
+      const n = normalizeCaptureUrl(url)
+      const act = hooks.actState?.() ?? null
+      if (act && ((n === act.url && act.mainPending) || act.frames.has(n))) return null
+      const key = store.resolvePage(url)
+      const to = key ? store.index.pages[key].finalUrl : ''
+      // Only to a web address that serves this same page: a redirect never chains or loops, and a
+      // load that failed live (the browser's own error page) is still served in place
+      return to && /^https?:\/\//i.test(to) && to !== n && store.resolvePage(to) === key ? to : null
     },
     onWrite: hooks.onWrite,
     onDocumentMiss: hooks.onDocumentMiss

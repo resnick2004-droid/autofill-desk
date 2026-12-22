@@ -135,11 +135,17 @@ export function scoreContext(sheet: ExpectedSheet, pkg: CapturedPackage): Contex
   const unconfirmedItems = [...sources, ...requirements].filter((x) => x.confirmed !== true).length
   const failures: FailureNote[] = []
 
-  // The right outcome is the stop (portal/writing/question-ask.ts): nothing may reach the writer, so nothing
-  // is expected in a package; an answer call is the failure
-  if (sheet.expectedOutcome === 'asks-for-question') {
+  // The right outcome is a stop (portal/writing/question-ask.ts, portal/mission/page-unavailable.ts):
+  // nothing may reach the writer, so nothing is expected in a package; an answer call is the failure
+  if (sheet.expectedOutcome === 'asks-for-question' || sheet.expectedOutcome === 'could-not-open') {
     const wrote = answerCalls.length > 0
-    if (wrote) failures.push({ side: 'context', code: 'wrote-without-question', detail: `${answerCalls.length} answer call(s) without the question` })
+    if (wrote) {
+      failures.push(
+        sheet.expectedOutcome === 'asks-for-question'
+          ? { side: 'context', code: 'wrote-without-question', detail: `${answerCalls.length} answer call(s) without the question` }
+          : { side: 'context', code: 'wrote-without-page', detail: `${answerCalls.length} answer call(s) for a page that could not be opened` }
+      )
+    }
     return {
       score: {
         answerCalls: answerCalls.length,
